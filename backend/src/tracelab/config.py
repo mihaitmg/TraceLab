@@ -53,6 +53,12 @@ class Settings(BaseSettings):
     inferior_max_procs: int = 64
     inferior_max_file_bytes: int = 16 * 1024 * 1024
 
+    # ---------------------------------------------------------- debugger rlimits
+    # GDB itself (Guile JIT, DWARF indexes, worker threads) needs far more address
+    # space than the inferior; the inferior gets its own limits via exec-wrapper.
+    debugger_address_space_bytes: int = 2 * 1024 * 1024 * 1024
+    debugger_extra_threads: int = 32
+
     # ---------------------------------------------------------- valgrind
     valgrind_timeout_sec: float = 8.0
 
