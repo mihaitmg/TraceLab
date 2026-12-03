@@ -1,0 +1,62 @@
+"""Runtime configuration: sandbox paths, resource limits and tracing budgets.
+
+Every value is overridable through ``TRACELAB_*`` environment variables so the
+same code runs in the hardened container, in CI runners and on a developer box.
+"""
+
+from __future__ import annotations
+
+from functools import lru_cache
+from pathlib import Path
+
+from pydantic import Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_prefix="TRACELAB_", frozen=True)
+
+    # ---------------------------------------------------------- sandbox
+    workspace_root: Path = Field(
+        default=Path("/sandbox/workspace"),
+        description="tmpfs mount (exec,nosuid,nodev) where per-session dirs are created",
+    )
+    max_concurrent_sessions: int = Field(default=4, ge=1)
+
+    # ---------------------------------------------------------- compiler
+    compile_timeout_sec: float = 5.0
+    gcc_flags: tuple[str, ...] = (
+        "-g3",
+        "-O0",
+        "-fno-inline",
+        "-fno-omit-frame-pointer",
+        "-no-pie",
+        "-Wall",
+    )
+
+    # ---------------------------------------------------------- tracing budgets
+    max_steps: int = 5000
+    session_timeout_sec: float = 60.0
+    step_inactivity_timeout_sec: float = 3.0
+    pipe_poll_sec: float = 0.0015
+
+    # ---------------------------------------------------------- inspection caps
+    max_array_elements: int = 256
+    max_matrix_dim: int = 16
+    max_struct_buffer_elements: int = 64
+    max_graph_nodes: int = 48
+    orphan_retention_steps: int = 3
+
+    # ---------------------------------------------------------- inferior rlimits
+    inferior_address_space_bytes: int = 512 * 1024 * 1024
+    inferior_cpu_sec: int = 30
+    inferior_max_procs: int = 64
+    inferior_max_file_bytes: int = 16 * 1024 * 1024
+
+    # ---------------------------------------------------------- valgrind
+    valgrind_timeout_sec: float = 8.0
+
+
+@lru_cache(maxsize=1)
+def get_settings() -> Settings:
+    return Settings()
