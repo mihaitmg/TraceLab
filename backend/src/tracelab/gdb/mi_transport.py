@@ -1,0 +1,290 @@
+"""Non-blocking, tokenized GDB/MI transport.
+
+Replaces ``pygdbmi.GdbController`` (which sleeps between reads) with a
+``selectors`` loop over non-blocking pipes. Every command carries a numeric
+token so results are matched exactly; console stream records are attributed to
+the oldest command still awaiting its result (GDB answers strictly in order).
+The wait loop ticks every ``poll_sec`` (default 1.5 ms) only to run the guard
+callback (cancellation / deadlines); data is consumed as soon as it arrives.
+
+Only ``pygdbmi.gdbmiparser`` is reused, for its MI grammar.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import logging
+import os
+import selectors
+import signal
+import subprocess
+import threading
+import time
+from collections import deque
+from collections.abc import Callable, Iterable, Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import IO, Any
+
+from pygdbmi.gdbmiparser import parse_response
+
+from tracelab.gdb.errors import GdbProcessError, TraceTimeout
+from tracelab.sandbox.limits import (
+    ProcessLimits,
+    apply_limits,
+    kill_process_group,
+    terminate_process,
+)
+
+logger = logging.getLogger(__name__)
+
+Guard = Callable[[], None]
+"""Called on every wait tick; raises to abort the wait (cancel, session timeout)."""
+
+_READ_CHUNK = 1 << 16
+_EXIT_GRACE_SEC = 0.3
+
+
+def mi_quote(text: str) -> str:
+    """Quote ``text`` as an MI c-string argument."""
+    escaped = text.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
+    return f'"{escaped}"'
+
+
+@dataclass(slots=True)
+class MiResult:
+    token: int
+    cls: str
+    """``done``, ``running``, ``connected``, ``error`` or ``exit``."""
+    payload: dict[str, Any] = field(default_factory=dict)
+    console: list[str] = field(default_factory=list)
+
+    @property
+    def ok(self) -> bool:
+        return self.cls in {"done", "running", "connected"}
+
+    @property
+    def error_message(self) -> str:
+        return str(self.payload.get("msg", "")) if self.cls == "error" else ""
+
+
+class MiTransport:
+    def __init__(
+        self,
+        argv: Sequence[str],
+        *,
+        cwd: Path,
+        limits: ProcessLimits | None = None,
+        poll_sec: float = 0.0015,
+        guard: Guard | None = None,
+    ) -> None:
+        self._argv = list(argv)
+        self._cwd = cwd
+        self._limits = limits
+        self._poll_sec = poll_sec
+        self._guard = guard
+        self._proc: subprocess.Popen[bytes] | None = None
+        self._selector = selectors.DefaultSelector()
+        self._aux_readers: dict[int, Callable[[], None]] = {}
+        self._buffer = b""
+        self._token = 0
+        self._pending: deque[int] = deque()
+        self._console: dict[int, list[str]] = {}
+        self._results: dict[int, MiResult] = {}
+        self._stops: deque[dict[str, Any]] = deque()
+        self.inferior_pid: int | None = None
+        self._close_lock = threading.Lock()
+        self._closed = False
+
+    # ------------------------------------------------------------- lifecycle
+    def start(self) -> None:
+        try:
+            self._proc = subprocess.Popen(
+                self._argv,
+                cwd=self._cwd,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                start_new_session=True,
+            )
+        except OSError as exc:
+            raise GdbProcessError(f"cannot start gdb: {exc}") from exc
+        if self._limits is not None:
+            apply_limits(self._proc.pid, self._limits)
+        stdin, stdout = self._pipes(self._proc)
+        os.set_blocking(stdout.fileno(), False)
+        os.set_blocking(stdin.fileno(), False)
+        self._selector.register(stdout, selectors.EVENT_READ, None)
+
+    @property
+    def pid(self) -> int | None:
+        return self._proc.pid if self._proc else None
+
+    @property
+    def alive(self) -> bool:
+        return self._proc is not None and self._proc.poll() is None and not self._closed
+
+    def add_reader(self, fd: int, callback: Callable[[], None]) -> None:
+        """Drain an extra fd (the inferior's pty) whenever it becomes readable."""
+        self._aux_readers[fd] = callback
+        self._selector.register(fd, selectors.EVENT_READ, callback)
+
+    def close(self) -> None:
+        """Exit gdb, kill its group and the inferior's group, reap, close pipes."""
+        with self._close_lock:
+            if self._closed:
+                return
+            self._closed = True
+        proc = self._proc
+        if proc is None:
+            self._selector.close()
+            return
+        if proc.poll() is None and proc.stdin is not None:
+            with contextlib.suppress(OSError, ValueError):
+                os.write(proc.stdin.fileno(), b"-gdb-exit\n")
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                proc.wait(timeout=_EXIT_GRACE_SEC)
+        terminate_process(proc)
+        if self.inferior_pid:
+            # A ptrace'd inferior survives its tracer's SIGKILL: kill its group too.
+            kill_process_group(self.inferior_pid, signal.SIGKILL)
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                os.kill(self.inferior_pid, signal.SIGKILL)
+        for pipe in (proc.stdin, proc.stdout):
+            if pipe is not None:
+                with contextlib.suppress(OSError):
+                    pipe.close()
+        with contextlib.suppress(Exception):
+            self._selector.close()
+
+    # ------------------------------------------------------------- sending
+    def send(self, command: str) -> int:
+        return self.send_many([command])[0]
+
+    def send_many(self, commands: Iterable[str]) -> list[int]:
+        tokens: list[int] = []
+        lines: list[str] = []
+        for command in commands:
+            self._token += 1
+            tokens.append(self._token)
+            self._pending.append(self._token)
+            lines.append(f"{self._token}{command}\n")
+        if lines:
+            self._write("".join(lines).encode())
+        return tokens
+
+    def _write(self, data: bytes) -> None:
+        stdin, _ = self._pipes(self._require_proc())
+        fd = stdin.fileno()
+        view = memoryview(data)
+        while view:
+            try:
+                written = os.write(fd, view)
+                view = view[written:]
+            except BlockingIOError:
+                # gdb's stdout may be full: drain it so gdb can consume stdin.
+                self.pump(self._poll_sec)
+            except (BrokenPipeError, OSError) as exc:
+                raise GdbProcessError("gdb closed its input pipe") from exc
+
+    # ------------------------------------------------------------- receiving
+    def pump(self, timeout: float) -> None:
+        """Read whatever is available within ``timeout`` and dispatch records."""
+        _, stdout = self._pipes(self._require_proc())
+        events = self._selector.select(timeout)
+        for key, _ in events:
+            if key.data is not None:
+                key.data()
+                continue
+            try:
+                chunk = os.read(stdout.fileno(), _READ_CHUNK)
+            except BlockingIOError:
+                continue
+            if not chunk:
+                raise GdbProcessError("gdb exited unexpectedly")
+            self._buffer += chunk
+            self._dispatch_lines()
+
+    def _dispatch_lines(self) -> None:
+        *lines, self._buffer = self._buffer.split(b"\n")
+        for raw in lines:
+            text = raw.decode("utf-8", errors="replace").rstrip("\r")
+            if not text or text.startswith("(gdb)"):
+                continue
+            try:
+                record = parse_response(text)
+            except Exception:  # malformed line: never fatal
+                logger.debug("unparsable MI line: %r", text)
+                continue
+            self._dispatch(record)
+
+    def _dispatch(self, record: dict[str, Any]) -> None:
+        kind = record.get("type")
+        message = record.get("message")
+        payload = record.get("payload")
+        if kind == "result":
+            token = record.get("token")
+            if token is None:
+                return
+            tok = int(token)
+            with contextlib.suppress(ValueError):
+                self._pending.remove(tok)
+            self._results[tok] = MiResult(
+                token=tok,
+                cls=str(message),
+                payload=payload if isinstance(payload, dict) else {},
+                console=self._console.pop(tok, []),
+            )
+        elif kind == "notify":
+            if message == "stopped":
+                self._stops.append(payload if isinstance(payload, dict) else {})
+            elif message == "thread-group-started" and isinstance(payload, dict):
+                with contextlib.suppress(KeyError, TypeError, ValueError):
+                    self.inferior_pid = int(payload["pid"])
+        elif kind == "console" and self._pending and isinstance(payload, str):
+            self._console.setdefault(self._pending[0], []).append(payload)
+        elif kind in {"output", "target", "log"}:
+            logger.debug("gdb %s: %s", kind, payload)
+
+    # ------------------------------------------------------------- waiting
+    def _tick(self, deadline: float, what: str) -> None:
+        if self._guard is not None:
+            self._guard()
+        if time.monotonic() >= deadline:
+            raise TraceTimeout(f"gdb did not answer {what} in time")
+        self.pump(self._poll_sec)
+
+    def wait_result(self, token: int, timeout: float) -> MiResult:
+        deadline = time.monotonic() + timeout
+        while token not in self._results:
+            self._tick(deadline, f"command {token}")
+        return self._results.pop(token)
+
+    def wait_results(self, tokens: Sequence[int], timeout: float) -> list[MiResult]:
+        deadline = time.monotonic() + timeout
+        while any(tok not in self._results for tok in tokens):
+            self._tick(deadline, f"{len(tokens)} batched commands")
+        return [self._results.pop(tok) for tok in tokens]
+
+    def wait_stop(self, timeout: float) -> dict[str, Any]:
+        deadline = time.monotonic() + timeout
+        while not self._stops:
+            self._tick(deadline, "a stop event")
+        return self._stops.popleft()
+
+    def discard_stops(self) -> None:
+        self._stops.clear()
+
+    def command(self, command: str, timeout: float) -> MiResult:
+        return self.wait_result(self.send(command), timeout)
+
+    @staticmethod
+    def _pipes(proc: subprocess.Popen[bytes]) -> tuple[IO[bytes], IO[bytes]]:
+        if proc.stdin is None or proc.stdout is None:
+            raise GdbProcessError("gdb pipes are not connected")
+        return proc.stdin, proc.stdout
+
+    def _require_proc(self) -> subprocess.Popen[bytes]:
+        if self._proc is None or self._closed:
+            raise GdbProcessError("gdb is not running")
+        return self._proc
