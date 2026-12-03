@@ -3,6 +3,25 @@
 | Milestone | Scope | Status |
 |-----------|-------|--------|
 | M0 | Monorepo scaffold, editorconfig, Makefile | ✅ |
-| M1 | Backend foundation | ⏳ |
-| M2 | Lexical analysis | ⏳ |
-| M3 | GDB engine | ⏳ |
+| M1 | Backend foundation (uv/ruff/mypy/pytest, v2 contracts, MI value parsers, null guards, CI job) | ✅ |
+| M2 | Lexical analysis (source index, declarations, scope filter, cursors, matrix access, buffer bounds, value origins) | ✅ |
+| M3 | GDB engine (sandbox + rlimits, non-blocking MI transport, session, frame cache, into/over stepper) | ✅ |
+| M4 | Inspection pipeline (DWARF types, heap lifecycle, arrays/graphs, logical projection) | ⏳ |
+| M5 | Valgrind Memcheck audit | ⏳ |
+| M6 | FastAPI WebSocket + audit API, session registry | ⏳ |
+| M7 | Hardened Docker image, seccomp, compose, docker CI job | ⏳ |
+| M8–M11 | Frontend (shell, arrays, graph, audit view) | ⏳ |
+| M12 | Documentation | ⏳ |
+
+## Notes for later milestones
+
+- The inferior runs on a private pty with stdin always redirected (`/dev/null` when no
+  input is given). Program output is collected per step via `GdbSession.take_program_output()`
+  and is ready to populate `stdout_delta`.
+- Strict inferior rlimits are applied by `prlimit` through GDB's `exec-wrapper`; GDB itself
+  runs under looser debugger limits (it needs >512 MiB of address space). The Docker image
+  must ship `util-linux` (`prlimit`).
+- A one-line infinite loop (`for (;;) n++;`) never completes an `-exec-next`; it surfaces as
+  the step inactivity timeout rather than the step budget.
+- `ScopeFilter.sync_call_stack()` runs once per user-visible stop (in `FrameInspector.collect`).
+  The M4 orchestrator must call `heap` pending-free recording before `Stepper.step()`.
