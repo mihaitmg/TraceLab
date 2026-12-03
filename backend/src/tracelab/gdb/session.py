@@ -1,0 +1,240 @@
+"""One GDB process driving one compiled inferior.
+
+Owns the MI transport, the inferior's pty, and the session budgets (client
+cancellation, total session time, per-command inactivity). The selected stack
+frame is never changed: every query runs against frame 0, so ``-exec-next`` and
+``-exec-finish`` always act on the frame the program is actually stopped in.
+"""
+
+from __future__ import annotations
+
+import logging
+import shlex
+import shutil
+import threading
+import time
+from collections.abc import Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from tracelab.config import Settings
+from tracelab.gdb.errors import GdbProcessError, TraceCancelled, TraceTimeout
+from tracelab.gdb.inferior_tty import InferiorTerminal
+from tracelab.gdb.mi_transport import MiResult, MiTransport, mi_quote
+from tracelab.sandbox.limits import ProcessLimits
+
+logger = logging.getLogger(__name__)
+
+MAX_PROGRAM_OUTPUT_BYTES = 1 << 20
+_NOT_RUNNING_MARKERS = ("not being run", "No registers", "No stack", "has no process")
+EXIT_REASONS = frozenset({"exited-normally", "exited", "exited-signalled"})
+BENIGN_SIGNALS = frozenset({"SIGTRAP", "0", ""})
+
+
+@dataclass(frozen=True, slots=True)
+class StopLocation:
+    func: str
+    file: str
+    """Base name of the source file (``target.c``), or ``""`` without line info."""
+    fullname: str
+    line: int
+
+
+@dataclass(frozen=True, slots=True)
+class StopEvent:
+    reason: str
+    location: StopLocation | None = None
+    signal_name: str = ""
+    signal_meaning: str = ""
+    exit_code: int | None = None
+    error: str = ""
+
+    @property
+    def exited(self) -> bool:
+        return self.reason in EXIT_REASONS
+
+    @property
+    def crashed(self) -> bool:
+        return self.reason == "exited-signalled" or (
+            self.reason == "signal-received" and self.signal_name not in BENIGN_SIGNALS
+        )
+
+    @property
+    def not_running(self) -> bool:
+        return self.reason == "error" and any(m in self.error for m in _NOT_RUNNING_MARKERS)
+
+    @property
+    def terminal(self) -> bool:
+        return self.exited or self.crashed or self.not_running
+
+    @classmethod
+    def from_mi(cls, payload: dict[str, Any]) -> StopEvent:
+        frame = payload.get("frame")
+        location = None
+        if isinstance(frame, dict):
+            file_raw = str(frame.get("file") or frame.get("fullname") or "")
+            try:
+                line = int(frame.get("line", 0) or 0)
+            except (TypeError, ValueError):
+                line = 0
+            location = StopLocation(
+                func=str(frame.get("func") or ""),
+                file=Path(file_raw).name if file_raw else "",
+                fullname=str(frame.get("fullname") or ""),
+                line=line,
+            )
+        exit_code: int | None = None
+        if "exit-code" in payload:
+            try:
+                exit_code = int(str(payload["exit-code"]), 8)
+            except ValueError:
+                exit_code = None
+        elif payload.get("reason") == "exited-normally":
+            exit_code = 0
+        return cls(
+            reason=str(payload.get("reason", "")),
+            location=location,
+            signal_name=str(payload.get("signal-name", "")),
+            signal_meaning=str(payload.get("signal-meaning", "")),
+            exit_code=exit_code,
+        )
+
+
+class GdbSession:
+    def __init__(
+        self,
+        binary_path: Path,
+        settings: Settings,
+        *,
+        stdin_path: Path | None = None,
+        cancel_event: threading.Event | None = None,
+    ) -> None:
+        self.binary_path = binary_path
+        self.settings = settings
+        self.stdin_path = stdin_path
+        self.cancel_event = cancel_event or threading.Event()
+        self._deadline = float("inf")
+        self.terminal = InferiorTerminal(MAX_PROGRAM_OUTPUT_BYTES)
+        self.transport = MiTransport(
+            ["gdb", "--nx", "--quiet", "--interpreter=mi3", str(binary_path)],
+            cwd=binary_path.parent,
+            limits=ProcessLimits.for_debugger(settings),
+            poll_sec=settings.pipe_poll_sec,
+            guard=self.check_budget,
+        )
+        self.last_stop: StopEvent | None = None
+
+    # ------------------------------------------------------------- budget
+    def check_budget(self) -> None:
+        if self.cancel_event.is_set():
+            raise TraceCancelled("trace cancelled by client")
+        if time.monotonic() > self._deadline:
+            raise TraceTimeout(
+                f"trace exceeded the {self.settings.session_timeout_sec:g}s session limit"
+            )
+
+    @property
+    def inferior_pid(self) -> int | None:
+        return self.transport.inferior_pid
+
+    # ------------------------------------------------------------- lifecycle
+    def start(self) -> StopEvent:
+        """Launch gdb, configure it, and run the inferior to the top of ``main``."""
+        self._deadline = time.monotonic() + self.settings.session_timeout_sec
+        self.transport.start()
+        self.transport.add_reader(self.terminal.fd, self.terminal.drain)
+        stdin = self.stdin_path if self.stdin_path is not None else Path("/dev/null")
+        setup = [
+            "-gdb-set confirm off",
+            "-gdb-set pagination off",
+            "-gdb-set width 0",
+            "-gdb-set height 0",
+            "-gdb-set debuginfod enabled off",
+            "-gdb-set disable-randomization on",
+            "-gdb-set step-mode off",
+            "-gdb-set print pretty off",
+            "-gdb-set print address on",
+            "-gdb-set print symbol off",
+            f"-gdb-set print elements {self.settings.max_array_elements}",
+            "-gdb-set print repeats unlimited",
+            f"-inferior-tty-set {self.terminal.path}",
+            *self._exec_wrapper(),
+            # Always redirect stdin: an unredirected read would block on the pty.
+            f"-exec-arguments < {shlex.quote(str(stdin))}",
+            "-break-insert -t main",
+        ]
+        results = self.commands(setup)
+        for command, result in zip(setup, results, strict=True):
+            if not result.ok and command.startswith(("-break-insert", "-inferior-tty-set")):
+                raise GdbProcessError(f"{command} failed: {result.error_message}")
+        return self.execute("-exec-run")
+
+    def _exec_wrapper(self) -> list[str]:
+        """Strict inferior rlimits, applied by ``prlimit`` as gdb execs the program."""
+        if shutil.which("prlimit") is None:
+            logger.warning("prlimit not found: inferior inherits the debugger's limits")
+            return []
+        argv = ProcessLimits.for_inferior(self.settings).prlimit_argv()
+        return [f"-gdb-set exec-wrapper {' '.join(argv)}"]
+
+    def close(self) -> None:
+        try:
+            self.transport.close()
+        finally:
+            self.terminal.close()
+
+    def __enter__(self) -> GdbSession:
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        self.close()
+
+    # ------------------------------------------------------------- commands
+    def command(self, command: str) -> MiResult:
+        return self.transport.command(command, self.settings.step_inactivity_timeout_sec)
+
+    def commands(self, commands: Sequence[str]) -> list[MiResult]:
+        if not commands:
+            return []
+        tokens = self.transport.send_many(commands)
+        return self.transport.wait_results(tokens, self.settings.step_inactivity_timeout_sec)
+
+    def console(self, command: str) -> list[str]:
+        """Run a CLI command through MI and return its console output lines."""
+        result = self.command(f"-interpreter-exec console {mi_quote(command)}")
+        return result.console if result.ok else []
+
+    def execute(self, command: str) -> StopEvent:
+        """Run an execution command (step/next/finish/run) and wait for the stop."""
+        self.transport.discard_stops()
+        result = self.command(command)
+        if result.cls == "error":
+            stop = StopEvent(reason="error", error=result.error_message)
+        else:
+            limit = self.settings.step_inactivity_timeout_sec
+            try:
+                payload = self.transport.wait_stop(limit)
+            except TraceTimeout as exc:
+                if self.cancel_event.is_set() or time.monotonic() > self._deadline:
+                    raise
+                raise TraceTimeout(
+                    f"a single step ran longer than {limit:g}s "
+                    "(an infinite loop on one line, or a call that never returns)"
+                ) from exc
+            stop = StopEvent.from_mi(payload)
+        self.last_stop = stop
+        return stop
+
+    def take_program_output(self) -> str:
+        return self.terminal.take()
+
+    def run_to_exit(self) -> StopEvent | None:
+        """Let the program finish (flushing its output) after the trace ends."""
+        if self.last_stop is not None and self.last_stop.terminal:
+            return self.last_stop
+        try:
+            self.transport.command("-break-delete", self.settings.step_inactivity_timeout_sec)
+            return self.execute("-exec-continue")
+        except (TraceTimeout, GdbProcessError):
+            return None

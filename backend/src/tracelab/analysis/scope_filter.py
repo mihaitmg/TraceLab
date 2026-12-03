@@ -272,7 +272,7 @@ class ScopeFilter:
             try:
                 cached = self.dwarf_lookup(func)
             except Exception:  # a DWARF query failure must never abort stepping
-                cached = {}
+                return {}  # not cached: the query may succeed from another frame
             self._dwarf_cache[func] = cached
         return cached
 
