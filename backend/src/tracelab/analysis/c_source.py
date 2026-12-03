@@ -1,0 +1,190 @@
+"""Line-addressable index over the traced C translation unit.
+
+Built once per session from the user's source text. It provides the cleaned
+(comment/literal-free) view used by every syntactic analyzer, the set of user
+identifiers, function spans found by a brace-depth scan, per-line ``free(expr)``
+call sites, and the per-line "contains a user call" hint used by the stepper.
+"""
+
+from __future__ import annotations
+
+import re
+from bisect import bisect_right
+from dataclasses import dataclass
+
+from tracelab.analysis.c_lexicon import (
+    C_CONTROL_KEYWORDS,
+    C_IDENT_RE,
+    C_SYNTAX_KEYWORDS,
+    CALL_SITE_RE,
+    FREE_CALL_RE,
+    IDENT,
+    STDLIB_FUNCTIONS,
+    base_name,
+    is_system_or_runtime_symbol,
+    strip_comments_and_literals,
+)
+from tracelab.analysis.declarations import parse_parameter_names
+
+_PREPROCESSOR_RE = re.compile(r"^[ \t]*#(?:[^\n]*\\\n)*[^\n]*", re.MULTILINE)
+_FUNC_HEADER_RE = re.compile(rf"({IDENT})\s*\(([^()]*(?:\([^()]*\)[^()]*)*)\)\s*$")
+
+
+@dataclass(frozen=True, slots=True)
+class FunctionSpan:
+    name: str
+    header_line: int
+    """Line holding the function name in its definition."""
+    end_line: int
+    """Line holding the closing brace."""
+    params: tuple[str, ...]
+    body_start: int
+    """Offset of the opening ``{`` in :attr:`CSourceIndex.clean_text`."""
+    body_end: int
+    """Offset one past the closing ``}``."""
+
+    def contains(self, line: int) -> bool:
+        return self.header_line <= line <= self.end_line
+
+
+class CSourceIndex:
+    def __init__(self, text: str) -> None:
+        self.raw_lines: list[str] = ["", *text.splitlines()]
+        self.clean_text: str = strip_comments_and_literals(text)
+        self.clean_lines: list[str] = [
+            "",
+            *(line.strip() for line in self.clean_text.splitlines()),
+        ]
+        while len(self.clean_lines) < len(self.raw_lines):
+            self.clean_lines.append("")
+        self._newlines = [m.start() for m in re.finditer("\n", self.clean_text)]
+
+        self.identifiers: frozenset[str] = frozenset(
+            tok for tok in C_IDENT_RE.findall(self.clean_text) if tok not in C_SYNTAX_KEYWORDS
+        )
+        self.functions: dict[str, FunctionSpan] = self._scan_functions()
+
+        self._free_exprs: dict[int, tuple[str, ...]] = {}
+        self._user_call_lines: set[int] = set()
+        for line_no, line in enumerate(self.clean_lines):
+            if "free" in line:
+                exprs = tuple(m.group(1).strip() for m in FREE_CALL_RE.finditer(line))
+                if exprs:
+                    self._free_exprs[line_no] = exprs
+            if "(" in line and self._line_has_user_call(line):
+                self._user_call_lines.add(line_no)
+
+        self._valid_symbol_cache: dict[tuple[str, str], bool] = {}
+        self._body_cache: dict[str, str] = {}
+
+    # ------------------------------------------------------------------ queries
+    @property
+    def line_count(self) -> int:
+        return len(self.raw_lines) - 1
+
+    def line_of_offset(self, offset: int) -> int:
+        return bisect_right(self._newlines, offset - 1) + 1
+
+    def clean_line(self, line: int) -> str:
+        return self.clean_lines[line] if 0 < line < len(self.clean_lines) else ""
+
+    def free_exprs(self, line: int) -> tuple[str, ...]:
+        return self._free_exprs.get(line, ())
+
+    def has_user_call(self, line: int) -> bool:
+        """True when ``line`` calls something that is not libc or a C keyword."""
+        return line in self._user_call_lines
+
+    @property
+    def defined_functions(self) -> frozenset[str]:
+        return frozenset(self.functions)
+
+    def function_at_line(self, line: int) -> FunctionSpan | None:
+        for span in self.functions.values():
+            if span.contains(line):
+                return span
+        return None
+
+    def function_span(self, name: str, anchor_line: int = 0) -> FunctionSpan | None:
+        span = self.functions.get(name)
+        if span is not None:
+            return span
+        return self.function_at_line(anchor_line) if anchor_line > 0 else None
+
+    def function_body(self, name: str, anchor_line: int = 0) -> str:
+        """Cleaned function body text from its opening ``{`` through its ``}``."""
+        span = self.function_span(name, anchor_line)
+        if span is None:
+            return ""
+        body = self._body_cache.get(span.name)
+        if body is None:
+            body = self.clean_text[span.body_start : span.body_end]
+            self._body_cache[span.name] = body
+        return body
+
+    def is_valid_user_symbol(self, var_name: str, var_type: str = "") -> bool:
+        key = (var_name, var_type)
+        cached = self._valid_symbol_cache.get(key)
+        if cached is None:
+            cached = not is_system_or_runtime_symbol(var_name, var_type) and (
+                not self.identifiers or base_name(var_name) in self.identifiers
+            )
+            self._valid_symbol_cache[key] = cached
+        return cached
+
+    # ------------------------------------------------------------------ internals
+    def _line_has_user_call(self, line: str) -> bool:
+        for match in CALL_SITE_RE.finditer(line):
+            name = match.group(1)
+            if name in C_CONTROL_KEYWORDS or name in C_SYNTAX_KEYWORDS:
+                continue
+            if name in STDLIB_FUNCTIONS:
+                continue
+            if not self.identifiers or name in self.identifiers:
+                return True
+        return False
+
+    def _scan_functions(self) -> dict[str, FunctionSpan]:
+        """Find every function definition at brace depth 0."""
+
+        def blank(match: re.Match[str]) -> str:
+            return re.sub(r"[^\n]", " ", match.group(0))
+
+        text = _PREPROCESSOR_RE.sub(blank, self.clean_text)
+        spans: dict[str, FunctionSpan] = {}
+        depth = 0
+        segment_start = 0
+        open_name: str | None = None
+        open_header = 0
+        open_params: tuple[str, ...] = ()
+        open_body = 0
+
+        for idx, ch in enumerate(text):
+            if ch == "{":
+                if depth == 0:
+                    header = _FUNC_HEADER_RE.search(text[segment_start:idx])
+                    if header and header.group(1) not in C_SYNTAX_KEYWORDS:
+                        open_name = header.group(1)
+                        open_header = self.line_of_offset(segment_start + header.start(1))
+                        open_params = tuple(parse_parameter_names(header.group(2)))
+                        open_body = idx
+                    else:
+                        open_name = None
+                depth += 1
+            elif ch == "}":
+                depth = max(0, depth - 1)
+                if depth == 0:
+                    if open_name is not None and open_name not in spans:
+                        spans[open_name] = FunctionSpan(
+                            name=open_name,
+                            header_line=open_header,
+                            end_line=self.line_of_offset(idx),
+                            params=open_params,
+                            body_start=open_body,
+                            body_end=idx + 1,
+                        )
+                    open_name = None
+                    segment_start = idx + 1
+            elif ch == ";" and depth == 0:
+                segment_start = idx + 1
+        return spans
