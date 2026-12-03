@@ -1,0 +1,35 @@
+# Temporary legacy reference exports (delete after rebuild)
+legacy_*.xml
+legacy_*.md
+
+# Python / Backend
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Node / Frontend
+frontend/node_modules/
+node_modules/
+frontend/dist/
+dist/
+.vite/
+
+# Sandbox / Compiled C binaries / Valgrind logs
+workspace/
+*.out
+vgcore.*
+.env
+.DS_Store
+
+# Coverage & tooling artifacts
+.coverage
+coverage.xml
+htmlcov/
+*.egg-info/
+
+# Local agent settings
+.claude/settings.local.json
