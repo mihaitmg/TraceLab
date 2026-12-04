@@ -19,6 +19,17 @@ export function snapshot(step: number, overrides: Partial<ExecutionSnapshot> = {
   };
 }
 
+/**
+ * A snapshot as a backend older than the caller-frame fields sends it (a server not yet
+ * restarted, or an old recording): no `stack_frames.callers`, no `frame_depth` on arrays.
+ */
+export function withoutCallerFields(frame: ExecutionSnapshot): ExecutionSnapshot {
+  const copy = structuredClone(frame) as unknown as { stack_frames: Record<string, unknown>; arrays: Record<string, unknown>[] };
+  delete copy.stack_frames.callers;
+  for (const array of copy.arrays) delete array.frame_depth;
+  return copy as unknown as ExecutionSnapshot;
+}
+
 export function completed(totalSteps: number, overrides: Partial<CompletedEvent> = {}): CompletedEvent {
   return { event: "completed", total_steps: totalSteps, exit_code: 0, signal: null, stdout_delta: null, ...overrides };
 }

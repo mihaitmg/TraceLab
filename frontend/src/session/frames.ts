@@ -5,8 +5,13 @@
  * caller arrives in `stack_frames.callers`. A selection names a caller by depth and
  * function, so it survives stepping inside the same callee and lapses as soon as that
  * caller is the leaf again or has returned.
+ *
+ * `stack_frames.callers` and `ArraySnapshot.frame_depth` are newer than the rest of the
+ * snapshot: a backend still running older code, or an older recording, omits them. They
+ * are read only here (`callerFrames`, `arrayDepth`), where a missing field means "no
+ * caller scope" and "owned by the leaf" instead of a render crash.
  */
-import type { ArraySnapshot, ExecutionSnapshot, Scalar } from "../api/contracts";
+import type { ArraySnapshot, CallerFrame, ExecutionSnapshot, Scalar } from "../api/contracts";
 
 export interface FrameRef {
   /** Index into `call_stack` (outermost = 0). */
@@ -27,6 +32,11 @@ export function leafDepth(frame: Pick<ExecutionSnapshot, "call_stack">): number 
   return Math.max(0, frame.call_stack.length - 1);
 }
 
+/** Suspended callers of the stop; empty when the snapshot predates the field. */
+export function callerFrames(frame: Pick<ExecutionSnapshot, "stack_frames">): readonly CallerFrame[] {
+  return (frame.stack_frames as { callers?: readonly CallerFrame[] | null }).callers ?? [];
+}
+
 /** The selection, if it still names a suspended caller of `frame`; otherwise `null`. */
 export function retainSelection(selection: FrameRef | null, frame: ExecutionSnapshot | null): FrameRef | null {
   if (!selection || !frame) return null;
@@ -44,7 +54,7 @@ export function scopeAt(frame: ExecutionSnapshot, depth: number): FrameScope | n
   const func = frame.call_stack[depth];
   if (depth === leaf) return { depth, func: func ?? "", line: frame.line, locals: frame.stack_frames.locals, isLeaf: true };
   if (func === undefined || depth > leaf || depth < 0) return null;
-  const caller = frame.stack_frames.callers.find((c) => c.depth === depth && c.function === func);
+  const caller = callerFrames(frame).find((c) => c.depth === depth && c.function === func);
   return { depth, func, line: caller?.line ?? null, locals: caller?.locals ?? {}, isLeaf: false };
 }
 
@@ -65,7 +75,12 @@ export function previousLocals(frame: ExecutionSnapshot, previous: ExecutionSnap
   return scopeAt(previous, depth)?.locals ?? null;
 }
 
-/** The frame that owns an array (its `frame_depth`), within the stop's call stack. */
+/**
+ * The frame that owns an array (its `frame_depth`), within the stop's call stack. An
+ * array without one belongs to the leaf, the only frame older backends reported arrays of.
+ */
 export function arrayDepth(array: Pick<ArraySnapshot, "frame_depth">, frame: Pick<ExecutionSnapshot, "call_stack">): number {
-  return Math.min(leafDepth(frame), Math.max(0, array.frame_depth));
+  const leaf = leafDepth(frame);
+  const owner = (array as { frame_depth?: number | null }).frame_depth ?? leaf;
+  return Math.min(leaf, Math.max(0, owner));
 }

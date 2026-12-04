@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import type { CallerFrame } from "../api/contracts";
+import type { ArraySnapshot, CallerFrame } from "../api/contracts";
 import { arrayFrame } from "../test/arrayFixtures";
-import { snapshot } from "../test/builders";
+import { snapshot, withoutCallerFields } from "../test/builders";
 import { arrayDepth, frameScopes, inspectedDepth, leafDepth, previousLocals, retainSelection, scopeAt } from "./frames";
 
 /** `main → quick_sort → partition → swap`, recorded while `swap()` runs. */
@@ -90,6 +90,28 @@ describe("previous locals", () => {
     const now = snapshot(2, { call_stack: ["main", "right", "visit"], stack_frames: { locals: { n: 1 }, callers: [] } });
     expect(previousLocals(now, previous, 2)).toBeNull();
     expect(previousLocals(now, previous, 0)).toEqual({});
+  });
+});
+
+describe("snapshots without the caller-frame fields", () => {
+  const legacy = () => withoutCallerFields(inSwap());
+
+  it("lists every frame, with unknown caller scopes instead of a crash", () => {
+    const frame = legacy();
+    expect(frame.stack_frames).not.toHaveProperty("callers");
+    expect(frameScopes(frame).map((s) => [s.func, s.line, s.locals, s.isLeaf])).toEqual([
+      ["swap", 6, frame.stack_frames.locals, true],
+      ["partition", null, {}, false],
+      ["quick_sort", null, {}, false],
+      ["main", null, {}, false],
+    ]);
+    expect(previousLocals(frame, legacy(), 2)).toEqual({});
+  });
+
+  it("treats an array without a frame_depth as owned by the leaf frame", () => {
+    const frame = legacy();
+    expect(frame.arrays.map((a) => arrayDepth(a, frame))).toEqual([3, 3]);
+    expect(arrayDepth({ frame_depth: null } as unknown as ArraySnapshot, frame)).toBe(3);
   });
 });
 

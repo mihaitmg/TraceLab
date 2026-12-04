@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { ExecutionSnapshot } from "../../api/contracts";
 import { traceStore } from "../../session/traceStore";
 import { arrayFrame } from "../../test/arrayFixtures";
-import { snapshot } from "../../test/builders";
+import { snapshot, withoutCallerFields } from "../../test/builders";
 import { ArrayVisualizer } from "./ArrayVisualizer";
 
 function load(...frames: ExecutionSnapshot[]) {
@@ -79,6 +79,17 @@ describe("ArrayVisualizer frames", () => {
     render(<ArrayVisualizer />);
     const scope = screen.getByRole("region", { name: "Caller scope (main())" });
     expect(within(scope).getByRole("article", { name: "Matrix grid" })).toHaveTextContent("int **");
+  });
+
+  it("renders snapshots without the caller-frame fields as the leaf frame's arrays", () => {
+    // Entering quick_sort() against a backend that predates `callers` / `frame_depth`
+    // used to throw while grouping arrays and blank the whole app.
+    load(withoutCallerFields(arrayFrame("quicksort_swap_before")));
+    render(<ArrayVisualizer />);
+    expect(screen.getByRole("article", { name: "Array data" })).toBeInTheDocument();
+    expect(screen.getByRole("article", { name: "Array arr" })).toBeInTheDocument();
+    expect(screen.queryByRole("region")).toBeNull();
+    expect(screen.queryByText(/has no arrays or matrices of its own/)).toBeNull();
   });
 
   it("shows the empty state when no frame holds an array", () => {

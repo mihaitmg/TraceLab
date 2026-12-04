@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { ExecutionSnapshot } from "../../api/contracts";
 import { traceStore } from "../../session/traceStore";
 import { arrayFrame } from "../../test/arrayFixtures";
-import { snapshot } from "../../test/builders";
+import { snapshot, withoutCallerFields } from "../../test/builders";
 import { Inspector } from "./Inspector";
 
 function load(...frames: ExecutionSnapshot[]) {
@@ -88,6 +88,20 @@ describe("Inspector call stack", () => {
     fireEvent.click(screen.getByTitle("Inspect main(), suspended at line 12"));
     expect(locals().names).toEqual(["best"]);
     expect(screen.queryByTitle("best was loaded from costs[2]")).toBeNull();
+  });
+
+  it("lists callers of a snapshot without caller scopes and still shows the leaf's locals", () => {
+    load(withoutCallerFields(arrayFrame("quicksort_swap_before")));
+    render(<Inspector />);
+    expect(frameButtons().map((b) => b.getAttribute("title"))).toEqual([
+      "Current frame swap() at line 6",
+      "Inspect partition(), suspended",
+      "Inspect quick_sort(), suspended",
+      "Inspect main(), suspended",
+    ]);
+    expect(locals().names).toEqual(["a", "b", "t"]);
+    fireEvent.click(screen.getByTitle("Inspect partition(), suspended"));
+    expect(screen.getByText("No variables in scope at this line.")).toBeInTheDocument();
   });
 
   it("asks for a run before anything is recorded", () => {

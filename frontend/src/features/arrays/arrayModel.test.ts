@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ArraySnapshot, ExecutionSnapshot, GraphNode } from "../../api/contracts";
-import { snapshot } from "../../test/builders";
+import { snapshot, withoutCallerFields } from "../../test/builders";
 import recorded from "../../test/fixtures/arraySnapshots.json";
 import {
   INFINITY,
@@ -303,6 +303,15 @@ describe("frame grouping", () => {
     expect(atMain.hiddenDeeper).toBe(1);
     expect(groupArraysByFrame(f, 2)).toMatchObject({ hiddenDeeper: 0, inspected: { scope: { func: "partition" } } });
     expect(groupArraysByFrame(f, 99).inspected.scope.isLeaf).toBe(true);
+  });
+
+  it("puts every array of a snapshot without caller-frame fields in the leaf frame", () => {
+    const f = withoutCallerFields(frame("quicksort_swap_before"));
+    const { inspected, callers, hiddenDeeper } = groupArraysByFrame(f, 3);
+    expect(names(inspected.arrays)).toEqual(["data", "arr"]);
+    expect(callers).toEqual([]);
+    expect(hiddenDeeper).toBe(0);
+    expect(groupArraysByFrame(f, 0)).toMatchObject({ inspected: { scope: { func: "main", line: null }, arrays: [] }, hiddenDeeper: 2 });
   });
 });
 
