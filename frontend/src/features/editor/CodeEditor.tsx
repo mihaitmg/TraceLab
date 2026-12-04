@@ -1,15 +1,23 @@
 /**
  * Monaco C editor with the current execution line highlighted (whole-line tint, gutter
- * arrow, overview ruler mark) and debugger shortcuts bound while the editor has focus.
+ * arrow, overview ruler mark), Valgrind diagnostics marked in the gutter, line reveal
+ * requests from other panels (click-to-jump), and debugger shortcuts bound while the
+ * editor has focus.
  */
 import Editor, { type OnMount } from "@monaco-editor/react";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import type * as Monaco from "monaco-editor/editor/editor.api";
 import { EDITOR_THEME, type MonacoApi, type MonacoEditor, setupMonaco } from "./monacoSetup";
+import { useEditorRequests } from "../../session/editorStore";
+import { markdownText } from "./markdown";
+import type { EditorMarker } from "../audit/auditModel";
 import type { ShortcutAction } from "../controls/shortcuts";
 import { EDITOR_KEYBINDINGS } from "../controls/shortcuts";
 
 const monacoApi = setupMonaco();
+
+/** How long a revealed line stays highlighted. */
+const FLASH_MS = 1800;
 
 export interface CodeEditorProps {
   code: string;
@@ -20,7 +28,11 @@ export interface CodeEditorProps {
   readOnly: boolean;
   readOnlyMessage: string;
   onShortcut: (action: ShortcutAction) => void;
+  /** Lines with Valgrind diagnostics for the code shown (empty when the report is outdated). */
+  auditMarkers?: readonly EditorMarker[];
 }
+
+const NO_MARKERS: readonly EditorMarker[] = [];
 
 export function CodeEditor({
   code,
@@ -30,10 +42,15 @@ export function CodeEditor({
   readOnly,
   readOnlyMessage,
   onShortcut,
+  auditMarkers = NO_MARKERS,
 }: CodeEditorProps) {
   const editorRef = useRef<MonacoEditor | null>(null);
   const monacoRef = useRef<MonacoApi | null>(null);
   const decorationsRef = useRef<Monaco.editor.IEditorDecorationsCollection | null>(null);
+  const auditRef = useRef<Monaco.editor.IEditorDecorationsCollection | null>(null);
+  const flashRef = useRef<Monaco.editor.IEditorDecorationsCollection | null>(null);
+  const [mounted, setMounted] = useState(false);
+  const reveal = useEditorRequests((s) => s.reveal);
   const shortcutRef = useRef(onShortcut);
 
   useEffect(() => {
@@ -45,6 +62,9 @@ export function CodeEditor({
     editorRef.current = editor;
     monacoRef.current = monacoApi;
     decorationsRef.current = editor.createDecorationsCollection();
+    auditRef.current = editor.createDecorationsCollection();
+    flashRef.current = editor.createDecorationsCollection();
+    setMounted(true);
     for (const binding of EDITOR_KEYBINDINGS) {
       let keybinding: number = monacoApi.KeyCode[binding.key];
       if (binding.shift) keybinding |= monacoApi.KeyMod.Shift;
@@ -86,6 +106,47 @@ export function CodeEditor({
     }
     decorations.set(next);
   }, [activeLine, previousLine, code]);
+
+  useEffect(() => {
+    const editor = editorRef.current;
+    const monaco = monacoRef.current;
+    const collection = auditRef.current;
+    if (!mounted || !editor || !monaco || !collection) return;
+    const lineCount = editor.getModel()?.getLineCount() ?? 0;
+    collection.set(
+      auditMarkers
+        .filter((m) => m.line >= 1 && m.line <= lineCount)
+        .map((marker) => ({
+          range: new monaco.Range(marker.line, 1, marker.line, 1),
+          options: {
+            isWholeLine: true,
+            className: marker.severity === "error" ? "tl-audit-error-line" : "tl-audit-warn-line",
+            glyphMarginClassName: marker.severity === "error" ? "tl-audit-error-glyph" : "tl-audit-warn-glyph",
+            glyphMarginHoverMessage: marker.messages.map((m) => ({ value: `**Valgrind** · ${markdownText(m)}` })),
+            overviewRuler: { color: marker.severity === "error" ? "#f43f5e" : "#f59e0b", position: monaco.editor.OverviewRulerLane.Right },
+            stickiness: monaco.editor.TrackedRangeStickiness.NeverGrowsWhenTypingAtEdges,
+          },
+        })),
+    );
+  }, [mounted, auditMarkers, code]);
+
+  useEffect(() => {
+    const editor = editorRef.current;
+    const monaco = monacoRef.current;
+    const flash = flashRef.current;
+    if (!mounted || !reveal || !editor || !monaco || !flash) return;
+    const lineCount = editor.getModel()?.getLineCount() ?? 0;
+    if (reveal.line > lineCount) return;
+    editor.revealLineInCenter(reveal.line, monaco.editor.ScrollType.Smooth);
+    editor.setPosition({ lineNumber: reveal.line, column: 1 });
+    flash.set([{ range: new monaco.Range(reveal.line, 1, reveal.line, 1), options: { isWholeLine: true, className: `tl-flash-${reveal.tone}` } }]);
+    const timer = window.setTimeout(() => {
+      flash.clear();
+    }, FLASH_MS);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [mounted, reveal]);
 
   return (
     <Editor

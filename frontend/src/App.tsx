@@ -3,7 +3,8 @@
  * inspector on the right, debugger controls across the top.
  */
 import { Lock, PencilLine } from "lucide-react";
-import { useCallback, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
+import { editorMarkers } from "./features/audit/auditModel";
 import { ExecutionBar } from "./features/controls/ExecutionBar";
 import { type ShortcutAction, useGlobalShortcuts } from "./features/controls/shortcuts";
 import { CodeEditor } from "./features/editor/CodeEditor";
@@ -14,6 +15,7 @@ import { PresetPicker } from "./features/shell/PresetPicker";
 import { Splitter } from "./features/shell/Splitter";
 import { StatusPill } from "./features/shell/StatusPill";
 import { VisualizerPanel } from "./features/visualizer/VisualizerPanel";
+import { isStale, useAudit } from "./session/auditStore";
 import { selectCurrentFrame, selectIsLive, selectPreviousFrame, traceStore, useTrace } from "./session/traceStore";
 import { useWorkspace, workspaceStore } from "./session/workspaceStore";
 
@@ -51,6 +53,9 @@ function dispatchShortcut(action: ShortcutAction) {
 export function App() {
   const code = useWorkspace((s) => s.code);
   const presetId = useWorkspace((s) => s.presetId);
+  const stdin = useWorkspace((s) => s.stdin);
+  const auditResult = useAudit((s) => s.result);
+  const auditSource = useAudit((s) => s.source);
   const frame = useTrace(selectCurrentFrame);
   const previous = useTrace(selectPreviousFrame);
   const live = useTrace(selectIsLive);
@@ -58,6 +63,12 @@ export function App() {
   const [split, setSplit] = useState(0.42);
 
   useGlobalShortcuts(dispatchShortcut);
+
+  // Diagnostics are drawn only while the editor still holds the audited source.
+  const auditMarkers = useMemo(
+    () => (auditResult && !isStale({ source: auditSource }, code, stdin) ? editorMarkers(auditResult.errors) : []),
+    [auditResult, auditSource, code, stdin],
+  );
 
   const onResize = useCallback((fraction: number) => {
     setSplit(Math.min(0.7, Math.max(0.25, fraction)));
@@ -99,6 +110,7 @@ export function App() {
               readOnly={hasTrace}
               readOnlyMessage={LOCKED_MESSAGE}
               onShortcut={dispatchShortcut}
+              auditMarkers={auditMarkers}
             />
             {hasTrace && (
               <div className="pointer-events-none absolute right-3 top-2 z-10 flex items-center gap-2">

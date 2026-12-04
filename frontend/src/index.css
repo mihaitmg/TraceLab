@@ -89,6 +89,55 @@
     url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='%2338bdf8'><polygon points='3,2 14,8 3,14'/></svg>");
 }
 
+/* Valgrind diagnostics (CodeEditor.tsx audit markers). */
+.tl-audit-error-line {
+  background: rgb(244 63 94 / 0.1);
+}
+.tl-audit-warn-line {
+  background: rgb(245 158 11 / 0.08);
+}
+.tl-audit-error-glyph,
+.tl-audit-warn-glyph {
+  border-radius: 999px;
+  margin-left: 4px;
+  width: 8px !important;
+  height: 8px !important;
+  margin-top: 6px;
+}
+.tl-audit-error-glyph {
+  background: #f43f5e;
+  box-shadow: 0 0 6px rgb(244 63 94 / 0.7);
+}
+.tl-audit-warn-glyph {
+  background: #f59e0b;
+  box-shadow: 0 0 6px rgb(245 158 11 / 0.6);
+}
+
+/* Click-to-jump: the revealed line flashes once. */
+.tl-flash-error,
+.tl-flash-warning,
+.tl-flash-info {
+  animation: tl-line-flash 1800ms ease-out;
+}
+.tl-flash-error {
+  --tl-flash: rgb(244 63 94 / 0.45);
+}
+.tl-flash-warning {
+  --tl-flash: rgb(245 158 11 / 0.4);
+}
+.tl-flash-info {
+  --tl-flash: rgb(56 189 248 / 0.4);
+}
+@keyframes tl-line-flash {
+  0%,
+  35% {
+    background: var(--tl-flash);
+  }
+  100% {
+    background: transparent;
+  }
+}
+
 input[type="range"].tl-range {
   accent-color: var(--color-sky-500);
 }

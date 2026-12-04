@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { markdownText } from "../features/editor/markdown";
 import { editorStore } from "./editorStore";
 
 describe("editor requests", () => {
@@ -16,5 +17,11 @@ describe("editor requests", () => {
     editorStore.getState().revealLine(0);
     editorStore.getState().revealLine(2.5);
     expect(editorStore.getState().reveal).toBe(before);
+  });
+});
+
+describe("markdownText", () => {
+  it("escapes Markdown in Valgrind messages", () => {
+    expect(markdownText("32 (16 direct, 16 indirect) bytes in *1* block_s")).toBe("32 \\(16 direct, 16 indirect\\) bytes in \\*1\\* block\\_s");
   });
 });
