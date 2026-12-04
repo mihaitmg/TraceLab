@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import logging
 import threading
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator
 from pathlib import Path
 
 from tracelab.analysis.c_source import CSourceIndex
@@ -74,7 +74,7 @@ class TraceEngine:
 
     def run(
         self, code: str, stdin: str | None = None, mode: TraceMode = "into"
-    ) -> Iterator[TraceEvent]:
+    ) -> Generator[TraceEvent]:
         with session_workspace(self.settings.workspace_root) as workdir:
             compiled = compile_c(code, workdir, self.settings)
             if not compiled.ok:
@@ -88,7 +88,7 @@ class TraceEngine:
 
     def _trace(
         self, code: str, binary: Path, stdin_path: Path | None, mode: TraceMode
-    ) -> Iterator[TraceEvent]:
+    ) -> Generator[TraceEvent]:
         settings = self.settings
         source = CSourceIndex(code)
         session = GdbSession(
