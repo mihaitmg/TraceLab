@@ -1,0 +1,188 @@
+"""Assemble one :class:`ExecutionSnapshot` by running the inspection passes in order.
+
+1. classify frame variables (null-guarded, scope-filtered);
+2. read struct tables, arrays and matrices;
+3. crawl the struct pointer graph through the heap ledger;
+4. project the logical graph and resolve value origins.
+
+Each pass is isolated: an exception inside one pass drops only that pass's output.
+:class:`~tracelab.gdb.errors.TraceAbort` (cancel, timeout, dead debugger) always
+propagates so the session ends promptly.
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Callable
+
+from tracelab.analysis.buffer_bounds import BufferBoundsInferer
+from tracelab.analysis.c_source import CSourceIndex
+from tracelab.analysis.context import StopContext
+from tracelab.analysis.index_cursors import IndexCursorAnalyzer
+from tracelab.analysis.matrix_access import MatrixAccessResolver
+from tracelab.analysis.scope_filter import ScopeFilter
+from tracelab.analysis.value_origins import find_origin_candidates, resolve_value_origins
+from tracelab.config import Settings
+from tracelab.contracts.snapshot import (
+    ArraySnapshot,
+    CompoundElement,
+    ExecutionSnapshot,
+    GraphSnapshot,
+    LogicalGraphPayload,
+    Scalar,
+    StackFrames,
+    ValueOrigin,
+)
+from tracelab.dwarf.type_resolver import TypeResolver
+from tracelab.gdb.errors import TraceAbort
+from tracelab.gdb.frames import FrameSnapshot
+from tracelab.gdb.session import StopLocation
+from tracelab.heap.address_space import extract_hex_address, is_valid_heap_or_data_address
+from tracelab.heap.lifecycle import HeapLedger
+from tracelab.inspect.arrays import ArrayInspector
+from tracelab.inspect.classifier import ClassifiedFrame, FrameClassifier
+from tracelab.inspect.context import Evaluator, Inspectors, StepFrame
+from tracelab.inspect.logical_graph import LogicalGraphBuilder
+from tracelab.inspect.pointer_crawler import PointerCrawler
+
+logger = logging.getLogger(__name__)
+
+
+def build_inspectors(
+    settings: Settings,
+    source: CSourceIndex,
+    scopes: ScopeFilter,
+    evaluator: Evaluator,
+    types: TypeResolver,
+) -> Inspectors:
+    cursors = IndexCursorAnalyzer(source)
+    return Inspectors(
+        settings=settings,
+        source=source,
+        scopes=scopes,
+        evaluator=evaluator,
+        types=types,
+        heap=HeapLedger(),
+        cursors=cursors,
+        bounds=BufferBoundsInferer(
+            source,
+            cursors,
+            max_struct_buffer_elements=settings.max_struct_buffer_elements,
+            max_array_elements=settings.max_array_elements,
+        ),
+        matrices=MatrixAccessResolver(source, scopes, cursors),
+    )
+
+
+class SnapshotBuilder:
+    def __init__(self, ins: Inspectors) -> None:
+        self.ins = ins
+        self.classifier = FrameClassifier(ins)
+        self.arrays = ArrayInspector(ins)
+        self.crawler = PointerCrawler(ins)
+        self.logical = LogicalGraphBuilder(ins)
+
+    # ------------------------------------------------------------------ free tracking
+    def record_pending_frees(self, line: int, next_step: int) -> None:
+        """Before stepping over ``line``: remember which blocks its ``free()`` calls release.
+
+        Must run while the program is still stopped *before* the free, because the
+        pointer expression is evaluated now; the block is shown ``[FREED]`` on
+        snapshot ``next_step``.
+        """
+        exprs = self.ins.source.free_exprs(line)
+        if not exprs:
+            return
+        try:
+            values = self.ins.evaluator.evaluate_many(exprs)
+        except TraceAbort:
+            raise
+        except Exception:
+            return
+        for expr, raw in values.items():
+            addr = extract_hex_address(raw)
+            if addr and is_valid_heap_or_data_address(addr):
+                self.ins.heap.mark_freed(addr, next_step, freed_by=expr)
+                self.ins.bounds.forget(addr)
+
+    # ------------------------------------------------------------------ snapshot
+    def build(
+        self,
+        frame: FrameSnapshot,
+        location: StopLocation,
+        *,
+        step: int,
+        source_file: str,
+        prev_line: int | None = None,
+        stdout_delta: str | None = None,
+    ) -> ExecutionSnapshot:
+        ctx = StopContext(func=location.func, line=location.line, call_stack=frame.call_stack)
+        prev_text = self.ins.source.clean_line(prev_line) if prev_line else ""
+        step_frame = StepFrame(ctx=ctx, step=step, prev_line_text=prev_text)
+
+        classified = self._guard(lambda: self.classifier.classify(frame, step_frame), None)
+        if classified is None:
+            classified = ClassifiedFrame()
+        arrays: list[ArraySnapshot] = self._guard(
+            lambda: self.arrays.inspect(classified, step_frame), []
+        )
+
+        graph = GraphSnapshot()
+        crawl = self._guard(lambda: self.crawler.crawl(classified, step_frame), None)
+        if crawl is not None:
+            graph = crawl.graph
+            arrays.extend(crawl.embedded_arrays)
+
+        logical: LogicalGraphPayload | None = None
+        projection = self._guard(
+            lambda: self.logical.build(graph, arrays, classified, step_frame), None
+        )
+        if projection is not None:
+            logical = projection.payload
+            if not graph.edges and projection.physical_fallback is not None:
+                graph = projection.physical_fallback
+            elif not graph.edges and logical.is_forest:
+                graph = GraphSnapshot(nodes=list(logical.nodes), edges=list(logical.edges))
+        graph.logical_graph = logical
+
+        no_origins: dict[str, ValueOrigin] = {}
+        origins = self._guard(lambda: self._value_origins(classified, arrays, ctx), no_origins)
+        return ExecutionSnapshot(
+            step=step,
+            line=location.line,
+            source_file=source_file,
+            call_stack=list(frame.call_stack),
+            arrays=arrays,
+            graph=graph,
+            logical_graph=logical,
+            stack_frames=StackFrames(locals=classified.locals),
+            value_origins=origins,
+            stdout_delta=stdout_delta or None,
+        )
+
+    def _value_origins(
+        self, frame: ClassifiedFrame, arrays: list[ArraySnapshot], ctx: StopContext
+    ) -> dict[str, ValueOrigin]:
+        body = self.ins.source.function_body(ctx.func, ctx.line)
+        candidates = find_origin_candidates(body) if body else {}
+        if not candidates:
+            return {}
+        linear: dict[str, list[Scalar]] = {
+            a.name: [e for e in a.elements if not isinstance(e, CompoundElement)]
+            for a in arrays
+            if a.kind == "array" and not a.is_compound
+        }
+        scalars: dict[str, Scalar] = {
+            k: v for k, v in frame.locals.items() if isinstance(v, int | float)
+        }
+        return resolve_value_origins(candidates, scalars, linear, self.ins.evaluator.evaluate_int)
+
+    @staticmethod
+    def _guard[T](fn: Callable[[], T], fallback: T) -> T:
+        try:
+            return fn()
+        except TraceAbort:
+            raise
+        except Exception:
+            logger.debug("inspection pass failed", exc_info=True)
+            return fallback

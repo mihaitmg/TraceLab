@@ -132,6 +132,11 @@ class ExecutionSnapshot(WireModel):
 class CompletedEvent(WireModel):
     event: Literal["completed"] = "completed"
     total_steps: int
+    exit_code: int | None = None
+    signal: str | None = None
+    """Set when the program was killed by a signal (``SIGSEGV``) instead of exiting."""
+    stdout_delta: str | None = None
+    """Program output produced after the last snapshot (final ``printf``s, exit flush)."""
 
 
 class ErrorEvent(WireModel):
