@@ -1,0 +1,174 @@
+"""Syntactic memory accesses of single C lines (no debugger)."""
+
+from __future__ import annotations
+
+import pytest
+
+from tracelab.analysis.memory_access import (
+    Allocation,
+    analyze_line,
+    find_allocations,
+    strip_sizeof,
+)
+
+Shape = tuple[str, str, str, str, str | None]
+"""``(kind, mode, expression, base, target)``."""
+
+
+def shapes(line: str) -> list[Shape]:
+    return [(a.kind, a.mode, a.expression, a.base, a.target) for a in analyze_line(line).accesses]
+
+
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        ("int stale = gone->id;", [("member", "read", "gone->id", "gone", "stale")]),
+        ("*slot = v;", [("deref", "write", "*slot", "slot", None)]),
+        ("x = *p * 2;", [("deref", "read", "*p", "p", "x")]),
+        ("total += scores[k];", [("subscript", "read", "scores[k]", "scores", "total")]),
+        ("p->count++;", [("member", "write", "p->count", "p", None)]),
+        ("++a[i];", [("subscript", "write", "a[i]", "a", None)]),
+        ("(*p).v = 3;", [("deref", "write", "*p", "p", None)]),
+        (
+            "m[i][j] += 1;",
+            [
+                ("subscript", "read", "m[i]", "m", None),
+                ("subscript", "write", "m[i][j]", "m[i]", None),
+            ],
+        ),
+        (
+            "return t->left->height;",
+            [
+                ("member", "read", "t->left", "t", None),
+                ("member", "read", "t->left->height", "t->left", None),
+            ],
+        ),
+        (
+            "node->left = insert(node->left, key);",
+            [
+                ("member", "write", "node->left", "node", None),
+                ("member", "read", "node->left", "node", None),
+            ],
+        ),
+        (
+            "y = arr[idx[k]];",
+            [
+                ("subscript", "read", "arr[idx[k]]", "arr", "y"),
+                ("subscript", "read", "idx[k]", "idx", None),
+            ],
+        ),
+        (
+            "Node *next = cur->next, *after = next->next;",
+            [
+                ("member", "read", "cur->next", "cur", "next"),
+                ("member", "read", "next->next", "next", "after"),
+            ],
+        ),
+        (
+            "grid.cells[r][c] = 0;",
+            [
+                ("subscript", "read", "grid.cells[r]", "grid.cells", None),
+                ("subscript", "write", "grid.cells[r][c]", "grid.cells[r]", None),
+            ],
+        ),
+    ],
+)
+def test_accesses_reads_writes_and_targets(line: str, expected: list[Shape]) -> None:
+    assert shapes(line) == expected
+
+
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        (
+            "if (dist[u] + w < dist[v]) dist[v] = dist[u] + w;",
+            [
+                ("subscript", "read", "dist[u]", "dist", None),
+                ("subscript", "read", "dist[v]", "dist", None),
+                ("subscript", "write", "dist[v]", "dist", None),
+            ],
+        ),
+        (
+            "while (p != NULL && p->key != k) p = p->next;",
+            [
+                ("member", "read", "p->key", "p", None),
+                ("member", "read", "p->next", "p", "p"),
+            ],
+        ),
+        (
+            "for (int k = 0; k <= n; k++) total += scores[k];",
+            [("subscript", "read", "scores[k]", "scores", "total")],
+        ),
+    ],
+)
+def test_control_headers_are_read_and_their_bodies_analyzed(
+    line: str, expected: list[Shape]
+) -> None:
+    assert shapes(line) == expected
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "q = &arr[i];",  # an address, not a load
+        "r = &p->next;",
+        "n = sizeof(p->x) + sizeof *q;",  # sizeof operands are never evaluated
+        "x = a & b;",
+        "free(gone);",
+        "int *buf = (int *) malloc(n * sizeof(int));",
+        "y = f(x)->next;",  # a call's result cannot be followed syntactically
+        "total = 0;",
+    ],
+)
+def test_lines_without_accesses(line: str) -> None:
+    assert shapes(line) == []
+
+
+@pytest.mark.parametrize(
+    ("line", "assigned"),
+    [
+        ("int stale = gone->id;", {"stale"}),
+        ("int left = 0, right = n - 1;", {"left", "right"}),
+        ("total += scores[k];", {"total"}),
+        ("a = b = c;", {"a", "b"}),
+        ("x++;", {"x"}),
+        ('scanf("%d", &n);', {"n"}),
+        ("p->next = q;", set()),
+        ("a[i] = 1;", set()),
+        ("if (x == y) z = 1;", {"z"}),
+        ("for (int k = 0; k < n; k++)", {"k"}),
+    ],
+)
+def test_assigned_plain_variables(line: str, assigned: set[str]) -> None:
+    assert analyze_line(line).assigned == frozenset(assigned)
+
+
+def test_the_assignment_target_is_never_misread_as_a_declaration() -> None:
+    # Regression: ``dist[v] = …`` once parsed as declaring ``ist`` of type ``d``.
+    effects = analyze_line("dist[v] = dist[u] + w;")
+    assert ("subscript", "write", "dist[v]", "dist", None) in shapes("dist[v] = dist[u] + w;")
+    assert effects.assigned == frozenset()
+
+
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        ("int *buf = (int *) malloc(n * sizeof(int));", [Allocation("buf", "n * sizeof(int)")]),
+        (
+            "g->adj = calloc(g->V, sizeof *g->adj);",
+            [Allocation("g->adj", "(g->V) * (sizeof *g->adj)")],
+        ),
+        ("rows[r] = malloc(cols * sizeof(int));", [Allocation("rows[r]", "cols * sizeof(int)")]),
+        ("buf = realloc(buf, 2 * cap);", [Allocation("buf", "2 * cap")]),
+        ("p = malloc(next_size(n));", []),  # a call in the size has side effects
+        ("if (malloc(4) == NULL) return 1;", []),
+    ],
+)
+def test_allocations_with_capturable_sizes(line: str, expected: list[Allocation]) -> None:
+    assert list(find_allocations(line)) == expected
+
+
+def test_sizeof_operands_are_blanked() -> None:
+    assert "p" not in strip_sizeof("n = sizeof *p;")
+    assert "x" not in strip_sizeof("n = sizeof(s->x[2]) + 1;")
+    assert strip_sizeof("no size here") == "no size here"

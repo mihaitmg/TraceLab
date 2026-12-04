@@ -31,9 +31,7 @@ def is_scalar_reference_pointer(body: str, ptr_name: str) -> bool:
         return False
     if re.search(rf"\b{esc}\s*=\s*(?:\([^\)]*\)\s*)?(?:malloc|calloc|realloc)\s*\(", body):
         return False
-    return any(
-        _is_unary_star(body, m.start()) for m in re.finditer(rf"\*\s*{esc}\b(?!\s*\[)", body)
-    )
+    return any(is_unary_star(body, m.start()) for m in re.finditer(rf"\*\s*{esc}\b(?!\s*\[)", body))
 
 
 _OPERAND_END_RE = re.compile(r"([a-zA-Z0-9_]+|[\)\]])\s*$")
@@ -59,7 +57,7 @@ def address_taken_names(body: str) -> frozenset[str]:
     return frozenset(names)
 
 
-def _is_unary_star(text: str, star: int) -> bool:
+def is_unary_star(text: str, star: int) -> bool:
     """A ``*`` is a dereference unless it follows an operand (``a * b``, ``f() * b``)."""
     match = _OPERAND_END_RE.search(text, 0, star)
     if match is None:
