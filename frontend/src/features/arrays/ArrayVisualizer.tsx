@@ -32,7 +32,9 @@ export function ArrayVisualizer() {
 
   const { inspected, callers, hiddenDeeper } = groupArraysByFrame(frame, depth ?? leafDepth(frame));
   const leafFunc = frame.call_stack.at(-1) ?? "";
-  const cards = (arrays: readonly ArraySnapshot[]) => arrays.map((array) => <ArrayView key={`${array.name}:${array.kind}`} array={array} frame={frame} previous={previous} />);
+  // The owning frame is part of the key: recursive frames reuse parameter names (`arr`).
+  const cards = (arrays: readonly ArraySnapshot[]) =>
+    arrays.map((array) => <ArrayView key={`${String(array.frame_depth)}:${array.name}:${array.kind}`} array={array} frame={frame} previous={previous} />);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4">

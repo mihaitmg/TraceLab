@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ExecutionSnapshot } from "../../api/contracts";
 import { traceStore } from "../../session/traceStore";
 import { arrayFrame } from "../../test/arrayFixtures";
@@ -90,6 +90,24 @@ describe("ArrayVisualizer frames", () => {
     expect(screen.getByRole("article", { name: "Array arr" })).toBeInTheDocument();
     expect(screen.queryByRole("region")).toBeNull();
     expect(screen.queryByText(/has no arrays or matrices of its own/)).toBeNull();
+  });
+
+  it("draws a recursive parameter name once per frame without colliding keys", () => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    // main → quick_sort → partition, both callees holding `arr` (depths 1 and 2).
+    const recorded = arrayFrame("quicksort_pivot");
+    const arr = recorded.arrays.find((a) => a.name === "arr")!;
+    expect(arr.frame_depth).toBe(2);
+    load({ ...recorded, arrays: [...recorded.arrays, { ...arr, frame_depth: 1 }] });
+    render(<ArrayVisualizer />);
+    expect(screen.getAllByRole("article", { name: "Array arr" })).toHaveLength(2);
+    expect(within(screen.getByRole("region", { name: "Caller scope (quick_sort())" })).getByRole("article", { name: "Array arr" })).toBeInTheDocument();
+
+    selectFrame(1);
+    expect(screen.getAllByRole("article", { name: "Array arr" })).toHaveLength(1);
+    expect(screen.getByRole("status")).toHaveTextContent("1 array of deeper frames hidden");
+    expect(errors).not.toHaveBeenCalled();
+    errors.mockRestore();
   });
 
   it("shows the empty state when no frame holds an array", () => {
