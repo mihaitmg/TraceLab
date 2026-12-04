@@ -39,7 +39,7 @@ def test_streams_snapshots_then_one_terminal_event(
     assert code == 1000
     assert [m["event"] for m in messages] == ["snapshot"] * 4 + ["completed"]
     assert [m["step"] for m in messages[:4]] == [1, 2, 3, 4]
-    assert messages[0]["schema_version"] == 2
+    assert messages[0]["schema_version"] == 3
     assert messages[-1]["total_steps"] == 4
     assert probe.calls == [(START["code"], "1 2\n", "over")]
     assert probe.closed.is_set()

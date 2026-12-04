@@ -53,7 +53,7 @@ export type Scalar = number | string;
 export type ArrayElement = ArraySnapshot["elements"][number];
 export type TerminalEvent = CompletedEvent | ErrorEvent | CompileErrorEvent;
 
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 3;
 
 const EVENT_KINDS = new Set<string>(["snapshot", "completed", "error", "compile_error"]);
 

@@ -29,7 +29,7 @@ def test_snapshot_defaults_and_core_field_names() -> None:
     ):
         assert key in dumped
     assert dumped["event"] == "snapshot"
-    assert dumped["schema_version"] == 2
+    assert dumped["schema_version"] == 3
     assert dumped["graph"] == {"nodes": [], "edges": [], "logical_graph": None}
 
 

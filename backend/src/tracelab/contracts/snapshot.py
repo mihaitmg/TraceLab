@@ -1,8 +1,12 @@
-"""Canonical v2 execution-snapshot wire contract.
+"""Canonical v3 execution-snapshot wire contract.
 
 Field names of the core snapshot are preserved from the legacy engine so the
 semantics stay identical; duplicate aliases were removed. These models are the
 single source of truth: the frontend TypeScript types are generated from them.
+
+Bump :data:`SCHEMA_VERSION` whenever a field is added, removed or changes meaning:
+the frontend refuses snapshots of any other version, so a backend left running
+older code is reported instead of being rendered with missing fields.
 """
 
 from __future__ import annotations
@@ -11,7 +15,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-SCHEMA_VERSION: Literal[2] = 2
+SCHEMA_VERSION: Literal[3] = 3
 
 Scalar = int | float | str
 
@@ -139,7 +143,7 @@ class ValueOrigin(WireModel):
 # --------------------------------------------------------------------- events
 class ExecutionSnapshot(WireModel):
     event: Literal["snapshot"] = "snapshot"
-    schema_version: Literal[2] = SCHEMA_VERSION
+    schema_version: Literal[3] = SCHEMA_VERSION
     step: int
     line: int
     source_file: str

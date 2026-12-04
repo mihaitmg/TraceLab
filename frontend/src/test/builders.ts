@@ -3,7 +3,7 @@ import type { CompletedEvent, ExecutionSnapshot } from "../api/contracts";
 export function snapshot(step: number, overrides: Partial<ExecutionSnapshot> = {}): ExecutionSnapshot {
   return {
     event: "snapshot",
-    schema_version: 2,
+    schema_version: 3,
     step,
     line: step + 1,
     source_file: "main.c",

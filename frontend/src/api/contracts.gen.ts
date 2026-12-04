@@ -10,7 +10,7 @@
 export type TraceEventMessage = ExecutionSnapshot | CompletedEvent | ErrorEvent | CompileErrorEvent;
 
 /**
- * TraceLab wire contracts, schema version 2.
+ * TraceLab wire contracts, schema version 3.
  */
 export interface TraceLabContracts {
   traceEvent: TraceEventMessage;
@@ -21,7 +21,7 @@ export interface TraceLabContracts {
 }
 export interface ExecutionSnapshot {
   event: "snapshot";
-  schema_version: 2;
+  schema_version: 3;
   step: number;
   line: number;
   source_file: string;
