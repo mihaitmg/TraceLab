@@ -68,23 +68,27 @@ export function chooseStrategy(view: ViewKind, topology: Topology, mode: LayoutM
 }
 
 /**
- * Majority vote between the current stop's strategy and its recorded neighbours
- * (ties keep the current one). Some shapes are ambiguous for a single stop (a
- * rotating tree briefly looks like a doubly linked list); the recording around the
- * stop settles them, so the drawing does not flip for one step.
+ * Majority vote between the current stop's value and its recorded neighbours (ties
+ * keep the current one). Some shapes are ambiguous for a single stop (a rotating tree
+ * briefly looks like a doubly linked list); the recording around the stop settles
+ * them, so the drawing and its topology label do not flip for one step.
  */
-export function smoothStrategy(current: Strategy, neighbours: readonly Strategy[]): Strategy {
-  const counts = new Map<Strategy, number>([[current, 1]]);
+export function majority<T>(current: T, neighbours: readonly T[]): T {
+  const counts = new Map<T, number>([[current, 1]]);
   for (const s of neighbours) counts.set(s, (counts.get(s) ?? 0) + 1);
   let best = current;
   let bestCount = counts.get(current) ?? 1;
-  for (const [strategy, count] of counts) {
+  for (const [value, count] of counts) {
     if (count > bestCount) {
-      best = strategy;
+      best = value;
       bestCount = count;
     }
   }
   return best;
+}
+
+export function smoothStrategy(current: Strategy, neighbours: readonly Strategy[]): Strategy {
+  return majority(current, neighbours);
 }
 
 // ------------------------------------------------------------------ helpers

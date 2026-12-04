@@ -196,6 +196,7 @@ export function detectTopology(nodes: readonly TopoNode[], edges: readonly TopoE
     const acyclic = isDirectedAcyclic(ids, links);
     // A ring is a directed cycle; a triangle of convergent edges is a DAG.
     if (rings && maxDegree <= 2 && !acyclic) return result("circular-list");
+    if (acyclic && binaryTyped) return result("tree");
     return result(acyclic ? "dag" : "graph");
   }
 
@@ -229,6 +230,10 @@ export function detectTopology(nodes: readonly TopoNode[], edges: readonly TopoE
     return result("linear-list");
   }
   if (maxIn <= 1) return result("tree");
+  // Binary tree nodes only share a child mid-rotation: inside `rotate(x)` the new
+  // subtree root already links to `x` while the caller's slot still points at `x`
+  // until the call returns. The structure is still a tree being rewired.
+  if (binaryTyped && isDirectedAcyclic(ids, links)) return result("tree");
   if (maxOut <= 1) return result("forest", { reversed: true });
   return result("dag");
 }

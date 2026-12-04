@@ -9,8 +9,8 @@ import { EmptyState } from "../../components/EmptyState";
 import { useTrace } from "../../session/traceStore";
 import { GraphLegend } from "./GraphLegend";
 import { GraphToolbar } from "./GraphToolbar";
-import { GRACE_FRAMES, buildViewGraph, logicalPayload, neighbourStrategies, structureKey, type ViewMode } from "./graphModel";
-import { chooseStrategy, smoothStrategy, type LayoutMode } from "./layouts";
+import { GRACE_FRAMES, buildViewGraph, logicalPayload, neighbourShapes, structureKey, type ViewMode } from "./graphModel";
+import { chooseStrategy, majority, smoothStrategy, type LayoutMode } from "./layouts";
 import { NodeDetails } from "./NodeDetails";
 import { PointerBadges } from "./PointerBadges";
 import { detectTopology } from "./topology";
@@ -33,10 +33,13 @@ export function GraphVisualizer() {
     return buildViewGraph({ frame, history, requested });
   }, [frame, previous, beforePrevious, requested]);
   const topology = useMemo(() => detectTopology(graph.nodes, graph.edges, { forest: graph.isForest }), [graph]);
+  const neighbours = useMemo(() => neighbourShapes(frames, index, graph.view, requested, layoutMode), [frames, index, graph.view, requested, layoutMode]);
   const strategy = useMemo(() => {
     const own = chooseStrategy(graph.view, topology, layoutMode);
-    return layoutMode === "auto" ? smoothStrategy(own, neighbourStrategies(frames, index, graph.view, requested, layoutMode)) : own;
-  }, [graph.view, topology, layoutMode, frames, index, requested]);
+    return layoutMode === "auto" ? smoothStrategy(own, neighbours.map((s) => s.strategy)) : own;
+  }, [graph.view, topology, layoutMode, neighbours]);
+  // The chip follows the same vote, so a one-stop ambiguity never flips its label.
+  const topologyLabel = useMemo(() => (topology.kind === "empty" ? "empty" : majority(topology.kind, neighbours.map((s) => s.kind))), [topology.kind, neighbours]);
   const layoutKey = useMemo(() => `${structureKey(graph)}|${strategy}`, [graph, strategy]);
 
   const { containerRef, anchors, relayout } = useGraphCanvas({ graph, topology, strategy, layoutMode, layoutKey, onSelect: setSelectedId });
@@ -51,7 +54,7 @@ export function GraphVisualizer() {
           setRequested(view);
           setSelectedId(null);
         }}
-        topology={topology.kind}
+        topology={topologyLabel}
         layoutMode={layoutMode}
         onLayoutMode={(mode) => {
           if (mode === layoutMode) relayout();

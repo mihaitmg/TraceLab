@@ -11,7 +11,7 @@ import type { ExecutionSnapshot, GraphEdge, GraphNode, LogicalGraphPayload } fro
 import { classifyValue, hashName, shortAddress } from "../../lib/format";
 import { fieldRows } from "./fieldRows";
 import { chooseStrategy, type LayoutEdge, type LayoutMode, type LayoutNode, type Strategy } from "./layouts";
-import { detectTopology, type TopoNode } from "./topology";
+import { detectTopology, type TopologyKind, type TopoNode } from "./topology";
 import { memoryCardSvg, vertexSvg, type CardTone, type MemoryCard, type NodeImage, type VertexCard, type VertexTone } from "./nodeSvg";
 
 export type ViewMode = "logical" | "physical";
@@ -293,25 +293,32 @@ export function layoutInput(graph: ViewGraph): { nodes: LayoutNode[]; edges: Lay
   };
 }
 
-/** Auto strategy of one recorded stop, without building cards (for smoothing). */
-export function frameStrategy(frame: ExecutionSnapshot, requested: ViewMode | null, mode: LayoutMode): { view: ViewMode; strategy: Strategy } | null {
+export interface FrameShape {
+  view: ViewMode;
+  strategy: Strategy;
+  kind: TopologyKind;
+}
+
+/** View, topology kind and auto strategy of one recorded stop, without building cards (for smoothing). */
+export function frameShape(frame: ExecutionSnapshot, requested: ViewMode | null, mode: LayoutMode): FrameShape | null {
   const view = resolveView(requested, frame);
   const logical = view === "logical" ? logicalPayload(frame) : null;
   const source = logical ?? frame.graph;
   const nodes = source.nodes.filter((n) => !isNullAddress(n.id)).map(topoNode);
   if (nodes.length === 0) return null;
   const edges = drawableEdges(source.edges, new Set(nodes.map((n) => n.id)), view === "logical");
-  return { view, strategy: chooseStrategy(view, detectTopology(nodes, edges, { forest: logical?.is_forest ?? false }), mode) };
+  const topology = detectTopology(nodes, edges, { forest: logical?.is_forest ?? false });
+  return { view, strategy: chooseStrategy(view, topology, mode), kind: topology.kind };
 }
 
-/** Strategies of the recorded stops within `radius` of `index` that show the same view. */
-export function neighbourStrategies(frames: readonly ExecutionSnapshot[], index: number, view: ViewMode, requested: ViewMode | null, mode: LayoutMode, radius = 2): Strategy[] {
-  const result: Strategy[] = [];
+/** Shapes of the recorded stops within `radius` of `index` that show the same view. */
+export function neighbourShapes(frames: readonly ExecutionSnapshot[], index: number, view: ViewMode, requested: ViewMode | null, mode: LayoutMode, radius = 2): FrameShape[] {
+  const result: FrameShape[] = [];
   for (let i = index - radius; i <= index + radius; i++) {
     const frame = frames[i];
     if (i === index || !frame) continue;
-    const found = frameStrategy(frame, requested, mode);
-    if (found?.view === view) result.push(found.strategy);
+    const found = frameShape(frame, requested, mode);
+    if (found?.view === view) result.push(found);
   }
   return result;
 }

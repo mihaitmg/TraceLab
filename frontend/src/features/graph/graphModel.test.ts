@@ -7,17 +7,18 @@ import {
   drawableEdges,
   edgeLabel,
   edgeSlot,
+  frameShape,
   labelOffset,
-  frameStrategy,
   logicalPayload,
   memoryCard,
-  neighbourStrategies,
+  neighbourShapes,
   releaseOf,
   resolveView,
   structureKey,
   vertexCard,
   withGrace,
 } from "./graphModel";
+import { majority } from "./layouts";
 
 describe("view selection", () => {
   it("defaults to the logical projection when the backend sent one", () => {
@@ -175,15 +176,24 @@ describe("cards and keys", () => {
 
 describe("strategy smoothing inputs", () => {
   it("computes a stop's auto strategy without building cards", () => {
-    expect(frameStrategy(graphFrame("avl_tree"), null, "auto")).toEqual({ view: "physical", strategy: "tree" });
-    expect(frameStrategy(graphFrame("dijkstra_active_edge"), null, "auto")).toEqual({ view: "logical", strategy: "layered" });
-    expect(frameStrategy(graphFrame("doubly_list"), "physical", "auto")).toEqual({ view: "physical", strategy: "lanes" });
-    expect(frameStrategy(snapshot(1), null, "auto")).toBeNull();
+    expect(frameShape(graphFrame("avl_tree"), null, "auto")).toEqual({ view: "physical", strategy: "tree", kind: "tree" });
+    expect(frameShape(graphFrame("dijkstra_active_edge"), null, "auto")).toEqual({ view: "logical", strategy: "layered", kind: "dag" });
+    expect(frameShape(graphFrame("doubly_list"), "physical", "auto")).toEqual({ view: "physical", strategy: "lanes", kind: "doubly-list" });
+    expect(frameShape(snapshot(1), null, "auto")).toBeNull();
   });
 
   it("collects neighbouring stops that show the same view", () => {
     const frames = [graphFrame("avl_tree"), graphFrame("avl_lone_left"), graphFrame("doubly_list"), graphFrame("avl_tree"), snapshot(9)];
-    expect(neighbourStrategies(frames, 2, "physical", null, "auto")).toEqual(["tree", "tree", "tree"]);
-    expect(neighbourStrategies(frames, 2, "logical", null, "auto")).toEqual([]);
+    expect(neighbourShapes(frames, 2, "physical", null, "auto").map((s) => s.strategy)).toEqual(["tree", "tree", "tree"]);
+    expect(neighbourShapes(frames, 2, "logical", null, "auto")).toEqual([]);
+  });
+
+  it("settles the topology of a one-stop rotation shape from its neighbours", () => {
+    const frames = ["avl_tree", "avl_rotation_diamond", "avl_rotation_pair", "avl_rotation_diamond", "avl_tree"].map(graphFrame);
+    const own = frameShape(frames[2]!, null, "auto");
+    expect(own?.kind).toBe("doubly-list");
+    const around = neighbourShapes(frames, 2, "physical", null, "auto");
+    expect(majority(own!.kind, around.map((s) => s.kind))).toBe("tree");
+    expect(majority(own!.strategy, around.map((s) => s.strategy))).toBe("tree");
   });
 });

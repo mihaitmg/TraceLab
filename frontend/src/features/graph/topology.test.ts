@@ -15,6 +15,15 @@ describe("detectTopology on recorded traces", () => {
     expect(topologyOf(viewOf("avl_tree"))).toMatchObject({ kind: "tree", binary: true, reversed: false, containers: [] });
   });
 
+  it("keeps a rotating AVL tree a tree while two slots share the rotated node", () => {
+    // Inside rotate_left: the new subtree root already links to x while the
+    // caller's slot still points at x until the call returns.
+    const graph = viewOf("avl_rotation_diamond");
+    const shared = graph.edges.map((e) => e.target).filter((t, i, all) => all.indexOf(t) !== i);
+    expect(shared).toHaveLength(1);
+    expect(topologyOf(graph)).toMatchObject({ kind: "tree", binary: true });
+  });
+
   it("treats a lone child of a binary node as a degenerate tree, not a list", () => {
     expect(topologyOf(viewOf("avl_lone_left"))).toMatchObject({ kind: "tree", binary: true });
   });
@@ -74,9 +83,9 @@ describe("detectTopology on edge cases", () => {
     expect(detectTopology(slots, [e("i1", "i0")]).kind).toBe("forest");
   });
 
-  it("flags binary-typed DAGs (tree rotations) and not vertex DAGs", () => {
+  it("reads binary-typed DAGs (tree rotations) as trees, but not vertex DAGs", () => {
     const nodes = ["z", "y", "x", "w"].map((id) => node(id, { selfRefs: ["s0", "s1"], nullSelfRefs: 1 }));
-    expect(detectTopology(nodes, [e("z", "y"), e("x", "y"), e("z", "x"), e("y", "w")])).toMatchObject({ kind: "dag", binary: true });
+    expect(detectTopology(nodes, [e("z", "y"), e("x", "y"), e("z", "x"), e("y", "w")])).toMatchObject({ kind: "tree", binary: true });
     const vertices = ["a", "b", "c"].map((id) => node(id, { kind: "vertex", selfRefs: [] }));
     expect(detectTopology(vertices, [e("a", "b"), e("a", "c"), e("c", "b")])).toMatchObject({ kind: "dag", binary: false });
   });
@@ -108,5 +117,26 @@ describe("detectTopology on edge cases", () => {
     const frame = snapshot(1, { graph: { nodes: [heapNode("0x1", { pointers: ["head"] }), heapNode("0x2"), heapNode("0x3")], edges: [link("0x1", "0x2"), link("0x2", "0x3")], logical_graph: null } });
     const graph = buildViewGraph({ frame, history: [], requested: null });
     expect(detectTopology(graph.nodes, graph.edges).kind).toBe("linear-list");
+  });
+});
+
+describe("convergent pointers", () => {
+  const diamond = [e("r", "a"), e("r", "b"), e("a", "c"), e("b", "c")];
+  const ids = ["r", "a", "b", "c"];
+
+  it("reads a diamond of binary-typed nodes as a tree being rewired", () => {
+    const nodes = ids.map((id) => node(id, { selfRefs: ["lo", "hi"] }));
+    expect(detectTopology(nodes, diamond).kind).toBe("tree");
+    expect(detectTopology(nodes, [e("a", "c"), e("b", "c")]).kind).toBe("tree");
+  });
+
+  it("keeps a diamond of other nodes a DAG", () => {
+    const nodes = ids.map((id) => node(id, { selfRefs: ["x", "y", "z"] }));
+    expect(detectTopology(nodes, diamond).kind).toBe("dag");
+  });
+
+  it("never reads a directed cycle of binary nodes as a tree", () => {
+    const nodes = ["a", "b", "c"].map((id) => node(id, { selfRefs: ["lo", "hi"] }));
+    expect(detectTopology(nodes, [e("a", "b"), e("b", "c"), e("c", "a")]).kind).toBe("circular-list");
   });
 });

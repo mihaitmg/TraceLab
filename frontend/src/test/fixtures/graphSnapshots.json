@@ -4007,5 +4007,381 @@
   "value_origins": {},
   "stdout_delta": null,
   "status": "running"
+ },
+ "avl_rotation_diamond": {
+  "event": "snapshot",
+  "schema_version": 2,
+  "step": 187,
+  "line": 44,
+  "source_file": "target.c",
+  "call_stack": [
+   "main",
+   "insert",
+   "insert",
+   "rotate_left"
+  ],
+  "arrays": [
+   {
+    "name": "keys",
+    "type": "int",
+    "kind": "array",
+    "element_type": "int",
+    "is_compound": false,
+    "capacity": 9,
+    "elements": [
+     30,
+     20,
+     10,
+     40,
+     50,
+     25,
+     22,
+     5,
+     4
+    ],
+    "dimensions": null,
+    "rows": null,
+    "access": null,
+    "active_indices": {
+     "i": 4
+    }
+   }
+  ],
+  "graph": {
+   "nodes": [
+    {
+     "id": "0x405010",
+     "type": "struct AVLNode",
+     "c_type": "struct AVLNode",
+     "label": "key: 30 · height: 3",
+     "status": "active",
+     "fields": {
+      "key": 30,
+      "height": 3,
+      "left": "NULL",
+      "right": "NULL"
+     },
+     "is_active": true,
+     "is_freed": false,
+     "is_dangling": false,
+     "pointers": [
+      "x",
+      "node"
+     ],
+     "self_ref_order": [
+      "left",
+      "right"
+     ],
+     "freed_via": null,
+     "freed_by": null
+    },
+    {
+     "id": "0x405070",
+     "type": "struct AVLNode",
+     "c_type": "struct AVLNode",
+     "label": "key: 40 · height: 2",
+     "status": "active",
+     "fields": {
+      "key": 40,
+      "height": 2,
+      "left": "0x405010",
+      "right": "0x405090"
+     },
+     "is_active": true,
+     "is_freed": false,
+     "is_dangling": false,
+     "pointers": [
+      "y"
+     ],
+     "self_ref_order": [
+      "left",
+      "right"
+     ],
+     "freed_via": null,
+     "freed_by": null
+    },
+    {
+     "id": "0x405030",
+     "type": "struct AVLNode",
+     "c_type": "struct AVLNode",
+     "label": "key: 20 · height: 3",
+     "status": "active",
+     "fields": {
+      "key": 20,
+      "height": 3,
+      "left": "0x405050",
+      "right": "0x405010"
+     },
+     "is_active": true,
+     "is_freed": false,
+     "is_dangling": false,
+     "pointers": [
+      "node",
+      "root"
+     ],
+     "self_ref_order": [
+      "left",
+      "right"
+     ],
+     "freed_via": null,
+     "freed_by": null
+    },
+    {
+     "id": "0x405050",
+     "type": "struct AVLNode",
+     "c_type": "struct AVLNode",
+     "label": "key: 10 · height: 1",
+     "status": "active",
+     "fields": {
+      "key": 10,
+      "height": 1,
+      "left": "NULL",
+      "right": "NULL"
+     },
+     "is_active": false,
+     "is_freed": false,
+     "is_dangling": false,
+     "pointers": [],
+     "self_ref_order": [
+      "left",
+      "right"
+     ],
+     "freed_via": null,
+     "freed_by": null
+    },
+    {
+     "id": "0x405090",
+     "type": "struct AVLNode",
+     "c_type": "struct AVLNode",
+     "label": "key: 50 · height: 1",
+     "status": "active",
+     "fields": {
+      "key": 50,
+      "height": 1,
+      "left": "NULL",
+      "right": "NULL"
+     },
+     "is_active": false,
+     "is_freed": false,
+     "is_dangling": false,
+     "pointers": [],
+     "self_ref_order": [
+      "left",
+      "right"
+     ],
+     "freed_via": null,
+     "freed_by": null
+    }
+   ],
+   "edges": [
+    {
+     "source": "0x405070",
+     "target": "0x405010",
+     "label": "left",
+     "field_order_idx": 2,
+     "directed": true,
+     "is_active_edge": false,
+     "active_metric_label": null
+    },
+    {
+     "source": "0x405070",
+     "target": "0x405090",
+     "label": "right",
+     "field_order_idx": 3,
+     "directed": true,
+     "is_active_edge": false,
+     "active_metric_label": null
+    },
+    {
+     "source": "0x405030",
+     "target": "0x405050",
+     "label": "left",
+     "field_order_idx": 2,
+     "directed": true,
+     "is_active_edge": false,
+     "active_metric_label": null
+    },
+    {
+     "source": "0x405030",
+     "target": "0x405010",
+     "label": "right",
+     "field_order_idx": 3,
+     "directed": true,
+     "is_active_edge": false,
+     "active_metric_label": null
+    }
+   ],
+   "logical_graph": null
+  },
+  "logical_graph": null,
+  "stack_frames": {
+   "locals": {
+    "x": "0x405010",
+    "y": "0x405070",
+    "T2": "0x0"
+   }
+  },
+  "value_origins": {},
+  "stdout_delta": null,
+  "status": "running"
+ },
+ "avl_rotation_pair": {
+  "event": "snapshot",
+  "schema_version": 2,
+  "step": 84,
+  "line": 33,
+  "source_file": "target.c",
+  "call_stack": [
+   "main",
+   "insert",
+   "rotate_right"
+  ],
+  "arrays": [
+   {
+    "name": "keys",
+    "type": "int",
+    "kind": "array",
+    "element_type": "int",
+    "is_compound": false,
+    "capacity": 9,
+    "elements": [
+     30,
+     20,
+     10,
+     40,
+     50,
+     25,
+     22,
+     5,
+     4
+    ],
+    "dimensions": null,
+    "rows": null,
+    "access": null,
+    "active_indices": {
+     "i": 2
+    }
+   }
+  ],
+  "graph": {
+   "nodes": [
+    {
+     "id": "0x405010",
+     "type": "struct AVLNode",
+     "c_type": "struct AVLNode",
+     "label": "key: 30 · height: 3",
+     "status": "active",
+     "fields": {
+      "key": 30,
+      "height": 3,
+      "left": "0x405030",
+      "right": "NULL"
+     },
+     "is_active": true,
+     "is_freed": false,
+     "is_dangling": false,
+     "pointers": [
+      "y",
+      "node",
+      "root"
+     ],
+     "self_ref_order": [
+      "left",
+      "right"
+     ],
+     "freed_via": null,
+     "freed_by": null
+    },
+    {
+     "id": "0x405030",
+     "type": "struct AVLNode",
+     "c_type": "struct AVLNode",
+     "label": "key: 20 · height: 2",
+     "status": "active",
+     "fields": {
+      "key": 20,
+      "height": 2,
+      "left": "0x405050",
+      "right": "0x405010"
+     },
+     "is_active": true,
+     "is_freed": false,
+     "is_dangling": false,
+     "pointers": [
+      "x"
+     ],
+     "self_ref_order": [
+      "left",
+      "right"
+     ],
+     "freed_via": null,
+     "freed_by": null
+    },
+    {
+     "id": "0x405050",
+     "type": "struct AVLNode",
+     "c_type": "struct AVLNode",
+     "label": "key: 10 · height: 1",
+     "status": "active",
+     "fields": {
+      "key": 10,
+      "height": 1,
+      "left": "NULL",
+      "right": "NULL"
+     },
+     "is_active": false,
+     "is_freed": false,
+     "is_dangling": false,
+     "pointers": [],
+     "self_ref_order": [
+      "left",
+      "right"
+     ],
+     "freed_via": null,
+     "freed_by": null
+    }
+   ],
+   "edges": [
+    {
+     "source": "0x405010",
+     "target": "0x405030",
+     "label": "left",
+     "field_order_idx": 2,
+     "directed": true,
+     "is_active_edge": false,
+     "active_metric_label": null
+    },
+    {
+     "source": "0x405030",
+     "target": "0x405050",
+     "label": "left",
+     "field_order_idx": 2,
+     "directed": true,
+     "is_active_edge": false,
+     "active_metric_label": null
+    },
+    {
+     "source": "0x405030",
+     "target": "0x405010",
+     "label": "right",
+     "field_order_idx": 3,
+     "directed": true,
+     "is_active_edge": false,
+     "active_metric_label": null
+    }
+   ],
+   "logical_graph": null
+  },
+  "logical_graph": null,
+  "stack_frames": {
+   "locals": {
+    "y": "0x405010",
+    "x": "0x405030",
+    "T2": "0x0"
+   }
+  },
+  "value_origins": {},
+  "stdout_delta": null,
+  "status": "running"
  }
 }
