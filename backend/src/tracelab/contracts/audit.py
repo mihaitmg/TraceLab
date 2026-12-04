@@ -31,6 +31,8 @@ class ValgrindDiagnostic(WireModel):
     file: str = ""
     line: int = 0
     function: str = ""
+    occurrences: int = 1
+    """How many times this error context fired (from ``<errorcounts>``)."""
     stack: list[ValgrindFrame] = Field(default_factory=list)
 
     @property
@@ -72,11 +74,15 @@ class AuditResponse(WireModel):
     status: AuditStatus
     is_clean: bool = False
     compile_error: str | None = None
+    detail: str | None = None
+    """Why the audit did not complete normally (timeout, internal failure)."""
     exit_code: int | None = None
+    signal: str | None = None
+    """Set when the program was killed by a signal (``SIGSEGV``) instead of exiting."""
     stdout: str = ""
     stderr: str = ""
     log: str = ""
-    """Valgrind human-readable log with ``==PID==`` prefixes stripped."""
+    """Human-readable Memcheck report (Valgrind text layout, without ``==PID==`` prefixes)."""
     heap_summary: HeapSummary = Field(default_factory=HeapSummary)
     leak_summary: LeakSummary = Field(default_factory=LeakSummary)
     errors: list[ValgrindDiagnostic] = Field(default_factory=list)

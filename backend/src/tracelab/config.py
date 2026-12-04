@@ -61,6 +61,10 @@ class Settings(BaseSettings):
 
     # ---------------------------------------------------------- valgrind
     valgrind_timeout_sec: float = 8.0
+    valgrind_address_space_bytes: int = 1024 * 1024 * 1024
+    """Memcheck keeps shadow memory for the client, so it needs more than the inferior."""
+    max_captured_output_bytes: int = 64 * 1024
+    """Cap on program stdout/stderr and Valgrind log text returned by an audit."""
 
 
 @lru_cache(maxsize=1)

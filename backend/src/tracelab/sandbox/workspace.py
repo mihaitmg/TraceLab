@@ -11,10 +11,10 @@ from pathlib import Path
 
 
 @contextmanager
-def session_workspace(root: Path) -> Iterator[Path]:
-    """Create ``root/trace-XXXX`` (mode 0700) and remove it however the block exits."""
+def session_workspace(root: Path, prefix: str = "trace-") -> Iterator[Path]:
+    """Create ``root/<prefix>XXXX`` (mode 0700) and remove it however the block exits."""
     root.mkdir(parents=True, exist_ok=True)
-    path = Path(tempfile.mkdtemp(prefix="trace-", dir=root))
+    path = Path(tempfile.mkdtemp(prefix=prefix, dir=root))
     os.chmod(path, 0o700)
     try:
         yield path
