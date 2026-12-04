@@ -244,11 +244,32 @@ def test_matrix_dp_reports_row_and_column_access(settings: Settings) -> None:
 def test_int_pointer_matrix_is_rendered(settings: Settings) -> None:
     run = trace("int_ptr_matrix.c", settings)
     filled = [
-        m for s in run.snapshots if (m := array(s, "grid")) is not None and m.dimensions == [3, 4]
+        m
+        for s in run.snapshots
+        if (m := array(s, "grid")) is not None and m.rows and all(m.rows) and len(m.rows) == 3
     ]
     assert filled
     assert filled[-1].rows == [[0, 1, 2, 3], [10, 11, 12, 13], [20, 21, 22, 23]]
     assert filled[-1].kind == "matrix"
+
+
+def test_int_pointer_matrix_rows_stay_aligned_while_freed(settings: Settings) -> None:
+    run = trace("int_ptr_matrix.c", settings)
+    grids = [m for s in run.snapshots if (m := array(s, "grid")) is not None]
+    # Every stop reports all three row slots, however many rows are allocated.
+    assert grids
+    assert all(m.dimensions == [3, 4] for m in grids)
+    assert all(m.rows is not None and len(m.rows) == 3 for m in grids)
+
+    rows_seen = [m.rows for m in grids]
+    assert [[0, 0, 0, 0], [], []] in rows_seen  # only grid[0] allocated so far
+    assert [[], [10, 11, 12, 13], [20, 21, 22, 23]] in rows_seen  # after free(grid[0])
+    assert [[], [], [20, 21, 22, 23]] in rows_seen  # after free(grid[1])
+
+    # An access never targets a row slot without a readable block.
+    for m in grids:
+        if m.access is not None and m.access.row_val is not None and m.rows is not None:
+            assert m.rows[m.access.row_val], m.access.target_repr
 
 
 # --------------------------------------------------------------------------- lists

@@ -15,10 +15,17 @@ from __future__ import annotations
 import logging
 import re
 from collections.abc import Mapping
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 
 from tracelab.analysis.c_lexicon import C_SYNTAX_KEYWORDS, extract_ordered_identifiers
-from tracelab.contracts.snapshot import ArrayElement, ArraySnapshot, CompoundElement, Scalar
+from tracelab.contracts.snapshot import (
+    ArrayElement,
+    ArraySnapshot,
+    CompoundElement,
+    MatrixAccess,
+    Scalar,
+)
 from tracelab.dwarf.type_resolver import TypeKind
 from tracelab.gdb.errors import TraceAbort
 from tracelab.gdb.mi_values import (
@@ -72,6 +79,24 @@ def parse_address_slots(raw: str | None, length: int) -> list[str | None]:
 
 def pointer_slice_expr(address: str, length: int) -> str:
     return f"*(void *[{length}]*)({address})"
+
+
+def align_matrix_rows(row_count: int, readable: Mapping[int, list[Scalar]]) -> list[list[Scalar]]:
+    """Rows of a ``T **`` matrix at their real indices.
+
+    A slot whose row pointer is NULL, freed (``free(grid[r])``) or not yet allocated
+    becomes an empty row instead of letting the next live row slide into its index.
+    """
+    return [list(readable.get(i, [])) for i in range(row_count)]
+
+
+def guard_matrix_access(
+    access: MatrixAccess | None, missing_rows: AbstractSet[int]
+) -> MatrixAccess | None:
+    """Drop an access whose row has no readable block: there is no cell to target."""
+    if access is None or access.row_val is None or access.row_val not in missing_rows:
+        return access
+    return None
 
 
 def typed_slice_expr(elem_type: str, address: str, length: int) -> str:
@@ -375,22 +400,33 @@ class ArrayInspector:
             row_ptrs = parse_address_slots(
                 ins.evaluator.evaluate(pointer_slice_expr(mat.address, rows_len)), rows_len
             )
-            live = [(i, a) for i, a in enumerate(row_ptrs) if a and not ins.heap.is_released(a)]
+            live = [
+                (i, a)
+                for i, a in enumerate(row_ptrs)
+                if a and not is_null_or_invalid_address(a) and not ins.heap.is_released(a)
+            ]
             if not live:
                 continue
             cols = self._column_count(frame, step, mat, rows_len, live[0][1])
             ins.bounds.remember(live[0][1], cols)
             row_exprs = {i: typed_slice_expr(mat.target, a, cols) for i, a in live}
             values = ins.evaluator.evaluate_many(row_exprs.values())
-            rows: list[list[Scalar]] = []
-            for idx in sorted(row_exprs):
-                raw = values.get(row_exprs[idx])
+            readable: dict[int, list[Scalar]] = {}
+            for idx, expr in row_exprs.items():
+                raw = values.get(expr)
                 if raw:
-                    rows.append([format_scalar_val(x) for x in parse_gdb_array(raw, cols)])
-            if rows:
+                    readable[idx] = [format_scalar_val(x) for x in parse_gdb_array(raw, cols)]
+            if readable:
+                rows = align_matrix_rows(rows_len, readable)
                 out.append(
                     self._matrix_snapshot(
-                        frame, step, name=mat.name, elem_type=mat.target, rows=rows, cols=cols
+                        frame,
+                        step,
+                        name=mat.name,
+                        elem_type=mat.target,
+                        rows=rows,
+                        cols=cols,
+                        missing_rows={i for i in range(rows_len) if i not in readable},
                     )
                 )
         return out
@@ -404,6 +440,7 @@ class ArrayInspector:
         elem_type: str,
         rows: list[list[Scalar]],
         cols: int,
+        missing_rows: AbstractSet[int] = frozenset(),
     ) -> ArraySnapshot:
         access, ordered = self.ins.matrices.resolve(
             step.ctx,
@@ -413,6 +450,7 @@ class ArrayInspector:
             scalars=frame.leaf_scalars,
             evaluate=self.ins.evaluator.evaluate_int,
         )
+        access = guard_matrix_access(access, missing_rows)
         return ArraySnapshot(
             name=name,
             type=f"{elem_type}[{len(rows)}][{cols}]",
