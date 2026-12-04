@@ -25,7 +25,7 @@ from functools import lru_cache
 from typing import Any
 
 from tracelab.analysis.c_lexicon import leaf_name
-from tracelab.contracts.snapshot import GraphEdge
+from tracelab.contracts.snapshot import FreedVia, GraphEdge
 from tracelab.heap.address_space import is_null_or_invalid_address
 
 UNKNOWN_BLOCK_TYPE = "heap block"
@@ -60,6 +60,11 @@ class HeapBlock:
     @property
     def is_released(self) -> bool:
         return self.state is not BlockState.ALLOCATED
+
+    @property
+    def freed_via(self) -> FreedVia:
+        """An observed ``free()`` call, or glibc tcache metadata found in the block."""
+        return "free" if self.freed_by_expr else "tcache"
 
 
 @lru_cache(maxsize=1024)
@@ -128,6 +133,16 @@ class HeapLedger:
         )
         self._blocks[address] = block
         return block
+
+    def forget(self, address: str) -> None:
+        """Drop a released block whose address an allocator just handed out again.
+
+        Whatever lives there now starts a new lifecycle the next time it is reached,
+        so pointers to it are no longer dangling.
+        """
+        block = self._blocks.get(address)
+        if block is not None and block.is_released:
+            del self._blocks[address]
 
     def revive_if_reallocated(
         self, address: str, lvalue: str, type_name: str, step: int, prev_line_text: str

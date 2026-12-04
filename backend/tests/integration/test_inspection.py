@@ -442,6 +442,69 @@ def test_freed_block_is_shown_then_dangles_then_is_purged(settings: Settings) ->
     assert not live_nodes(run.snapshots[-1])
 
 
+# --------------------------------------------------------------------------- memory safety
+def test_dangling_pointer_and_use_after_free_read_are_flagged_live(settings: Settings) -> None:
+    run = trace("leak_and_uaf.c", settings)
+    lines = [s.line for s in run.snapshots]
+
+    before_free = run.snapshots[lines.index(16)]
+    assert before_free.stack_frames.hazards == {}
+
+    after_free = run.snapshots[lines.index(17)]  # free(gone) executed
+    dangling = after_free.stack_frames.hazards["gone"]
+    assert dangling.kind == "dangling"
+    assert dangling.address == after_free.stack_frames.locals["gone"]
+    assert dangling.freed_via == "free"
+    assert after_free.memory_warnings == []  # nothing was read through it yet
+
+    after_read = run.snapshots[lines.index(18)]  # int stale = gone->id; executed
+    (warning,) = after_read.memory_warnings
+    assert (warning.kind, warning.access, warning.line) == ("use_after_free", "read", 17)
+    assert (warning.expression, warning.pointer, warning.target) == ("gone->id", "gone", "stale")
+    assert warning.address == dangling.address
+    taint = after_read.stack_frames.hazards["stale"]
+    assert (taint.kind, taint.line, taint.expression) == ("uaf_read", 17, "gone->id")
+    assert after_read.stack_frames.locals["stale"] != 2  # allocator metadata, not the old id
+
+    after_reset = run.snapshots[lines.index(20)]  # gone = NULL executed
+    assert "gone" not in after_reset.stack_frames.hazards
+    assert after_reset.stack_frames.hazards["stale"].kind == "uaf_read"  # never reassigned
+    assert [s.step for s in run.snapshots if s.memory_warnings] == [after_read.step]
+
+
+def test_out_of_bounds_accesses_are_flagged_when_bounds_are_proven(settings: Settings) -> None:
+    run = trace("out_of_bounds.c", settings)
+    found = [
+        (w.access, w.line, w.expression, w.index, w.length, w.target)
+        for s in run.snapshots
+        for w in s.memory_warnings
+    ]
+    assert found == [
+        ("read", 13, "scores[k]", 4, 4, "total"),  # stack array, DWARF bound
+        ("write", 18, "slots[3]", 3, 3, None),  # heap buffer, captured malloc size
+        ("read", 23, "g->cells[1][3]", 3, 3, "beyond"),  # struct member row
+    ]
+    last = run.snapshots[-1].stack_frames.hazards
+    assert last["total"].kind == "oob_read"
+    assert last["beyond"].kind == "oob_read"
+    assert "corner" not in last
+    assert "peek" not in last
+    assert run.stdout.startswith("23 4 3 6 ")
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["avl_rotations.c", "dijkstra.c", "dsu_array.c", "matrix_dp.c", "quicksort.c", "doubly_list.c"],
+)
+def test_correct_programs_raise_no_memory_warnings(settings: Settings, name: str) -> None:
+    run = trace(name, settings)
+    assert all(s.memory_warnings == [] for s in run.snapshots)
+    tainted = [
+        h for s in run.snapshots for h in s.stack_frames.hazards.values() if h.kind != "dangling"
+    ]
+    assert tainted == []
+
+
 # --------------------------------------------------------------------------- syntax-driven
 def test_value_origin_marks_the_quicksort_pivot(settings: Settings) -> None:
     run = trace("quicksort.c", settings)

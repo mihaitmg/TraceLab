@@ -286,7 +286,7 @@ class PointerCrawler:
             is_dangling=True,
             pointers=list(pointing),
             self_ref_order=list(block.self_ref_order) if block else [],
-            freed_via=("free" if freed_by else "tcache") if block else None,
+            freed_via=block.freed_via if block else None,
             freed_by=freed_by,
         )
 

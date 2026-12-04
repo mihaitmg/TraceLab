@@ -1,0 +1,286 @@
+"""Real-time memory-safety verdicts over a scripted debugger (no gcc/gdb)."""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Mapping
+from pathlib import Path
+
+import pytest
+
+from tracelab.analysis.c_source import CSourceIndex
+from tracelab.analysis.context import StopContext
+from tracelab.analysis.scope_filter import ScopeFilter
+from tracelab.config import Settings
+from tracelab.dwarf.type_resolver import TypeResolver
+from tracelab.gdb.frames import CallerScope, FrameSnapshot, FrameVar
+from tracelab.inspect.context import Inspectors
+from tracelab.inspect.memory_safety import (
+    MemorySafetyMonitor,
+    leading_dimension,
+    subscript_type,
+)
+from tracelab.inspect.snapshot_builder import build_inspectors
+
+SOURCE = """\
+struct Cell { int id; struct Cell *next; };
+int main(void) {
+    struct Cell *gone = 0;
+    int stale = gone->id;
+    stale = 0;
+    int scores[4];
+    int total = scores[k];
+    int *buf = malloc(n * sizeof(int));
+    buf[3] = 1;
+    int deep = gone->next->next->id;
+    walk(gone);
+    return 0;
+}
+"""
+UAF_LINE, CLEAR_LINE, OOB_LINE, ALLOC_LINE, HEAP_LINE, DEEP_LINE, CALL_LINE = 4, 5, 7, 8, 9, 10, 11
+
+CELL_PTYPE = "type = struct Cell {\n    int id;\n    struct Cell *next;\n}"
+A, B = "0x405030", "0x405060"
+
+
+class ScriptedEvaluator:
+    """Answers from a fixed table and records every expression sent to "GDB"."""
+
+    def __init__(self, answers: Mapping[str, str] | None = None) -> None:
+        self.answers = dict(answers or {})
+        self.sent: list[str] = []
+
+    def evaluate(self, expr: str) -> str | None:
+        return self.evaluate_many([expr]).get(expr)
+
+    def evaluate_many(self, exprs: Iterable[str]) -> dict[str, str | None]:
+        ordered = list(exprs)
+        self.sent.extend(ordered)
+        return {e: self.answers.get(e) for e in ordered}
+
+    def evaluate_int(self, expr: str) -> int | None:
+        raw = self.evaluate(expr)
+        return int(raw) if raw is not None and raw.lstrip("-").isdigit() else None
+
+
+def _ptype(name: str) -> str:
+    return CELL_PTYPE if name.strip() == "struct Cell" else ""
+
+
+def make(answers: Mapping[str, str] | None = None) -> tuple[Inspectors, ScriptedEvaluator]:
+    source = CSourceIndex(SOURCE)
+    evaluator = ScriptedEvaluator(answers)
+    ins = build_inspectors(
+        Settings(workspace_root=Path("/nonexistent")),
+        source,
+        ScopeFilter(source),
+        evaluator,
+        TypeResolver(_ptype),
+    )
+    return ins, evaluator
+
+
+def var(name: str, type_: str, value: str | None, level: int = 0) -> FrameVar:
+    return FrameVar(name, type_, value, level, "main")
+
+
+def frame(
+    *variables: FrameVar, stack: tuple[str, ...] = ("main",), callers: tuple[CallerScope, ...] = ()
+) -> FrameSnapshot:
+    return FrameSnapshot(call_stack=stack, variables=variables, callers=callers)
+
+
+def ctx(line: int, stack: tuple[str, ...] = ("main",)) -> StopContext:
+    return StopContext(func=stack[-1], line=line, call_stack=stack)
+
+
+# --------------------------------------------------------------------------- use after free
+def test_reading_through_a_freed_pointer_warns_and_taints_the_destination() -> None:
+    ins, gdb = make()
+    ins.heap.ensure(A, "struct Cell", 1)
+    ins.heap.mark_freed(A, 2, freed_by="gone")
+    monitor = MemorySafetyMonitor(ins)
+    gone = var("gone", "struct Cell *", A)
+
+    before = frame(gone)
+    report = monitor.observe(before, ctx(UAF_LINE))
+    assert report.leaf["gone"].kind == "dangling"
+    assert report.leaf["gone"].address == A
+    assert report.leaf["gone"].freed_via == "free"
+    assert not report.warnings
+
+    monitor.prepare(before, ctx(UAF_LINE))
+    after = frame(gone, var("stale", "int", "1029"))
+    report = monitor.observe(after, ctx(CLEAR_LINE))
+    (warning,) = report.warnings
+    assert warning.model_dump(exclude_none=True) == {
+        "kind": "use_after_free",
+        "access": "read",
+        "line": UAF_LINE,
+        "function": "main",
+        "expression": "gone->id",
+        "pointer": "gone",
+        "address": A,
+        "freed_via": "free",
+        "target": "stale",
+    }
+    assert report.leaf["stale"].kind == "uaf_read"
+    assert report.leaf["stale"].expression == "gone->id"
+    assert gdb.sent == []  # the pointer value came with the frame's variables
+
+
+def test_a_taint_lasts_until_the_variable_is_assigned_again() -> None:
+    ins, _ = make()
+    ins.heap.mark_freed(A, 1, freed_by="gone")
+    monitor = MemorySafetyMonitor(ins)
+    gone, stale = var("gone", "struct Cell *", A), var("stale", "int", "1029")
+
+    monitor.prepare(frame(gone), ctx(UAF_LINE))
+    monitor.observe(frame(gone, stale), ctx(CLEAR_LINE))
+    monitor.prepare(frame(gone, stale), ctx(CLEAR_LINE))  # stale = 0;
+    report = monitor.observe(frame(gone, var("stale", "int", "0")), ctx(6))
+    assert "stale" not in report.leaf
+    assert report.leaf["gone"].kind == "dangling"
+    assert not report.warnings
+
+
+def test_a_taint_ends_with_its_frame() -> None:
+    ins, _ = make()
+    ins.heap.mark_freed(A, 1, freed_by="gone")
+    monitor = MemorySafetyMonitor(ins)
+    inner = ("main", "probe")
+    gone = var("gone", "struct Cell *", A)
+    monitor.prepare(frame(gone, stack=inner), ctx(UAF_LINE, inner))
+    report = monitor.observe(
+        frame(gone, var("stale", "int", "7"), stack=inner), ctx(CLEAR_LINE, inner)
+    )
+    assert report.leaf["stale"].kind == "uaf_read"
+
+    monitor.observe(frame(stack=("main",)), ctx(CALL_LINE))  # probe() returned
+    again = monitor.observe(
+        frame(gone, var("stale", "int", "7"), stack=inner), ctx(CLEAR_LINE, inner)
+    )
+    assert "stale" not in again.leaf
+
+
+def test_tcache_released_blocks_and_suspended_callers_are_reported() -> None:
+    ins, _ = make()
+    ins.heap.mark_freed(A, 1)  # tcache metadata, no observed free()
+    monitor = MemorySafetyMonitor(ins)
+    caller = CallerScope(0, "main", CALL_LINE, (var("gone", "struct Cell *", A),))
+    report = monitor.observe(
+        frame(var("cell", "struct Cell *", B), stack=("main", "walk"), callers=(caller,)),
+        ctx(2, ("main", "walk")),
+    )
+    assert report.leaf == {}
+    assert report.callers[0]["gone"].kind == "dangling"
+    assert report.callers[0]["gone"].freed_via == "tcache"
+
+
+def test_a_released_address_handed_out_again_is_live() -> None:
+    ins, _ = make({"n * sizeof(int)": "16"})
+    ins.heap.mark_freed(A, 1, freed_by="old")
+    monitor = MemorySafetyMonitor(ins)
+    monitor.prepare(frame(var("n", "int", "4")), ctx(ALLOC_LINE))
+    reused = frame(var("n", "int", "4"), var("buf", "int *", A))
+    monitor.resolve_allocations(reused)
+    assert ins.heap.get(A) is None
+    assert ins.bounds.allocation_size(A) == 16
+    assert monitor.observe(reused, ctx(HEAP_LINE)).leaf == {}
+
+
+# --------------------------------------------------------------------------- out of bounds
+@pytest.mark.parametrize(("k", "flagged"), [(3, False), (4, True), (-1, True)])
+def test_fixed_array_subscripts_are_checked_against_dwarf_bounds(k: int, flagged: bool) -> None:
+    ins, gdb = make()
+    monitor = MemorySafetyMonitor(ins)
+    before = frame(var("scores", "int [4]", None), var("k", "int", str(k)))
+    monitor.prepare(before, ctx(OOB_LINE))
+    report = monitor.observe(frame(*before.variables, var("total", "int", "0")), ctx(ALLOC_LINE))
+    if flagged:
+        (warning,) = report.warnings
+        assert (warning.kind, warning.access, warning.index, warning.length) == (
+            "out_of_bounds",
+            "read",
+            k,
+            4,
+        )
+        assert warning.target == "total"
+        assert report.leaf["total"].kind == "oob_read"
+    else:
+        assert report.warnings == []
+        assert report.leaf == {}
+    assert gdb.sent == []
+
+
+def test_heap_subscripts_are_checked_against_the_captured_allocation_size() -> None:
+    ins, gdb = make({"n * sizeof(int)": "12", "sizeof(int)": "4"})
+    monitor = MemorySafetyMonitor(ins)
+    n = var("n", "int", "3")
+    monitor.prepare(frame(n), ctx(ALLOC_LINE))
+    assert gdb.sent == ["n * sizeof(int)"]  # evaluated before the allocation runs
+
+    allocated = frame(n, var("buf", "int *", B))
+    monitor.resolve_allocations(allocated)
+    monitor.observe(allocated, ctx(HEAP_LINE))
+    monitor.prepare(allocated, ctx(HEAP_LINE))  # buf[3] = 1;
+    (warning,) = monitor.observe(allocated, ctx(DEEP_LINE)).warnings
+    assert (warning.kind, warning.access, warning.expression) == (
+        "out_of_bounds",
+        "write",
+        "buf[3]",
+    )
+    assert (warning.index, warning.length, warning.target) == (3, 3, None)
+
+
+def test_a_heap_buffer_without_a_captured_size_is_never_judged() -> None:
+    ins, _ = make()
+    monitor = MemorySafetyMonitor(ins)
+    ins.bounds.remember(B, 2)  # an inferred length is not proof
+    allocated = frame(var("buf", "int *", B))
+    monitor.prepare(allocated, ctx(HEAP_LINE))
+    assert monitor.observe(allocated, ctx(DEEP_LINE)).warnings == []
+
+
+# --------------------------------------------------------------------------- null guard
+def test_nested_bases_are_never_built_on_a_null_pointer() -> None:
+    ins, gdb = make({"gone->next": "0x0"})
+    monitor = MemorySafetyMonitor(ins)
+    live = frame(var("gone", "struct Cell *", A))
+    monitor.prepare(live, ctx(DEEP_LINE))  # int deep = gone->next->next->id;
+    assert gdb.sent == ["gone->next"]
+    assert monitor.observe(live, ctx(CALL_LINE)).warnings == []
+
+
+def test_nested_bases_are_followed_level_by_level() -> None:
+    ins, gdb = make({"gone->next": B, "gone->next->next": "0x405090"})
+    ins.heap.mark_freed("0x405090", 1, freed_by="spare")
+    monitor = MemorySafetyMonitor(ins)
+    live = frame(var("gone", "struct Cell *", A))
+    monitor.prepare(live, ctx(DEEP_LINE))
+    assert gdb.sent == ["gone->next", "gone->next->next"]
+    (warning,) = monitor.observe(live, ctx(CALL_LINE)).warnings
+    assert (warning.expression, warning.pointer, warning.target) == (
+        "gone->next->next->id",
+        "gone->next->next",
+        "deep",
+    )
+
+
+def test_locals_whose_scope_has_not_begun_are_ignored() -> None:
+    ins, gdb = make()
+    monitor = MemorySafetyMonitor(ins)
+    monitor.prepare(frame(), ctx(UAF_LINE))  # ``gone`` is not a visible variable here
+    assert gdb.sent == []
+    assert monitor.observe(frame(), ctx(CLEAR_LINE)).warnings == []
+
+
+# --------------------------------------------------------------------------- type helpers
+def test_type_helpers() -> None:
+    assert leading_dimension("int [4]") == 4
+    assert leading_dimension("int[3][5]") == 3
+    assert leading_dimension("int *") is None
+    assert subscript_type("int [3][5]") == "int [5]"
+    assert subscript_type("int [4]") == "int"
+    assert subscript_type("struct Cell *[8]") == "struct Cell *"
+    assert subscript_type("const int **") == "int *"
+    assert subscript_type("struct Cell") is None

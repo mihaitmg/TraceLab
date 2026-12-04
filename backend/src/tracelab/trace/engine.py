@@ -131,6 +131,7 @@ class TraceEngine:
                         prev_line=prev_line,
                         stdout_delta=session.take_program_output(),
                     )
+                    builder.record_pending_accesses()
                     builder.record_pending_frees(location.line, steps + 1)
                     prev_line = location.line
                     alive = stepper.step(frame.depth)

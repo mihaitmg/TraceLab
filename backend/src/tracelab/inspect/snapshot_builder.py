@@ -3,7 +3,8 @@
 1. classify frame variables (null-guarded, scope-filtered);
 2. read struct tables, arrays and matrices;
 3. crawl the struct pointer graph through the heap ledger;
-4. project the logical graph and resolve value origins.
+4. project the logical graph and resolve value origins;
+5. report the memory-safety verdicts on the line just executed and tag unsafe locals.
 
 Each pass is isolated: an exception inside one pass drops only that pass's output.
 :class:`~tracelab.gdb.errors.TraceAbort` (cancel, timeout, dead debugger) always
@@ -44,6 +45,7 @@ from tracelab.inspect.arrays import ArrayInspector
 from tracelab.inspect.classifier import ClassifiedFrame, FrameClassifier, path_root
 from tracelab.inspect.context import Evaluator, Inspectors, StepFrame
 from tracelab.inspect.logical_graph import LogicalGraphBuilder
+from tracelab.inspect.memory_safety import MemorySafetyMonitor, SafetyReport
 from tracelab.inspect.pointer_crawler import PointerCrawler
 
 logger = logging.getLogger(__name__)
@@ -82,6 +84,21 @@ class SnapshotBuilder:
         self.arrays = ArrayInspector(ins)
         self.crawler = PointerCrawler(ins)
         self.logical = LogicalGraphBuilder(ins)
+        self.safety = MemorySafetyMonitor(ins)
+        self._last_stop: tuple[FrameSnapshot, StopContext] | None = None
+
+    # ------------------------------------------------------------------ access tracking
+    def record_pending_accesses(self) -> None:
+        """Before stepping over the line of the last snapshot: judge its memory accesses.
+
+        Runs before :meth:`record_pending_frees` so the line's own ``free()`` calls do
+        not affect the accesses it makes first; the verdicts are reported by the next
+        snapshot, once the line has executed.
+        """
+        if self._last_stop is None:
+            return
+        frame, ctx = self._last_stop
+        self._guard(lambda: self.safety.prepare(frame, ctx), None)
 
     # ------------------------------------------------------------------ free tracking
     def record_pending_frees(self, line: int, next_step: int) -> None:
@@ -120,7 +137,9 @@ class SnapshotBuilder:
         ctx = StopContext(func=location.func, line=location.line, call_stack=frame.call_stack)
         prev_text = self.ins.source.clean_line(prev_line) if prev_line else ""
         step_frame = StepFrame(ctx=ctx, step=step, prev_line_text=prev_text)
+        self._last_stop = (frame, ctx)
 
+        self._guard(lambda: self.safety.resolve_allocations(frame), None)
         classified = self._guard(lambda: self.classifier.classify(frame, step_frame), None)
         if classified is None:
             classified = ClassifiedFrame()
@@ -155,6 +174,8 @@ class SnapshotBuilder:
 
         no_origins: dict[str, ValueOrigin] = {}
         origins = self._guard(lambda: self._value_origins(classified, arrays, ctx), no_origins)
+        # After the crawl: it may have found tcache metadata in a block freed out of sight.
+        safety = self._guard(lambda: self.safety.observe(frame, ctx), SafetyReport())
         return ExecutionSnapshot(
             step=step,
             line=location.line,
@@ -165,12 +186,24 @@ class SnapshotBuilder:
             logical_graph=logical,
             stack_frames=StackFrames(
                 locals=classified.locals,
+                hazards={k: v for k, v in safety.leaf.items() if k in classified.locals},
                 callers=[
-                    CallerFrame(depth=c.depth, function=c.func, line=c.line, locals=c.locals)
+                    CallerFrame(
+                        depth=c.depth,
+                        function=c.func,
+                        line=c.line,
+                        locals=c.locals,
+                        hazards={
+                            k: v
+                            for k, v in safety.callers.get(c.depth, {}).items()
+                            if k in c.locals
+                        },
+                    )
                     for c in classified.callers
                 ],
             ),
             value_origins=origins,
+            memory_warnings=safety.warnings,
             stdout_delta=stdout_delta or None,
         )
 
