@@ -13,7 +13,8 @@
 | M8 | Frontend scaffold, generated wire contracts, trace client, session store, editor, execution controls, I/O, inspector, presets | ✅ |
 | M9 | Array & matrix visualizer (bars/cells, proven cursors, value-origin slots, step diffs, matrix `[row][col]` focus, `int **` and struct-owned buffers) | ✅ |
 | M10 | Cytoscape pointer & logical graph visualizer (SVG memory cards, logical/physical views, topology-adaptive layouts with overrides, in-place reconciliation, grace window, freed/dangling/tcache styling) | ✅ |
-| M11 | Valgrind audit view | ⏳ |
+| M10.1 | Live-testing fixes (graph camera framing, zoom controls, node inspector, rotating-tree topology, dark dropdowns, offline Monaco guard, aligned `int **` rows, DSU fill-phase edge, websocket test race) | ✅ |
+| M11 | Valgrind Memory Audit tab (client + store, summary cards, categorized diagnostics with stack traces, editor markers and click-to-jump, raw report drawer) | ✅ |
 | M12 | Documentation | ⏳ |
 
 ## Notes for later milestones
@@ -88,7 +89,35 @@
   neighbouring stops settle it. Rerun the strategy probe over the preset traces after changing
   `topology.ts` (every preset should only switch layout on real structural changes).
 - `src/test/fixtures/graphSnapshots.json` holds snapshots recorded from the graph presets.
-- Known backend artifact (M4, `logical_graph.py` `_chain_edge`): while `dsu_node_table.c` fills
-  its table, a fresh node's uninitialised `id = 0` is read as a destination vertex, producing a
-  one-step spurious logical edge `vertex-i → vertex-0` (`is_forest: false`). The frontend absorbs
-  it; the projection should skip chain edges from table heads.
+- Fixed (M10.1): while `dsu_nodes.c` filled its table, a fresh node's zeroed `id` was read as
+  an adjacency-chain destination (`vertex-i → vertex-0`). The physical mesh omits self-loops,
+  so `points_to_itself()` reads a head's own address from its pointer fields: a self-rooted
+  head proves a direct vertex table, since adjacency-chain nodes never point at themselves.
+- `int **` matrices keep `dimensions[0]` at the full row count; a slot whose row pointer is
+  NULL, freed or unreadable is an empty row (`[]`), and an `access` into such a row is dropped.
+  The frontend renders missing cells as dashed "not allocated or freed" slots.
+- Graph camera: `fitViewport()` fits every element into the canvas area left free by the
+  toolbar plus `BADGE_ALLOWANCE`, with `FIT_PADDING = 48` and no lower zoom clamp beyond
+  `MIN_ZOOM = 0.02` (the old 0.35 clamp let large trees overflow). `useGraphCanvas` frames in
+  `requestAnimationFrame` after `cy.resize()`, after every layout and container resize, unless
+  the user panned or zoomed since. The visualizer is mounted per tab, so activating the tab is a
+  fresh, framed canvas. Visualizer panels size with `min-h-0 flex-1`, never percentage heights.
+- Topology: binary-typed, directed-acyclic shapes are trees (mid-rotation the caller's slot and
+  the new subtree root both point at the rotated node). The topology chip uses the same ±2
+  neighbour majority vote as the layout strategy (`neighbourShapes` + `majority`).
+- `components/Dropdown.tsx` is the dark listbox used instead of native `<select>`;
+  `:root { color-scheme: dark }` covers remaining native widgets. `useDismiss` handles
+  outside-press/Escape for popups.
+- Monaco is handed to `@monaco-editor/react` with `loader.config({ monaco })`; the bundle still
+  contains the loader's unused default CDN path string, and `monacoSetup.test.ts` asserts the
+  loader resolves to the local instance without injecting a script.
+- Audit UI (M11): `api/auditClient.ts` (`POST /api/audit`, typed `AuditRequestError` kinds),
+  `session/auditStore.ts` (one request at a time, last report kept with its source; `isStale`),
+  `features/audit/auditModel.ts` (verdict, leak categories, heap balance, categories, user
+  locations, editor markers) and `AuditPanel.tsx`. `session/editorStore.ts` carries line reveal
+  requests (nonce per jump) to `CodeEditor`, which also draws audit markers while the editor
+  holds the audited source. `src/test/fixtures/auditResponses.json` holds real Memcheck reports.
+- Known backend gap: Valgrind auxiliary stacks (`Block was alloc'd at` / `free'd at`) are not
+  parsed into `ValgrindDiagnostic`; the auxwhat line arrives without its frames.
+- Dev smoke testing needs `TRACELAB_WORKSPACE_ROOT` outside Docker (the default `/sandbox` is
+  the container tmpfs), and Vite binds `localhost` (IPv6 `::1` on some hosts).
