@@ -1,0 +1,76 @@
+"""Bridge the synchronous trace generator onto the asyncio event loop.
+
+Each event is pulled with one ``next()`` call on a registry worker thread, so
+the debugger never runs ahead of a slow client (natural backpressure) and the
+event loop never blocks on GDB. Teardown always happens on a worker thread too:
+the session's cancel event is set first, which makes an in-flight ``next()``
+return promptly, then the generator is closed under a lock so ``close()`` can
+never race a running ``next()``.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import threading
+from collections.abc import AsyncGenerator, Callable, Generator
+from concurrent.futures import Executor
+from typing import Protocol
+
+from tracelab.config import Settings
+from tracelab.contracts.protocol import TraceMode, TraceStartRequest
+from tracelab.contracts.snapshot import TraceEvent
+from tracelab.trace.engine import TraceEngine
+from tracelab.trace.registry import SessionHandle
+
+
+class TraceSource(Protocol):
+    def run(
+        self, code: str, stdin: str | None = None, mode: TraceMode = "into"
+    ) -> Generator[TraceEvent]: ...
+
+
+EngineFactory = Callable[[Settings, threading.Event], TraceSource]
+
+
+def default_engine_factory(settings: Settings, cancel_event: threading.Event) -> TraceSource:
+    return TraceEngine(settings, cancel_event=cancel_event)
+
+
+class _GeneratorPump:
+    """Serialises ``next()`` and ``close()`` on a generator driven from pool threads."""
+
+    def __init__(self, events: Generator[TraceEvent]) -> None:
+        self._events = events
+        self._lock = threading.Lock()
+
+    def next(self) -> TraceEvent | None:
+        with self._lock:
+            return next(self._events, None)
+
+    def close(self) -> None:
+        with self._lock:
+            self._events.close()
+
+
+async def stream_trace(
+    request: TraceStartRequest,
+    settings: Settings,
+    handle: SessionHandle,
+    executor: Executor,
+    engine_factory: EngineFactory = default_engine_factory,
+) -> AsyncGenerator[TraceEvent]:
+    """Yield the trace's wire events; use with :func:`contextlib.aclosing`."""
+    loop = asyncio.get_running_loop()
+    engine = engine_factory(settings, handle.cancel_event)
+    pump = _GeneratorPump(engine.run(request.code, request.stdin, request.trace_mode))
+    try:
+        while (event := await loop.run_in_executor(executor, pump.next)) is not None:
+            yield event
+    finally:
+        handle.cancel_event.set()
+        try:
+            closing = loop.run_in_executor(executor, pump.close)
+        except RuntimeError:  # pool already shut down: tear down inline
+            pump.close()
+        else:
+            await asyncio.shield(closing)

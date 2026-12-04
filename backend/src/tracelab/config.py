@@ -22,6 +22,20 @@ class Settings(BaseSettings):
         description="tmpfs mount (exec,nosuid,nodev) where per-session dirs are created",
     )
     max_concurrent_sessions: int = Field(default=4, ge=1)
+    """Upper bound on traces plus audits running at once; extra requests get ``ServerBusy``."""
+
+    # ---------------------------------------------------------- API
+    static_dir: Path | None = Field(
+        default=None, description="Built frontend served at / when set (same-origin deployment)"
+    )
+    allowed_origins: tuple[str, ...] = Field(
+        default=(),
+        description="Extra browser origins allowed for CORS and the trace WebSocket "
+        "(same-origin is always allowed)",
+    )
+    ws_start_timeout_sec: float = 30.0
+    """How long a new trace socket may stay idle before sending its start request."""
+    max_request_bytes: int = 256 * 1024
 
     # ---------------------------------------------------------- compiler
     compile_timeout_sec: float = 5.0

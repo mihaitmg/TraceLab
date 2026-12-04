@@ -25,3 +25,12 @@ class TraceStartRequest(WireModel):
 class AuditRequest(WireModel):
     code: str = Field(max_length=MAX_SOURCE_BYTES)
     stdin: str | None = Field(default=None, max_length=MAX_STDIN_BYTES)
+
+
+class HealthResponse(WireModel):
+    status: Literal["ok"] = "ok"
+    service: Literal["tracelab"] = "tracelab"
+    version: str
+    schema_version: int
+    active_sessions: int
+    capacity: int
