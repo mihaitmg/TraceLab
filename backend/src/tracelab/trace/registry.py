@@ -1,0 +1,78 @@
+"""Bounded registry of live trace and audit sessions.
+
+Every session owns its own cancel event and its own processes; nothing here
+ever reaches into another session (the legacy server killed *every* tracer when
+a new one started). The registry only bounds how many run at once, hands out a
+worker pool sized to that bound, and cancels everything on shutdown.
+"""
+
+from __future__ import annotations
+
+import threading
+import time
+import uuid
+from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from dataclasses import dataclass, field
+from typing import Literal
+
+SessionKind = Literal["trace", "audit"]
+
+
+class ServerBusy(Exception):
+    """Every session slot is taken."""
+
+
+@dataclass(slots=True)
+class SessionHandle:
+    kind: SessionKind
+    id: str = field(default_factory=lambda: uuid.uuid4().hex[:12])
+    cancel_event: threading.Event = field(default_factory=threading.Event)
+    started_at: float = field(default_factory=time.monotonic)
+
+
+class SessionRegistry:
+    def __init__(self, capacity: int) -> None:
+        if capacity < 1:
+            raise ValueError("capacity must be at least 1")
+        self.capacity = capacity
+        self._lock = threading.Lock()
+        self._sessions: dict[str, SessionHandle] = {}
+        self._closed = False
+        # A session runs at most one blocking call at a time, so one worker per slot.
+        self.executor = ThreadPoolExecutor(max_workers=capacity, thread_name_prefix="session")
+
+    @property
+    def active(self) -> int:
+        with self._lock:
+            return len(self._sessions)
+
+    def sessions(self) -> list[SessionHandle]:
+        with self._lock:
+            return list(self._sessions.values())
+
+    @contextmanager
+    def claim(self, kind: SessionKind) -> Iterator[SessionHandle]:
+        """Reserve a slot for the duration of the block, or raise :class:`ServerBusy`."""
+        handle = SessionHandle(kind)
+        with self._lock:
+            if self._closed or len(self._sessions) >= self.capacity:
+                raise ServerBusy(f"all {self.capacity} session slots are in use")
+            self._sessions[handle.id] = handle
+        try:
+            yield handle
+        finally:
+            with self._lock:
+                self._sessions.pop(handle.id, None)
+
+    def cancel_all(self) -> None:
+        for handle in self.sessions():
+            handle.cancel_event.set()
+
+    def shutdown(self) -> None:
+        """Refuse new sessions, cancel live ones and wait for their workers to unwind."""
+        with self._lock:
+            self._closed = True
+        self.cancel_all()
+        self.executor.shutdown(wait=True, cancel_futures=True)
