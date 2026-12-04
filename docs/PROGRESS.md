@@ -16,6 +16,7 @@
 | M10.1 | Live-testing fixes (graph camera framing, zoom controls, node inspector, rotating-tree topology, dark dropdowns, offline Monaco guard, aligned `int **` rows, DSU fill-phase edge, websocket test race) | ✅ |
 | M10.2 | Graph canvas mount fix (Cytoscape's unlayered `position: relative` collapsed the Tailwind `absolute inset-0` container to 0px: invisible cards/edges, no pan/zoom/click), step auto-framing, strict SVG XML test | ✅ |
 | M11 | Valgrind Memory Audit tab (client + store, summary cards, categorized diagnostics with stack traces, editor markers and click-to-jump, raw report drawer) | ✅ |
+| M11.1 | Caller frames (wire `stack_frames.callers` + `ArraySnapshot.frame_depth`, clickable call stack, caller-scope arrays) and DSU root self-loops with vertex fields | ✅ |
 | M12 | Documentation | ⏳ |
 
 ## Notes for later milestones
@@ -132,3 +133,24 @@
 - Node styles keep `background-opacity: 0`: it applies to `background-color`, not the SVG image,
   so `1` would paint a box behind every card. The camera also refits on non-structural steps
   until the user pans or zooms.
+- Caller frames (M11.1): `stack_frames.callers` lists every suspended user frame (outermost
+  first) with its call-site line and scope-filtered locals. `FrameInspector` serves them from the
+  per-depth cache and re-reads only address-taken locals (`address_taken_names`) through their
+  address, so GDB never selects another frame. A caller's cursors and matrix access are
+  evaluated in frame 0 after `bind_to_scalars` substitutes that caller's integer locals; any
+  other identifier makes the expression unevaluable rather than resolved in the wrong frame.
+- `ArraySnapshot.frame_depth` is the `call_stack` index of the frame holding the array (for
+  `g->adj`, the nearest frame holding `g`). The frontend groups arrays by it
+  (`groupArraysByFrame`); `session/frames.ts` owns frame scopes, per-activation diffs, and the
+  call stack pick (`selectedFrame` = depth + function), which lapses once that caller is the
+  leaf again or has returned.
+- DSU roots (M11.1): logical self-loops are kept only for a root's explicit self-reference
+  (`n->parent = n`, `parent[i] == i`); the backend drops every other one, so the frontend draws
+  every loop it receives (above the node, `edge[?loop]`). Topology and layouts ignore loops via
+  `simpleEdges`. Direct vertex tables carry their blocks' scalar fields; only the field mirroring
+  the slot index (`identity_field`) is left out of the vertex summary.
+- Headless Cytoscape does not route edges: a loop's bounding box collapses onto its node centre.
+  `cyRenderer.test.ts` stubs the collection prototype's `renderedBoundingBox` to test
+  `badgeAnchors` lifting badges above a loop.
+- New fixtures: C `matrix_min_path.c` and `out_params.c`; recorded `matrix_min_inside` (arrays)
+  and `dsu_roots_initialised` (graph). `src/test/arrayFixtures.ts` loads the array snapshots.
