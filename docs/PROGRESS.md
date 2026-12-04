@@ -7,7 +7,7 @@
 | M2 | Lexical analysis (source index, declarations, scope filter, cursors, matrix access, buffer bounds, value origins) | ✅ |
 | M3 | GDB engine (sandbox + rlimits, non-blocking MI transport, session, frame cache, into/over stepper) | ✅ |
 | M4 | Inspection pipeline (DWARF types, heap lifecycle, arrays/graphs, logical projection, C fixture integration tests) | ✅ |
-| M5 | Valgrind Memcheck audit | ⏳ |
+| M5 | Valgrind Memcheck audit (single pass: XML + xtree totals, truncation-tolerant parser, report renderer) | ✅ |
 | M6 | FastAPI WebSocket + audit API, session registry | ⏳ |
 | M7 | Hardened Docker image, seccomp, compose, docker CI job | ⏳ |
 | M8–M11 | Frontend (shell, arrays, graph, audit view) | ⏳ |
@@ -31,3 +31,8 @@
 - Integration fixtures live in `backend/tests/fixtures/c/` (AVL, Dijkstra, DSU array and
   node table, DP matrix, `int**` matrix, circular/doubly lists, quicksort, leak + UAF).
   `leak_and_uaf.c` is reusable for the M5 Memcheck tests.
+- `run_memcheck(code, stdin, settings)` is synchronous and self-contained (own workspace,
+  `audit-` prefix). Valgrind's text log is empty in `--xml=yes` mode, so heap totals come from
+  `--xtree-memory-file` and `AuditResponse.log` is rendered by `valgrind/report.py`.
+  `AuditResponse` gained `detail` (timeout/internal reason), `signal`, and per-diagnostic
+  `occurrences`. M6 must run it in a worker thread under the same concurrency bound as traces.
