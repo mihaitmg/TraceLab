@@ -75,7 +75,14 @@ export function GraphVisualizer() {
         onRelayout={relayout}
         onZoom={zoom}
       />
-      <div ref={containerRef} className="absolute inset-0" data-testid="graph-canvas" />
+      {/*
+        Cytoscape injects an unlayered `position: relative` rule for its container, which
+        beats Tailwind's layered `absolute`. The wrapper owns the positioning; the container
+        only fills it with percentage sizes, which hold under any `position`.
+      */}
+      <div className="absolute inset-0">
+        <div ref={containerRef} className="h-full w-full" data-testid="graph-canvas" />
+      </div>
       <PointerBadges nodes={graph.nodes} anchors={anchors} />
       {graph.nodes.length === 0 && (
         <div className="pointer-events-none absolute inset-0">
