@@ -2,7 +2,8 @@
  * Owns the Cytoscape instance for one visualizer: creates it once, reconciles every
  * new `ViewGraph` in place, re-runs the layout only when the drawn structure, the
  * strategy or the layout mode changes, remembers dragged nodes, frames the camera
- * after every layout and container resize, and publishes screen anchors for the HTML
+ * after every layout, container resize and (until the user moves the camera) step,
+ * and publishes screen anchors for the HTML
  * badge overlay (throttled to one update per frame).
  *
  * The visualizer is mounted only while its tab is active, so activating the tab
@@ -59,6 +60,7 @@ export function useGraphCanvas({ graph, topology, strategy, layoutMode, layoutKe
       userPanningEnabled: true,
       userZoomingEnabled: true,
       boxSelectionEnabled: false,
+      autoungrabify: false,
       selectionType: "single",
     });
     let syncFrame = 0;
@@ -162,6 +164,9 @@ export function useGraphCanvas({ graph, topology, strategy, layoutMode, layoutKe
     if (positions) {
       state.key = layoutKey;
       runLayout(cy, { strategy, positions, pinned: pinned.current, animate: hadNodes, onDone: () => { scheduleFrame.current(); } });
+    } else if (!userCamera.current) {
+      // Auto-fit stays on until the user pans or zooms: keep the step framed.
+      scheduleFrame.current();
     }
     scheduleSync.current();
   }, [graph, topology, strategy, layoutMode, layoutKey]);
