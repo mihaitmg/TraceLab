@@ -1,0 +1,35 @@
+import { describe, expect, it } from "vitest";
+import { snapshot } from "../test/builders";
+import { isCompoundElement, isTerminalEvent, parseTraceEvent, ProtocolError } from "./contracts";
+
+describe("parseTraceEvent", () => {
+  it("accepts every server event kind", () => {
+    expect(parseTraceEvent(JSON.stringify(snapshot(0))).event).toBe("snapshot");
+    expect(parseTraceEvent('{"event":"completed","total_steps":1,"exit_code":0,"signal":null,"stdout_delta":null}').event).toBe("completed");
+    expect(parseTraceEvent('{"event":"error","error_type":"X","detail":"d"}').event).toBe("error");
+    expect(parseTraceEvent('{"event":"compile_error","stderr":"boom"}').event).toBe("compile_error");
+  });
+
+  it("rejects malformed frames", () => {
+    expect(() => parseTraceEvent("not json")).toThrow(ProtocolError);
+    expect(() => parseTraceEvent("[1,2]")).toThrow(ProtocolError);
+    expect(() => parseTraceEvent('{"event":"mystery"}')).toThrow(/Unknown trace event kind/);
+  });
+
+  it("rejects snapshots from another schema version", () => {
+    expect(() => parseTraceEvent(JSON.stringify({ ...snapshot(0), schema_version: 1 }))).toThrow(/schema version/);
+  });
+});
+
+describe("guards", () => {
+  it("classifies terminal events", () => {
+    expect(isTerminalEvent(snapshot(0))).toBe(false);
+    expect(isTerminalEvent({ event: "compile_error", stderr: "" })).toBe(true);
+  });
+
+  it("distinguishes compound array elements from scalars", () => {
+    expect(isCompoundElement(3)).toBe(false);
+    expect(isCompoundElement("∞")).toBe(false);
+    expect(isCompoundElement({ fields: { a: 1 }, label: "a", value: 1, secondary: "", address: null })).toBe(true);
+  });
+});
