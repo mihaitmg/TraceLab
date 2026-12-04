@@ -10,6 +10,8 @@ import { type ShortcutAction, useGlobalShortcuts } from "./features/controls/sho
 import { CodeEditor } from "./features/editor/CodeEditor";
 import { Inspector } from "./features/inspector/Inspector";
 import { IoDrawer } from "./features/io/IoDrawer";
+import { memoryWarnings, safetyMarkers } from "./features/safety/memorySafety";
+import { MemoryWarningBanner } from "./features/safety/MemoryWarningBanner";
 import { FailureBanner } from "./features/shell/FailureBanner";
 import { PresetPicker } from "./features/shell/PresetPicker";
 import { Splitter } from "./features/shell/Splitter";
@@ -70,6 +72,10 @@ export function App() {
     [auditResult, auditSource, code, stdin],
   );
 
+  // Live memory-safety warnings belong to the step shown: the line that just executed.
+  const warnings = memoryWarnings(frame);
+  const liveMarkers = useMemo(() => safetyMarkers(warnings), [warnings]);
+
   const onResize = useCallback((fraction: number) => {
     setSplit(Math.min(0.7, Math.max(0.25, fraction)));
   }, []);
@@ -111,7 +117,9 @@ export function App() {
               readOnlyMessage={LOCKED_MESSAGE}
               onShortcut={dispatchShortcut}
               auditMarkers={auditMarkers}
+              safetyMarkers={liveMarkers}
             />
+            <MemoryWarningBanner />
             {hasTrace && (
               <div className="pointer-events-none absolute right-3 top-2 z-10 flex items-center gap-2">
                 <span className="flex items-center gap-1 rounded-md border border-slate-700 bg-slate-900/90 px-2 py-1 text-[11px] text-slate-400">

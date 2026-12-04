@@ -113,6 +113,26 @@
   box-shadow: 0 0 6px rgb(245 158 11 / 0.6);
 }
 
+/* Live memory-safety warnings of the current step (CodeEditor.tsx safety markers). */
+.tl-safety-uaf-line {
+  background: rgb(244 63 94 / 0.14);
+  box-shadow: inset -3px 0 0 #fb7185;
+}
+.tl-safety-oob-line {
+  background: rgb(245 158 11 / 0.12);
+  box-shadow: inset -3px 0 0 #fbbf24;
+}
+.tl-safety-uaf-glyph,
+.tl-safety-oob-glyph {
+  background: no-repeat center / 13px 13px var(--tl-safety-icon);
+}
+.tl-safety-uaf-glyph {
+  --tl-safety-icon: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><path d='M8 1.5 15 14.5H1z' fill='%23fb7185'/><path d='M8 6v4.2' stroke='%23450a0a' stroke-width='1.8' stroke-linecap='round'/><circle cx='8' cy='12.4' r='1' fill='%23450a0a'/></svg>");
+}
+.tl-safety-oob-glyph {
+  --tl-safety-icon: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><path d='M8 1.5 15 14.5H1z' fill='%23fbbf24'/><path d='M8 6v4.2' stroke='%23451a03' stroke-width='1.8' stroke-linecap='round'/><circle cx='8' cy='12.4' r='1' fill='%23451a03'/></svg>");
+}
+
 /* Click-to-jump: the revealed line flashes once. */
 .tl-flash-error,
 .tl-flash-warning,

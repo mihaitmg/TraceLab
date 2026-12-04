@@ -1,8 +1,9 @@
 /**
  * Monaco C editor with the current execution line highlighted (whole-line tint, gutter
- * arrow, overview ruler mark), Valgrind diagnostics marked in the gutter, line reveal
- * requests from other panels (click-to-jump), and debugger shortcuts bound while the
- * editor has focus.
+ * arrow, overview ruler mark), Valgrind diagnostics marked in the gutter, the live
+ * memory-safety warnings of the current step marked on the line that committed them,
+ * line reveal requests from other panels (click-to-jump), and debugger shortcuts bound
+ * while the editor has focus.
  */
 import Editor, { type OnMount } from "@monaco-editor/react";
 import { useEffect, useRef, useState } from "react";
@@ -11,6 +12,7 @@ import { EDITOR_THEME, type MonacoApi, type MonacoEditor, setupMonaco } from "./
 import { useEditorRequests } from "../../session/editorStore";
 import { markdownText } from "./markdown";
 import type { EditorMarker } from "../audit/auditModel";
+import type { SafetyMarker } from "../safety/memorySafety";
 import type { ShortcutAction } from "../controls/shortcuts";
 import { EDITOR_KEYBINDINGS } from "../controls/shortcuts";
 
@@ -30,9 +32,12 @@ export interface CodeEditorProps {
   onShortcut: (action: ShortcutAction) => void;
   /** Lines with Valgrind diagnostics for the code shown (empty when the report is outdated). */
   auditMarkers?: readonly EditorMarker[];
+  /** Lines whose last execution, just before the current step, read or wrote unsafe memory. */
+  safetyMarkers?: readonly SafetyMarker[];
 }
 
 const NO_MARKERS: readonly EditorMarker[] = [];
+const NO_SAFETY_MARKERS: readonly SafetyMarker[] = [];
 
 export function CodeEditor({
   code,
@@ -43,11 +48,13 @@ export function CodeEditor({
   readOnlyMessage,
   onShortcut,
   auditMarkers = NO_MARKERS,
+  safetyMarkers = NO_SAFETY_MARKERS,
 }: CodeEditorProps) {
   const editorRef = useRef<MonacoEditor | null>(null);
   const monacoRef = useRef<MonacoApi | null>(null);
   const decorationsRef = useRef<Monaco.editor.IEditorDecorationsCollection | null>(null);
   const auditRef = useRef<Monaco.editor.IEditorDecorationsCollection | null>(null);
+  const safetyRef = useRef<Monaco.editor.IEditorDecorationsCollection | null>(null);
   const flashRef = useRef<Monaco.editor.IEditorDecorationsCollection | null>(null);
   const [mounted, setMounted] = useState(false);
   const reveal = useEditorRequests((s) => s.reveal);
@@ -63,6 +70,7 @@ export function CodeEditor({
     monacoRef.current = monacoApi;
     decorationsRef.current = editor.createDecorationsCollection();
     auditRef.current = editor.createDecorationsCollection();
+    safetyRef.current = editor.createDecorationsCollection();
     flashRef.current = editor.createDecorationsCollection();
     setMounted(true);
     for (const binding of EDITOR_KEYBINDINGS) {
@@ -129,6 +137,32 @@ export function CodeEditor({
         })),
     );
   }, [mounted, auditMarkers, code]);
+
+  useEffect(() => {
+    const editor = editorRef.current;
+    const monaco = monacoRef.current;
+    const collection = safetyRef.current;
+    if (!mounted || !editor || !monaco || !collection) return;
+    const lineCount = editor.getModel()?.getLineCount() ?? 0;
+    collection.set(
+      safetyMarkers
+        .filter((m) => m.line >= 1 && m.line <= lineCount)
+        .map((marker) => {
+          const tone = marker.tone === "error" ? "uaf" : "oob";
+          return {
+            range: new monaco.Range(marker.line, 1, marker.line, 1),
+            options: {
+              isWholeLine: true,
+              className: `tl-safety-${tone}-line`,
+              glyphMarginClassName: `tl-safety-${tone}-glyph`,
+              glyphMarginHoverMessage: marker.messages.map((m) => ({ value: `**Memory safety** · ${markdownText(m)}` })),
+              overviewRuler: { color: marker.tone === "error" ? "#fb7185" : "#fbbf24", position: monaco.editor.OverviewRulerLane.Left },
+              stickiness: monaco.editor.TrackedRangeStickiness.NeverGrowsWhenTypingAtEdges,
+            },
+          };
+        }),
+    );
+  }, [mounted, safetyMarkers, code]);
 
   useEffect(() => {
     const editor = editorRef.current;
