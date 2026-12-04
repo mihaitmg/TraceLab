@@ -14,6 +14,7 @@
 | M9 | Array & matrix visualizer (bars/cells, proven cursors, value-origin slots, step diffs, matrix `[row][col]` focus, `int **` and struct-owned buffers) | ✅ |
 | M10 | Cytoscape pointer & logical graph visualizer (SVG memory cards, logical/physical views, topology-adaptive layouts with overrides, in-place reconciliation, grace window, freed/dangling/tcache styling) | ✅ |
 | M10.1 | Live-testing fixes (graph camera framing, zoom controls, node inspector, rotating-tree topology, dark dropdowns, offline Monaco guard, aligned `int **` rows, DSU fill-phase edge, websocket test race) | ✅ |
+| M10.2 | Graph canvas mount fix (Cytoscape's unlayered `position: relative` collapsed the Tailwind `absolute inset-0` container to 0px: invisible cards/edges, no pan/zoom/click), step auto-framing, strict SVG XML test | ✅ |
 | M11 | Valgrind Memory Audit tab (client + store, summary cards, categorized diagnostics with stack traces, editor markers and click-to-jump, raw report drawer) | ✅ |
 | M12 | Documentation | ⏳ |
 
@@ -121,3 +122,13 @@
   parsed into `ValgrindDiagnostic`; the auxwhat line arrives without its frames.
 - Dev smoke testing needs `TRACELAB_WORKSPACE_ROOT` outside Docker (the default `/sandbox` is
   the container tmpfs), and Vite binds `localhost` (IPv6 `::1` on some hosts).
+- Fixed (M10.2): Cytoscape adds `__________cytoscape_container` to its container and injects an
+  unlayered `.__________cytoscape_container { position: relative; }` rule. Tailwind v4 utilities
+  live in `@layer utilities`, and unlayered rules beat layered ones, so a container styled
+  `absolute inset-0` became `relative` with a 0px height: nothing drew, `fitCamera` bailed out,
+  toolbar zoom pivoted on `y = 0`, and pointer events missed the canvas. The container is now
+  `h-full w-full` inside an `absolute inset-0` wrapper; `GraphVisualizer.test.tsx` guards it.
+  Never position a Cytoscape container with Tailwind position/inset utilities.
+- Node styles keep `background-opacity: 0`: it applies to `background-color`, not the SVG image,
+  so `1` would paint a box behind every card. The camera also refits on non-structural steps
+  until the user pans or zooms.
