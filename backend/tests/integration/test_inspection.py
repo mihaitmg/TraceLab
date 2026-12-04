@@ -211,6 +211,19 @@ def test_dsu_node_table_projects_a_direct_vertex_forest(settings: Settings) -> N
     assert labels[0] == "Node 0 (rank: 2)"
 
 
+def test_dsu_table_fill_never_reads_a_fresh_block_as_an_edge(settings: Settings) -> None:
+    # Until the first join every vertex is its own root, including the step where a
+    # fresh, uninitialised block was just stored in the table.
+    run = trace("dsu_nodes.c", settings)
+    source = fixture_source("dsu_nodes.c").splitlines()
+    first_join = next(i for i, text in enumerate(source, 1) if text.strip().startswith("join("))
+    filling = [s for s in run.snapshots if s.call_stack == ["main"] and s.line <= first_join]
+    with_table = [s for s in filling if s.logical_graph and s.logical_graph.nodes]
+    assert with_table
+    for snap in with_table:
+        assert logical_edges(snap) == set(), (snap.line, logical_edges(snap))
+
+
 # --------------------------------------------------------------------------- matrices
 def test_matrix_dp_reports_row_and_column_access(settings: Settings) -> None:
     run = trace("matrix_dp.c", settings)

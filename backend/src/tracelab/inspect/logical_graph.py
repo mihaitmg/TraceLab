@@ -30,7 +30,7 @@ from tracelab.contracts.snapshot import (
     LogicalGraphPayload,
     Scalar,
 )
-from tracelab.heap.address_space import is_null_or_invalid_address
+from tracelab.heap.address_space import extract_hex_address, is_null_or_invalid_address
 from tracelab.inspect.classifier import ClassifiedFrame
 from tracelab.inspect.context import Inspectors, LogicalContainer, StepFrame
 from tracelab.inspect.graph_semantics import DiscoveredEdge, VariableRoles, vertex_domain_arrays
@@ -46,6 +46,27 @@ def vertex_id(index: int) -> str:
 def is_scalar_field(value: Any) -> bool:
     text = str(value)
     return text != "NULL" and not text.lower().startswith("0x") and not text.startswith("ptr[")
+
+
+def points_to_itself(node: GraphNode | None) -> bool:
+    """A block holding its own address in a pointer field (a self-rooted vertex).
+
+    The physical mesh omits self-loops, so this is read from the field values. An
+    adjacency-list chain node never points at itself; a table whose heads do is a
+    direct vertex table. Without this check a table still being filled (only
+    self-rooted vertices plus one fresh, uninitialised block) was read as adjacency
+    chains and the fresh block's zeroed first scalar became a spurious edge to
+    vertex 0.
+    """
+    if node is None:
+        return False
+    own = extract_hex_address(node.id)
+    if own is None:
+        return False
+    return any(
+        not is_scalar_field(value) and extract_hex_address(str(value)) == own
+        for value in node.fields.values()
+    )
 
 
 def _is_table_slot_tag(tag: str) -> bool:
@@ -111,7 +132,9 @@ class LogicalGraphBuilder:
         outgoing: dict[str, list[GraphEdge]] = {}
         for edge in physical.edges:
             outgoing.setdefault(edge.source, []).append(edge)
-        direct = any(e.source in head_index and e.target in head_index for e in physical.edges)
+        direct = any(
+            e.source in head_index and e.target in head_index for e in physical.edges
+        ) or any(points_to_itself(nodes_by_id.get(addr)) for addr in head_index)
         metric = next(iter(vertex_domain_arrays(arrays, num_v)), None)
 
         view = _TableView(heads, head_index, nodes_by_id, outgoing, metric, num_v)
