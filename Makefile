@@ -10,7 +10,8 @@ UV       := uv --directory $(BACKEND)
 .PHONY: help setup be-setup fe-setup \
         be-lint be-format be-type be-test-unit be-test-int be-test \
         fe-lint fe-type fe-test fe-build \
-        contracts contracts-check docker-test docker-test-int docker-build docker-smoke dev ci
+        contracts contracts-check docker-test docker-test-int docker-build docker-smoke \
+        dev-check dev-setup dev ci
 
 help: ## List available targets
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | \
@@ -98,9 +99,31 @@ docker-smoke: ## Boot hardened compose stack and run smoke checks
 		if [ $$status -ne 0 ]; then $(COMPOSE) logs --no-color; fi; \
 		$(COMPOSE) down --volumes; exit $$status
 
-# ---------------------------------------------------------------- aggregate
-dev: ## Run backend (reload) and frontend dev servers
-	$(UV) run uvicorn tracelab.api.app:create_app --factory --reload --port 8080 & \
-		npm --prefix $(FRONTEND) run dev; kill %1
+# ---------------------------------------------------------------- local development
+DEV_BACKEND_PORT ?= 8080
+FRONTEND_INSTALLED := $(FRONTEND)/node_modules/.package-lock.json
 
-ci: be-lint be-type be-test fe-lint fe-type fe-test fe-build contracts-check ## Every gate
+dev-check: ## Verify the tools local development needs
+	@status=0; \
+	for tool in uv node npm; do \
+		command -v $$tool >/dev/null 2>&1 || { echo "dev-check: '$$tool' is required but not on PATH" >&2; status=1; }; \
+	done; \
+	for tool in gcc gdb valgrind prlimit; do \
+		command -v $$tool >/dev/null 2>&1 || echo "dev-check: warning: '$$tool' not found; tracing and audits need gcc, gdb, valgrind and prlimit (util-linux)" >&2; \
+	done; \
+	exit $$status
+
+dev-setup: dev-check $(FRONTEND_INSTALLED) ## Sync backend deps; install frontend deps when missing or outdated
+	$(UV) sync
+
+# npm writes node_modules/.package-lock.json on every install: rebuild when it is missing
+# (no node_modules yet) or older than the manifests.
+$(FRONTEND_INSTALLED): $(FRONTEND)/package.json $(FRONTEND)/package-lock.json | dev-check
+	npm --prefix $(FRONTEND) install
+	@touch $@
+
+dev: dev-setup ## Run backend (reload) and Vite dev servers; Ctrl+C stops both
+	$(UV) run --no-sync python scripts/dev.py --port $(DEV_BACKEND_PORT)
+
+# ---------------------------------------------------------------- aggregate
+ci:be-lint be-type be-test fe-lint fe-type fe-test fe-build contracts-check ## Every gate

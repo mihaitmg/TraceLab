@@ -23,4 +23,11 @@ graph topologies in real time.
 ```bash
 make setup      # install backend (uv) and frontend (npm) dependencies
 make ci         # run every lint, typecheck, test and build gate
+make dev        # backend on :8080 (auto-reload) + Vite on :5173; Ctrl+C stops both
 ```
+
+`make dev` checks the toolchain, syncs the backend environment, installs frontend
+packages when `node_modules` is missing or older than the lockfile, and keeps
+per-session workspaces in `/tmp/tracelab-workspace` (override with
+`TRACELAB_WORKSPACE_ROOT`; `DEV_BACKEND_PORT` moves the backend). Tracing needs a
+Linux host with `gcc`, `gdb`, `valgrind` and `prlimit`; elsewhere use the Docker image.
