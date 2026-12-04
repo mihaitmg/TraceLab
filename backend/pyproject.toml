@@ -60,7 +60,7 @@ ignore = [
 [tool.mypy]
 python_version = "3.12"
 strict = true
-files = ["src", "tests"]
+files = ["src", "tests", "scripts"]
 mypy_path = "src"
 warn_unreachable = true
 plugins = ["pydantic.mypy"]
@@ -79,6 +79,10 @@ markers = [
 timeout = 60
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
+filterwarnings = [
+    # starlette.testclient still drives httpx; not actionable from this project
+    "ignore:Using `httpx` with `starlette.testclient` is deprecated",
+]
 
 [tool.coverage.run]
 source = ["tracelab"]

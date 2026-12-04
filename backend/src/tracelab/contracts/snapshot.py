@@ -17,7 +17,9 @@ Scalar = int | float | str
 
 
 class WireModel(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    # Defaulted fields are always serialized, so the exported (serialization-mode)
+    # schema marks them required and generated TypeScript types are non-optional.
+    model_config = ConfigDict(extra="forbid", json_schema_serialization_defaults_required=True)
 
 
 # --------------------------------------------------------------------- arrays
