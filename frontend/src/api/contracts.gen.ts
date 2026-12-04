@@ -50,6 +50,7 @@ export interface ArraySnapshot {
   active_indices: {
     [k: string]: number | undefined;
   };
+  frame_depth: number;
 }
 /**
  * One struct element of an array of value structs (scalar fields only).
@@ -110,6 +111,18 @@ export interface LogicalGraphPayload {
   is_forest: boolean;
 }
 export interface StackFrames {
+  locals: {
+    [k: string]: number | string | undefined;
+  };
+  callers: CallerFrame[];
+}
+/**
+ * A suspended caller on the user call stack and its scope-filtered locals.
+ */
+export interface CallerFrame {
+  depth: number;
+  function: string;
+  line: number | null;
   locals: {
     [k: string]: number | string | undefined;
   };

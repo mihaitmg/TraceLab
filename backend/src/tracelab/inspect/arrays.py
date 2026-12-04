@@ -8,6 +8,11 @@
 * ``T **`` row-pointer matrices read their row pointers, then every row, each
   in one batch. (The legacy engine silently dropped these: it reused a column
   count left over from the fixed-matrix loop.)
+
+Every snapshot records the frame that owns it (``frame_depth``). A caller's array
+resolves its cursors and matrix access in that caller's context: its suspended
+line, its own scalars, and expressions bound to them (``dp[i - 1][j]`` in
+``main`` while ``min()`` runs).
 """
 
 from __future__ import annotations
@@ -19,6 +24,7 @@ from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 
 from tracelab.analysis.c_lexicon import C_SYNTAX_KEYWORDS, extract_ordered_identifiers
+from tracelab.analysis.context import IntEvaluator, StopContext, bind_to_scalars
 from tracelab.contracts.snapshot import (
     ArrayElement,
     ArraySnapshot,
@@ -101,6 +107,35 @@ def guard_matrix_access(
 
 def typed_slice_expr(elem_type: str, address: str, length: int) -> str:
     return f"*({elem_type}[{length}]*)({address})"
+
+
+@dataclass(frozen=True, slots=True)
+class FrameView:
+    """Where an array's cursors are resolved: the frame that owns it."""
+
+    ctx: StopContext
+    scalars: Mapping[str, int]
+    evaluate: IntEvaluator
+    depth: int
+    """Index into ``call_stack`` (outermost = 0)."""
+
+
+def frame_view(
+    frame: ClassifiedFrame, step: StepFrame, level: int, evaluate: IntEvaluator
+) -> FrameView:
+    """The context of the frame ``level`` calls above the leaf (0 = the leaf itself)."""
+    depth = max(0, step.ctx.depth - level)
+    if level <= 0:
+        return FrameView(step.ctx, frame.leaf_scalars, evaluate, step.ctx.depth)
+    caller = frame.caller_at(level)
+    if caller is None:  # never captured: leaf context, nothing evaluated in the leaf
+        return FrameView(step.ctx, frame.scalars, lambda _: None, depth)
+    ctx = StopContext(
+        func=caller.func,
+        line=caller.line or 0,
+        call_stack=step.ctx.call_stack[: caller.depth + 1],
+    )
+    return FrameView(ctx, caller.scalars, bind_to_scalars(evaluate, caller.scalars), depth)
 
 
 class StructArrayReader:
@@ -224,6 +259,7 @@ class ArrayInspector:
                 all_scalars=frame.scalars,
             )
             if snap is not None:
+                snap.frame_depth = max(0, step.ctx.depth - table.frame_level)
                 out.append(snap)
 
         if linked:
@@ -231,7 +267,7 @@ class ArrayInspector:
             values = ins.evaluator.evaluate_many(exprs.values())
             for table, length in linked:
                 heads = parse_address_slots(values.get(exprs[table.address]), length)
-                self._register_heads(frame, step, table.name, table.target, heads)
+                self._register_heads(frame, step, table, table.target, heads)
                 ins.containers.register(table.address, length, heads, table.target)
         return out
 
@@ -239,14 +275,15 @@ class ArrayInspector:
         self,
         frame: ClassifiedFrame,
         step: StepFrame,
-        table: str,
+        table: PointerVar | FixedArrayVar,
         elem_type: str,
         heads: list[str | None],
     ) -> None:
+        frame.root_levels.setdefault(table.name, table.frame_level)
         for idx, addr in enumerate(heads):
             if addr is None:
                 continue
-            frame.struct_roots[f"{table}[{idx}]"] = (addr, elem_type)
+            frame.struct_roots[f"{table.name}[{idx}]"] = (addr, elem_type)
             self.ins.heap.ensure(addr, elem_type, step.step)
 
     # ------------------------------------------------------------------ pass 2
@@ -284,7 +321,7 @@ class ArrayInspector:
             expr = typed_slice_expr(buf.target, buf.address, length)
             specs.append(_ArraySpec(buf.name, expr, buf.target, length, None, buf.frame_level))
 
-        exprs = [s.expr for s in specs] + [m.name for m in frame.matrices]
+        exprs = [s.expr for s in specs] + [m.expr for m in frame.matrices]
         values = ins.evaluator.evaluate_many(exprs) if exprs else {}
 
         out: list[ArraySnapshot] = []
@@ -293,7 +330,7 @@ class ArrayInspector:
             if not raw:
                 continue
             items = parse_gdb_array(raw, max_elems=spec.length)[: spec.length]
-            cursor_scalars = frame.leaf_scalars if spec.frame_level == 0 else frame.scalars
+            view = frame_view(frame, step, spec.frame_level, ins.evaluator.evaluate_int)
             elements: list[ArrayElement]
             if spec.compound_type is not None:
                 elements = [
@@ -315,22 +352,23 @@ class ArrayInspector:
                     capacity=spec.length,
                     elements=elements,
                     active_indices=ins.cursors.active_indices(
-                        step.ctx, spec.name, cursor_scalars, len(elements)
+                        view.ctx, spec.name, view.scalars, len(elements)
                     ),
+                    frame_depth=view.depth,
                 )
             )
 
         for arr, elem_struct in stack_tables:
             heads = parse_address_slots(values.get(arr.expr), arr.length)
             if any(heads):
-                self._register_heads(frame, step, arr.name, elem_struct, heads)
+                self._register_heads(frame, step, arr, elem_struct, heads)
                 if ins.types.has_struct_links(elem_struct) and arr.frame_level == 0:
                     owner = ins.stack_addresses.get((step.ctx.depth, step.ctx.func, arr.name))
                     if owner:
                         ins.containers.register(owner, arr.length, heads, elem_struct)
 
         for matrix in frame.matrices:
-            raw = values.get(matrix.name)
+            raw = values.get(matrix.expr)
             if not raw:
                 continue
             rows: list[list[Scalar]] = []
@@ -350,6 +388,7 @@ class ArrayInspector:
                         elem_type=matrix.elem_type,
                         rows=rows,
                         cols=matrix.cols,
+                        level=matrix.frame_level,
                     )
                 )
         return out
@@ -426,6 +465,7 @@ class ArrayInspector:
                         elem_type=mat.target,
                         rows=rows,
                         cols=cols,
+                        level=mat.frame_level,
                         missing_rows={i for i in range(rows_len) if i not in readable},
                     )
                 )
@@ -440,15 +480,17 @@ class ArrayInspector:
         elem_type: str,
         rows: list[list[Scalar]],
         cols: int,
+        level: int,
         missing_rows: AbstractSet[int] = frozenset(),
     ) -> ArraySnapshot:
+        view = frame_view(frame, step, level, self.ins.evaluator.evaluate_int)
         access, ordered = self.ins.matrices.resolve(
-            step.ctx,
+            view.ctx,
             name,
             num_rows=len(rows),
             num_cols=cols,
-            scalars=frame.leaf_scalars,
-            evaluate=self.ins.evaluator.evaluate_int,
+            scalars=view.scalars,
+            evaluate=view.evaluate,
         )
         access = guard_matrix_access(access, missing_rows)
         return ArraySnapshot(
@@ -461,4 +503,5 @@ class ArrayInspector:
             rows=rows,
             access=access,
             active_indices=ordered,
+            frame_depth=view.depth,
         )

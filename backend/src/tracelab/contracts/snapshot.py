@@ -60,6 +60,9 @@ class ArraySnapshot(WireModel):
     access: MatrixAccess | None = None
     active_indices: dict[str, int] = Field(default_factory=dict)
     """Syntactically proven subscript cursors -> current value."""
+    frame_depth: int = 0
+    """Index into ``call_stack`` (outermost = 0) of the frame whose variable holds or
+    reaches this array. Cursors and matrix access are resolved in that frame."""
 
 
 # --------------------------------------------------------------------- graph
@@ -108,8 +111,22 @@ class GraphSnapshot(WireModel):
 
 
 # --------------------------------------------------------------------- frames
+class CallerFrame(WireModel):
+    """A suspended caller on the user call stack and its scope-filtered locals."""
+
+    depth: int
+    """Index into ``call_stack`` (outermost = 0)."""
+    function: str
+    line: int | None = None
+    """The line the caller is suspended on (its call site)."""
+    locals: dict[str, Scalar] = Field(default_factory=dict)
+
+
 class StackFrames(WireModel):
     locals: dict[str, Scalar] = Field(default_factory=dict)
+    """Locals of the leaf frame (``call_stack[-1]``)."""
+    callers: list[CallerFrame] = Field(default_factory=list)
+    """Every caller frame, outermost first."""
 
 
 class ValueOrigin(WireModel):

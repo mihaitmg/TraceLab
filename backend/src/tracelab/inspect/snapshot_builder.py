@@ -25,6 +25,7 @@ from tracelab.analysis.value_origins import find_origin_candidates, resolve_valu
 from tracelab.config import Settings
 from tracelab.contracts.snapshot import (
     ArraySnapshot,
+    CallerFrame,
     CompoundElement,
     ExecutionSnapshot,
     GraphSnapshot,
@@ -40,7 +41,7 @@ from tracelab.gdb.session import StopLocation
 from tracelab.heap.address_space import extract_hex_address, is_valid_heap_or_data_address
 from tracelab.heap.lifecycle import HeapLedger
 from tracelab.inspect.arrays import ArrayInspector
-from tracelab.inspect.classifier import ClassifiedFrame, FrameClassifier
+from tracelab.inspect.classifier import ClassifiedFrame, FrameClassifier, path_root
 from tracelab.inspect.context import Evaluator, Inspectors, StepFrame
 from tracelab.inspect.logical_graph import LogicalGraphBuilder
 from tracelab.inspect.pointer_crawler import PointerCrawler
@@ -131,7 +132,12 @@ class SnapshotBuilder:
         crawl = self._guard(lambda: self.crawler.crawl(classified, step_frame), None)
         if crawl is not None:
             graph = crawl.graph
-            arrays.extend(crawl.embedded_arrays)
+            for embedded in crawl.embedded_arrays:
+                # A buffer reached through a struct belongs to the nearest frame
+                # holding the root of its access path (``g`` in ``g->adj``).
+                level = classified.root_levels.get(path_root(embedded.name), 0)
+                embedded.frame_depth = max(0, ctx.depth - level)
+                arrays.append(embedded)
 
         logical: LogicalGraphPayload | None = None
         projection = self._guard(
@@ -155,7 +161,13 @@ class SnapshotBuilder:
             arrays=arrays,
             graph=graph,
             logical_graph=logical,
-            stack_frames=StackFrames(locals=classified.locals),
+            stack_frames=StackFrames(
+                locals=classified.locals,
+                callers=[
+                    CallerFrame(depth=c.depth, function=c.func, line=c.line, locals=c.locals)
+                    for c in classified.callers
+                ],
+            ),
             value_origins=origins,
             stdout_delta=stdout_delta or None,
         )

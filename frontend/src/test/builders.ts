@@ -11,7 +11,7 @@ export function snapshot(step: number, overrides: Partial<ExecutionSnapshot> = {
     arrays: [],
     graph: { nodes: [], edges: [], logical_graph: null },
     logical_graph: null,
-    stack_frames: { locals: {} },
+    stack_frames: { locals: {}, callers: [] },
     value_origins: {},
     stdout_delta: null,
     status: "running",

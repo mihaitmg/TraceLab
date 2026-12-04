@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from tracelab.gdb.frames import user_call_stack
+from tracelab.gdb.frames import user_call_stack, user_frames
 from tracelab.gdb.mi_transport import MiResult, mi_quote
 from tracelab.gdb.session import StopEvent
 from tracelab.sandbox.limits import ProcessLimits
@@ -90,6 +90,9 @@ def test_user_call_stack_filters_runtime_and_foreign_frames() -> None:
     ]
     assert user_call_stack(raw, "target.c") == ["main", "fact", "fact"]
     assert user_call_stack([], "target.c") == []
+    # Each caller is suspended on its call site; a missing line stays unknown.
+    assert user_frames(raw, "target.c") == [("main", 19), ("fact", 12), ("fact", 12)]
+    assert user_frames([{"func": "main", "file": "target.c"}], "target.c") == [("main", None)]
 
 
 def test_prlimit_argv() -> None:

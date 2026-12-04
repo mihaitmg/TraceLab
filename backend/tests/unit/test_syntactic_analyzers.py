@@ -1,10 +1,10 @@
 from tracelab.analysis.buffer_bounds import BufferBoundsInferer
 from tracelab.analysis.c_source import CSourceIndex
-from tracelab.analysis.context import StopContext
+from tracelab.analysis.context import StopContext, bind_to_scalars
 from tracelab.analysis.index_cursors import IndexCursorAnalyzer
 from tracelab.analysis.index_forest import is_self_indexed_buffer
 from tracelab.analysis.matrix_access import MatrixAccessResolver
-from tracelab.analysis.pointer_usage import is_scalar_reference_pointer
+from tracelab.analysis.pointer_usage import address_taken_names, is_scalar_reference_pointer
 from tracelab.analysis.scope_filter import ScopeFilter
 from tracelab.analysis.value_origins import (
     OriginCandidate,
@@ -267,3 +267,51 @@ def test_allocation_size_wins_over_subscript_use() -> None:
     assert bounds.infer(ctx, "grid", {}, {"rows": 3, "cols": 4, "r": 1}) == 3
     # Preprocessor lines never contribute ``< stdlib`` style bounds.
     assert "stdlib" not in bounds.bound_candidates("grid")
+
+
+# --------------------------------------------------------------------------- caller frames
+OUT_PARAMS = """\
+void swap(int *a, int *b) { int t = *a; *a = *b; *b = t; }
+void bump(int *p) { (*p)++; }
+int main(void) {
+    int x = 1, y = 2, n = 0, mask = 6, flags = 3, both = 0;
+    int vals[3] = {0, 1, 2};
+    int *cursor = &vals[1];
+    swap(&x, &y);
+    bump( & n);
+    both = mask & flags;
+    both = mask&&flags;
+    char *raw = (char *)&mask;
+    return x & y;
+}
+"""
+
+
+def test_address_taken_locals_are_found_syntactically() -> None:
+    body = CSourceIndex(OUT_PARAMS).function_body("main")
+    # ``&vals[1]`` addresses an element, ``mask & flags`` / ``mask&&flags`` / ``x & y``
+    # are binary operators; a cast before ``&`` still counts (a false positive is safe).
+    assert address_taken_names(body) == frozenset({"x", "y", "n", "mask"})
+    assert address_taken_names("{ p = &s.field; q = &node->next; }") == frozenset()
+    assert address_taken_names("{ return &head; }") == frozenset({"head"})
+    assert address_taken_names("") == frozenset()
+
+
+def test_scalars_of_another_frame_are_bound_before_evaluation() -> None:
+    sent: list[str] = []
+
+    def evaluate(expr: str) -> int | None:
+        sent.append(expr)
+        return 7
+
+    bound = bind_to_scalars(evaluate, {"i": 3, "j": 4})
+    assert bound("i - 1") == 7
+    assert bound("i * 5 + j") == 7
+    assert bound("2 * 3") == 7
+    assert sent == ["(3) - 1", "(3) * 5 + (4)", "2 * 3"]
+    # Names that are not integer locals of that frame (macros, globals, calls) are
+    # never evaluated: in the leaf frame they could mean something else.
+    assert bound("n - 1") is None
+    assert bound("f(i)") is None
+    assert bound("INT_MAX") is None
+    assert len(sent) == 3

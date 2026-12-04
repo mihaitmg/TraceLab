@@ -254,6 +254,66 @@ def test_matrix_dp_reports_row_and_column_access(settings: Settings) -> None:
     assert final.rows[3][4] == 35
 
 
+def test_caller_matrices_stay_visible_inside_a_helper(settings: Settings) -> None:
+    run = trace("matrix_min_path.c", settings)
+    assert "min path sum=12\n" in run.stdout
+    source = fixture_source("matrix_min_path.c").splitlines()
+    call_line = next(i for i, text in enumerate(source, 1) if "= min(" in text)
+
+    inside = [s for s in run.snapshots if s.call_stack == ["main", "min"]]
+    assert inside
+    for snap in inside:
+        # min() has no arrays of its own: both matrices belong to main (depth 0).
+        cost, dp = array(snap, "cost"), array(snap, "dp")
+        assert cost is not None
+        assert dp is not None
+        assert (cost.frame_depth, dp.frame_depth) == (0, 0)
+        assert dp.kind == "matrix"
+        assert dp.dimensions == [4, 5]
+
+        (caller,) = snap.stack_frames.callers
+        assert (caller.depth, caller.function, caller.line) == (0, "main", call_line)
+        i, j = caller.locals["i"], caller.locals["j"]
+        assert set(snap.stack_frames.locals) == {"a", "b"}
+        # Access and cursors are resolved in main at its call site, with main's i, j.
+        assert dp.access is not None
+        assert (dp.access.row_val, dp.access.col_val) == (i, j)
+        assert dp.access.target_repr == f"dp[i][j] -> dp[{i}][{j}]"
+        assert dp.active_indices == {"i": i, "j": j}
+        # The values read through main's base address match what min() receives.
+        assert dp.rows is not None
+        assert isinstance(i, int)
+        assert isinstance(j, int)
+        assert snap.stack_frames.locals == {"a": dp.rows[i - 1][j], "b": dp.rows[i][j - 1]}
+
+    # A leaf frame never reports caller frames, and its arrays are at its own depth.
+    in_main = [s for s in run.snapshots if s.call_stack == ["main"]]
+    assert all(not s.stack_frames.callers for s in in_main)
+    assert all(a.frame_depth == 0 for s in in_main for a in s.arrays)
+
+
+def test_caller_locals_written_through_pointers_are_fresh(settings: Settings) -> None:
+    # swap() writes main's x and y through pointers while main is suspended; main's
+    # cached locals are re-read through their addresses at every stop in swap.
+    run = trace("out_params.c", settings)
+    assert run.stdout == "x=2 y=1 steps=1\n"
+    source = fixture_source("out_params.c").splitlines()
+
+    def line_of(text: str) -> int:
+        return next(i for i, line in enumerate(source, 1) if line.strip() == text)
+
+    in_swap = {s.line: s for s in run.snapshots if s.call_stack == ["main", "swap"]}
+
+    def main_locals(line: int) -> dict[str, int | float | str]:
+        (caller,) = in_swap[line].stack_frames.callers
+        assert caller.function == "main"
+        return caller.locals
+
+    assert main_locals(line_of("*a = *b;")) == {"x": 1, "y": 2, "steps": 0}
+    assert main_locals(line_of("*b = t;")) == {"x": 2, "y": 2, "steps": 0}
+    assert main_locals(line_of("}")) == {"x": 2, "y": 1, "steps": 0}  # swap's closing brace
+
+
 def test_int_pointer_matrix_is_rendered(settings: Settings) -> None:
     run = trace("int_ptr_matrix.c", settings)
     filled = [

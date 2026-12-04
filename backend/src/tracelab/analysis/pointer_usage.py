@@ -37,6 +37,26 @@ def is_scalar_reference_pointer(body: str, ptr_name: str) -> bool:
 
 
 _OPERAND_END_RE = re.compile(r"([a-zA-Z0-9_]+|[\)\]])\s*$")
+_ADDRESS_OF_LOCAL_RE = re.compile(r"(?<!&)&(?!&)\s*([a-zA-Z_][a-zA-Z0-9_]*)\b(?!\s*(?:\[|\.|->))")
+_VALUE_END_RE = re.compile(r"([a-zA-Z0-9_]+|\])\s*$")
+
+
+@lru_cache(maxsize=256)
+def address_taken_names(body: str) -> frozenset[str]:
+    """Variables whose own address is taken in ``body`` (``swap(&x, &y)``, ``p = &head``).
+
+    While its frame is suspended, only such a variable can change: a callee writes it
+    through the pointer. ``&a[i]``, ``&s.f`` and ``&p->f`` address an element or a
+    field rather than the variable itself. The scan is deliberately liberal (a
+    ``(T *)&x`` cast counts), since a false positive only costs one extra read.
+    """
+    names: set[str] = set()
+    for match in _ADDRESS_OF_LOCAL_RE.finditer(body):
+        before = _VALUE_END_RE.search(body, 0, match.start())
+        if before is not None and before.group(1) not in C_SYNTAX_KEYWORDS | {"return", "case"}:
+            continue  # binary ``a & b``
+        names.add(match.group(1))
+    return frozenset(names)
 
 
 def _is_unary_star(text: str, star: int) -> bool:

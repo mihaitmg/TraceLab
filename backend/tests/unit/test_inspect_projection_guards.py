@@ -4,8 +4,11 @@ from __future__ import annotations
 
 from typing import Any
 
+from tracelab.analysis.context import StopContext
 from tracelab.contracts.snapshot import GraphNode, MatrixAccess, Scalar
-from tracelab.inspect.arrays import align_matrix_rows, guard_matrix_access
+from tracelab.inspect.arrays import align_matrix_rows, frame_view, guard_matrix_access
+from tracelab.inspect.classifier import CallerLocals, ClassifiedFrame, path_root
+from tracelab.inspect.context import StepFrame
 from tracelab.inspect.logical_graph import points_to_itself
 
 
@@ -69,3 +72,35 @@ def test_chain_node_pointing_elsewhere_is_not_self_rooted() -> None:
 def test_scalar_equal_to_the_address_is_ignored() -> None:
     assert not points_to_itself(_node("0x405040", {"a": 4214848}))
     assert not points_to_itself(None)
+
+
+# --------------------------------------------------------------------------- frame ownership
+def test_access_path_root_is_the_variable_it_starts_from() -> None:
+    assert path_root("g->adj") == "g"
+    assert path_root("nodes[3]->vals") == "nodes"
+    assert path_root("fact#1:node->data") == "node"
+    assert path_root("buf") == "buf"
+
+
+def test_caller_arrays_resolve_in_their_own_frame() -> None:
+    frame = ClassifiedFrame(
+        leaf_scalars={"a": 4, "b": 2},
+        callers=[CallerLocals(0, 1, "main", 30, {"i": 1, "j": 1}, {"i": 1, "j": 1})],
+    )
+    step = StepFrame(ctx=StopContext("min", 6, ("main", "min")), step=9)
+    sent: list[str] = []
+
+    def evaluate(expr: str) -> int | None:
+        sent.append(expr)
+        return 0
+
+    leaf = frame_view(frame, step, 0, evaluate)
+    assert (leaf.ctx, leaf.scalars, leaf.depth) == (step.ctx, {"a": 4, "b": 2}, 1)
+
+    caller = frame_view(frame, step, 1, evaluate)
+    assert caller.ctx == StopContext("main", 30, ("main",))
+    assert caller.scalars == {"i": 1, "j": 1}
+    assert caller.depth == 0
+    assert caller.evaluate("i - 1") == 0
+    assert caller.evaluate("a + 1") is None  # a leaf name never resolves for main
+    assert sent == ["(1) - 1"]
