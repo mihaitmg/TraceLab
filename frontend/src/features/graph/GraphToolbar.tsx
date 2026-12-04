@@ -1,6 +1,7 @@
-/** View toggle (logical / physical), topology chip, and the split Re-Layout button. */
-import { Check, ChevronDown, Cpu, Network, RotateCcw } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+/** View toggle (logical / physical), topology chip, zoom buttons and the split Re-Layout button. */
+import { Check, ChevronDown, Cpu, Minus, Network, Plus, RotateCcw } from "lucide-react";
+import { useRef, useState, type Ref } from "react";
+import { useDismiss } from "../../components/useDismiss";
 import { cn } from "../../lib/cn";
 import type { ViewMode } from "./graphModel";
 import { LAYOUT_MODES, type LayoutMode } from "./layouts";
@@ -14,11 +15,14 @@ export interface GraphToolbarProps {
   layoutMode: LayoutMode;
   onLayoutMode: (mode: LayoutMode) => void;
   onRelayout: () => void;
+  onZoom: (direction: "in" | "out") => void;
+  /** The toolbar's box: the canvas keeps graph content clear of it. */
+  ref?: Ref<HTMLDivElement>;
 }
 
-export function GraphToolbar({ view, canProject, onView, topology, layoutMode, onLayoutMode, onRelayout }: GraphToolbarProps) {
+export function GraphToolbar({ view, canProject, onView, topology, layoutMode, onLayoutMode, onRelayout, onZoom, ref }: GraphToolbarProps) {
   return (
-    <div className="pointer-events-none absolute inset-x-3 top-3 z-20 flex flex-wrap items-center justify-between gap-2">
+    <div ref={ref} className="pointer-events-none absolute inset-x-3 top-3 z-20 flex flex-wrap items-center justify-between gap-2">
       <div className="pointer-events-auto flex items-center gap-2">
         <div role="radiogroup" aria-label="Graph view" className="flex items-center gap-1 rounded-lg border border-slate-800 bg-slate-900/95 p-1 shadow-lg backdrop-blur">
           <ViewButton
@@ -47,8 +51,41 @@ export function GraphToolbar({ view, canProject, onView, topology, layoutMode, o
           </span>
         )}
       </div>
-      <LayoutMenu mode={layoutMode} onMode={onLayoutMode} onRelayout={onRelayout} />
+      <div className="pointer-events-auto flex items-center gap-2">
+        <div className="inline-flex items-stretch overflow-hidden rounded-lg border border-slate-700 bg-slate-900/95 shadow-lg" role="group" aria-label="Zoom">
+          <ZoomButton
+            label="Zoom out"
+            icon={<Minus className="size-3.5" />}
+            onClick={() => {
+              onZoom("out");
+            }}
+          />
+          <ZoomButton
+            label="Zoom in"
+            icon={<Plus className="size-3.5" />}
+            onClick={() => {
+              onZoom("in");
+            }}
+            divided
+          />
+        </div>
+        <LayoutMenu mode={layoutMode} onMode={onLayoutMode} onRelayout={onRelayout} />
+      </div>
     </div>
+  );
+}
+
+function ZoomButton({ label, icon, onClick, divided = false }: { label: string; icon: React.ReactNode; onClick: () => void; divided?: boolean }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-label={label}
+      title={label}
+      className={cn("flex w-8 cursor-pointer items-center justify-center py-1.5 text-slate-300 transition-colors hover:bg-slate-800 hover:text-white", divided && "border-l border-slate-700")}
+    >
+      {icon}
+    </button>
   );
 }
 
@@ -78,21 +115,9 @@ function LayoutMenu({ mode, onMode, onRelayout }: { mode: LayoutMode; onMode: (m
   const rootRef = useRef<HTMLDivElement | null>(null);
   const current = LAYOUT_MODES.find((m) => m.mode === mode) ?? LAYOUT_MODES[0];
 
-  useEffect(() => {
-    if (!open) return;
-    const onPointer = (event: MouseEvent) => {
-      if (rootRef.current && !rootRef.current.contains(event.target as Node)) setOpen(false);
-    };
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setOpen(false);
-    };
-    document.addEventListener("mousedown", onPointer);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("mousedown", onPointer);
-      document.removeEventListener("keydown", onKey);
-    };
-  }, [open]);
+  useDismiss(rootRef, open, () => {
+    setOpen(false);
+  });
 
   return (
     <div ref={rootRef} className="pointer-events-auto relative">

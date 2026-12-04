@@ -88,3 +88,33 @@ describe("vertex cards", () => {
     expect(svg).not.toContain("#34d399");
   });
 });
+
+describe("data URIs render in every browser", () => {
+  const images = [
+    memoryCardSvg(card()),
+    memoryCardSvg(card({ tone: "freed", dangling: true, rows: fieldRows({ c: "123 '{'", s: '"a, b #1"' }) })),
+    memoryCardSvg(card({ tone: "tcache" })),
+    vertexSvg({ index: "3", metric: "dist: 9", tone: "pointed" }),
+  ];
+
+  it("percent-encodes the markup so colours (#) and quotes cannot end the URI", () => {
+    for (const image of images) {
+      const payload = image.uri.slice("data:image/svg+xml;utf8,".length);
+      expect(payload).not.toMatch(/[#"<>\s]/);
+      expect(payload).toContain("%23");
+    }
+  });
+
+  it("gives the root element explicit pixel width and height (Firefox needs them to rasterize)", () => {
+    for (const image of images) {
+      const root = /^<svg [^>]*>/.exec(decode(image.uri))?.[0] ?? "";
+      expect(root).toContain(`width="${String(image.width)}"`);
+      expect(root).toContain(`height="${String(image.height)}"`);
+      expect(root).toContain('xmlns="http://www.w3.org/2000/svg"');
+    }
+  });
+
+  it("uses only literal colours, never CSS variables", () => {
+    for (const image of images) expect(decode(image.uri)).not.toContain("var(");
+  });
+});

@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { snapshot } from "../../test/builders";
 import { heapNode, link, viewOf } from "../../test/graphFixtures";
 import { GRAPH_STYLESHEET } from "./cyStyles";
-import { MAX_FIT_ZOOM, badgeAnchors, edgeData, fitCamera, nodeData, reconcile, runLayout } from "./cyRenderer";
+import { FIT_PADDING, MAX_FIT_ZOOM, MAX_ZOOM, MIN_ZOOM, badgeAnchors, edgeData, fitCamera, fitViewport, nodeData, reconcile, runLayout, zoomBy } from "./cyRenderer";
 import { buildViewGraph, layoutInput } from "./graphModel";
 import { pointerText, releaseTag, statusText } from "./graphText";
 import { computePositions } from "./layouts";
@@ -39,6 +39,14 @@ describe("stylesheet", () => {
     expect(active.style("target-arrow-shape")).toBe("triangle");
     expect(core.nodes("[?vertex]").first().style("shape")).toBe("ellipse");
     warn.mockRestore();
+  });
+
+  it("uses literal hex colours only (canvas rendering cannot resolve CSS variables)", () => {
+    const text = JSON.stringify(GRAPH_STYLESHEET);
+    expect(text).not.toContain("var(");
+    const colours = [...text.matchAll(/"(?:line-color|target-arrow-color|color|text-background-color|text-border-color|overlay-color)":"([^"]+)"/g)].map((m) => m[1]);
+    expect(colours.length).toBeGreaterThan(5);
+    for (const colour of colours) expect(colour).toMatch(/^#[0-9a-f]{6}$/i);
   });
 });
 
@@ -118,9 +126,82 @@ describe("layout and camera", () => {
   it("never zooms in past the readable maximum when fitting", () => {
     const core = headless();
     reconcile(core, physical([heapNode("0x1")], []), () => ({ x: 0, y: 0 }));
-    fitCamera(core);
-    expect(core.zoom()).toBeLessThanOrEqual(MAX_FIT_ZOOM);
+    vi.spyOn(core, "width").mockReturnValue(800);
+    vi.spyOn(core, "height").mockReturnValue(600);
+    expect(fitCamera(core)).toBe(true);
+    expect(core.zoom()).toBe(MAX_FIT_ZOOM);
     expect(badgeAnchors(core).has("0x1")).toBe(true);
+  });
+
+  it("waits for a canvas with a size before framing", () => {
+    const core = headless();
+    reconcile(core, physical([heapNode("0x1")], []), () => ({ x: 0, y: 0 }));
+    // A canvas inside a hidden or not yet laid out panel has no size.
+    vi.spyOn(core, "width").mockReturnValue(0);
+    vi.spyOn(core, "height").mockReturnValue(0);
+    const before = core.zoom();
+    expect(fitCamera(core)).toBe(false);
+    expect(core.zoom()).toBe(before);
+  });
+
+  it("keeps every node of a large tree inside the free canvas area", () => {
+    const core = headless();
+    const graph = viewOf("avl_tree");
+    const { nodes, edges } = layoutInput(graph);
+    const positions = computePositions("tree", nodes, edges, detectTopology(graph.nodes, graph.edges));
+    // Spread the tree far wider and taller than the canvas.
+    reconcile(core, graph, (id) => {
+      const p = positions.get(id) ?? { x: 0, y: 0 };
+      return { x: p.x * 6, y: p.y * 6 };
+    });
+    vi.spyOn(core, "width").mockReturnValue(640);
+    vi.spyOn(core, "height").mockReturnValue(420);
+    const insets = { top: 90, right: 0, bottom: 0, left: 0 };
+    expect(fitCamera(core, insets)).toBe(true);
+    expect(core.zoom()).toBeLessThan(0.35);
+    core.nodes().forEach((node) => {
+      const box = node.renderedBoundingBox({ includeOverlays: false });
+      expect(box.x1).toBeGreaterThanOrEqual(FIT_PADDING - 1);
+      expect(box.x2).toBeLessThanOrEqual(640 - FIT_PADDING + 1);
+      expect(box.y1).toBeGreaterThanOrEqual(insets.top + FIT_PADDING - 1);
+      expect(box.y2).toBeLessThanOrEqual(420 - FIT_PADDING + 1);
+    });
+  });
+
+  it("zooms around the canvas centre within the user zoom range", () => {
+    const core = headless();
+    reconcile(core, physical([heapNode("0x1")], []), () => ({ x: 0, y: 0 }));
+    vi.spyOn(core, "width").mockReturnValue(800);
+    vi.spyOn(core, "height").mockReturnValue(600);
+    zoomBy(core, 2);
+    expect(core.zoom()).toBe(2);
+    for (let i = 0; i < 10; i++) zoomBy(core, 2);
+    expect(core.zoom()).toBe(MAX_ZOOM);
+    for (let i = 0; i < 60; i++) zoomBy(core, 0.5);
+    expect(core.zoom()).toBe(MIN_ZOOM);
+  });
+});
+
+describe("fitViewport", () => {
+  const size = { width: 800, height: 600 };
+
+  it("centres a small graph in the free area at the readable maximum", () => {
+    const { zoom, pan } = fitViewport({ x1: 0, y1: 0, w: 100, h: 50 }, size, { top: 100, right: 0, bottom: 0, left: 0 });
+    expect(zoom).toBe(MAX_FIT_ZOOM);
+    // The box centre lands on the centre of the area below the 100px inset.
+    expect(pan.x + zoom * 50).toBeCloseTo(400);
+    expect(pan.y + zoom * 25).toBeCloseTo(100 + (600 - 100) / 2);
+  });
+
+  it("zooms out as far as a large graph needs", () => {
+    const { zoom, pan } = fitViewport({ x1: -2000, y1: -500, w: 4000, h: 1000 }, size);
+    expect(zoom).toBeCloseTo((800 - 2 * FIT_PADDING) / 4000);
+    expect(zoom * -2000 + pan.x).toBeCloseTo(FIT_PADDING);
+  });
+
+  it("never divides by an empty box", () => {
+    const { zoom } = fitViewport({ x1: 5, y1: 5, w: 0, h: 0 }, size);
+    expect(zoom).toBe(MAX_FIT_ZOOM);
   });
 });
 

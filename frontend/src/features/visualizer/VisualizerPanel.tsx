@@ -34,7 +34,8 @@ export function VisualizerPanel() {
         <TabButton active={tab === "arrays"} onClick={() => { choose("arrays"); }} icon={<BarChart3 className="size-3.5" />} label="Arrays & matrices" count={arrayCount} tone="sky" />
         <TabButton active={tab === "graph"} onClick={() => { choose("graph"); }} icon={<Share2 className="size-3.5" />} label="Pointers & graph" count={graphCount} tone="amber" />
       </div>
-      <div className="relative min-h-0 flex-1" role="tabpanel">
+      {/* Explicit flex sizing: each visualizer fills the panel with `min-h-0 flex-1`. */}
+      <div className="relative flex min-h-0 flex-1 flex-col" role="tabpanel">
         {tab === "arrays" ? <ArrayVisualizer key={`arrays-${String(runId)}`} /> : <GraphVisualizer key={`graph-${String(runId)}`} />}
       </div>
     </section>

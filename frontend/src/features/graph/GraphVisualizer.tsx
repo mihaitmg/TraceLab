@@ -4,9 +4,10 @@
  * reconciled in place between steps.
  */
 import { Share2 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { EmptyState } from "../../components/EmptyState";
 import { useTrace } from "../../session/traceStore";
+import type { Insets } from "./cyRenderer";
 import { GraphLegend } from "./GraphLegend";
 import { GraphToolbar } from "./GraphToolbar";
 import { GRACE_FRAMES, buildViewGraph, logicalPayload, neighbourShapes, structureKey, type ViewMode } from "./graphModel";
@@ -16,12 +17,16 @@ import { PointerBadges } from "./PointerBadges";
 import { detectTopology } from "./topology";
 import { useGraphCanvas } from "./useGraphCanvas";
 
+/** Room above the topmost cards for their floating badges (`[FREED]`, `head ↓`). */
+export const BADGE_ALLOWANCE = 44;
+
 export function GraphVisualizer() {
   const frames = useTrace((s) => s.frames);
   const cursor = useTrace((s) => s.cursor);
   const [requested, setRequested] = useState<ViewMode | null>(null);
   const [layoutMode, setLayoutMode] = useState<LayoutMode>("auto");
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const toolbarRef = useRef<HTMLDivElement | null>(null);
 
   const index = Math.min(Math.max(0, cursor), frames.length - 1);
   const frame = frames[index] ?? null;
@@ -42,12 +47,19 @@ export function GraphVisualizer() {
   const topologyLabel = useMemo(() => (topology.kind === "empty" ? "empty" : majority(topology.kind, neighbours.map((s) => s.kind))), [topology.kind, neighbours]);
   const layoutKey = useMemo(() => `${structureKey(graph)}|${strategy}`, [graph, strategy]);
 
-  const { containerRef, anchors, relayout } = useGraphCanvas({ graph, topology, strategy, layoutMode, layoutKey, onSelect: setSelectedId });
+  const insets = useCallback((): Insets => {
+    const toolbar = toolbarRef.current;
+    const top = toolbar ? toolbar.offsetTop + toolbar.offsetHeight : 0;
+    return { top: top + BADGE_ALLOWANCE, right: 0, bottom: 0, left: 0 };
+  }, []);
+
+  const { containerRef, anchors, relayout, zoom } = useGraphCanvas({ graph, topology, strategy, layoutMode, layoutKey, selectedId, onSelect: setSelectedId, insets });
   const selected = graph.nodes.find((n) => n.id === selectedId) ?? null;
 
   return (
-    <div className="relative h-full select-none overflow-hidden bg-canvas">
+    <div className="relative min-h-0 flex-1 select-none overflow-hidden bg-canvas">
       <GraphToolbar
+        ref={toolbarRef}
         view={graph.view}
         canProject={logicalPayload(frame) !== null}
         onView={(view) => {
@@ -61,6 +73,7 @@ export function GraphVisualizer() {
           else setLayoutMode(mode);
         }}
         onRelayout={relayout}
+        onZoom={zoom}
       />
       <div ref={containerRef} className="absolute inset-0" data-testid="graph-canvas" />
       <PointerBadges nodes={graph.nodes} anchors={anchors} />

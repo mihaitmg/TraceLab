@@ -1,15 +1,20 @@
 /**
  * Cytoscape adapter: differential reconciliation of a `ViewGraph` into a live `Core`,
- * layout application, and camera clamping. Existing elements are updated in place
+ * layout application, and camera framing. Existing elements are updated in place
  * inside one `cy.batch`, so stepping never wipes the canvas or moves untouched nodes.
  */
 import type { Core, LayoutOptions, NodeSingular } from "cytoscape";
 import type { ViewEdge, ViewGraph, ViewNode } from "./graphModel";
 import { separate, type Point, type Positions, type Strategy } from "./layouts";
 
-export const MIN_ZOOM = 0.35;
+/** Zoom range for user wheel/pinch and the toolbar buttons. */
+export const MIN_ZOOM = 0.02;
+export const MAX_ZOOM = 3;
+/** Fitting a small graph never zooms in past this (one card would fill the canvas). */
 export const MAX_FIT_ZOOM = 1.15;
-export const FIT_PADDING = 50;
+export const FIT_PADDING = 48;
+/** Factor of one toolbar zoom step. */
+export const ZOOM_STEP = 1.25;
 const ANIMATION_MS = 220;
 
 export interface NodeData {
@@ -111,15 +116,63 @@ export function reconcile(cy: Core, graph: ViewGraph, place: (id: string) => Poi
   return { added, removed };
 }
 
-/** Fit everything, but never zoom past a readable range. */
-export function fitCamera(cy: Core): void {
-  if (cy.nodes().empty()) return;
-  cy.fit(undefined, FIT_PADDING);
-  const zoom = cy.zoom();
-  if (zoom > MAX_FIT_ZOOM || zoom < MIN_ZOOM) {
-    cy.zoom(Math.min(MAX_FIT_ZOOM, Math.max(MIN_ZOOM, zoom)));
-    cy.center();
-  }
+/** Screen space hidden behind overlays (toolbar, pointer badges), in rendered pixels. */
+export interface Insets {
+  top: number;
+  right: number;
+  bottom: number;
+  left: number;
+}
+
+export const NO_INSETS: Insets = { top: 0, right: 0, bottom: 0, left: 0 };
+
+export interface Box {
+  x1: number;
+  y1: number;
+  w: number;
+  h: number;
+}
+
+export interface Viewport {
+  zoom: number;
+  pan: Point;
+}
+
+/**
+ * Camera that shows all of `box` inside the part of a `width` × `height` canvas left
+ * free by `insets`, with `padding` on every side. The zoom is capped at
+ * `MAX_FIT_ZOOM` only: a large graph is zoomed out as far as it takes to fit, so no
+ * node is ever left outside the visible canvas.
+ */
+export function fitViewport(box: Box, size: { width: number; height: number }, insets: Insets = NO_INSETS, padding = FIT_PADDING): Viewport {
+  const availableWidth = Math.max(1, size.width - insets.left - insets.right - 2 * padding);
+  const availableHeight = Math.max(1, size.height - insets.top - insets.bottom - 2 * padding);
+  const fit = Math.min(availableWidth / Math.max(1, box.w), availableHeight / Math.max(1, box.h));
+  const zoom = Math.min(MAX_FIT_ZOOM, Math.max(MIN_ZOOM, fit));
+  const centerX = insets.left + padding + availableWidth / 2;
+  const centerY = insets.top + padding + availableHeight / 2;
+  return { zoom, pan: { x: centerX - zoom * (box.x1 + box.w / 2), y: centerY - zoom * (box.y1 + box.h / 2) } };
+}
+
+/**
+ * Frame every node (and the edges and labels between them) inside the free part of
+ * the canvas. Returns `false` when the canvas has no size yet (hidden or not laid
+ * out), so the caller can retry once it is resized.
+ */
+export function fitCamera(cy: Core, insets: Insets = NO_INSETS): boolean {
+  if (cy.nodes().empty()) return true;
+  const width = cy.width();
+  const height = cy.height();
+  if (width <= 0 || height <= 0) return false;
+  const box = cy.elements().boundingBox({ includeLabels: true, includeOverlays: false });
+  cy.viewport(fitViewport(box, { width, height }, insets));
+  return true;
+}
+
+/** Zoom by `factor` around the centre of the canvas, within the user zoom range. */
+export function zoomBy(cy: Core, factor: number): void {
+  const level = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, cy.zoom() * factor));
+  cy.zoom({ level, renderedPosition: { x: cy.width() / 2, y: cy.height() / 2 } });
 }
 
 function sizesOf(cy: Core): Map<string, { width: number; height: number }> {
@@ -137,6 +190,7 @@ export interface LayoutRun {
   /** Nodes the user dragged: they stay where they were dropped. */
   pinned: ReadonlyMap<string, Point>;
   animate: boolean;
+  /** Called once every node is in place (the caller frames the camera). */
   onDone?: () => void;
 }
 
@@ -144,7 +198,6 @@ export function runLayout(cy: Core, run: LayoutRun): void {
   if (cy.nodes().empty()) return;
   const target = (node: NodeSingular): Point => run.pinned.get(node.id()) ?? run.positions.get(node.id()) ?? node.position();
   const finish = () => {
-    fitCamera(cy);
     run.onDone?.();
   };
 
