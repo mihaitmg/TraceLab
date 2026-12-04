@@ -43,6 +43,7 @@ MEMCHECK_FLAGS: tuple[str, ...] = (
     "--num-callers=24",
     "--error-limit=yes",
     "--child-silent-after-fork=yes",
+    "--vgdb=no",
     "--xml=yes",
     "--xtree-memory=full",
 )
