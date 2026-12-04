@@ -112,6 +112,23 @@ describe("TraceConnection", () => {
     expect(h.events.map((e) => e.event)).toEqual(["snapshot", "error"]);
   });
 
+  it("stops at the first snapshot of another schema version with a SchemaMismatch error", () => {
+    const h = harness();
+    const socket = FakeSocket.last();
+    socket.open();
+    socket.emit({ ...snapshot(0), schema_version: 2 });
+    socket.emit(snapshot(1));
+    expect(h.events).toEqual([
+      {
+        event: "error",
+        error_type: "SchemaMismatch",
+        detail: "Backend wire schema v2 does not match frontend v3 — restart the backend server",
+      },
+    ]);
+    expect(socket.closedWith).toBe(1000);
+    expect(h.connection.isActive).toBe(false);
+  });
+
   it("turns an unreadable frame into a ProtocolError and closes the socket", () => {
     const h = harness();
     const socket = FakeSocket.last();

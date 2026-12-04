@@ -53,7 +53,10 @@ export type Scalar = number | string;
 export type ArrayElement = ArraySnapshot["elements"][number];
 export type TerminalEvent = CompletedEvent | ErrorEvent | CompileErrorEvent;
 
+/** The wire schema version this frontend was built against (backend `SCHEMA_VERSION`). */
 export const SCHEMA_VERSION = 3;
+/** `error_type` of the error event synthesized when a snapshot has another schema version. */
+export const SCHEMA_MISMATCH = "SchemaMismatch";
 
 const EVENT_KINDS = new Set<string>(["snapshot", "completed", "error", "compile_error"]);
 
@@ -66,12 +69,36 @@ export function isCompoundElement(element: ArrayElement): element is CompoundEle
 }
 
 export class ProtocolError extends Error {
-  override readonly name = "ProtocolError";
+  override readonly name: string = "ProtocolError";
+}
+
+/**
+ * How to describe a snapshot of another wire version. An older backend is the usual
+ * cause (not restarted after an update); a newer one means this tab is outdated.
+ */
+export function schemaMismatchMessage(received: unknown): string {
+  const shown = typeof received === "number" || typeof received === "string" ? `v${String(received)}` : "v?";
+  const newer = typeof received === "number" && received > SCHEMA_VERSION;
+  const remedy = newer ? "reload the page to load the matching frontend" : "restart the backend server";
+  return `Backend wire schema ${shown} does not match frontend v${String(SCHEMA_VERSION)} — ${remedy}`;
+}
+
+/** A snapshot whose `schema_version` is not {@link SCHEMA_VERSION}: never rendered. */
+export class SchemaMismatchError extends ProtocolError {
+  override readonly name: string = SCHEMA_MISMATCH;
+  readonly received: unknown;
+
+  constructor(received: unknown) {
+    super(schemaMismatchMessage(received));
+    this.received = received;
+  }
 }
 
 /**
  * Parse one server frame. Only the discriminator and schema version are checked at
- * runtime: the server validates every model with Pydantic before sending it.
+ * runtime: the server validates every model with Pydantic before sending it, and a
+ * snapshot of another version throws {@link SchemaMismatchError} instead of reaching
+ * views that would misread it.
  */
 export function parseTraceEvent(raw: string): TraceEventMessage {
   let payload: unknown;
@@ -89,11 +116,7 @@ export function parseTraceEvent(raw: string): TraceEventMessage {
   }
   if (kind === "snapshot") {
     const version = (payload as { schema_version?: unknown }).schema_version;
-    if (version !== SCHEMA_VERSION) {
-      throw new ProtocolError(
-        `Snapshot schema version ${JSON.stringify(version)} does not match client version ${SCHEMA_VERSION}.`,
-      );
-    }
+    if (version !== SCHEMA_VERSION) throw new SchemaMismatchError(version);
   }
   return payload as TraceEventMessage;
 }

@@ -1,6 +1,15 @@
 import { describe, expect, it } from "vitest";
 import { snapshot } from "../test/builders";
-import { isCompoundElement, isTerminalEvent, parseTraceEvent, ProtocolError } from "./contracts";
+import {
+  isCompoundElement,
+  isTerminalEvent,
+  parseTraceEvent,
+  ProtocolError,
+  SCHEMA_MISMATCH,
+  SCHEMA_VERSION,
+  SchemaMismatchError,
+  schemaMismatchMessage,
+} from "./contracts";
 
 describe("parseTraceEvent", () => {
   it("accepts every server event kind", () => {
@@ -16,8 +25,43 @@ describe("parseTraceEvent", () => {
     expect(() => parseTraceEvent('{"event":"mystery"}')).toThrow(/Unknown trace event kind/);
   });
 
-  it("rejects snapshots from another schema version", () => {
-    expect(() => parseTraceEvent(JSON.stringify({ ...snapshot(0), schema_version: 1 }))).toThrow(/schema version/);
+  it("rejects snapshots from another schema version as a SchemaMismatch", () => {
+    const parse = () => parseTraceEvent(JSON.stringify({ ...snapshot(0), schema_version: 2 }));
+    expect(parse).toThrow(SchemaMismatchError);
+    expect(parse).toThrow(ProtocolError);
+    expect(parse).toThrow("Backend wire schema v2 does not match frontend v3 — restart the backend server");
+  });
+
+  it("tells a stale tab apart from a stale backend", () => {
+    expect(() => parseTraceEvent(JSON.stringify({ ...snapshot(0), schema_version: 4 }))).toThrow(
+      "Backend wire schema v4 does not match frontend v3 — reload the page to load the matching frontend",
+    );
+  });
+
+  it("names an unversioned snapshot without crashing", () => {
+    const unversioned: Record<string, unknown> = { ...snapshot(0) };
+    delete unversioned.schema_version;
+    let error: unknown = null;
+    try {
+      parseTraceEvent(JSON.stringify(unversioned));
+    } catch (err) {
+      error = err;
+    }
+    expect(error).toBeInstanceOf(SchemaMismatchError);
+    expect((error as SchemaMismatchError).received).toBeUndefined();
+    expect((error as SchemaMismatchError).name).toBe(SCHEMA_MISMATCH);
+    expect((error as SchemaMismatchError).message).toBe("Backend wire schema v? does not match frontend v3 — restart the backend server");
+  });
+
+  it("checks the version of snapshots only", () => {
+    expect(parseTraceEvent('{"event":"completed","total_steps":1,"exit_code":0,"signal":null,"stdout_delta":null}').event).toBe("completed");
+  });
+});
+
+describe("schemaMismatchMessage", () => {
+  it("formats the received version against the frontend's", () => {
+    expect(SCHEMA_VERSION).toBe(3);
+    expect(schemaMismatchMessage(2)).toBe("Backend wire schema v2 does not match frontend v3 — restart the backend server");
   });
 });
 

@@ -4,12 +4,13 @@
  * so starting a run, cancelling it, or unmounting a view can never leak a socket.
  */
 import { createStore, useStore } from "zustand";
-import type {
-  CompletedEvent,
-  ExecutionSnapshot,
-  TraceEventMessage,
-  TraceMode,
-  TraceStartRequest,
+import {
+  type CompletedEvent,
+  type ExecutionSnapshot,
+  SCHEMA_MISMATCH,
+  type TraceEventMessage,
+  type TraceMode,
+  type TraceStartRequest,
 } from "../api/contracts";
 import {
   CONNECTION_LOST,
@@ -26,7 +27,8 @@ import { clampIndex, stepBackIndex, stepIntoIndex, stepOutIndex, stepOverIndex }
 export type RunStatus = "idle" | "connecting" | "streaming" | "completed" | "failed" | "cancelled";
 
 export interface RunFailure {
-  kind: "compile" | "runtime" | "connection";
+  /** `schema`: the backend speaks another wire version; nothing of the run was rendered. */
+  kind: "compile" | "runtime" | "connection" | "schema";
   errorType: string;
   title: string;
   detail: string;
@@ -77,6 +79,9 @@ export const DEFAULT_SPEED_MS = 350;
 export const FLUSH_INTERVAL_MS = 40;
 
 const CONNECTION_ERRORS = new Set([SERVER_UNREACHABLE, CONNECTION_LOST, SERVER_BUSY, "ProtocolError"]);
+const SCHEMA_MISMATCH_DETAIL =
+  "Nothing from this run was rendered: snapshots of another wire version would be misread. " +
+  "After the restart (or reload), press Retry.";
 
 export interface TraceStoreDeps {
   open: (request: TraceStartRequest, callbacks: TraceCallbacks) => TraceConnection;
@@ -109,6 +114,9 @@ export function failureFromEvent(event: TraceEventMessage): RunFailure | null {
       title: "Compilation failed",
       detail: event.stderr.trim() || "The compiler reported an error without output.",
     };
+  }
+  if (event.event === "error" && event.error_type === SCHEMA_MISMATCH) {
+    return { kind: "schema", errorType: event.error_type, title: event.detail, detail: SCHEMA_MISMATCH_DETAIL };
   }
   if (event.event === "error") {
     return {
