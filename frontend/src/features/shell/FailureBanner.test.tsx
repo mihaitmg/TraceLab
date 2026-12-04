@@ -12,7 +12,7 @@ afterEach(() => {
   });
 });
 
-const MISMATCH = "Backend wire schema v2 does not match frontend v3 — restart the backend server";
+const MISMATCH = "Backend wire schema v3 does not match frontend v4 — restart the backend server";
 
 describe("FailureBanner", () => {
   it("shows a stale backend as a warning with the mismatch and a retry", () => {
@@ -45,7 +45,7 @@ describe("FailureBanner", () => {
     render(<FailureBanner />);
     const socket = FakeSocket.last();
     socket.open();
-    socket.emit({ ...snapshot(0), schema_version: 2 });
+    socket.emit({ ...snapshot(0), schema_version: 3 });
 
     expect(connection.isActive).toBe(false);
     expect(failures).toHaveLength(1);

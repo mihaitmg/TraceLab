@@ -8,7 +8,7 @@ import { arrayDepth, frameScopes, inspectedDepth, leafDepth, previousLocals, ret
 const inSwap = () => arrayFrame("quicksort_swap_before");
 
 function caller(depth: number, fn: string, line: number | null, locals: CallerFrame["locals"] = {}): CallerFrame {
-  return { depth, function: fn, line, locals };
+  return { depth, function: fn, line, locals, hazards: {} };
 }
 
 describe("frame scopes", () => {
@@ -29,14 +29,14 @@ describe("frame scopes", () => {
   it("matches a caller by depth and function, whatever its position in the list", () => {
     const frame = snapshot(1, {
       call_stack: ["main", "walk", "walk"],
-      stack_frames: { locals: { n: 0 }, callers: [caller(1, "walk", 7, { n: 1 }), caller(0, "main", 3, { total: 2 })] },
+      stack_frames: { locals: { n: 0 }, hazards: {}, callers: [caller(1, "walk", 7, { n: 1 }), caller(0, "main", 3, { total: 2 })] },
     });
     expect(scopeAt(frame, 1)).toEqual({ depth: 1, func: "walk", line: 7, locals: { n: 1 }, isLeaf: false });
     expect(scopeAt(frame, 0)).toMatchObject({ func: "main", line: 3, locals: { total: 2 } });
   });
 
   it("keeps a caller the backend sent no scope for, without a line or locals", () => {
-    const frame = snapshot(1, { call_stack: ["main", "helper", "leaf"], stack_frames: { locals: {}, callers: [caller(0, "other", 4, { x: 1 })] } });
+    const frame = snapshot(1, { call_stack: ["main", "helper", "leaf"], stack_frames: { locals: {}, hazards: {}, callers: [caller(0, "other", 4, { x: 1 })] } });
     expect(scopeAt(frame, 1)).toEqual({ depth: 1, func: "helper", line: null, locals: {}, isLeaf: false });
     // A caller entry naming another function at that depth is not this frame's scope.
     expect(scopeAt(frame, 0)).toEqual({ depth: 0, func: "main", line: null, locals: {}, isLeaf: false });
@@ -76,18 +76,18 @@ describe("previous locals", () => {
   });
 
   it("follows a caller across the call that suspended it; the callee is new", () => {
-    const previous = snapshot(1, { call_stack: ["main", "partition"], stack_frames: { locals: { i: 0, j: 2 }, callers: [caller(0, "main", 30)] } });
+    const previous = snapshot(1, { call_stack: ["main", "partition"], stack_frames: { locals: { i: 0, j: 2 }, hazards: {}, callers: [caller(0, "main", 30)] } });
     const now = snapshot(2, {
       call_stack: ["main", "partition", "swap"],
-      stack_frames: { locals: { t: 5 }, callers: [caller(0, "main", 30), caller(1, "partition", 16, { i: 1, j: 2 })] },
+      stack_frames: { locals: { t: 5 }, hazards: {}, callers: [caller(0, "main", 30), caller(1, "partition", 16, { i: 1, j: 2 })] },
     });
     expect(previousLocals(now, previous, 1)).toEqual({ i: 0, j: 2 });
     expect(previousLocals(now, previous, 2)).toBeNull();
   });
 
   it("treats a frame reached through another call chain as a new activation", () => {
-    const previous = snapshot(1, { call_stack: ["main", "left", "visit"], stack_frames: { locals: { n: 1 }, callers: [] } });
-    const now = snapshot(2, { call_stack: ["main", "right", "visit"], stack_frames: { locals: { n: 1 }, callers: [] } });
+    const previous = snapshot(1, { call_stack: ["main", "left", "visit"], stack_frames: { locals: { n: 1 }, hazards: {}, callers: [] } });
+    const now = snapshot(2, { call_stack: ["main", "right", "visit"], stack_frames: { locals: { n: 1 }, hazards: {}, callers: [] } });
     expect(previousLocals(now, previous, 2)).toBeNull();
     expect(previousLocals(now, previous, 0)).toEqual({});
   });

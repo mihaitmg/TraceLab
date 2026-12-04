@@ -10,7 +10,7 @@
 export type TraceEventMessage = ExecutionSnapshot | CompletedEvent | ErrorEvent | CompileErrorEvent;
 
 /**
- * TraceLab wire contracts, schema version 3.
+ * TraceLab wire contracts, schema version 4.
  */
 export interface TraceLabContracts {
   traceEvent: TraceEventMessage;
@@ -21,7 +21,7 @@ export interface TraceLabContracts {
 }
 export interface ExecutionSnapshot {
   event: "snapshot";
-  schema_version: 3;
+  schema_version: 4;
   step: number;
   line: number;
   source_file: string;
@@ -33,6 +33,7 @@ export interface ExecutionSnapshot {
   value_origins: {
     [k: string]: ValueOrigin | undefined;
   };
+  memory_warnings: MemoryWarning[];
   stdout_delta: string | null;
   status: "running";
 }
@@ -114,7 +115,25 @@ export interface StackFrames {
   locals: {
     [k: string]: number | string | undefined;
   };
+  hazards: {
+    [k: string]: LocalHazard | undefined;
+  };
   callers: CallerFrame[];
+}
+/**
+ * Why a local's value is unsafe to use.
+ *
+ * ``dangling``: a pointer holding the address of a released heap block.
+ * ``uaf_read`` / ``oob_read``: a value loaded through a pointer to a released block,
+ * or from outside an array's bounds; it stays tagged until the variable is assigned
+ * again or its frame returns.
+ */
+export interface LocalHazard {
+  kind: "dangling" | "uaf_read" | "oob_read";
+  address: string | null;
+  freed_via: ("free" | "tcache") | null;
+  line: number | null;
+  expression: string | null;
 }
 /**
  * A suspended caller on the user call stack and its scope-filtered locals.
@@ -126,6 +145,9 @@ export interface CallerFrame {
   locals: {
     [k: string]: number | string | undefined;
   };
+  hazards: {
+    [k: string]: LocalHazard | undefined;
+  };
 }
 /**
  * A scalar local whose value was syntactically loaded from ``array[index]``.
@@ -133,6 +155,22 @@ export interface CallerFrame {
 export interface ValueOrigin {
   array: string;
   index: number;
+}
+/**
+ * A memory-safety violation committed by the line executed just before this stop.
+ */
+export interface MemoryWarning {
+  kind: "use_after_free" | "out_of_bounds";
+  access: "read" | "write";
+  line: number;
+  function: string;
+  expression: string;
+  pointer: string;
+  address: string | null;
+  freed_via: ("free" | "tcache") | null;
+  index: number | null;
+  length: number | null;
+  target: string | null;
 }
 export interface CompletedEvent {
   event: "completed";

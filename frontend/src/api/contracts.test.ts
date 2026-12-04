@@ -26,15 +26,15 @@ describe("parseTraceEvent", () => {
   });
 
   it("rejects snapshots from another schema version as a SchemaMismatch", () => {
-    const parse = () => parseTraceEvent(JSON.stringify({ ...snapshot(0), schema_version: 2 }));
+    const parse = () => parseTraceEvent(JSON.stringify({ ...snapshot(0), schema_version: 3 }));
     expect(parse).toThrow(SchemaMismatchError);
     expect(parse).toThrow(ProtocolError);
-    expect(parse).toThrow("Backend wire schema v2 does not match frontend v3 — restart the backend server");
+    expect(parse).toThrow("Backend wire schema v3 does not match frontend v4 — restart the backend server");
   });
 
   it("tells a stale tab apart from a stale backend", () => {
-    expect(() => parseTraceEvent(JSON.stringify({ ...snapshot(0), schema_version: 4 }))).toThrow(
-      "Backend wire schema v4 does not match frontend v3 — reload the page to load the matching frontend",
+    expect(() => parseTraceEvent(JSON.stringify({ ...snapshot(0), schema_version: 5 }))).toThrow(
+      "Backend wire schema v5 does not match frontend v4 — reload the page to load the matching frontend",
     );
   });
 
@@ -50,7 +50,7 @@ describe("parseTraceEvent", () => {
     expect(error).toBeInstanceOf(SchemaMismatchError);
     expect((error as SchemaMismatchError).received).toBeUndefined();
     expect((error as SchemaMismatchError).name).toBe(SCHEMA_MISMATCH);
-    expect((error as SchemaMismatchError).message).toBe("Backend wire schema v? does not match frontend v3 — restart the backend server");
+    expect((error as SchemaMismatchError).message).toBe("Backend wire schema v? does not match frontend v4 — restart the backend server");
   });
 
   it("checks the version of snapshots only", () => {
@@ -60,8 +60,8 @@ describe("parseTraceEvent", () => {
 
 describe("schemaMismatchMessage", () => {
   it("formats the received version against the frontend's", () => {
-    expect(SCHEMA_VERSION).toBe(3);
-    expect(schemaMismatchMessage(2)).toBe("Backend wire schema v2 does not match frontend v3 — restart the backend server");
+    expect(SCHEMA_VERSION).toBe(4);
+    expect(schemaMismatchMessage(3)).toBe("Backend wire schema v3 does not match frontend v4 — restart the backend server");
   });
 });
 

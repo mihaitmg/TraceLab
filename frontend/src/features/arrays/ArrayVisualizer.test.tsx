@@ -73,7 +73,7 @@ describe("ArrayVisualizer frames", () => {
     const insideHelper = snapshot(recorded.step + 1, {
       call_stack: ["main", "fill"],
       arrays: recorded.arrays,
-      stack_frames: { locals: { k: 2 }, callers: [{ depth: 0, function: "main", line: recorded.line, locals: recorded.stack_frames.locals }] },
+      stack_frames: { locals: { k: 2 }, hazards: {}, callers: [{ depth: 0, function: "main", line: recorded.line, locals: recorded.stack_frames.locals, hazards: {} }] },
     });
     load(insideHelper);
     render(<ArrayVisualizer />);

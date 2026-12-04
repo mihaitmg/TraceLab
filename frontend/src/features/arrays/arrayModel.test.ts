@@ -167,7 +167,7 @@ describe("originSlots", () => {
   it("ignores origins in other arrays and outside the array", () => {
     const f = snapshot(1, {
       value_origins: { a: { array: "other", index: 0 }, b: { array: "values", index: 9 }, c: { array: "values", index: 1 } },
-      stack_frames: { locals: { c: 2 }, callers: [] },
+      stack_frames: { locals: { c: 2 }, hazards: {}, callers: [] },
     });
     const marks = originSlots("values", 4, f);
     expect([...marks.keys()]).toEqual([1]);

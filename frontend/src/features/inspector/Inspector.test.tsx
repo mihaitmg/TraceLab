@@ -79,7 +79,7 @@ describe("Inspector call stack", () => {
   it("marks value origins in the leaf frame only", () => {
     const frame = snapshot(4, {
       call_stack: ["main", "visit"],
-      stack_frames: { locals: { best: 7 }, callers: [{ depth: 0, function: "main", line: 12, locals: { best: 3 } }] },
+      stack_frames: { locals: { best: 7 }, hazards: {}, callers: [{ depth: 0, function: "main", line: 12, locals: { best: 3 }, hazards: {} }] },
       value_origins: { best: { array: "costs", index: 2 } },
     });
     load(frame);

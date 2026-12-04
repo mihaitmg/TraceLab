@@ -95,7 +95,7 @@ describe("trace store", () => {
   });
 
   it("maps a schema mismatch to a warning whose title is the mismatch itself", () => {
-    const message = "Backend wire schema v2 does not match frontend v3 — restart the backend server";
+    const message = "Backend wire schema v3 does not match frontend v4 — restart the backend server";
     const failure = failureFromEvent({ event: "error", error_type: "SchemaMismatch", detail: message });
     expect(failure).toMatchObject({ kind: "schema", errorType: "SchemaMismatch", title: message });
     expect(failure?.detail).toMatch(/restart/i);

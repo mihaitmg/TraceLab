@@ -3,7 +3,7 @@ import type { CompletedEvent, ExecutionSnapshot } from "../api/contracts";
 export function snapshot(step: number, overrides: Partial<ExecutionSnapshot> = {}): ExecutionSnapshot {
   return {
     event: "snapshot",
-    schema_version: 3,
+    schema_version: 4,
     step,
     line: step + 1,
     source_file: "main.c",
@@ -11,8 +11,9 @@ export function snapshot(step: number, overrides: Partial<ExecutionSnapshot> = {
     arrays: [],
     graph: { nodes: [], edges: [], logical_graph: null },
     logical_graph: null,
-    stack_frames: { locals: {}, callers: [] },
+    stack_frames: { locals: {}, hazards: {}, callers: [] },
     value_origins: {},
+    memory_warnings: [],
     stdout_delta: null,
     status: "running",
     ...overrides,

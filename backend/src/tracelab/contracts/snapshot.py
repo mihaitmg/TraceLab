@@ -1,4 +1,4 @@
-"""Canonical v3 execution-snapshot wire contract.
+"""Canonical v4 execution-snapshot wire contract.
 
 Field names of the core snapshot are preserved from the legacy engine so the
 semantics stay identical; duplicate aliases were removed. These models are the
@@ -15,9 +15,12 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-SCHEMA_VERSION: Literal[3] = 3
+SCHEMA_VERSION: Literal[4] = 4
 
 Scalar = int | float | str
+FreedVia = Literal["free", "tcache"]
+"""How a heap block was released: an observed ``free()`` call, or glibc tcache metadata
+found in its bytes (released by a path source-level tracking missed)."""
 
 
 class WireModel(BaseModel):
@@ -84,9 +87,8 @@ class GraphNode(WireModel):
     """Stack variables (or ``table[i]`` slots) currently pointing at this node."""
     self_ref_order: list[str] = Field(default_factory=list)
     """Self-referential pointer fields in declaration order (tree slot ordering)."""
-    freed_via: Literal["free", "tcache"] | None = None
-    """How a freed block was released: an observed ``free()`` call, or glibc tcache
-    metadata found in its bytes (released by a path source-level tracking missed)."""
+    freed_via: FreedVia | None = None
+    """How a freed block was released (see :data:`FreedVia`)."""
     freed_by: str | None = None
     """Pointer expression of the observed ``free()`` call (``freed_via == "free"``)."""
 
@@ -114,6 +116,49 @@ class GraphSnapshot(WireModel):
     logical_graph: LogicalGraphPayload | None = None
 
 
+# --------------------------------------------------------------------- memory safety
+class LocalHazard(WireModel):
+    """Why a local's value is unsafe to use.
+
+    ``dangling``: a pointer holding the address of a released heap block.
+    ``uaf_read`` / ``oob_read``: a value loaded through a pointer to a released block,
+    or from outside an array's bounds; it stays tagged until the variable is assigned
+    again or its frame returns.
+    """
+
+    kind: Literal["dangling", "uaf_read", "oob_read"]
+    address: str | None = None
+    """The released block the pointer holds (``dangling``) or was read from (``uaf_read``)."""
+    freed_via: FreedVia | None = None
+    line: int | None = None
+    """Line of the read that produced the value (``uaf_read`` / ``oob_read``)."""
+    expression: str | None = None
+    """The access that produced the value (``gone->id``, ``scores[k]``)."""
+
+
+class MemoryWarning(WireModel):
+    """A memory-safety violation committed by the line executed just before this stop."""
+
+    kind: Literal["use_after_free", "out_of_bounds"]
+    access: Literal["read", "write"]
+    line: int
+    """The line that performed the access."""
+    function: str
+    expression: str
+    """The access as written in the source: ``gone->id``, ``*p``, ``scores[k]``."""
+    pointer: str
+    """The pointer or array expression dereferenced or indexed: ``gone``, ``scores``."""
+    address: str | None = None
+    """The released block (``use_after_free``)."""
+    freed_via: FreedVia | None = None
+    index: int | None = None
+    """The subscript value (``out_of_bounds``)."""
+    length: int | None = None
+    """The proven element count the subscript exceeded (``out_of_bounds``)."""
+    target: str | None = None
+    """The local that received the value of a read (``stale`` in ``int stale = gone->id;``)."""
+
+
 # --------------------------------------------------------------------- frames
 class CallerFrame(WireModel):
     """A suspended caller on the user call stack and its scope-filtered locals."""
@@ -124,11 +169,15 @@ class CallerFrame(WireModel):
     line: int | None = None
     """The line the caller is suspended on (its call site)."""
     locals: dict[str, Scalar] = Field(default_factory=dict)
+    hazards: dict[str, LocalHazard] = Field(default_factory=dict)
+    """Unsafe locals of this frame, keyed like :attr:`locals`."""
 
 
 class StackFrames(WireModel):
     locals: dict[str, Scalar] = Field(default_factory=dict)
     """Locals of the leaf frame (``call_stack[-1]``)."""
+    hazards: dict[str, LocalHazard] = Field(default_factory=dict)
+    """Unsafe locals of the leaf frame, keyed like :attr:`locals`."""
     callers: list[CallerFrame] = Field(default_factory=list)
     """Every caller frame, outermost first."""
 
@@ -143,7 +192,7 @@ class ValueOrigin(WireModel):
 # --------------------------------------------------------------------- events
 class ExecutionSnapshot(WireModel):
     event: Literal["snapshot"] = "snapshot"
-    schema_version: Literal[3] = SCHEMA_VERSION
+    schema_version: Literal[4] = SCHEMA_VERSION
     step: int
     line: int
     source_file: str
@@ -153,6 +202,8 @@ class ExecutionSnapshot(WireModel):
     logical_graph: LogicalGraphPayload | None = None
     stack_frames: StackFrames = Field(default_factory=StackFrames)
     value_origins: dict[str, ValueOrigin] = Field(default_factory=dict)
+    memory_warnings: list[MemoryWarning] = Field(default_factory=list)
+    """Use-after-free and out-of-bounds accesses of the line executed since the previous stop."""
     stdout_delta: str | None = None
     status: Literal["running"] = "running"
 
