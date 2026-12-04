@@ -117,4 +117,40 @@ describe("data URIs render in every browser", () => {
   it("uses only literal colours, never CSS variables", () => {
     for (const image of images) expect(decode(image.uri)).not.toContain("var(");
   });
+
+  it("is well-formed standalone SVG for every tone, even with markup characters in the data", () => {
+    const hostile = fieldRows({ "a<b": "1 < 2 && 3 > 2", arrow: "p->next", lt: "60 '<'", amp: '"x&y"', apos: "39 '\\''" });
+    const markup = { title: "<0x405010&>", typeName: "struct A<B>&C" };
+    const tones = ["live", "pointed", "freed", "tcache", "retained"] as const;
+    const parse = (image: { uri: string; width: number; height: number }): string => {
+      const doc = new DOMParser().parseFromString(decode(image.uri), "image/svg+xml");
+      expect(doc.getElementsByTagName("parsererror")).toHaveLength(0);
+      const root = doc.documentElement;
+      expect(root.namespaceURI).toBe("http://www.w3.org/2000/svg");
+      expect(root.localName).toBe("svg");
+      expect(root.getElementsByTagName("foreignObject")).toHaveLength(0);
+      expect(Number(root.getAttribute("width"))).toBe(image.width);
+      expect(Number(root.getAttribute("height"))).toBe(image.height);
+      return root.textContent;
+    };
+
+    const cards = [
+      ...tones.map((tone) => memoryCardSvg(card({ ...markup, tone, rows: hostile }))),
+      memoryCardSvg(card({ ...markup, tone: "freed", dangling: true, rows: hostile })),
+    ];
+    for (const image of cards) {
+      // The text round-trips unescaped: nothing was dropped, split or swallowed as markup.
+      const text = parse(image);
+      expect(text).toContain("<0x405010&>");
+      expect(text).toContain("a<b:");
+      expect(text).toContain("1 < 2 && 3 > 2");
+      expect(text).toContain("p->next");
+    }
+    expect(parse(cards[0] ?? memoryCardSvg(card()))).toContain("[A<B>&C]");
+    parse(memoryCardSvg(card({ ...markup, tone: "tcache", dangling: true, rows: [] })));
+
+    const vertex = parse(vertexSvg({ index: "<&>", metric: "d->w<1&'x'", tone: "finite" }));
+    expect(vertex).toContain("Node <&>");
+    expect(vertex).toContain("d->w<1&'x'");
+  });
 });
