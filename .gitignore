@@ -26,6 +26,7 @@ vgcore.*
 .DS_Store
 
 # Coverage & tooling artifacts
+backend/build/
 .coverage
 coverage.xml
 htmlcov/

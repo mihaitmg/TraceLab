@@ -1,0 +1,123 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", "Fira Code", "Cascadia Code", ui-monospace, "SFMono-Regular", Menlo, monospace;
+
+  --color-canvas: #070d19;
+  --color-panel: #0b1220;
+  --color-panel-raised: #101a2e;
+  --color-line: #1c2840;
+  --color-line-strong: #2a3a5a;
+
+  --animate-change-pulse: change-pulse 900ms ease-out;
+  --animate-fade-in: fade-in 160ms ease-out;
+}
+
+@keyframes change-pulse {
+  0% {
+    box-shadow: 0 0 0 0 rgb(52 211 153 / 0.75);
+    background-color: rgb(6 78 59 / 0.9);
+  }
+  100% {
+    box-shadow: 0 0 0 10px rgb(52 211 153 / 0);
+  }
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+    transform: translateY(2px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    margin: 0;
+    overflow: hidden;
+  }
+
+  body {
+    background-color: var(--color-canvas);
+    color: var(--color-slate-100);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-sky-400);
+    outline-offset: 2px;
+  }
+
+  ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: var(--color-line-strong);
+    border-radius: 999px;
+    border: 2px solid transparent;
+    background-clip: content-box;
+  }
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+}
+
+/* Monaco execution-line decorations (class names set in CodeEditor.tsx). */
+.tl-active-line {
+  background: rgb(56 189 248 / 0.16);
+  box-shadow: inset 3px 0 0 #38bdf8;
+}
+.tl-prev-line {
+  background: rgb(148 163 184 / 0.06);
+}
+.tl-active-glyph {
+  background: no-repeat center / 12px 12px
+    url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='%2338bdf8'><polygon points='3,2 14,8 3,14'/></svg>");
+}
+
+input[type="range"].tl-range {
+  accent-color: var(--color-sky-500);
+}
+
+/* Timeline scrubber: transparent track so the call-depth strip behind it stays visible. */
+input[type="range"].tl-timeline {
+  appearance: none;
+  background: transparent;
+}
+input[type="range"].tl-timeline::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 999px;
+  background: rgb(148 163 184 / 0.18);
+}
+input[type="range"].tl-timeline::-moz-range-track {
+  height: 4px;
+  border-radius: 999px;
+  background: rgb(148 163 184 / 0.18);
+}
+input[type="range"].tl-timeline::-webkit-slider-thumb {
+  appearance: none;
+  margin-top: -5px;
+  width: 14px;
+  height: 14px;
+  border-radius: 999px;
+  background: var(--color-sky-400);
+  border: 2px solid var(--color-canvas);
+  box-shadow: 0 0 0 2px rgb(56 189 248 / 0.45);
+}
+input[type="range"].tl-timeline::-moz-range-thumb {
+  width: 12px;
+  height: 12px;
+  border-radius: 999px;
+  background: var(--color-sky-400);
+  border: 2px solid var(--color-canvas);
+  box-shadow: 0 0 0 2px rgb(56 189 248 / 0.45);
+}
