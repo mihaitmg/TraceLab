@@ -18,6 +18,8 @@
 | M11 | Valgrind Memory Audit tab (client + store, summary cards, categorized diagnostics with stack traces, editor markers and click-to-jump, raw report drawer) | ✅ |
 | M11.1 | Caller frames (wire `stack_frames.callers` + `ArraySnapshot.frame_depth`, clickable call stack, caller-scope arrays) and DSU root self-loops with vertex fields | ✅ |
 | M11.2 | Crash fix for snapshots without caller-frame fields (blank screen entering `quick_sort()` against a stale backend), frame-aware array card keys, top-level ErrorBoundary | ✅ |
+| M11.3 | Self-contained `make dev` (toolchain check, dependency setup, clean shutdown of both servers), wire schema v3 with a frontend version guard | ✅ |
+| M11.4 | Real-time memory safety: per-line access analysis, live use-after-free / out-of-bounds warnings, dangling and tainted locals (wire schema v4), Locals hazard tags, live warning banner and editor gutter markers | ✅ |
 | M12 | Documentation | ⏳ |
 
 ## Notes for later milestones
@@ -167,3 +169,43 @@
   error and component stack; "Reset view" calls `traceStore.reset()` (the code is kept).
 - Array cards are keyed `frame_depth:name:kind`. Each frame's arrays render under their own
   section, so recursive parameter names (`arr` at depths 1 and 2) never share a parent today.
+- Wire schema version: bump `SCHEMA_VERSION` (backend `contracts/snapshot.py`, frontend
+  `api/contracts.ts`) whenever a snapshot field is added, removed or changes meaning. The
+  frontend refuses any other version with a `SchemaMismatch` failure, so a backend left on
+  older code is reported instead of rendered. v4 added `memory_warnings` and the frames'
+  `hazards`. Recorded test fixtures may predate a field: read new fields defensively
+  (`callerFrames`, `memoryWarnings`, `scopeAt` hazards).
+- Fixed (M11.4): `parse_declaration` split a lone identifier into a type and a name
+  (`total = 0` declared `otal` of type `t`; `dist[v] = …` declared `ist`). A declarator
+  name must now be separated from its type by whitespace or `*`.
+- Memory safety (M11.4): `analysis/memory_access.py` turns one cleaned line into its
+  dereferences (`p->f`, `*p`, `a[i]`, nested chains: base, read/write, the plain local
+  receiving a read), the plain variables it assigns, and its allocations with a
+  side-effect-free size. `sizeof` operands and `&p->f` / `&a[i]` are not accesses.
+- `inspect/memory_safety.py` (`MemorySafetyMonitor`): `TraceEngine` calls
+  `SnapshotBuilder.record_pending_accesses()` before `record_pending_frees()`, so the
+  accesses of the line about to run are judged against the pre-step state (heap ledger,
+  proven bounds); the next snapshot reports them as `memory_warnings` (`line` is the
+  access line, not the stop's line) and taints the receiving local (`uaf_read` /
+  `oob_read`) until a line run in that frame assigns it again or the frame returns.
+  `dangling` is recomputed every stop from pointer values (FREED, tcache-detected or
+  PURGED blocks). Leaf values come from the frame's variables, so `p->f` and `a[i]` cost
+  no GDB round trip; nested bases are evaluated level by level, never on NULL (the AVL
+  trace costs about 8% more time).
+- Out-of-bounds needs a proven length: DWARF dimensions (stack and global arrays, struct
+  members, matrix rows, through `->` / `.` paths typed by `TypeResolver`) or the byte size
+  of a `malloc` / `calloc` / `realloc`, evaluated just before it ran and stored by
+  `BufferBoundsInferer.record_allocation()`. Inferred buffer lengths (`remember`, `infer`)
+  never declare an access out of bounds. A released address handed out again by an
+  allocation is dropped from the heap ledger (`HeapLedger.forget`), so its new owner is
+  not dangling.
+- Known limits: verdicts are delivered by the next snapshot, so an access on the last
+  line before exit, or one that crashes the program, is not reported live (the Valgrind
+  audit still reports it). Accesses are judged before the line's own `free()` calls take
+  effect, so `free(p); x = p->v;` on one line is missed. Pointer arithmetic (`*(p + i)`),
+  interior pointers and casts of expressions are not followed.
+- Frontend: `features/safety/memorySafety.ts` (warning text, gutter markers, hazard
+  badges), `MemoryWarningBanner.tsx` (overlay at the bottom of the editor, click to jump)
+  and `CodeEditor` `safetyMarkers` (`tl-safety-uaf-*` / `tl-safety-oob-*`). Locals rows
+  carry `data-hazard`. `src/test/fixtures/safetySnapshots.json` holds snapshots recorded
+  from `leak_and_uaf.c` and the backend's `out_of_bounds.c`.
