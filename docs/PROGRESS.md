@@ -8,7 +8,7 @@
 | M3 | GDB engine (sandbox + rlimits, non-blocking MI transport, session, frame cache, into/over stepper) | ✅ |
 | M4 | Inspection pipeline (DWARF types, heap lifecycle, arrays/graphs, logical projection, C fixture integration tests) | ✅ |
 | M5 | Valgrind Memcheck audit (single pass: XML + xtree totals, truncation-tolerant parser, report renderer) | ✅ |
-| M6 | FastAPI WebSocket + audit API, session registry | ⏳ |
+| M6 | FastAPI WebSocket + audit API, bounded session registry, JSON schema export | ✅ |
 | M7 | Hardened Docker image, seccomp, compose, docker CI job | ⏳ |
 | M8–M11 | Frontend (shell, arrays, graph, audit view) | ⏳ |
 | M12 | Documentation | ⏳ |
@@ -36,3 +36,12 @@
   `--xtree-memory-file` and `AuditResponse.log` is rendered by `valgrind/report.py`.
   `AuditResponse` gained `detail` (timeout/internal reason), `signal`, and per-diagnostic
   `occurrences`. M6 must run it in a worker thread under the same concurrency bound as traces.
+- API surface: `GET /api/health`, `POST /api/audit` (alias `/api/analyze/memory`, hidden from
+  OpenAPI), `WS /ws/trace`, OpenAPI at `/api/openapi.json`. App factory:
+  `tracelab.api.app:create_app` (`--factory`). WebSocket close codes: 1000 done, 1008 bad
+  request/origin/start timeout, 1013 `ServerBusy`. Same-origin only unless
+  `TRACELAB_ALLOWED_ORIGINS='["http://localhost:5173"]'`; the Vite dev proxy keeps same-origin.
+- `TRACELAB_STATIC_DIR` makes the backend serve the built frontend at `/` (Docker runtime).
+- `make contracts` runs `backend/scripts/export_schema.py` → `build/contracts.schema.json`
+  (root `TraceLabContracts`, server models in serialization mode so defaulted fields are
+  required). M8 wires `json-schema-to-typescript` to it.
