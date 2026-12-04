@@ -9,7 +9,7 @@
 | M4 | Inspection pipeline (DWARF types, heap lifecycle, arrays/graphs, logical projection, C fixture integration tests) | ✅ |
 | M5 | Valgrind Memcheck audit (single pass: XML + xtree totals, truncation-tolerant parser, report renderer) | ✅ |
 | M6 | FastAPI WebSocket + audit API, bounded session registry, JSON schema export | ✅ |
-| M7 | Hardened Docker image, seccomp, compose, docker CI job | ⏳ |
+| M7 | Hardened Docker image, seccomp, compose, entrypoint, docker CI + smoke job | ✅ |
 | M8–M11 | Frontend (shell, arrays, graph, audit view) | ⏳ |
 | M12 | Documentation | ⏳ |
 
@@ -45,3 +45,13 @@
 - `make contracts` runs `backend/scripts/export_schema.py` → `build/contracts.schema.json`
   (root `TraceLabContracts`, server models in serialization mode so defaulted fields are
   required). M8 wires `json-schema-to-typescript` to it.
+- Docker: `make docker-test` (lint + unit tests in the build, then integration tests in
+  `tracelab:test-env` under the runtime sandbox flags), `make docker-build`, and
+  `make docker-smoke` (`TRACELAB_PORT=18080` if 8080 is taken). Integration tests cannot run
+  inside `docker build`: build steps use Docker's default seccomp, which refuses GDB's
+  `personality(ADDR_NO_RANDOMIZE)`. Under the default profile the stack is randomized and
+  the address classifier's stack window no longer matches. `docker/seccomp/generate.py`
+  regenerates `tracelab.json` from pinned upstream `moby/profiles` `seccomp/v0.3.0`.
+- `frontend/.gitkeep` keeps the Docker `frontend-build` stage working until M8 scaffolds
+  the app (the stage serves a placeholder page when there is no `package.json`). M8 should
+  add the frontend CI job and the `contracts` drift check to `.github/workflows/ci.yml`.
