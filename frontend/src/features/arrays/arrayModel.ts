@@ -3,11 +3,13 @@
  *
  * Nothing here infers meaning from variable names: subscript cursors come from the
  * backend's syntactically proven `active_indices`, source slots of loaded values from
- * `value_origins`, and matrix coordinates from the resolved `access` expression.
+ * `value_origins`, matrix coordinates from the resolved `access` expression, and the
+ * frame that owns an array from its `frame_depth`.
  */
 import type { ArrayElement, ArraySnapshot, ExecutionSnapshot, GraphNode, Scalar } from "../../api/contracts";
 import { isCompoundElement } from "../../api/contracts";
 import { classifyValue } from "../../lib/format";
+import { arrayDepth, type FrameScope, leafDepth, scopeAt } from "../../session/frames";
 
 export const INFINITY = "∞";
 
@@ -220,4 +222,50 @@ export function defaultLayout(array: ArraySnapshot, cells: readonly Cell[]): Arr
 
 export function elementTypeLabel(array: ArraySnapshot): string {
   return (array.element_type || array.type || "int").replace(/\[.*$/, "").trim();
+}
+
+// ------------------------------------------------------------------ frames
+export interface ArrayGroup {
+  scope: FrameScope;
+  arrays: ArraySnapshot[];
+}
+
+export interface FrameArrays {
+  /** Arrays of the inspected frame (the leaf unless a caller is selected). */
+  inspected: ArrayGroup;
+  /** Callers of the inspected frame that hold arrays, innermost first. */
+  callers: ArrayGroup[];
+  /** Arrays owned by frames deeper than the inspected one (hidden while it is selected). */
+  hiddenDeeper: number;
+}
+
+/**
+ * Arrays grouped by the frame that owns them, as seen from the frame at `depth`: its own
+ * arrays first, then each caller's (a helper such as `min()` has none of its own while
+ * `main()` still holds `dp`). Frames deeper than `depth` are not part of that view.
+ */
+export function groupArraysByFrame(frame: ExecutionSnapshot, depth: number): FrameArrays {
+  const leaf = leafDepth(frame);
+  const inspectedAt = Math.min(leaf, Math.max(0, depth));
+  const byDepth = new Map<number, ArraySnapshot[]>();
+  let hiddenDeeper = 0;
+  for (const array of frame.arrays) {
+    const owner = arrayDepth(array, frame);
+    if (owner > inspectedAt) hiddenDeeper++;
+    else byDepth.set(owner, [...(byDepth.get(owner) ?? []), array]);
+  }
+  const group = (d: number): ArrayGroup | null => {
+    const scope = scopeAt(frame, d);
+    return scope ? { scope, arrays: byDepth.get(d) ?? [] } : null;
+  };
+  const callers: ArrayGroup[] = [];
+  for (let d = inspectedAt - 1; d >= 0; d--) {
+    const found = group(d);
+    if (found && found.arrays.length > 0) callers.push(found);
+  }
+  const inspected = group(inspectedAt) ?? {
+    scope: { depth: inspectedAt, func: frame.call_stack[inspectedAt] ?? "", line: null, locals: {}, isLeaf: inspectedAt === leaf },
+    arrays: byDepth.get(inspectedAt) ?? [],
+  };
+  return { inspected, callers, hiddenDeeper };
 }

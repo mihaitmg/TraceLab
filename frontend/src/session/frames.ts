@@ -1,0 +1,71 @@
+/**
+ * Stack frames of one recorded stop, and which one the user is inspecting.
+ *
+ * The leaf frame is `call_stack.at(-1)` with `stack_frames.locals`; every suspended
+ * caller arrives in `stack_frames.callers`. A selection names a caller by depth and
+ * function, so it survives stepping inside the same callee and lapses as soon as that
+ * caller is the leaf again or has returned.
+ */
+import type { ArraySnapshot, ExecutionSnapshot, Scalar } from "../api/contracts";
+
+export interface FrameRef {
+  /** Index into `call_stack` (outermost = 0). */
+  depth: number;
+  func: string;
+}
+
+export interface FrameScope {
+  depth: number;
+  func: string;
+  /** Where the frame is stopped: the current line for the leaf, the call site for a caller. */
+  line: number | null;
+  locals: Readonly<Record<string, Scalar | undefined>>;
+  isLeaf: boolean;
+}
+
+export function leafDepth(frame: Pick<ExecutionSnapshot, "call_stack">): number {
+  return Math.max(0, frame.call_stack.length - 1);
+}
+
+/** The selection, if it still names a suspended caller of `frame`; otherwise `null`. */
+export function retainSelection(selection: FrameRef | null, frame: ExecutionSnapshot | null): FrameRef | null {
+  if (!selection || !frame) return null;
+  const valid = selection.depth < leafDepth(frame) && frame.call_stack[selection.depth] === selection.func;
+  return valid ? selection : null;
+}
+
+/** Depth of the frame being inspected: the selected caller, or the leaf. */
+export function inspectedDepth(selection: FrameRef | null, frame: ExecutionSnapshot): number {
+  return retainSelection(selection, frame)?.depth ?? leafDepth(frame);
+}
+
+export function scopeAt(frame: ExecutionSnapshot, depth: number): FrameScope | null {
+  const leaf = leafDepth(frame);
+  const func = frame.call_stack[depth];
+  if (depth === leaf) return { depth, func: func ?? "", line: frame.line, locals: frame.stack_frames.locals, isLeaf: true };
+  if (func === undefined || depth > leaf || depth < 0) return null;
+  const caller = frame.stack_frames.callers.find((c) => c.depth === depth && c.function === func);
+  return { depth, func, line: caller?.line ?? null, locals: caller?.locals ?? {}, isLeaf: false };
+}
+
+/** Every frame of the stop, innermost first (the order of the call stack panel). */
+export function frameScopes(frame: ExecutionSnapshot): FrameScope[] {
+  const scopes: FrameScope[] = [];
+  for (let depth = leafDepth(frame); depth >= 0; depth--) {
+    const scope = scopeAt(frame, depth);
+    if (scope) scopes.push(scope);
+  }
+  return scopes;
+}
+
+/** Locals of the same activation one stop earlier, or `null` when that frame is new. */
+export function previousLocals(frame: ExecutionSnapshot, previous: ExecutionSnapshot | null, depth: number): FrameScope["locals"] | null {
+  if (!previous || previous.call_stack.length <= depth) return null;
+  if (previous.call_stack.slice(0, depth + 1).join("/") !== frame.call_stack.slice(0, depth + 1).join("/")) return null;
+  return scopeAt(previous, depth)?.locals ?? null;
+}
+
+/** The frame that owns an array (its `frame_depth`), within the stop's call stack. */
+export function arrayDepth(array: Pick<ArraySnapshot, "frame_depth">, frame: Pick<ExecutionSnapshot, "call_stack">): number {
+  return Math.min(leafDepth(frame), Math.max(0, array.frame_depth));
+}

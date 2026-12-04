@@ -12,6 +12,7 @@ import {
   defaultLayout,
   elementTypeLabel,
   findPrevious,
+  groupArraysByFrame,
   isInfinity,
   isMatrix,
   isPointerMatrix,
@@ -266,6 +267,42 @@ describe("ownership", () => {
     expect(ownerNode("s.items", [owner])).toBe(owner);
     expect(ownerNode("q->data", [owner])).toBeNull();
     expect(ownerNode("data", [owner])).toBeNull();
+  });
+});
+
+describe("frame grouping", () => {
+  const names = (arrays: readonly ArraySnapshot[]) => arrays.map((a) => a.name);
+
+  it("keeps a caller's matrices on screen while a helper without arrays runs", () => {
+    const f = frame("matrix_min_inside");
+    expect(f.call_stack).toEqual(["main", "min"]);
+    const { inspected, callers, hiddenDeeper } = groupArraysByFrame(f, 1);
+    expect(inspected.scope).toMatchObject({ depth: 1, func: "min", isLeaf: true });
+    expect(inspected.arrays).toEqual([]);
+    expect(callers.map((g) => [g.scope.func, g.scope.line, names(g.arrays)])).toEqual([["main", 30, ["cost", "dp"]]]);
+    expect(callers[0]?.scope.locals).toEqual({ i: 1, j: 1 });
+    expect(hiddenDeeper).toBe(0);
+  });
+
+  it("lists callers innermost first and skips those without arrays", () => {
+    const { inspected, callers } = groupArraysByFrame(frame("quicksort_swap_before"), 3);
+    expect(inspected.scope.func).toBe("swap");
+    expect(inspected.arrays).toEqual([]);
+    expect(callers.map((g) => [g.scope.depth, g.scope.func, names(g.arrays)])).toEqual([
+      [2, "partition", ["arr"]],
+      [0, "main", ["data"]],
+    ]);
+  });
+
+  it("shows a selected caller's own arrays and counts those of deeper frames", () => {
+    const f = frame("quicksort_swap_before");
+    const atMain = groupArraysByFrame(f, 0);
+    expect(atMain.inspected.scope).toMatchObject({ func: "main", line: 33, isLeaf: false });
+    expect(names(atMain.inspected.arrays)).toEqual(["data"]);
+    expect(atMain.callers).toEqual([]);
+    expect(atMain.hiddenDeeper).toBe(1);
+    expect(groupArraysByFrame(f, 2)).toMatchObject({ hiddenDeeper: 0, inspected: { scope: { func: "partition" } } });
+    expect(groupArraysByFrame(f, 99).inspected.scope.isLeaf).toBe(true);
   });
 });
 

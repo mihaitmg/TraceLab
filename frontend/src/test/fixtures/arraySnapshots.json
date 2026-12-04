@@ -31,7 +31,8 @@
     "dimensions": null,
     "rows": null,
     "access": null,
-    "active_indices": {}
+    "active_indices": {},
+    "frame_depth": 0
    },
    {
     "name": "arr",
@@ -55,7 +56,8 @@
     "access": null,
     "active_indices": {
      "high": 7
-    }
+    },
+    "frame_depth": 2
    }
   ],
   "graph": {
@@ -70,7 +72,25 @@
     "low": 0,
     "high": 7,
     "pivot": 19
-   }
+   },
+   "callers": [
+    {
+     "depth": 0,
+     "function": "main",
+     "line": 33,
+     "locals": {}
+    },
+    {
+     "depth": 1,
+     "function": "quick_sort",
+     "line": 25,
+     "locals": {
+      "arr": "0x7fffffffd7d0",
+      "low": 0,
+      "high": 7
+     }
+    }
+   ]
   },
   "value_origins": {
    "pivot": {
@@ -114,7 +134,8 @@
     "dimensions": null,
     "rows": null,
     "access": null,
-    "active_indices": {}
+    "active_indices": {},
+    "frame_depth": 0
    },
    {
     "name": "arr",
@@ -140,7 +161,8 @@
      "j": 3,
      "high": 7,
      "i": 0
-    }
+    },
+    "frame_depth": 2
    }
   ],
   "graph": {
@@ -154,7 +176,38 @@
     "a": "0x7fffffffd7d0",
     "b": "0x7fffffffd7dc",
     "t": 38
-   }
+   },
+   "callers": [
+    {
+     "depth": 0,
+     "function": "main",
+     "line": 33,
+     "locals": {}
+    },
+    {
+     "depth": 1,
+     "function": "quick_sort",
+     "line": 25,
+     "locals": {
+      "arr": "0x7fffffffd7d0",
+      "low": 0,
+      "high": 7
+     }
+    },
+    {
+     "depth": 2,
+     "function": "partition",
+     "line": 16,
+     "locals": {
+      "j": 3,
+      "arr": "0x7fffffffd7d0",
+      "low": 0,
+      "high": 7,
+      "pivot": 19,
+      "i": 0
+     }
+    }
+   ]
   },
   "value_origins": {},
   "stdout_delta": null,
@@ -193,7 +246,8 @@
     "dimensions": null,
     "rows": null,
     "access": null,
-    "active_indices": {}
+    "active_indices": {},
+    "frame_depth": 0
    },
    {
     "name": "arr",
@@ -219,7 +273,8 @@
      "j": 3,
      "high": 7,
      "i": 0
-    }
+    },
+    "frame_depth": 2
    }
   ],
   "graph": {
@@ -233,7 +288,38 @@
     "a": "0x7fffffffd7d0",
     "b": "0x7fffffffd7dc",
     "t": 38
-   }
+   },
+   "callers": [
+    {
+     "depth": 0,
+     "function": "main",
+     "line": 33,
+     "locals": {}
+    },
+    {
+     "depth": 1,
+     "function": "quick_sort",
+     "line": 25,
+     "locals": {
+      "arr": "0x7fffffffd7d0",
+      "low": 0,
+      "high": 7
+     }
+    },
+    {
+     "depth": 2,
+     "function": "partition",
+     "line": 16,
+     "locals": {
+      "j": 3,
+      "arr": "0x7fffffffd7d0",
+      "low": 0,
+      "high": 7,
+      "pivot": 19,
+      "i": 0
+     }
+    }
+   ]
   },
   "value_origins": {},
   "stdout_delta": null,
@@ -278,7 +364,8 @@
      "mid": 5,
      "low": 0,
      "high": 11
-    }
+    },
+    "frame_depth": 1
    }
   ],
   "graph": {
@@ -295,7 +382,15 @@
     "target": 72,
     "low": 0,
     "high": 11
-   }
+   },
+   "callers": [
+    {
+     "depth": 0,
+     "function": "main",
+     "line": 21,
+     "locals": {}
+    }
+   ]
   },
   "value_origins": {},
   "stdout_delta": null,
@@ -363,7 +458,8 @@
     "active_indices": {
      "i": 1,
      "j": 1
-    }
+    },
+    "frame_depth": 0
    },
    {
     "name": "dp",
@@ -417,7 +513,8 @@
     "active_indices": {
      "i": 1,
      "j": 1
-    }
+    },
+    "frame_depth": 0
    }
   ],
   "graph": {
@@ -430,7 +527,8 @@
    "locals": {
     "j": 1,
     "i": 1
-   }
+   },
+   "callers": []
   },
   "value_origins": {},
   "stdout_delta": null,
@@ -498,7 +596,8 @@
     "active_indices": {
      "i": 1,
      "j": 1
-    }
+    },
+    "frame_depth": 0
    },
    {
     "name": "dp",
@@ -552,7 +651,8 @@
     "active_indices": {
      "i": 1,
      "j": 1
-    }
+    },
+    "frame_depth": 0
    }
   ],
   "graph": {
@@ -565,7 +665,8 @@
    "locals": {
     "j": 1,
     "i": 1
-   }
+   },
+   "callers": []
   },
   "value_origins": {},
   "stdout_delta": null,
@@ -612,7 +713,8 @@
      "cols - 1": 3,
      "r": 0,
      "rows": 3
-    }
+    },
+    "frame_depth": 0
    }
   ],
   "graph": {
@@ -627,7 +729,157 @@
     "rows": 3,
     "cols": 4,
     "grid": "0x405010"
+   },
+   "callers": []
+  },
+  "value_origins": {},
+  "stdout_delta": null,
+  "status": "running"
+ },
+ "matrix_min_inside": {
+  "event": "snapshot",
+  "schema_version": 2,
+  "step": 84,
+  "line": 6,
+  "source_file": "target.c",
+  "call_stack": [
+   "main",
+   "min"
+  ],
+  "arrays": [
+   {
+    "name": "cost",
+    "type": "int[4][5]",
+    "kind": "matrix",
+    "element_type": "int",
+    "is_compound": false,
+    "capacity": 20,
+    "elements": [],
+    "dimensions": [
+     4,
+     5
+    ],
+    "rows": [
+     [
+      1,
+      3,
+      1,
+      2,
+      8
+     ],
+     [
+      1,
+      5,
+      1,
+      9,
+      1
+     ],
+     [
+      4,
+      2,
+      1,
+      3,
+      2
+     ],
+     [
+      7,
+      1,
+      6,
+      1,
+      1
+     ]
+    ],
+    "access": {
+     "row_var": "i",
+     "row_val": 1,
+     "col_var": "j",
+     "col_val": 1,
+     "target_repr": "cost[i][j] -> cost[1][1]"
+    },
+    "active_indices": {
+     "i": 1,
+     "j": 1
+    },
+    "frame_depth": 0
+   },
+   {
+    "name": "dp",
+    "type": "int[4][5]",
+    "kind": "matrix",
+    "element_type": "int",
+    "is_compound": false,
+    "capacity": 20,
+    "elements": [],
+    "dimensions": [
+     4,
+     5
+    ],
+    "rows": [
+     [
+      1,
+      4,
+      5,
+      7,
+      15
+     ],
+     [
+      2,
+      "\u221e",
+      "\u221e",
+      "\u221e",
+      "\u221e"
+     ],
+     [
+      "\u221e",
+      "\u221e",
+      "\u221e",
+      "\u221e",
+      "\u221e"
+     ],
+     [
+      "\u221e",
+      "\u221e",
+      "\u221e",
+      "\u221e",
+      "\u221e"
+     ]
+    ],
+    "access": {
+     "row_var": "i",
+     "row_val": 1,
+     "col_var": "j",
+     "col_val": 1,
+     "target_repr": "dp[i][j] -> dp[1][1]"
+    },
+    "active_indices": {
+     "i": 1,
+     "j": 1
+    },
+    "frame_depth": 0
    }
+  ],
+  "graph": {
+   "nodes": [],
+   "edges": [],
+   "logical_graph": null
+  },
+  "logical_graph": null,
+  "stack_frames": {
+   "locals": {
+    "a": 4,
+    "b": 2
+   },
+   "callers": [
+    {
+     "depth": 0,
+     "function": "main",
+     "line": 30,
+     "locals": {
+      "j": 1,
+      "i": 1
+     }
+    }
+   ]
   },
   "value_origins": {},
   "stdout_delta": null,

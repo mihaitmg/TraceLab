@@ -6,6 +6,7 @@
 import { AlertCircle, Grid3X3 } from "lucide-react";
 import type { ArraySnapshot, ExecutionSnapshot } from "../../api/contracts";
 import { cn } from "../../lib/cn";
+import { arrayDepth, scopeAt } from "../../session/frames";
 import { type AxisAccess, cellKey, changedCells, elementTypeLabel, findPrevious, isInfinity, isPointerMatrix, matrixFocus, matrixGeometry } from "./arrayModel";
 
 export interface MatrixCardProps {
@@ -18,7 +19,9 @@ export function MatrixCard({ matrix, frame, previous }: MatrixCardProps) {
   const geometry = matrixGeometry(matrix);
   const focus = matrixFocus(matrix, geometry);
   const changed = changedCells(matrix, findPrevious(matrix, previous));
-  const pointerMatrix = isPointerMatrix(matrix, frame.stack_frames.locals);
+  // The matrix belongs to the frame holding it, which may be a caller of the leaf.
+  const ownerLocals = scopeAt(frame, arrayDepth(matrix, frame))?.locals ?? frame.stack_frames.locals;
+  const pointerMatrix = isPointerMatrix(matrix, ownerLocals);
   const elementType = elementTypeLabel(matrix);
   const activeRow = focus.row?.inBounds ? focus.row.value : null;
   const activeCol = focus.col?.inBounds ? focus.col.value : null;

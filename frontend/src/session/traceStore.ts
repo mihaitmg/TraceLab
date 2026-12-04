@@ -20,6 +20,7 @@ import {
   type TraceCallbacks,
   type TraceConnection,
 } from "../api/traceClient";
+import { type FrameRef, inspectedDepth, retainSelection } from "./frames";
 import { clampIndex, stepBackIndex, stepIntoIndex, stepOutIndex, stepOverIndex } from "./navigation";
 
 export type RunStatus = "idle" | "connecting" | "streaming" | "completed" | "failed" | "cancelled";
@@ -43,6 +44,8 @@ export interface TraceState {
   traceMode: TraceMode;
   playing: boolean;
   speedMs: number;
+  /** A caller frame picked in the call stack panel; `null` follows the leaf frame. */
+  selectedFrame: FrameRef | null;
 }
 
 export interface TraceActions {
@@ -61,6 +64,8 @@ export interface TraceActions {
   setSpeed: (ms: number) => void;
   setTraceMode: (mode: TraceMode) => void;
   dismissFailure: () => void;
+  /** Inspect the frame at `depth` of the current stop (`null` or the leaf: follow the leaf). */
+  selectFrame: (depth: number | null) => void;
 }
 
 export type TraceStore = TraceState & TraceActions;
@@ -128,6 +133,7 @@ const initialState = (): TraceState => ({
   traceMode: "into",
   playing: false,
   speedMs: DEFAULT_SPEED_MS,
+  selectedFrame: null,
 });
 
 export function createTraceStore(deps: TraceStoreDeps = browserDeps) {
@@ -165,10 +171,16 @@ export function createTraceStore(deps: TraceStoreDeps = browserDeps) {
       }
     };
 
+    /** Move the cursor; a picked caller stays selected only while it is still a caller. */
+    const moveTo = (cursor: number, extra: Partial<TraceState> = {}) => {
+      const frame = get().frames[cursor] ?? null;
+      set({ ...extra, cursor, selectedFrame: retainSelection(get().selectedFrame, frame) });
+    };
+
     const tick = () => {
       const { cursor, frames, status } = get();
       if (cursor < frames.length - 1) {
-        set({ cursor: cursor + 1 });
+        moveTo(cursor + 1);
       } else if (status !== "connecting" && status !== "streaming") {
         stopPlayTimer();
         set({ playing: false });
@@ -184,7 +196,7 @@ export function createTraceStore(deps: TraceStoreDeps = browserDeps) {
       flush();
       stopPlayTimer();
       const { frames, cursor } = get();
-      set({ playing: false, cursor: next(frames, cursor) });
+      moveTo(next(frames, cursor), { playing: false });
     };
 
     const start = (request: TraceStartRequest) => {
@@ -279,7 +291,7 @@ export function createTraceStore(deps: TraceStoreDeps = browserDeps) {
         const { frames, cursor, status } = get();
         if (frames.length === 0) return;
         const live = status === "connecting" || status === "streaming";
-        if (cursor >= frames.length - 1 && !live) set({ cursor: 0 });
+        if (cursor >= frames.length - 1 && !live) moveTo(0);
         set({ playing: true });
         startPlayTimer();
       },
@@ -307,6 +319,13 @@ export function createTraceStore(deps: TraceStoreDeps = browserDeps) {
       dismissFailure: () => {
         set({ failure: null });
       },
+
+      selectFrame: (depth) => {
+        const frame = selectCurrentFrame(get());
+        const func = depth === null || !frame ? undefined : frame.call_stack[depth];
+        const selection = depth !== null && func !== undefined ? { depth, func } : null;
+        set({ selectedFrame: retainSelection(selection, frame) });
+      },
     };
   });
 }
@@ -325,6 +344,12 @@ export function selectCurrentFrame(state: TraceState): ExecutionSnapshot | null 
 export function selectPreviousFrame(state: TraceState): ExecutionSnapshot | null {
   if (state.frames.length === 0 || state.cursor <= 0) return null;
   return state.frames[clampIndex(state.cursor - 1, state.frames.length)] ?? null;
+}
+
+/** Depth (index into `call_stack`) of the frame being inspected at the current stop. */
+export function selectInspectedDepth(state: TraceState): number | null {
+  const frame = selectCurrentFrame(state);
+  return frame ? inspectedDepth(state.selectedFrame, frame) : null;
 }
 
 export function selectIsLive(state: TraceState): boolean {

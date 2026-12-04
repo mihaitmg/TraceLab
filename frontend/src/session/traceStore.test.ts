@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { TraceStartRequest } from "../api/contracts";
 import type { TraceCallbacks, TraceConnection } from "../api/traceClient";
 import { completed, framesWithDepths, snapshot } from "../test/builders";
-import { createTraceStore, failureFromEvent, FLUSH_INTERVAL_MS, selectCurrentFrame, type TraceStoreDeps } from "./traceStore";
+import { createTraceStore, failureFromEvent, FLUSH_INTERVAL_MS, selectCurrentFrame, selectInspectedDepth, type TraceStoreDeps } from "./traceStore";
 
 function setup() {
   const opened: { request: TraceStartRequest; callbacks: TraceCallbacks; cancel: ReturnType<typeof vi.fn> }[] = [];
@@ -167,6 +167,46 @@ describe("trace store", () => {
     flushTimers();
     tick();
     expect(store.getState().cursor).toBe(1);
+  });
+
+  it("keeps a picked caller while stepping inside its callee and follows the leaf once it returns", () => {
+    const { store, current, tick } = setup();
+    store.getState().run("x", "");
+    // main → f1 → f2, back to f1, then a second call of f2 from f1.
+    for (const f of framesWithDepths([2, 3, 3, 2, 3])) current().callbacks.onEvent(f);
+    current().callbacks.onEvent(completed(5));
+    store.getState().seek(1);
+    store.getState().selectFrame(1);
+    expect(store.getState().selectedFrame).toEqual({ depth: 1, func: "f1" });
+    expect(selectInspectedDepth(store.getState())).toBe(1);
+    store.getState().stepInto();
+    expect(store.getState().selectedFrame).toEqual({ depth: 1, func: "f1" });
+    store.getState().stepInto();
+    expect(store.getState().selectedFrame).toBeNull();
+    expect(selectInspectedDepth(store.getState())).toBe(1);
+    // Auto-play applies the same rule: the lapsed pick does not come back.
+    store.getState().play();
+    tick();
+    expect(store.getState().cursor).toBe(4);
+    expect(selectInspectedDepth(store.getState())).toBe(2);
+  });
+
+  it("ignores picks of the leaf, of frames outside the stack, and without a recording", () => {
+    const { store, current } = setup();
+    store.getState().selectFrame(0);
+    expect(store.getState().selectedFrame).toBeNull();
+    expect(selectInspectedDepth(store.getState())).toBeNull();
+    store.getState().run("x", "");
+    current().callbacks.onEvent(snapshot(0, { call_stack: ["main", "f1"] }));
+    current().callbacks.onEvent(completed(1));
+    for (const depth of [1, 5, -1, null]) {
+      store.getState().selectFrame(depth);
+      expect(store.getState().selectedFrame).toBeNull();
+    }
+    store.getState().selectFrame(0);
+    expect(store.getState().selectedFrame).toEqual({ depth: 0, func: "main" });
+    store.getState().selectFrame(null);
+    expect(store.getState().selectedFrame).toBeNull();
   });
 
   it("clamps the playback speed", () => {
