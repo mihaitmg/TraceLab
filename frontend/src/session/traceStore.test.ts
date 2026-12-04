@@ -1,0 +1,187 @@
+import { describe, expect, it, vi } from "vitest";
+import type { TraceStartRequest } from "../api/contracts";
+import type { TraceCallbacks, TraceConnection } from "../api/traceClient";
+import { completed, framesWithDepths, snapshot } from "../test/builders";
+import { createTraceStore, failureFromEvent, FLUSH_INTERVAL_MS, selectCurrentFrame, type TraceStoreDeps } from "./traceStore";
+
+function setup() {
+  const opened: { request: TraceStartRequest; callbacks: TraceCallbacks; cancel: ReturnType<typeof vi.fn> }[] = [];
+  const timers = new Map<number, { fn: () => void; ms: number; repeat: boolean }>();
+  let nextId = 1;
+  const deps: TraceStoreDeps = {
+    open: (request, callbacks) => {
+      const cancel = vi.fn();
+      opened.push({ request, callbacks, cancel });
+      return { cancel } as unknown as TraceConnection;
+    },
+    setTimer: (fn, ms) => {
+      timers.set(nextId, { fn, ms, repeat: false });
+      return nextId++;
+    },
+    clearTimer: (h) => timers.delete(h as number),
+    setRepeating: (fn, ms) => {
+      timers.set(nextId, { fn, ms, repeat: true });
+      return nextId++;
+    },
+    clearRepeating: (h) => timers.delete(h as number),
+  };
+  const store = createTraceStore(deps);
+  const fire = (repeat: boolean, times = 1) => {
+    for (let n = 0; n < times; n++) {
+      for (const [id, t] of [...timers]) {
+        if (t.repeat !== repeat) continue;
+        if (!repeat) timers.delete(id);
+        t.fn();
+      }
+    }
+  };
+  const current = () => {
+    const c = opened.at(-1);
+    if (!c) throw new Error("no connection");
+    return c;
+  };
+  return { store, opened, timers, current, flushTimers: () => { fire(false); }, tick: (times = 1) => { fire(true, times); } };
+}
+
+describe("trace store", () => {
+  it("opens a connection with the editor source, stdin and trace mode", () => {
+    const { store, current } = setup();
+    store.getState().setTraceMode("over");
+    store.getState().run("int main(){}", "5\n");
+    expect(current().request).toEqual({ action: "start", code: "int main(){}", stdin: "5\n", trace_mode: "over" });
+    expect(store.getState().status).toBe("connecting");
+    current().callbacks.onOpen?.();
+    expect(store.getState().status).toBe("streaming");
+  });
+
+  it("sends a null stdin when the field is empty", () => {
+    const { store, current } = setup();
+    store.getState().run("x", "");
+    expect(current().request.stdin).toBeNull();
+  });
+
+  it("batches snapshots and flushes them on a timer or at the terminal event", () => {
+    const { store, current, timers, flushTimers } = setup();
+    store.getState().run("x", "");
+    const cb = current().callbacks;
+    cb.onEvent(snapshot(0));
+    cb.onEvent(snapshot(1));
+    expect(store.getState().frames).toHaveLength(0);
+    expect([...timers.values()][0]?.ms).toBe(FLUSH_INTERVAL_MS);
+    flushTimers();
+    expect(store.getState().frames).toHaveLength(2);
+    cb.onEvent(snapshot(2));
+    cb.onEvent(completed(3));
+    expect(store.getState().frames).toHaveLength(3);
+    expect(store.getState().status).toBe("completed");
+    expect(store.getState().completion?.total_steps).toBe(3);
+  });
+
+  it("keeps recorded frames when the run fails mid-trace", () => {
+    const { store, current } = setup();
+    store.getState().run("x", "");
+    current().callbacks.onEvent(snapshot(0));
+    current().callbacks.onEvent({ event: "error", error_type: "StepLimitExceeded", detail: "too many" });
+    const state = store.getState();
+    expect(state.status).toBe("failed");
+    expect(state.frames).toHaveLength(1);
+    expect(state.failure).toMatchObject({ kind: "runtime", title: "Step Limit Exceeded" });
+  });
+
+  it("maps compile and connection failures", () => {
+    expect(failureFromEvent({ event: "compile_error", stderr: "main.c:1: error" })).toMatchObject({ kind: "compile", detail: "main.c:1: error" });
+    expect(failureFromEvent({ event: "error", error_type: "ServerUnreachable", detail: "x" })?.kind).toBe("connection");
+    expect(failureFromEvent(snapshot(0))).toBeNull();
+  });
+
+  it("cancels the previous connection when a new run starts and ignores its late events", () => {
+    const { store, opened } = setup();
+    store.getState().run("first", "");
+    const first = opened[0]!;
+    store.getState().run("second", "");
+    expect(first.cancel).toHaveBeenCalledOnce();
+    first.callbacks.onEvent(snapshot(0));
+    first.callbacks.onEvent(completed(1));
+    expect(store.getState().status).toBe("connecting");
+    expect(store.getState().frames).toHaveLength(0);
+  });
+
+  it("stops a live run on cancel and keeps what was recorded", () => {
+    const { store, current, flushTimers } = setup();
+    store.getState().run("x", "");
+    current().callbacks.onEvent(snapshot(0));
+    flushTimers();
+    store.getState().cancel();
+    expect(current().cancel).toHaveBeenCalledOnce();
+    expect(store.getState().status).toBe("cancelled");
+    expect(store.getState().frames).toHaveLength(1);
+  });
+
+  it("re-runs the last request", () => {
+    const { store, opened } = setup();
+    store.getState().run("code", "in");
+    store.getState().rerun();
+    expect(opened).toHaveLength(2);
+    expect(opened[1]?.request.code).toBe("code");
+  });
+
+  it("navigates with debugger verbs and stops auto-play", () => {
+    const { store, current } = setup();
+    store.getState().run("x", "");
+    for (const f of framesWithDepths([1, 2, 2, 1])) current().callbacks.onEvent(f);
+    current().callbacks.onEvent(completed(4));
+    store.getState().play();
+    store.getState().stepOver();
+    expect(store.getState().playing).toBe(false);
+    expect(store.getState().cursor).toBe(3);
+    store.getState().stepBack();
+    expect(selectCurrentFrame(store.getState())?.step).toBe(2);
+    store.getState().seek(99);
+    expect(store.getState().cursor).toBe(3);
+  });
+
+  it("auto-plays to the end, then pauses; play from the end restarts", () => {
+    const { store, current, tick } = setup();
+    store.getState().run("x", "");
+    for (const f of framesWithDepths([1, 1, 1])) current().callbacks.onEvent(f);
+    current().callbacks.onEvent(completed(3));
+    store.getState().play();
+    tick(2);
+    expect(store.getState().cursor).toBe(2);
+    tick();
+    expect(store.getState().playing).toBe(false);
+    store.getState().play();
+    expect(store.getState().cursor).toBe(0);
+  });
+
+  it("waits at the newest frame while the trace is still streaming", () => {
+    const { store, current, tick, flushTimers } = setup();
+    store.getState().run("x", "");
+    current().callbacks.onOpen?.();
+    current().callbacks.onEvent(snapshot(0));
+    flushTimers();
+    store.getState().play();
+    tick(3);
+    expect(store.getState().playing).toBe(true);
+    current().callbacks.onEvent(snapshot(1));
+    flushTimers();
+    tick();
+    expect(store.getState().cursor).toBe(1);
+  });
+
+  it("clamps the playback speed", () => {
+    const { store } = setup();
+    store.getState().setSpeed(1);
+    expect(store.getState().speedMs).toBe(40);
+    store.getState().setSpeed(99999);
+    expect(store.getState().speedMs).toBe(1500);
+  });
+
+  it("reset drops the connection and the recording", () => {
+    const { store, current } = setup();
+    store.getState().run("x", "");
+    store.getState().reset();
+    expect(current().cancel).toHaveBeenCalled();
+    expect(store.getState()).toMatchObject({ status: "idle", frames: [], lastRequest: null });
+  });
+});

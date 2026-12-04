@@ -1,0 +1,332 @@
+/**
+ * Trace session state: one run at a time, its recorded frames, the replay cursor and
+ * auto-play. The WebSocket connection lives in the store closure, never in React state,
+ * so starting a run, cancelling it, or unmounting a view can never leak a socket.
+ */
+import { createStore, useStore } from "zustand";
+import type {
+  CompletedEvent,
+  ExecutionSnapshot,
+  TraceEventMessage,
+  TraceMode,
+  TraceStartRequest,
+} from "../api/contracts";
+import {
+  CONNECTION_LOST,
+  openTrace,
+  type RetryNotice,
+  SERVER_BUSY,
+  SERVER_UNREACHABLE,
+  type TraceCallbacks,
+  type TraceConnection,
+} from "../api/traceClient";
+import { clampIndex, stepBackIndex, stepIntoIndex, stepOutIndex, stepOverIndex } from "./navigation";
+
+export type RunStatus = "idle" | "connecting" | "streaming" | "completed" | "failed" | "cancelled";
+
+export interface RunFailure {
+  kind: "compile" | "runtime" | "connection";
+  errorType: string;
+  title: string;
+  detail: string;
+}
+
+export interface TraceState {
+  status: RunStatus;
+  runId: number;
+  frames: ExecutionSnapshot[];
+  cursor: number;
+  completion: CompletedEvent | null;
+  failure: RunFailure | null;
+  retry: RetryNotice | null;
+  lastRequest: TraceStartRequest | null;
+  traceMode: TraceMode;
+  playing: boolean;
+  speedMs: number;
+}
+
+export interface TraceActions {
+  run: (code: string, stdin: string) => void;
+  rerun: () => void;
+  cancel: () => void;
+  reset: () => void;
+  seek: (index: number) => void;
+  stepInto: () => void;
+  stepOver: () => void;
+  stepOut: () => void;
+  stepBack: () => void;
+  play: () => void;
+  pause: () => void;
+  togglePlay: () => void;
+  setSpeed: (ms: number) => void;
+  setTraceMode: (mode: TraceMode) => void;
+  dismissFailure: () => void;
+}
+
+export type TraceStore = TraceState & TraceActions;
+
+export const MIN_SPEED_MS = 40;
+export const MAX_SPEED_MS = 1500;
+export const DEFAULT_SPEED_MS = 350;
+/** Incoming snapshots are appended in batches so a 2,000-step trace renders smoothly. */
+export const FLUSH_INTERVAL_MS = 40;
+
+const CONNECTION_ERRORS = new Set([SERVER_UNREACHABLE, CONNECTION_LOST, SERVER_BUSY, "ProtocolError"]);
+
+export interface TraceStoreDeps {
+  open: (request: TraceStartRequest, callbacks: TraceCallbacks) => TraceConnection;
+  setTimer: (fn: () => void, ms: number) => unknown;
+  clearTimer: (handle: unknown) => void;
+  setRepeating: (fn: () => void, ms: number) => unknown;
+  clearRepeating: (handle: unknown) => void;
+}
+
+const browserDeps: TraceStoreDeps = {
+  open: (request, callbacks) => openTrace(request, callbacks),
+  setTimer: (fn, ms) => window.setTimeout(fn, ms),
+  clearTimer: (handle) => { window.clearTimeout(handle as number); },
+  setRepeating: (fn, ms) => window.setInterval(fn, ms),
+  clearRepeating: (handle) => { window.clearInterval(handle as number); },
+};
+
+function humanize(errorType: string): string {
+  return errorType
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .replace(/_/g, " ")
+    .replace(/^./, (c) => c.toUpperCase());
+}
+
+export function failureFromEvent(event: TraceEventMessage): RunFailure | null {
+  if (event.event === "compile_error") {
+    return {
+      kind: "compile",
+      errorType: "CompileError",
+      title: "Compilation failed",
+      detail: event.stderr.trim() || "The compiler reported an error without output.",
+    };
+  }
+  if (event.event === "error") {
+    return {
+      kind: CONNECTION_ERRORS.has(event.error_type) ? "connection" : "runtime",
+      errorType: event.error_type,
+      title: humanize(event.error_type),
+      detail: event.detail,
+    };
+  }
+  return null;
+}
+
+const initialState = (): TraceState => ({
+  status: "idle",
+  runId: 0,
+  frames: [],
+  cursor: 0,
+  completion: null,
+  failure: null,
+  retry: null,
+  lastRequest: null,
+  traceMode: "into",
+  playing: false,
+  speedMs: DEFAULT_SPEED_MS,
+});
+
+export function createTraceStore(deps: TraceStoreDeps = browserDeps) {
+  let connection: TraceConnection | null = null;
+  let pending: ExecutionSnapshot[] = [];
+  let flushTimer: unknown = null;
+  let playTimer: unknown = null;
+
+  return createStore<TraceStore>()((set, get) => {
+    const stopPlayTimer = () => {
+      if (playTimer !== null) {
+        deps.clearRepeating(playTimer);
+        playTimer = null;
+      }
+    };
+
+    const flush = () => {
+      if (flushTimer !== null) {
+        deps.clearTimer(flushTimer);
+        flushTimer = null;
+      }
+      if (pending.length === 0) return;
+      const batch = pending;
+      pending = [];
+      set((s) => ({ frames: s.frames.concat(batch) }));
+    };
+
+    const dropConnection = () => {
+      connection?.cancel();
+      connection = null;
+      pending = [];
+      if (flushTimer !== null) {
+        deps.clearTimer(flushTimer);
+        flushTimer = null;
+      }
+    };
+
+    const tick = () => {
+      const { cursor, frames, status } = get();
+      if (cursor < frames.length - 1) {
+        set({ cursor: cursor + 1 });
+      } else if (status !== "connecting" && status !== "streaming") {
+        stopPlayTimer();
+        set({ playing: false });
+      }
+    };
+
+    const startPlayTimer = () => {
+      stopPlayTimer();
+      playTimer = deps.setRepeating(tick, get().speedMs);
+    };
+
+    const navigate = (next: (frames: ExecutionSnapshot[], cursor: number) => number) => {
+      flush();
+      stopPlayTimer();
+      const { frames, cursor } = get();
+      set({ playing: false, cursor: next(frames, cursor) });
+    };
+
+    const start = (request: TraceStartRequest) => {
+      dropConnection();
+      stopPlayTimer();
+      const runId = get().runId + 1;
+      set({
+        ...initialState(),
+        runId,
+        status: "connecting",
+        lastRequest: request,
+        traceMode: get().traceMode,
+        speedMs: get().speedMs,
+      });
+
+      const isCurrent = () => get().runId === runId;
+      connection = deps.open(request, {
+        onOpen: () => {
+          if (isCurrent()) set({ status: "streaming", retry: null });
+        },
+        onRetry: (notice) => {
+          if (isCurrent()) set({ status: "connecting", retry: notice });
+        },
+        onEvent: (event) => {
+          if (!isCurrent()) return;
+          if (event.event === "snapshot") {
+            pending.push(event);
+            flushTimer ??= deps.setTimer(flush, FLUSH_INTERVAL_MS);
+            return;
+          }
+          flush();
+          connection = null;
+          if (event.event === "completed") {
+            set({ status: "completed", completion: event, retry: null });
+          } else {
+            set({ status: "failed", failure: failureFromEvent(event), retry: null });
+          }
+        },
+      });
+    };
+
+    return {
+      ...initialState(),
+
+      run: (code, stdin) => {
+        start({
+          action: "start",
+          code,
+          stdin: stdin === "" ? null : stdin,
+          trace_mode: get().traceMode,
+        });
+      },
+
+      rerun: () => {
+        const request = get().lastRequest;
+        if (request) start({ ...request, trace_mode: get().traceMode });
+      },
+
+      cancel: () => {
+        const { status } = get();
+        if (status !== "connecting" && status !== "streaming") return;
+        flush();
+        dropConnection();
+        stopPlayTimer();
+        set({ status: "cancelled", playing: false, retry: null });
+      },
+
+      reset: () => {
+        dropConnection();
+        stopPlayTimer();
+        set({ ...initialState(), runId: get().runId + 1, traceMode: get().traceMode, speedMs: get().speedMs });
+      },
+
+      seek: (index) => {
+        navigate((frames) => clampIndex(Math.round(index), frames.length));
+      },
+      stepInto: () => {
+        navigate(stepIntoIndex);
+      },
+      stepOver: () => {
+        navigate(stepOverIndex);
+      },
+      stepOut: () => {
+        navigate(stepOutIndex);
+      },
+      stepBack: () => {
+        navigate(stepBackIndex);
+      },
+
+      play: () => {
+        flush();
+        const { frames, cursor, status } = get();
+        if (frames.length === 0) return;
+        const live = status === "connecting" || status === "streaming";
+        if (cursor >= frames.length - 1 && !live) set({ cursor: 0 });
+        set({ playing: true });
+        startPlayTimer();
+      },
+
+      pause: () => {
+        stopPlayTimer();
+        set({ playing: false });
+      },
+
+      togglePlay: () => {
+        if (get().playing) get().pause();
+        else get().play();
+      },
+
+      setSpeed: (ms) => {
+        const speedMs = Math.max(MIN_SPEED_MS, Math.min(MAX_SPEED_MS, Math.round(ms)));
+        set({ speedMs });
+        if (get().playing) startPlayTimer();
+      },
+
+      setTraceMode: (traceMode) => {
+        set({ traceMode });
+      },
+
+      dismissFailure: () => {
+        set({ failure: null });
+      },
+    };
+  });
+}
+
+export const traceStore = createTraceStore();
+
+export function useTrace<T>(selector: (state: TraceStore) => T): T {
+  return useStore(traceStore, selector);
+}
+
+export function selectCurrentFrame(state: TraceState): ExecutionSnapshot | null {
+  if (state.frames.length === 0) return null;
+  return state.frames[clampIndex(state.cursor, state.frames.length)] ?? null;
+}
+
+export function selectPreviousFrame(state: TraceState): ExecutionSnapshot | null {
+  if (state.frames.length === 0 || state.cursor <= 0) return null;
+  return state.frames[clampIndex(state.cursor - 1, state.frames.length)] ?? null;
+}
+
+export function selectIsLive(state: TraceState): boolean {
+  return state.status === "connecting" || state.status === "streaming";
+}
