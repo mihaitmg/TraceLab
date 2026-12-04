@@ -264,7 +264,7 @@ export function groupArraysByFrame(frame: ExecutionSnapshot, depth: number): Fra
     if (found && found.arrays.length > 0) callers.push(found);
   }
   const inspected = group(inspectedAt) ?? {
-    scope: { depth: inspectedAt, func: frame.call_stack[inspectedAt] ?? "", line: null, locals: {}, isLeaf: inspectedAt === leaf },
+    scope: { depth: inspectedAt, func: frame.call_stack[inspectedAt] ?? "", line: null, locals: {}, hazards: {}, isLeaf: inspectedAt === leaf },
     arrays: byDepth.get(inspectedAt) ?? [],
   };
   return { inspected, callers, hiddenDeeper };

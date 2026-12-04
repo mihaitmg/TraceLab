@@ -6,11 +6,16 @@
  * Every frame of the call stack can be picked: a caller shows its locals as it is
  * suspended on its call site (address-taken locals are re-read at every stop, so a
  * `swap(&x, &y)` below it is reflected), and the array view follows the pick.
+ *
+ * Unsafe locals are flagged as the backend proves them: a dangling pointer reads
+ * `→ 0x405030 [FREED]` in rose, a value read from freed memory carries `⚠ UAF read` (rose)
+ * and one read out of bounds `⚠ OOB read` (amber), in place of the usual value colours.
  */
 import { Layers, Variable } from "lucide-react";
-import type { ExecutionSnapshot, Scalar } from "../../api/contracts";
+import type { ExecutionSnapshot, LocalHazard, Scalar } from "../../api/contracts";
 import { ValueText } from "../../components/ValueText";
 import { cn } from "../../lib/cn";
+import { hazardBadge, type SafetyTone } from "../safety/memorySafety";
 import { type FrameScope, frameScopes, previousLocals, scopeAt } from "../../session/frames";
 import { selectCurrentFrame, selectInspectedDepth, selectPreviousFrame, useTrace } from "../../session/traceStore";
 
@@ -106,18 +111,21 @@ function Locals({ frame, previous, scope }: { frame: ExecutionSnapshot | null; p
                 const isNew = tracked && prior === undefined;
                 const changed = tracked && prior !== undefined && prior !== value;
                 const origin = origins[name];
+                const hazard = scope?.hazards[name];
                 return (
                   <tr
                     // Re-keying on the step replays the pulse animation on every change.
                     key={changed || isNew ? `${name}@${String(frame.step)}` : name}
-                    className={cn("border-b border-line/40", (changed || isNew) && "animate-change-pulse")}
+                    data-hazard={hazard?.kind}
+                    className={cn("border-b border-line/40", (changed || isNew) && "animate-change-pulse", hazard && HAZARD_ROW[hazardTone(hazard)])}
                   >
                     <td className="w-[40%] max-w-0 truncate py-1 pl-3 pr-2 text-sky-300" title={name}>
                       {name}
                       {isNew && <span className="ml-1 text-[9px] uppercase text-emerald-400">new</span>}
                     </td>
                     <td className="max-w-0 truncate py-1 pr-3">
-                      <ValueText value={value} />
+                      <ValueText value={value} tone={hazard ? HAZARD_VALUE[hazardTone(hazard)] : undefined} />
+                      {hazard && <HazardTag name={name} hazard={hazard} />}
                       {origin && (
                         <span className="ml-1.5 rounded border border-amber-500/40 bg-amber-950/50 px-1 text-[10px] text-amber-300" title={`${name} was loaded from ${origin.array}[${String(origin.index)}]`}>
                           ← {origin.array}[{origin.index}]
@@ -131,5 +139,33 @@ function Locals({ frame, previous, scope }: { frame: ExecutionSnapshot | null; p
         </table>
       </div>
     </section>
+  );
+}
+
+const HAZARD_ROW: Record<SafetyTone, string> = {
+  error: "bg-rose-950/30",
+  warning: "bg-amber-950/25",
+};
+
+const HAZARD_VALUE: Record<SafetyTone, string> = {
+  error: "text-rose-300",
+  warning: "text-amber-300",
+};
+
+const HAZARD_TAG: Record<SafetyTone, string> = {
+  error: "border-rose-500/50 bg-rose-950/60 text-rose-200",
+  warning: "border-amber-500/50 bg-amber-950/60 text-amber-200",
+};
+
+function hazardTone(hazard: LocalHazard): SafetyTone {
+  return hazardBadge("", hazard).tone;
+}
+
+function HazardTag({ name, hazard }: { name: string; hazard: LocalHazard }) {
+  const badge = hazardBadge(name, hazard);
+  return (
+    <span className={cn("ml-1.5 rounded border px-1 text-[10px] font-semibold", HAZARD_TAG[badge.tone])} title={badge.title} aria-label={badge.title}>
+      {badge.label}
+    </span>
   );
 }

@@ -4,6 +4,7 @@ import type { ExecutionSnapshot } from "../../api/contracts";
 import { traceStore } from "../../session/traceStore";
 import { arrayFrame } from "../../test/arrayFixtures";
 import { snapshot, withoutCallerFields } from "../../test/builders";
+import { safetyFrame } from "../../test/safetyFixtures";
 import { Inspector } from "./Inspector";
 
 function load(...frames: ExecutionSnapshot[]) {
@@ -21,6 +22,12 @@ function locals(): { names: string[]; fresh: string[] } {
     names: cells.map((cell) => cell.getAttribute("title") ?? ""),
     fresh: cells.filter((cell) => within(cell).queryByText("new") !== null).map((cell) => cell.getAttribute("title") ?? ""),
   };
+}
+
+function localRow(name: string): HTMLElement {
+  const row = screen.getAllByTitle(name).find((el) => el.tagName === "TD")?.closest("tr");
+  if (!row) throw new Error(`no row for local ${name}`);
+  return row;
 }
 
 function localsHeading(): HTMLElement {
@@ -102,6 +109,57 @@ describe("Inspector call stack", () => {
     expect(locals().names).toEqual(["a", "b", "t"]);
     fireEvent.click(screen.getByTitle("Inspect partition(), suspended"));
     expect(screen.getByText("No variables in scope at this line.")).toBeInTheDocument();
+  });
+
+  it("flags gone as a dangling [FREED] pointer right after free(gone)", () => {
+    load(safetyFrame("uaf_before_free"), safetyFrame("uaf_after_free"));
+    render(<Inspector />);
+    const gone = localRow("gone");
+    expect(gone).toHaveAttribute("data-hazard", "dangling");
+    expect(gone).toHaveTextContent("→ 0x405030[FREED]");
+    expect(within(gone).getByText("→ 0x405030")).toHaveClass("text-rose-300");
+    expect(within(gone).getByTitle("gone is dangling: it still points to freed block 0x405030")).toHaveTextContent("[FREED]");
+    expect(localRow("kept")).not.toHaveAttribute("data-hazard");
+  });
+
+  it("tags stale with a UAF read warning instead of the usual green value", () => {
+    load(safetyFrame("uaf_after_free"), safetyFrame("uaf_read"));
+    render(<Inspector />);
+    const stale = localRow("stale");
+    expect(stale).toHaveAttribute("data-hazard", "uaf_read");
+    const value = within(stale).getByText(String(safetyFrame("uaf_read").stack_frames.locals.stale));
+    expect(value).toHaveClass("text-rose-300");
+    expect(value).not.toHaveClass("text-emerald-300");
+    expect(within(stale).getByTitle("stale holds a value read from freed memory by gone->id at line 19")).toHaveTextContent("⚠ UAF read");
+    expect(localRow("gone")).toHaveAttribute("data-hazard", "dangling");
+  });
+
+  it("tags values read out of bounds in amber", () => {
+    load(safetyFrame("oob_read"));
+    render(<Inspector />);
+    const total = localRow("total");
+    expect(total).toHaveAttribute("data-hazard", "oob_read");
+    expect(within(total).getByText("⚠ OOB read")).toHaveClass("text-amber-200");
+    expect(within(total).getByText("23")).toHaveClass("text-amber-300");
+  });
+
+  it("shows a caller's own hazards when it is inspected", () => {
+    const frame = snapshot(6, {
+      call_stack: ["main", "walk"],
+      stack_frames: {
+        locals: { cell: "0x405060" },
+        hazards: {},
+        callers: [{ depth: 0, function: "main", line: 11, locals: { gone: "0x405030" }, hazards: { gone: { kind: "dangling", address: "0x405030", freed_via: "tcache", line: null, expression: null } } }],
+      },
+    });
+    load(frame);
+    render(<Inspector />);
+    expect(localRow("cell")).not.toHaveAttribute("data-hazard");
+    fireEvent.click(screen.getByTitle("Inspect main(), suspended at line 11"));
+    expect(within(localRow("gone")).getByText("[FREED]")).toHaveAttribute(
+      "title",
+      "gone is dangling: it still points to freed block 0x405030 (released, found in the allocator's tcache)",
+    );
   });
 
   it("asks for a run before anything is recorded", () => {

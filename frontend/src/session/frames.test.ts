@@ -31,15 +31,33 @@ describe("frame scopes", () => {
       call_stack: ["main", "walk", "walk"],
       stack_frames: { locals: { n: 0 }, hazards: {}, callers: [caller(1, "walk", 7, { n: 1 }), caller(0, "main", 3, { total: 2 })] },
     });
-    expect(scopeAt(frame, 1)).toEqual({ depth: 1, func: "walk", line: 7, locals: { n: 1 }, isLeaf: false });
+    expect(scopeAt(frame, 1)).toEqual({ depth: 1, func: "walk", line: 7, locals: { n: 1 }, hazards: {}, isLeaf: false });
     expect(scopeAt(frame, 0)).toMatchObject({ func: "main", line: 3, locals: { total: 2 } });
   });
 
   it("keeps a caller the backend sent no scope for, without a line or locals", () => {
     const frame = snapshot(1, { call_stack: ["main", "helper", "leaf"], stack_frames: { locals: {}, hazards: {}, callers: [caller(0, "other", 4, { x: 1 })] } });
-    expect(scopeAt(frame, 1)).toEqual({ depth: 1, func: "helper", line: null, locals: {}, isLeaf: false });
+    expect(scopeAt(frame, 1)).toEqual({ depth: 1, func: "helper", line: null, locals: {}, hazards: {}, isLeaf: false });
     // A caller entry naming another function at that depth is not this frame's scope.
-    expect(scopeAt(frame, 0)).toEqual({ depth: 0, func: "main", line: null, locals: {}, isLeaf: false });
+    expect(scopeAt(frame, 0)).toEqual({ depth: 0, func: "main", line: null, locals: {}, hazards: {}, isLeaf: false });
+  });
+
+  it("carries each frame's own hazards, and none when a snapshot predates them", () => {
+    const dangling = { kind: "dangling" as const, address: "0x405030", freed_via: "free" as const, line: null, expression: null };
+    const tainted = { kind: "uaf_read" as const, address: "0x405030", freed_via: "free" as const, line: 19, expression: "gone->id" };
+    const frame = snapshot(2, {
+      call_stack: ["main", "walk"],
+      stack_frames: { locals: { stale: 1029 }, hazards: { stale: tainted }, callers: [{ ...caller(0, "main", 9, { gone: "0x405030" }), hazards: { gone: dangling } }] },
+    });
+    expect(scopeAt(frame, 1)?.hazards).toEqual({ stale: tainted });
+    expect(scopeAt(frame, 0)?.hazards).toEqual({ gone: dangling });
+
+    const old = structuredClone(frame) as unknown as { stack_frames: { hazards?: unknown; callers: { hazards?: unknown }[] } };
+    delete old.stack_frames.hazards;
+    delete old.stack_frames.callers[0]?.hazards;
+    const legacy = old as unknown as typeof frame;
+    expect(scopeAt(legacy, 1)?.hazards).toEqual({});
+    expect(scopeAt(legacy, 0)?.hazards).toEqual({});
   });
 
   it("has no scope outside the call stack", () => {

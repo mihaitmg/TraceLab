@@ -6,12 +6,16 @@
  * function, so it survives stepping inside the same callee and lapses as soon as that
  * caller is the leaf again or has returned.
  *
- * `stack_frames.callers` and `ArraySnapshot.frame_depth` are newer than the rest of the
- * snapshot: a backend still running older code, or an older recording, omits them. They
- * are read only here (`callerFrames`, `arrayDepth`), where a missing field means "no
- * caller scope" and "owned by the leaf" instead of a render crash.
+ * `stack_frames.callers`, `ArraySnapshot.frame_depth` and the frames' `hazards` are newer
+ * than the rest of the snapshot: an older recording omits them. They are read only here
+ * (`callerFrames`, `arrayDepth`, `scopeAt`), where a missing field means "no caller scope",
+ * "owned by the leaf" and "nothing unsafe" instead of a render crash.
  */
-import type { ArraySnapshot, CallerFrame, ExecutionSnapshot, Scalar } from "../api/contracts";
+import type { ArraySnapshot, CallerFrame, ExecutionSnapshot, LocalHazard, Scalar } from "../api/contracts";
+
+export type Hazards = Readonly<Record<string, LocalHazard | undefined>>;
+
+const NO_HAZARDS: Hazards = {};
 
 export interface FrameRef {
   /** Index into `call_stack` (outermost = 0). */
@@ -25,6 +29,8 @@ export interface FrameScope {
   /** Where the frame is stopped: the current line for the leaf, the call site for a caller. */
   line: number | null;
   locals: Readonly<Record<string, Scalar | undefined>>;
+  /** Unsafe locals of the frame (dangling pointers, values read from freed or out-of-bounds memory). */
+  hazards: Hazards;
   isLeaf: boolean;
 }
 
@@ -49,13 +55,19 @@ export function inspectedDepth(selection: FrameRef | null, frame: ExecutionSnaps
   return retainSelection(selection, frame)?.depth ?? leafDepth(frame);
 }
 
+function hazardsOf(scope: { hazards?: Hazards | null } | undefined): Hazards {
+  return scope?.hazards ?? NO_HAZARDS;
+}
+
 export function scopeAt(frame: ExecutionSnapshot, depth: number): FrameScope | null {
   const leaf = leafDepth(frame);
   const func = frame.call_stack[depth];
-  if (depth === leaf) return { depth, func: func ?? "", line: frame.line, locals: frame.stack_frames.locals, isLeaf: true };
+  if (depth === leaf) {
+    return { depth, func: func ?? "", line: frame.line, locals: frame.stack_frames.locals, hazards: hazardsOf(frame.stack_frames), isLeaf: true };
+  }
   if (func === undefined || depth > leaf || depth < 0) return null;
   const caller = callerFrames(frame).find((c) => c.depth === depth && c.function === func);
-  return { depth, func, line: caller?.line ?? null, locals: caller?.locals ?? {}, isLeaf: false };
+  return { depth, func, line: caller?.line ?? null, locals: caller?.locals ?? {}, hazards: hazardsOf(caller), isLeaf: false };
 }
 
 /** Every frame of the stop, innermost first (the order of the call stack panel). */
