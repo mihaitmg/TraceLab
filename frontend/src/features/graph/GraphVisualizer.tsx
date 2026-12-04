@@ -12,7 +12,7 @@ import { GraphLegend } from "./GraphLegend";
 import { GraphToolbar } from "./GraphToolbar";
 import { GRACE_FRAMES, buildViewGraph, logicalPayload, neighbourShapes, structureKey, type ViewMode } from "./graphModel";
 import { chooseStrategy, majority, smoothStrategy, type LayoutMode } from "./layouts";
-import { NodeDetails } from "./NodeDetails";
+import { NodeInspector } from "./NodeInspector";
 import { PointerBadges } from "./PointerBadges";
 import { detectTopology } from "./topology";
 import { useGraphCanvas } from "./useGraphCanvas";
@@ -85,8 +85,10 @@ export function GraphVisualizer() {
         </div>
       )}
       {selected && (
-        <NodeDetails
+        <NodeInspector
           node={selected}
+          graph={graph}
+          onSelect={setSelectedId}
           onClose={() => {
             setSelectedId(null);
           }}
