@@ -11,7 +11,7 @@
 | M6 | FastAPI WebSocket + audit API, bounded session registry, JSON schema export | ✅ |
 | M7 | Hardened Docker image, seccomp, compose, entrypoint, docker CI + smoke job | ✅ |
 | M8 | Frontend scaffold, generated wire contracts, trace client, session store, editor, execution controls, I/O, inspector, presets | ✅ |
-| M9 | Array & matrix visualizer | ⏳ |
+| M9 | Array & matrix visualizer (bars/cells, proven cursors, value-origin slots, step diffs, matrix `[row][col]` focus, `int **` and struct-owned buffers) | ✅ |
 | M10 | Cytoscape pointer & logical graph visualizer | ⏳ |
 | M11 | Valgrind audit view | ⏳ |
 | M12 | Documentation | ⏳ |
@@ -74,3 +74,6 @@
   proxy target (default `http://127.0.0.1:8080`).
 - Every preset in `frontend/src/presets/c/` was traced to completion by `TraceEngine` before
   shipping; rerun that check when a preset changes.
+- Array view model (`features/arrays/arrayModel.ts`) is pure and name-agnostic: cursors come
+  only from `active_indices`, loaded-from slots from `value_origins`, matrix focus from `access`.
+  `src/test/fixtures/arraySnapshots.json` holds snapshots recorded from real preset traces.
