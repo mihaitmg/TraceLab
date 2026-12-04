@@ -4,14 +4,18 @@ Three shapes are recognised, all from structure rather than names:
 
 1. **Direct vertex table** — a ``S **`` table (or embedded ``S *t[N]``) whose
    slots point at structs that point at each other (a DSU of ``UFNode *``):
-   vertex ``i`` is slot ``i`` and edges are the physical pointers between slots.
+   vertex ``i`` is slot ``i``, carries the scalar fields of its block, and edges
+   are the physical pointers between slots.
 2. **Adjacency lists** — table slot ``u`` heads a chain of edge nodes; each
    chain node's first scalar field is the destination vertex and its second
    scalar (if any) labels the edge (``weight: 4``).
 3. **Index forest** — a 1D ``int`` buffer proven self-indexed by syntax
    (``p[p[x]]``, ``p[i] = i``, ``x != p[x]``): slot ``i`` points to ``p[i]``.
 
-Self-loops are dropped; edge labels are real field names or ``field: value``.
+The only self-loops kept are explicit self-references: a table block whose pointer
+field holds its own address (``n->parent = n``) or an index slot holding its own
+index (``p[i] == i``). Both mark a root. Edge labels are real field names or
+``field: value``.
 """
 
 from __future__ import annotations
@@ -48,25 +52,63 @@ def is_scalar_field(value: Any) -> bool:
     return text != "NULL" and not text.lower().startswith("0x") and not text.startswith("ptr[")
 
 
+def is_plain_scalar(value: Any) -> bool:
+    """A scalar struct field shown on a vertex (not a pointer, not an embedded array)."""
+    return is_scalar_field(value) and not isinstance(value, list | dict)
+
+
+def self_pointer_fields(node: GraphNode | None) -> list[str]:
+    """Pointer fields of a block that hold the block's own address (``n->parent = n``).
+
+    The physical mesh omits self-loops, so they are read from the field values.
+    """
+    if node is None:
+        return []
+    own = extract_hex_address(node.id)
+    if own is None:
+        return []
+    return [
+        key
+        for key, value in node.fields.items()
+        if not is_scalar_field(value) and extract_hex_address(str(value)) == own
+    ]
+
+
 def points_to_itself(node: GraphNode | None) -> bool:
     """A block holding its own address in a pointer field (a self-rooted vertex).
 
-    The physical mesh omits self-loops, so this is read from the field values. An
-    adjacency-list chain node never points at itself; a table whose heads do is a
+    An adjacency-list chain node never points at itself; a table whose heads do is a
     direct vertex table. Without this check a table still being filled (only
     self-rooted vertices plus one fresh, uninitialised block) was read as adjacency
     chains and the fresh block's zeroed first scalar became a spurious edge to
     vertex 0.
     """
-    if node is None:
-        return False
-    own = extract_hex_address(node.id)
-    if own is None:
-        return False
-    return any(
-        not is_scalar_field(value) and extract_hex_address(str(value)) == own
-        for value in node.fields.values()
-    )
+    return bool(self_pointer_fields(node))
+
+
+def identity_field(heads: Sequence[tuple[int, GraphNode]]) -> str | None:
+    """The scalar field naming each vertex: it holds the slot index (``nodes[i]->id = i``).
+
+    The first field, in declaration order, that equals the slot index on at least as
+    many heads as it differs on. A fresh block (zeroed memory, not yet initialised)
+    can disagree, so a tie still counts. Only this field is left out of the vertex
+    summary: any other field may legitimately equal the index (``rank: 0`` on
+    vertex 0) and is shown.
+    """
+    tallies: dict[str, list[int]] = {}
+    for index, node in heads:
+        for key, value in node.fields.items():
+            if not is_plain_scalar(value) or isinstance(value, bool):
+                continue
+            mirrors, differs = tallies.setdefault(key, [0, 0])
+            if value == index:
+                tallies[key] = [mirrors + 1, differs]
+            else:
+                tallies[key] = [mirrors, differs + 1]
+    for key, (mirrors, differs) in tallies.items():
+        if mirrors >= 1 and mirrors >= differs:
+            return key
+    return None
 
 
 def _is_table_slot_tag(tag: str) -> bool:
@@ -138,31 +180,50 @@ class LogicalGraphBuilder:
         metric = next(iter(vertex_domain_arrays(arrays, num_v)), None)
 
         view = _TableView(heads, head_index, nodes_by_id, outgoing, metric, num_v)
-        if direct:
-            return self._direct_table(view)
-        return self._adjacency_lists(view, arrays, frame.locals)
+        if not direct:
+            discovered = self._discover_chains(view)
+            # A table whose live blocks yield no chain edge is not proven to be
+            # adjacency lists (``nodes[0] = malloc(...)`` before its fields are set):
+            # show its blocks as vertices, fields included, until topology decides.
+            has_live_block = any(self._live_head(view, u) for u in range(num_v))
+            if discovered or not has_live_block:
+                return self._adjacency_lists(view, discovered, arrays, frame.locals)
+        return self._direct_table(view)
+
+    def _live_head(self, view: _TableView, index: int) -> GraphNode | None:
+        addr = view.heads[index] if index < len(view.heads) else None
+        if addr is None or self.ins.heap.is_released(addr):
+            return None
+        return view.nodes_by_id.get(addr)
 
     def _direct_table(self, view: _TableView) -> LogicalGraphPayload:
-        heads, head_index, nodes_by_id = view.heads, view.head_index, view.nodes_by_id
-        outgoing, metric, num_v = view.outgoing, view.metric, view.num_vertices
+        head_index, outgoing = view.head_index, view.outgoing
+        metric, num_v = view.metric, view.num_vertices
         pointers: dict[int, list[str]] = {}
         if metric is not None:
             for name, idx in metric.active_indices.items():
                 if 0 <= idx < num_v:
                     pointers.setdefault(idx, []).append(name)
 
+        blocks = [(u, node) for u in range(num_v) if (node := self._live_head(view, u))]
         edges: list[GraphEdge] = []
         out_degree: dict[int, int] = {}
-        for u, addr in enumerate(heads):
-            if addr is None or self.ins.heap.is_released(addr):
-                continue
-            node = nodes_by_id.get(addr)
-            if node is not None:
-                for tag in node.pointers:
-                    clean = tag.rsplit(":", maxsplit=1)[-1]
-                    if not _is_table_slot_tag(clean) and clean not in pointers.get(u, []):
-                        pointers.setdefault(u, []).append(clean)
-            for edge in outgoing.get(addr, []):
+        for u, node in blocks:
+            for tag in node.pointers:
+                clean = tag.rsplit(":", maxsplit=1)[-1]
+                if not _is_table_slot_tag(clean) and clean not in pointers.get(u, []):
+                    pointers.setdefault(u, []).append(clean)
+            order = list(node.fields)
+            for name in self_pointer_fields(node):
+                edges.append(
+                    GraphEdge(
+                        source=vertex_id(u),
+                        target=vertex_id(u),
+                        label=name,
+                        field_order_idx=order.index(name),
+                    )
+                )
+            for edge in outgoing.get(node.id, []):
                 v = head_index.get(edge.target)
                 if v is None or v == u:
                     continue
@@ -176,33 +237,65 @@ class LogicalGraphBuilder:
                     )
                 )
 
+        identity = identity_field(blocks)
+        by_index = dict(blocks)
         nodes: list[GraphNode] = []
         for i in range(num_v):
             fields: dict[str, Any] = {"vertex": i}
             summary: str | None = None
+            node = by_index.get(i)
+            if node is not None:
+                for key, value in node.fields.items():
+                    if not is_plain_scalar(value):
+                        continue
+                    fields[key] = value
+                    if summary is None and key != identity:
+                        summary = f"{key}: {value}"
             if metric is not None and i < len(metric.elements):
                 value = metric.elements[i]
                 fields[metric.name] = value
                 summary = f"{metric.name}: {value}"
-            else:
-                addr = heads[i] if i < len(heads) else None
-                node = nodes_by_id.get(addr) if addr else None
-                if node is not None:
-                    for key, value in node.fields.items():
-                        if not is_scalar_field(value) or isinstance(value, list):
-                            continue
-                        fields[key] = value
-                        if summary is None and value != i:
-                            summary = f"{key}: {value}"
             nodes.append(self._vertex(i, fields, summary, pointers.get(i, [])))
         is_forest = max(out_degree.values(), default=0) <= 1
         return LogicalGraphPayload(nodes=nodes, edges=edges, is_forest=is_forest)
 
     def _adjacency_lists(
-        self, view: _TableView, arrays: Sequence[ArraySnapshot], locals_: Mapping[str, Scalar]
+        self,
+        view: _TableView,
+        discovered: Sequence[DiscoveredEdge],
+        arrays: Sequence[ArraySnapshot],
+        locals_: Mapping[str, Scalar],
     ) -> LogicalGraphPayload:
+        metric, num_v = view.metric, view.num_vertices
+        roles = self.roles.assign(discovered, locals_, arrays, num_v)
+        nodes: list[GraphNode] = []
+        for i in range(num_v):
+            fields: dict[str, Any] = {"vertex": i}
+            summary: str | None = None
+            if metric is not None and i < len(metric.elements):
+                fields[metric.name] = metric.elements[i]
+                summary = f"{metric.name}: {metric.elements[i]}"
+            nodes.append(self._vertex(i, fields, summary, roles.vertex_pointers.get(i, [])))
+
+        edges: list[GraphEdge] = []
+        for found in discovered:
+            if found.u == found.v:
+                continue
+            is_active = roles.active_edge == (found.u, found.v) and found.is_active
+            edges.append(
+                GraphEdge(
+                    source=vertex_id(found.u),
+                    target=vertex_id(found.v),
+                    label=found.label,
+                    is_active_edge=found.is_active,
+                    active_metric_label=roles.metric_label if is_active else None,
+                )
+            )
+        return LogicalGraphPayload(nodes=nodes, edges=edges, is_forest=False)
+
+    def _discover_chains(self, view: _TableView) -> list[DiscoveredEdge]:
         heads, head_index, nodes_by_id = view.heads, view.head_index, view.nodes_by_id
-        outgoing, metric, num_v = view.outgoing, view.metric, view.num_vertices
+        outgoing, num_v = view.outgoing, view.num_vertices
         heap = self.ins.heap
         discovered: list[DiscoveredEdge] = []
         for u, start in enumerate(heads):
@@ -233,32 +326,7 @@ class LogicalGraphBuilder:
                     if block is not None and block.edges:
                         next_addr = block.edges[0].target
                 current = next_addr
-
-        roles = self.roles.assign(discovered, locals_, arrays, num_v)
-        nodes: list[GraphNode] = []
-        for i in range(num_v):
-            fields: dict[str, Any] = {"vertex": i}
-            summary: str | None = None
-            if metric is not None and i < len(metric.elements):
-                fields[metric.name] = metric.elements[i]
-                summary = f"{metric.name}: {metric.elements[i]}"
-            nodes.append(self._vertex(i, fields, summary, roles.vertex_pointers.get(i, [])))
-
-        edges: list[GraphEdge] = []
-        for found in discovered:
-            if found.u == found.v:
-                continue
-            is_active = roles.active_edge == (found.u, found.v) and found.is_active
-            edges.append(
-                GraphEdge(
-                    source=vertex_id(found.u),
-                    target=vertex_id(found.v),
-                    label=found.label,
-                    is_active_edge=found.is_active,
-                    active_metric_label=roles.metric_label if is_active else None,
-                )
-            )
-        return LogicalGraphPayload(nodes=nodes, edges=edges, is_forest=False)
+        return discovered
 
     @staticmethod
     def _chain_edge(node: GraphNode, u: int, num_v: int) -> DiscoveredEdge | None:
@@ -354,7 +422,11 @@ class LogicalGraphBuilder:
                     )
                 )
                 logical_nodes.append(self._vertex(i, {"vertex": i, field: parent}, None, ptrs))
-                if parent != i:
+                if parent == i:
+                    logical_edges.append(
+                        GraphEdge(source=vertex_id(i), target=vertex_id(i), label=field)
+                    )
+                else:
                     index_edges.append(
                         GraphEdge(source=f"idx-{i}", target=f"idx-{parent}", label=field)
                     )

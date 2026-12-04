@@ -147,7 +147,9 @@ class SnapshotBuilder:
             logical = projection.payload
             if not graph.edges and projection.physical_fallback is not None:
                 graph = projection.physical_fallback
-            elif not graph.edges and logical.is_forest:
+            elif not graph.nodes and logical.is_forest:
+                # Only when there is no memory card to draw: a table of self-rooted
+                # blocks has no physical edges, yet its cards (every field) must stay.
                 graph = GraphSnapshot(nodes=list(logical.nodes), edges=list(logical.edges))
         graph.logical_graph = logical
 

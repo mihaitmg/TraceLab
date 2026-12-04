@@ -95,6 +95,20 @@ def logical_edges(snap: ExecutionSnapshot) -> set[tuple[str, str, str]]:
     return {(e.source, e.target, e.label) for e in graph.edges} if graph else set()
 
 
+def links(snap: ExecutionSnapshot) -> set[tuple[str, str, str]]:
+    """Logical edges between two different vertices."""
+    return {(s, t, label) for s, t, label in logical_edges(snap) if s != t}
+
+
+def self_loops(snap: ExecutionSnapshot) -> set[tuple[str, str]]:
+    return {(s, label) for s, t, label in logical_edges(snap) if s == t}
+
+
+def vertex(snap: ExecutionSnapshot, index: int) -> GraphNode:
+    assert snap.logical_graph is not None
+    return next(n for n in snap.logical_graph.nodes if n.id == f"vertex-{index}")
+
+
 # --------------------------------------------------------------------------- AVL
 def test_avl_24_node_trace_is_fast_and_never_dereferences_null(settings: Settings) -> None:
     run = trace("avl_rotations.c", settings)
@@ -182,6 +196,8 @@ def test_dsu_parent_array_projects_an_index_forest(settings: Settings) -> None:
     assert final.logical_graph is not None
     assert final.logical_graph.is_forest
     assert logical_edges(final) == {
+        ("vertex-0", "vertex-0", "parent"),  # roots: parent[i] == i
+        ("vertex-4", "vertex-4", "parent"),
         ("vertex-1", "vertex-0", "parent"),
         ("vertex-2", "vertex-0", "parent"),
         ("vertex-3", "vertex-2", "parent"),
@@ -189,24 +205,23 @@ def test_dsu_parent_array_projects_an_index_forest(settings: Settings) -> None:
     }
     # With no struct pointers the physical view falls back to index cards.
     assert {n.type for n in final.graph.nodes} == {"IndexNode"}
+    assert all(e.source != e.target for e in final.graph.edges)
 
 
 def test_dsu_node_table_projects_a_direct_vertex_forest(settings: Settings) -> None:
     run = trace("dsu_nodes.c", settings)
-    joined = [
-        s
-        for s in run.snapshots
-        if s.logical_graph and len(s.logical_graph.edges) == 3 and s.call_stack == ["main"]
-    ]
+    joined = [s for s in run.snapshots if s.call_stack == ["main"] and len(links(s)) == 3]
     assert joined
     snap = joined[0]
     assert snap.logical_graph is not None
     assert snap.logical_graph.is_forest
-    assert logical_edges(snap) == {
+    assert links(snap) == {
         ("vertex-1", "vertex-0", "parent"),
         ("vertex-3", "vertex-2", "parent"),
         ("vertex-2", "vertex-0", "parent"),
     }
+    # The remaining roots (0 and 4) still show their self-parent edge.
+    assert self_loops(snap) == {("vertex-0", "parent"), ("vertex-4", "parent")}
     labels = [n.label for n in snap.logical_graph.nodes]
     assert labels[0] == "Node 0 (rank: 2)"
 
@@ -221,7 +236,36 @@ def test_dsu_table_fill_never_reads_a_fresh_block_as_an_edge(settings: Settings)
     with_table = [s for s in filling if s.logical_graph and s.logical_graph.nodes]
     assert with_table
     for snap in with_table:
-        assert logical_edges(snap) == set(), (snap.line, logical_edges(snap))
+        assert links(snap) == set(), (snap.line, logical_edges(snap))
+        assert {label for _, label in self_loops(snap)} <= {"parent"}
+
+
+def test_dsu_vertices_show_fields_and_self_parent_from_initialisation(
+    settings: Settings,
+) -> None:
+    run = trace("dsu_nodes.c", settings)
+    source = fixture_source("dsu_nodes.c").splitlines()
+    first_join = next(i for i, text in enumerate(source, 1) if text.strip().startswith("join("))
+    filling = [s for s in run.snapshots if s.call_stack == ["main"] and s.line < first_join]
+
+    # From the stop where its block is stored, vertex 0 carries every scalar field,
+    # long before any join edge exists (and before its parent is even set).
+    stored = next(s for s in filling if any(n.type != "LogicalVertex" for n in s.graph.nodes))
+    assert not self_loops(stored)
+    vertex0 = vertex(stored, 0)
+    assert set(vertex0.fields) == {"vertex", "id", "rank"}
+    assert vertex0.label == "Node 0 (rank: 0)"  # rank == index 0 is still shown
+
+    # Once ``nodes[i]->parent = nodes[i]`` ran, vertex i loops to itself, rank 0.
+    for i in range(5):
+        rooted = next(s for s in filling if ("vertex-" + str(i), "parent") in self_loops(s))
+        node = vertex(rooted, i)
+        assert (node.fields["id"], node.fields["rank"]) == (i, 0)
+        assert node.label == f"Node {i} (rank: 0)"
+
+    # The physical view keeps the real memory cards (every field, the parent
+    # pointer included) instead of projected vertices while nothing is joined.
+    assert all(n.type != "LogicalVertex" for s in run.snapshots for n in s.graph.nodes)
 
 
 # --------------------------------------------------------------------------- matrices

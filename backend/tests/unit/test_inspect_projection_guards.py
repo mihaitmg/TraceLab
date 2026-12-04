@@ -9,7 +9,7 @@ from tracelab.contracts.snapshot import GraphNode, MatrixAccess, Scalar
 from tracelab.inspect.arrays import align_matrix_rows, frame_view, guard_matrix_access
 from tracelab.inspect.classifier import CallerLocals, ClassifiedFrame, path_root
 from tracelab.inspect.context import StepFrame
-from tracelab.inspect.logical_graph import points_to_itself
+from tracelab.inspect.logical_graph import points_to_itself, self_pointer_fields
 
 
 # --------------------------------------------------------------------------- T ** rows
@@ -72,6 +72,12 @@ def test_chain_node_pointing_elsewhere_is_not_self_rooted() -> None:
 def test_scalar_equal_to_the_address_is_ignored() -> None:
     assert not points_to_itself(_node("0x405040", {"a": 4214848}))
     assert not points_to_itself(None)
+
+
+def test_self_pointer_fields_name_every_field_holding_the_own_address() -> None:
+    node = _node("0x405040", {"a": 1, "up": "0x405040", "next": "0x405060", "self": "0x405040"})
+    assert self_pointer_fields(node) == ["up", "self"]
+    assert self_pointer_fields(_node("0x405040", {"up": "NULL"})) == []
 
 
 # --------------------------------------------------------------------------- frame ownership
