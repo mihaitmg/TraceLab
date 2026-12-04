@@ -19,8 +19,10 @@ from tracelab.analysis.c_lexicon import (
 )
 
 _TRAILING_DIMS_RE = re.compile(r"(\s*\[[^\]]*\])+$")
+# The type and the declarator name are always separated by whitespace or ``*``, so a
+# lone identifier (``total = 0``) is never split into a type ``t`` and a name ``otal``.
 _FIRST_DECLARATOR_RE = re.compile(
-    r"^([a-zA-Z_][a-zA-Z0-9_\s\*]*?)\s*(\**)\s*([a-zA-Z_][a-zA-Z0-9_]*)$"
+    r"^([a-zA-Z_][a-zA-Z0-9_\s\*]*?)(?:\s+|\s*\*[\s\*]*)([a-zA-Z_][a-zA-Z0-9_]*)$"
 )
 _EXTRA_DECLARATOR_RE = re.compile(r"^[\s\*]*([a-zA-Z_][a-zA-Z0-9_]*)\s*(?:\[[^\]]*\])*\s*$")
 _TYPE_TOKEN_RE = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_]*$")
@@ -108,7 +110,7 @@ def parse_declaration(stmt: str) -> list[Declarator]:
     if not match:
         return []
     type_prefix = match.group(1).strip()
-    first_name = match.group(3)
+    first_name = match.group(2)
     if not type_prefix or first_name in C_SYNTAX_KEYWORDS:
         return []
 

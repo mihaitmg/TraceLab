@@ -48,6 +48,8 @@ def test_parse_declaration(stmt: str, expected: list[tuple[str, bool]]) -> None:
         "free(p)",
         'printf("%d", x)',
         "a[i] = b",
+        "dist[v] = dist[u] + w",
+        "total = 0",
         "p->next = q",
         "i++",
         "goto end",
