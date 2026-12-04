@@ -1,13 +1,82 @@
+/**
+ * Pointer & logical graph visualizer: the backend's logical projection (`G = (V, E)`)
+ * or the physical heap mesh, laid out by detected topology (or a manual override) and
+ * reconciled in place between steps.
+ */
 import { Share2 } from "lucide-react";
+import { useMemo, useState } from "react";
 import { EmptyState } from "../../components/EmptyState";
-import { selectCurrentFrame, useTrace } from "../../session/traceStore";
+import { useTrace } from "../../session/traceStore";
+import { GraphLegend } from "./GraphLegend";
+import { GraphToolbar } from "./GraphToolbar";
+import { GRACE_FRAMES, buildViewGraph, logicalPayload, neighbourStrategies, structureKey, type ViewMode } from "./graphModel";
+import { chooseStrategy, smoothStrategy, type LayoutMode } from "./layouts";
+import { NodeDetails } from "./NodeDetails";
+import { PointerBadges } from "./PointerBadges";
+import { detectTopology } from "./topology";
+import { useGraphCanvas } from "./useGraphCanvas";
 
-/** Placeholder until the pointer and logical graph visualizer lands. */
 export function GraphVisualizer() {
-  const frame = useTrace(selectCurrentFrame);
+  const frames = useTrace((s) => s.frames);
+  const cursor = useTrace((s) => s.cursor);
+  const [requested, setRequested] = useState<ViewMode | null>(null);
+  const [layoutMode, setLayoutMode] = useState<LayoutMode>("auto");
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+
+  const index = Math.min(Math.max(0, cursor), frames.length - 1);
+  const frame = frames[index] ?? null;
+  const previous = frames[index - 1];
+  const beforePrevious = frames[index - 2];
+
+  const graph = useMemo(() => {
+    const history = [previous, beforePrevious].filter((f) => f !== undefined).slice(0, GRACE_FRAMES);
+    return buildViewGraph({ frame, history, requested });
+  }, [frame, previous, beforePrevious, requested]);
+  const topology = useMemo(() => detectTopology(graph.nodes, graph.edges, { forest: graph.isForest }), [graph]);
+  const strategy = useMemo(() => {
+    const own = chooseStrategy(graph.view, topology, layoutMode);
+    return layoutMode === "auto" ? smoothStrategy(own, neighbourStrategies(frames, index, graph.view, requested, layoutMode)) : own;
+  }, [graph.view, topology, layoutMode, frames, index, requested]);
+  const layoutKey = useMemo(() => `${structureKey(graph)}|${strategy}`, [graph, strategy]);
+
+  const { containerRef, anchors, relayout } = useGraphCanvas({ graph, topology, strategy, layoutMode, layoutKey, onSelect: setSelectedId });
+  const selected = graph.nodes.find((n) => n.id === selectedId) ?? null;
+
   return (
-    <EmptyState icon={<Share2 className="size-10" strokeWidth={1.5} />} title={frame ? `${String(frame.graph.nodes.length)} heap node(s) in scope` : "No heap structs yet"}>
-      The pointer and logical graph visualizer renders here.
-    </EmptyState>
+    <div className="relative h-full select-none overflow-hidden bg-canvas">
+      <GraphToolbar
+        view={graph.view}
+        canProject={logicalPayload(frame) !== null}
+        onView={(view) => {
+          setRequested(view);
+          setSelectedId(null);
+        }}
+        topology={topology.kind}
+        layoutMode={layoutMode}
+        onLayoutMode={(mode) => {
+          if (mode === layoutMode) relayout();
+          else setLayoutMode(mode);
+        }}
+        onRelayout={relayout}
+      />
+      <div ref={containerRef} className="absolute inset-0" data-testid="graph-canvas" />
+      <PointerBadges nodes={graph.nodes} anchors={anchors} />
+      {graph.nodes.length === 0 && (
+        <div className="pointer-events-none absolute inset-0">
+          <EmptyState icon={<Share2 className="size-10" strokeWidth={1.5} />} title="No heap structs or forest topology in scope">
+            Step through code that allocates and links C structs, or that builds a parent-index forest, to see memory cards and hierarchies.
+          </EmptyState>
+        </div>
+      )}
+      {selected && (
+        <NodeDetails
+          node={selected}
+          onClose={() => {
+            setSelectedId(null);
+          }}
+        />
+      )}
+      {graph.nodes.length > 0 && <GraphLegend view={graph.view} />}
+    </div>
   );
 }

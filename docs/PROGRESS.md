@@ -12,7 +12,7 @@
 | M7 | Hardened Docker image, seccomp, compose, entrypoint, docker CI + smoke job | ✅ |
 | M8 | Frontend scaffold, generated wire contracts, trace client, session store, editor, execution controls, I/O, inspector, presets | ✅ |
 | M9 | Array & matrix visualizer (bars/cells, proven cursors, value-origin slots, step diffs, matrix `[row][col]` focus, `int **` and struct-owned buffers) | ✅ |
-| M10 | Cytoscape pointer & logical graph visualizer | ⏳ |
+| M10 | Cytoscape pointer & logical graph visualizer (SVG memory cards, logical/physical views, topology-adaptive layouts with overrides, in-place reconciliation, grace window, freed/dangling/tcache styling) | ✅ |
 | M11 | Valgrind audit view | ⏳ |
 | M12 | Documentation | ⏳ |
 
@@ -77,3 +77,18 @@
 - Array view model (`features/arrays/arrayModel.ts`) is pure and name-agnostic: cursors come
   only from `active_indices`, loaded-from slots from `value_origins`, matrix focus from `access`.
   `src/test/fixtures/arraySnapshots.json` holds snapshots recorded from real preset traces.
+- Graph visualizer modules (`features/graph/`): `graphModel.ts` (view selection, drawable edges,
+  dangling = freed but still referenced by a local or a live block, 2-stop grace window computed
+  from the recording), `topology.ts` (shape from structure only), `layouts.ts` (pure tidy tree,
+  layered longest-path, list lanes, ring, `separate` anti-overlap guard with `MIN_RADIAL = 155`),
+  `nodeSvg.ts` (cards/vertices), `cyRenderer.ts` (reconcile in one `cy.batch`, preset/cose layout),
+  `useGraphCanvas.ts` (Cytoscape lifecycle). Deterministic layouts are applied through `preset`.
+- Auto layout is smoothed by a majority vote over the recorded stops within ±2 (`smoothStrategy`):
+  a rotating AVL tree briefly has the exact shape of a doubly linked list mid-insertion, and the
+  neighbouring stops settle it. Rerun the strategy probe over the preset traces after changing
+  `topology.ts` (every preset should only switch layout on real structural changes).
+- `src/test/fixtures/graphSnapshots.json` holds snapshots recorded from the graph presets.
+- Known backend artifact (M4, `logical_graph.py` `_chain_edge`): while `dsu_node_table.c` fills
+  its table, a fresh node's uninitialised `id = 0` is read as a destination vertex, producing a
+  one-step spurious logical edge `vertex-i → vertex-0` (`is_forest: false`). The frontend absorbs
+  it; the projection should skip chain edges from table heads.
