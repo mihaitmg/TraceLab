@@ -10,7 +10,7 @@ UV       := uv --directory $(BACKEND)
 .PHONY: help setup be-setup fe-setup \
         be-lint be-format be-type be-test-unit be-test-int be-test \
         fe-lint fe-type fe-test fe-build \
-        contracts contracts-check docker-build docker-smoke dev ci
+        contracts contracts-check docker-test docker-test-int docker-build docker-smoke dev ci
 
 help: ## List available targets
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | \
@@ -68,13 +68,35 @@ contracts-check: contracts ## Fail if generated contracts drifted
 	git diff --exit-code -- $(FRONTEND)/src/api/contracts.gen.ts
 
 # ---------------------------------------------------------------- docker
+TRACELAB_PORT ?= 8080
+export TRACELAB_PORT
+COMPOSE := docker compose -f docker/compose.yaml
+
+# Same sandbox as compose.yaml: no capabilities, no-new-privileges, the TraceLab seccomp
+# profile, read-only root and an exec-enabled tmpfs for the per-test workspaces.
+DOCKER_SANDBOX := --cap-drop ALL --security-opt no-new-privileges:true \
+	--security-opt seccomp=docker/seccomp/tracelab.json --pids-limit 512 \
+	--read-only --tmpfs /tmp:size=1g,mode=1777,exec,nosuid,nodev
+
+docker-test: ## Lint + unit tests in the image build, then integration tests in the hardened sandbox
+	docker build -f docker/Dockerfile --target test -t tracelab:test .
+	docker build -f docker/Dockerfile --target test-env -t tracelab:test-env .
+	$(MAKE) docker-test-int
+
+docker-test-int: ## Integration tests inside an already built tracelab:test-env image
+	docker run --rm $(DOCKER_SANDBOX) tracelab:test-env \
+		pytest -p no:cacheprovider -q -m integration
+
 docker-build: ## Build hardened runtime image
 	docker build -f docker/Dockerfile --target runtime -t tracelab:local .
 
 docker-smoke: ## Boot hardened compose stack and run smoke checks
-	docker compose -f docker/compose.yaml up -d --wait
-	$(UV) run python scripts/smoke.py; status=$$?; \
-		docker compose -f docker/compose.yaml down; exit $$status
+	$(COMPOSE) up -d --wait
+	SMOKE_URL=http://127.0.0.1:$(TRACELAB_PORT) SMOKE_COMPOSE_FILE=$(CURDIR)/docker/compose.yaml \
+		$(UV) run python scripts/smoke.py; \
+		status=$$?; \
+		if [ $$status -ne 0 ]; then $(COMPOSE) logs --no-color; fi; \
+		$(COMPOSE) down --volumes; exit $$status
 
 # ---------------------------------------------------------------- aggregate
 dev: ## Run backend (reload) and frontend dev servers

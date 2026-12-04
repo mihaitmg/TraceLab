@@ -1,0 +1,41 @@
+# Hardened TraceLab runtime.
+#   docker compose -f docker/compose.yaml up -d --wait
+#
+# The container runs untrusted C programs under gdb and valgrind, so it is locked down:
+# non-root user, read-only root filesystem, no capabilities, no privilege escalation,
+# Docker's default seccomp profile plus one personality() value for GDB, a pids limit,
+# memory/CPU caps, and an exec-enabled tmpfs as the only writable code location.
+name: tracelab
+
+services:
+  tracelab:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+      target: runtime
+    image: tracelab:local
+    ports:
+      - "127.0.0.1:${TRACELAB_PORT:-8080}:8080"
+    environment:
+      TRACELAB_MAX_CONCURRENT_SESSIONS: "4"
+    read_only: true
+    tmpfs:
+      # Per-session compile dirs: binaries must be executable, but never setuid or devices.
+      - /sandbox/workspace:size=512m,mode=0770,uid=1001,gid=1001,exec,nosuid,nodev
+      - /tmp:size=64m,mode=1777,noexec,nosuid,nodev
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+      - seccomp=./seccomp/tracelab.json
+    pids_limit: 256
+    mem_limit: 2g
+    memswap_limit: 2g
+    cpus: 2
+    ulimits:
+      core: 0
+      nofile:
+        soft: 4096
+        hard: 4096
+    stop_grace_period: 15s
+    restart: unless-stopped
