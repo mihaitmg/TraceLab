@@ -1,0 +1,157 @@
+"""Smoke test a running TraceLab container.
+
+Checks the health probe, a full WebSocket trace of the 24-node AVL fixture,
+deterministic heap addresses across runs (GDB's ASLR switch works under the
+seccomp profile), a Memcheck audit, and, when a compose file is given, the
+container hardening and that no gdb/valgrind processes outlive their sessions.
+
+Usage: python scripts/smoke.py [--url http://127.0.0.1:8080] [--compose-file FILE]
+(``SMOKE_URL`` / ``SMOKE_COMPOSE_FILE`` work too.)
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+import time
+import urllib.request
+from pathlib import Path
+from typing import Any
+
+from websockets.sync.client import connect
+
+FIXTURES = Path(__file__).resolve().parents[1] / "tests" / "fixtures" / "c"
+SERVICE = "tracelab"
+DEBUG_PROCESSES = ("gdb", "valgrind", "memcheck", "target")
+
+
+class SmokeFailure(AssertionError):
+    pass
+
+
+def check(condition: bool, message: str) -> None:
+    if not condition:
+        raise SmokeFailure(message)
+
+
+def http_json(url: str, payload: dict[str, Any] | None = None) -> Any:
+    data = None if payload is None else json.dumps(payload).encode()
+    request = urllib.request.Request(  # noqa: S310 - URL comes from the operator
+        url, data=data, headers={"Content-Type": "application/json"}
+    )
+    with urllib.request.urlopen(request, timeout=60) as response:  # noqa: S310
+        return json.load(response)
+
+
+def trace(base: str, fixture: str) -> list[dict[str, Any]]:
+    ws_url = base.replace("http", "ws", 1) + "/ws/trace"
+    code = (FIXTURES / fixture).read_text()
+    messages: list[dict[str, Any]] = []
+    with connect(ws_url, max_size=None, open_timeout=10) as ws:
+        ws.send(json.dumps({"action": "start", "code": code}))
+        for raw in ws:
+            messages.append(json.loads(raw))
+    check(bool(messages), f"{fixture}: no messages")
+    check(messages[-1]["event"] == "completed", f"{fixture}: ended with {messages[-1]}")
+    return messages
+
+
+def compose(compose_file: str, *args: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["docker", "compose", "-f", compose_file, *args],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+
+
+def step_health(base: str) -> None:
+    health = http_json(f"{base}/api/health")
+    check(health["status"] == "ok", f"health: {health}")
+    print(f"ok  health: v{health['version']}, capacity {health['capacity']}")
+
+
+def step_avl_trace(base: str) -> None:
+    started = time.monotonic()
+    messages = trace(base, "avl_rotations.c")
+    elapsed = time.monotonic() - started
+    snapshots = [m for m in messages if m["event"] == "snapshot"]
+    check(len(snapshots) > 500, f"avl: only {len(snapshots)} snapshots")
+    check(max(len(m["graph"]["nodes"]) for m in snapshots) >= 20, "avl: tree never built")
+    print(f"ok  avl trace: {len(snapshots)} steps in {elapsed:.1f}s")
+
+
+def step_deterministic_addresses(base: str) -> None:
+    def node_ids() -> list[str]:
+        messages = trace(base, "doubly_list.c")
+        return sorted({n["id"] for m in messages for n in m.get("graph", {}).get("nodes", [])})
+
+    first, second = node_ids(), node_ids()
+    check(bool(first), "doubly list: no heap nodes")
+    check(first == second, f"heap addresses differ between runs: {first} vs {second}")
+    print(f"ok  deterministic heap addresses ({len(first)} nodes)")
+
+
+def step_audit(base: str) -> None:
+    code = (FIXTURES / "leak_and_uaf.c").read_text()
+    result = http_json(f"{base}/api/audit", {"code": code})
+    check(result["status"] == "completed", f"audit: {result['status']} {result.get('detail')}")
+    kinds = {e["kind"] for e in result["errors"]}
+    check({"InvalidRead", "Leak_DefinitelyLost"} <= kinds, f"audit kinds: {kinds}")
+    check(result["leak_summary"]["definitely_lost_bytes"] == 16, "audit: leak bytes")
+    print(f"ok  memcheck audit: {sorted(kinds)}")
+
+
+def step_hardening(compose_file: str) -> None:
+    uid = compose(compose_file, "exec", "-T", SERVICE, "id", "-u")
+    check(uid.stdout.strip() == "1001", f"container runs as uid {uid.stdout.strip()!r}")
+    write = compose(compose_file, "exec", "-T", SERVICE, "sh", "-c", "touch /app/probe")
+    check(write.returncode != 0, "root filesystem is writable")
+    caps = compose(compose_file, "exec", "-T", SERVICE, "grep", "^CapEff", "/proc/self/status")
+    check(caps.stdout.split()[-1].strip("0") == "", f"effective capabilities: {caps.stdout}")
+    nnp = compose(compose_file, "exec", "-T", SERVICE, "grep", "^NoNewPrivs", "/proc/self/status")
+    check(nnp.stdout.split()[-1] == "1", "no-new-privileges is not set")
+    print("ok  hardening: uid 1001, read-only rootfs, no capabilities, no-new-privs")
+
+
+def step_no_leftovers(compose_file: str) -> None:
+    deadline = time.monotonic() + 10
+    leftovers: list[str] = []
+    while time.monotonic() < deadline:
+        # The image ships no procps; read process names straight from /proc.
+        ps = compose(compose_file, "exec", "-T", SERVICE, "sh", "-c", "cat /proc/[0-9]*/comm")
+        leftovers = [p for p in ps.stdout.split() if p.startswith(DEBUG_PROCESSES)]
+        if ps.returncode == 0 and not leftovers:
+            print("ok  no gdb/valgrind processes left")
+            return
+        time.sleep(0.5)
+    raise SmokeFailure(f"leftover processes: {leftovers}")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--url", default=os.environ.get("SMOKE_URL", "http://127.0.0.1:8080"))
+    parser.add_argument("--compose-file", default=os.environ.get("SMOKE_COMPOSE_FILE"))
+    args = parser.parse_args()
+    base = args.url.rstrip("/")
+    try:
+        step_health(base)
+        step_avl_trace(base)
+        step_deterministic_addresses(base)
+        step_audit(base)
+        if args.compose_file:
+            step_hardening(args.compose_file)
+            step_no_leftovers(args.compose_file)
+    except (SmokeFailure, OSError) as exc:
+        print(f"FAIL {exc}", file=sys.stderr)
+        return 1
+    print("smoke test passed")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
