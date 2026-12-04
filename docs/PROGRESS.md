@@ -17,6 +17,7 @@
 | M10.2 | Graph canvas mount fix (Cytoscape's unlayered `position: relative` collapsed the Tailwind `absolute inset-0` container to 0px: invisible cards/edges, no pan/zoom/click), step auto-framing, strict SVG XML test | ✅ |
 | M11 | Valgrind Memory Audit tab (client + store, summary cards, categorized diagnostics with stack traces, editor markers and click-to-jump, raw report drawer) | ✅ |
 | M11.1 | Caller frames (wire `stack_frames.callers` + `ArraySnapshot.frame_depth`, clickable call stack, caller-scope arrays) and DSU root self-loops with vertex fields | ✅ |
+| M11.2 | Crash fix for snapshots without caller-frame fields (blank screen entering `quick_sort()` against a stale backend), frame-aware array card keys, top-level ErrorBoundary | ✅ |
 | M12 | Documentation | ⏳ |
 
 ## Notes for later milestones
@@ -154,3 +155,15 @@
   `badgeAnchors` lifting badges above a loop.
 - New fixtures: C `matrix_min_path.c` and `out_params.c`; recorded `matrix_min_inside` (arrays)
   and `dsu_roots_initialised` (graph). `src/test/arrayFixtures.ts` loads the array snapshots.
+- Fixed (M11.2): a backend still running pre-M11.1 code (not restarted after an update) sends
+  snapshots without `stack_frames.callers` / `frame_depth`. At the first stop with a caller frame
+  (step 3 of Quicksort, entering `quick_sort()`), `scopeAt` threw on `callers.find` and, with no
+  error boundary, React unmounted the app into a blank screen. Read those fields only through
+  `callerFrames()` / `arrayDepth()` in `session/frames.ts` (missing = no caller scopes, array
+  owned by the leaf); `withoutCallerFields()` in `src/test/builders.ts` builds such snapshots.
+  The wire schema version was not bumped for these fields, so the frontend cannot tell a stale
+  backend apart; restart the backend after pulling backend changes.
+- `components/ErrorBoundary.tsx` wraps `<App />` in `main.tsx`: a render exception shows the
+  error and component stack; "Reset view" calls `traceStore.reset()` (the code is kept).
+- Array cards are keyed `frame_depth:name:kind`. Each frame's arrays render under their own
+  section, so recursive parameter names (`arr` at depths 1 and 2) never share a parent today.
