@@ -30,6 +30,8 @@ class EngineProbe:
     started: threading.Event = field(default_factory=threading.Event)
     cancelled: threading.Event = field(default_factory=threading.Event)
     closed: threading.Event = field(default_factory=threading.Event)
+    cancel_events: list[threading.Event] = field(default_factory=list)
+    """The cancel event handed to each session's engine, in creation order."""
 
 
 class FakeEngine:
@@ -42,6 +44,7 @@ class FakeEngine:
         self.probe = probe
         self.steps = steps
         self.block = block
+        probe.cancel_events.append(cancel_event)
 
     def run(
         self, code: str, stdin: str | None = None, mode: TraceMode = "into"

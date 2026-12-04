@@ -104,8 +104,12 @@ def test_disconnect_mid_trace_cancels_only_that_session(
         ws.send_json(START)
         assert ws.receive_json()["event"] == "snapshot"
         assert registry_of(client.app).active == 1  # type: ignore[arg-type]
-    assert probe.cancelled.wait(5)
+    # The engine is closed either while blocked (it then sees the cancel) or still
+    # suspended at its last yield (the client's teardown can cancel the server task
+    # before it asks for the next event); either way the session is cancelled.
     assert probe.closed.wait(5)
+    (cancel_event,) = probe.cancel_events
+    assert cancel_event.is_set()
     assert wait_until(lambda: registry_of(client.app).active == 0)  # type: ignore[arg-type]
 
 
