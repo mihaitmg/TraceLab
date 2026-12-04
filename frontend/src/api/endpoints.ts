@@ -1,0 +1,16 @@
+/**
+ * Backend endpoints. The client is always served from the backend origin (Docker) or
+ * through the Vite dev proxy, so URLs are same-origin unless explicitly overridden.
+ */
+
+function override(name: "VITE_TRACE_WS_URL"): string | undefined {
+  const value: unknown = import.meta.env[name];
+  return typeof value === "string" && value.trim() !== "" ? value.trim() : undefined;
+}
+
+export function traceSocketUrl(location: Pick<Location, "protocol" | "host"> = window.location): string {
+  const explicit = override("VITE_TRACE_WS_URL");
+  if (explicit) return explicit;
+  const scheme = location.protocol === "https:" ? "wss:" : "ws:";
+  return `${scheme}//${location.host}/ws/trace`;
+}
