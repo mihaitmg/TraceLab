@@ -1,0 +1,359 @@
+"""End-to-end inspection on real compiled C fixtures (gcc + gdb)."""
+
+from __future__ import annotations
+
+import re
+import threading
+import time
+from collections import Counter
+from collections.abc import Iterable
+from dataclasses import dataclass, field
+
+import pytest
+
+from tracelab.config import Settings
+from tracelab.contracts.snapshot import (
+    ArraySnapshot,
+    CompileErrorEvent,
+    CompletedEvent,
+    ExecutionSnapshot,
+    GraphNode,
+    TraceEvent,
+)
+from tracelab.gdb.evaluator import ExpressionEvaluator
+from tracelab.gdb.session import GdbSession
+from tracelab.trace.engine import TraceEngine
+
+from .conftest import fixture_source
+
+pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("no_leftovers")]
+
+# A cast of an address below the first page, e.g. ``*((struct N *)0x0)``.
+_LOW_DEREF_RE = re.compile(r"\*\s*\(\s*\([^()]*\*\s*\)\s*\(?\s*0x0*[0-9a-fA-F]{1,3}\s*\)?\s*\)")
+
+
+class RecordingEvaluator(ExpressionEvaluator):
+    def __init__(self, session: GdbSession) -> None:
+        super().__init__(session)
+        self.sent: list[str] = []
+        self.failed: list[str] = []
+
+    def evaluate_many(self, exprs: Iterable[str]) -> dict[str, str | None]:
+        ordered = list(exprs)
+        results = super().evaluate_many(ordered)
+        self.sent.extend(ordered)
+        self.failed.extend(e for e, v in results.items() if v is None)
+        return results
+
+
+@dataclass
+class Trace:
+    events: list[TraceEvent]
+    elapsed: float
+    evaluators: list[RecordingEvaluator] = field(default_factory=list)
+
+    @property
+    def snapshots(self) -> list[ExecutionSnapshot]:
+        return [e for e in self.events if isinstance(e, ExecutionSnapshot)]
+
+    @property
+    def completed(self) -> CompletedEvent:
+        last = self.events[-1]
+        assert isinstance(last, CompletedEvent), last
+        return last
+
+    @property
+    def stdout(self) -> str:
+        parts = [s.stdout_delta or "" for s in self.snapshots]
+        return "".join(parts) + (self.completed.stdout_delta or "")
+
+
+def trace(name: str, settings: Settings) -> Trace:
+    evaluators: list[RecordingEvaluator] = []
+
+    def factory(session: GdbSession) -> RecordingEvaluator:
+        evaluator = RecordingEvaluator(session)
+        evaluators.append(evaluator)
+        return evaluator
+
+    engine = TraceEngine(settings, evaluator_factory=factory)
+    started = time.monotonic()
+    events = list(engine.run(fixture_source(name)))
+    return Trace(events, time.monotonic() - started, evaluators)
+
+
+def array(snap: ExecutionSnapshot, name: str) -> ArraySnapshot | None:
+    return next((a for a in snap.arrays if a.name == name), None)
+
+
+def live_nodes(snap: ExecutionSnapshot) -> list[GraphNode]:
+    return [n for n in snap.graph.nodes if not n.is_freed]
+
+
+def logical_edges(snap: ExecutionSnapshot) -> set[tuple[str, str, str]]:
+    graph = snap.logical_graph
+    return {(e.source, e.target, e.label) for e in graph.edges} if graph else set()
+
+
+# --------------------------------------------------------------------------- AVL
+def test_avl_24_node_trace_is_fast_and_never_dereferences_null(settings: Settings) -> None:
+    run = trace("avl_rotations.c", settings)
+    assert run.completed.exit_code == 0
+    assert len(run.snapshots) > 1000
+    assert run.elapsed < 10.0, f"24-node AVL trace took {run.elapsed:.1f}s"
+
+    # ``AVLNode *T2 = x->right;`` holding NULL is shown as a local and never crawled.
+    null_t2 = [s for s in run.snapshots if s.stack_frames.locals.get("T2") == "0x0"]
+    assert null_t2
+    for snap in null_t2:
+        assert all(n.id != "0x0" for n in snap.graph.nodes)
+    (evaluator,) = run.evaluators
+    assert not [e for e in evaluator.sent if _LOW_DEREF_RE.search(e)]
+    assert not [e for e in evaluator.failed if e.startswith("*((")]
+
+
+def test_avl_tree_shape_follows_rotations(settings: Settings) -> None:
+    run = trace("avl_rotations.c", settings)
+    assert "root=20 height=6\n" in run.stdout
+
+    full = [s for s in run.snapshots if s.call_stack == ["main"] and len(live_nodes(s)) == 24]
+    assert full, "the complete 24-node tree is never shown"
+    tree = full[-1]
+    assert len(tree.graph.edges) == 23
+    incoming = Counter(e.target for e in tree.graph.edges)
+    roots = [n for n in tree.graph.nodes if n.id not in incoming]
+    assert len(roots) == 1
+    assert roots[0].fields["key"] == 20
+    assert roots[0].pointers == ["root"]
+    assert {e.label for e in tree.graph.edges} == {"left", "right"}
+    assert all(n.self_ref_order == ["left", "right"] for n in tree.graph.nodes)
+    assert max(incoming.values()) == 1
+
+    # After free_tree(root) the stale root pointer dangles over freed blocks.
+    final = run.snapshots[-1]
+    dangling = [n for n in final.graph.nodes if n.pointers == ["root"]]
+    assert dangling
+    assert dangling[0].is_freed
+    assert dangling[0].is_dangling
+
+
+# --------------------------------------------------------------------------- graphs
+def test_dijkstra_logical_edges_use_real_field_names(settings: Settings) -> None:
+    run = trace("dijkstra.c", settings)
+    assert "dist3=8\n" in run.stdout
+
+    edges = set().union(*(logical_edges(s) for s in run.snapshots))
+    assert ("vertex-2", "vertex-1", "weight: 2") in edges  # convergent edge 2 -> 1
+    assert ("vertex-0", "vertex-1", "weight: 4") in edges
+    assert all(re.fullmatch(r"weight: \d+", label) for _, _, label in edges)
+    assert all(src != dst for src, dst, _ in edges)
+
+    physical = {e.label for s in run.snapshots for e in s.graph.edges}
+    assert {"adj[0]", "adj[1]", "adj[2]", "next"} <= physical
+
+    active = [
+        e
+        for s in run.snapshots
+        if s.logical_graph
+        for e in s.logical_graph.edges
+        if e.is_active_edge
+    ]
+    assert active
+    assert any(e.active_metric_label for e in active)
+
+    dists = [a.elements for s in run.snapshots if (a := array(s, "dist")) is not None]
+    assert any("∞" in d for d in dists)  # INT_MAX sentinels render as infinity
+    assert dists[-1] == [0, 3, 1, 8]
+    labelled = [
+        n.label
+        for s in run.snapshots
+        if s.logical_graph and array(s, "dist") is not None
+        for n in s.logical_graph.nodes
+    ]
+    assert any(label.startswith("Node 3 (dist: ") for label in labelled)
+
+
+def test_dsu_parent_array_projects_an_index_forest(settings: Settings) -> None:
+    run = trace("dsu_array.c", settings)
+    final = run.snapshots[-1]
+    parent = array(final, "parent")
+    assert parent is not None
+    assert parent.elements == [0, 0, 0, 2, 4, 4]
+    assert final.logical_graph is not None
+    assert final.logical_graph.is_forest
+    assert logical_edges(final) == {
+        ("vertex-1", "vertex-0", "parent"),
+        ("vertex-2", "vertex-0", "parent"),
+        ("vertex-3", "vertex-2", "parent"),
+        ("vertex-5", "vertex-4", "parent"),
+    }
+    # With no struct pointers the physical view falls back to index cards.
+    assert {n.type for n in final.graph.nodes} == {"IndexNode"}
+
+
+def test_dsu_node_table_projects_a_direct_vertex_forest(settings: Settings) -> None:
+    run = trace("dsu_nodes.c", settings)
+    joined = [
+        s
+        for s in run.snapshots
+        if s.logical_graph and len(s.logical_graph.edges) == 3 and s.call_stack == ["main"]
+    ]
+    assert joined
+    snap = joined[0]
+    assert snap.logical_graph is not None
+    assert snap.logical_graph.is_forest
+    assert logical_edges(snap) == {
+        ("vertex-1", "vertex-0", "parent"),
+        ("vertex-3", "vertex-2", "parent"),
+        ("vertex-2", "vertex-0", "parent"),
+    }
+    labels = [n.label for n in snap.logical_graph.nodes]
+    assert labels[0] == "Node 0 (rank: 2)"
+
+
+# --------------------------------------------------------------------------- matrices
+def test_matrix_dp_reports_row_and_column_access(settings: Settings) -> None:
+    run = trace("matrix_dp.c", settings)
+    accesses = [
+        (s, m)
+        for s in run.snapshots
+        if (m := array(s, "dp")) is not None and m.access and m.access.col_val is not None
+    ]
+    in_loop = [(s, m) for s, m in accesses if m.access and m.access.row_var == "i"]
+    assert in_loop
+    snap, matrix = in_loop[-1]
+    assert matrix.kind == "matrix"
+    assert matrix.dimensions == [4, 5]
+    assert matrix.access is not None
+    assert matrix.access.col_var == "j"
+    assert matrix.access.row_val == snap.stack_frames.locals["i"]
+    assert matrix.access.col_val == snap.stack_frames.locals["j"]
+    assert matrix.access.target_repr == (
+        f"dp[i][j] -> dp[{matrix.access.row_val}][{matrix.access.col_val}]"
+    )
+    # Literal subscripts (``printf("%d", dp[3][4])``) resolve too.
+    _, last = accesses[-1]
+    assert last.access is not None
+    assert (last.access.row_val, last.access.col_val) == (3, 4)
+    final = array(run.snapshots[-1], "dp")
+    assert final is not None
+    assert final.rows is not None
+    assert final.rows[3][4] == 35
+
+
+def test_int_pointer_matrix_is_rendered(settings: Settings) -> None:
+    run = trace("int_ptr_matrix.c", settings)
+    filled = [
+        m for s in run.snapshots if (m := array(s, "grid")) is not None and m.dimensions == [3, 4]
+    ]
+    assert filled
+    assert filled[-1].rows == [[0, 1, 2, 3], [10, 11, 12, 13], [20, 21, 22, 23]]
+    assert filled[-1].kind == "matrix"
+
+
+# --------------------------------------------------------------------------- lists
+def test_circular_list_closes_the_ring(settings: Settings) -> None:
+    run = trace("circular_list.c", settings)
+    ring = [s for s in run.snapshots if len(s.graph.edges) == 4]
+    assert ring
+    snap = ring[0]
+    assert {e.label for e in snap.graph.edges} == {"link"}
+    out_deg = Counter(e.source for e in snap.graph.edges)
+    in_deg = Counter(e.target for e in snap.graph.edges)
+    assert set(out_deg.values()) == {1}
+    assert set(in_deg.values()) == {1}
+    assert len(snap.graph.nodes) == 4
+
+
+def test_doubly_list_links_both_directions(settings: Settings) -> None:
+    run = trace("doubly_list.c", settings)
+    snap = max(run.snapshots, key=lambda s: len(s.graph.edges))
+    nexts = {(e.source, e.target) for e in snap.graph.edges if e.label == "next"}
+    prevs = {(e.target, e.source) for e in snap.graph.edges if e.label == "prev"}
+    assert len(nexts) == 2
+    assert nexts == prevs
+    assert all(n.self_ref_order == ["prev", "next"] for n in snap.graph.nodes)
+
+
+# --------------------------------------------------------------------------- heap lifecycle
+def test_freed_block_is_shown_then_dangles_then_is_purged(settings: Settings) -> None:
+    run = trace("leak_and_uaf.c", settings)
+    lines = [s.line for s in run.snapshots]
+
+    def freed_nodes(snap: ExecutionSnapshot) -> list[GraphNode]:
+        return [n for n in snap.graph.nodes if n.is_freed]
+
+    after_free = run.snapshots[lines.index(17)]  # the step right after free(gone)
+    (freed,) = freed_nodes(after_free)
+    assert freed.label == "FREED"
+    assert freed.pointers == ["gone"]
+    assert freed.is_dangling
+    assert freed.fields["id"] == 2  # last observed contents, never re-read
+
+    still_dangling = run.snapshots[lines.index(19)]
+    assert [n.id for n in freed_nodes(still_dangling)] == [freed.id]
+
+    after_reset = run.snapshots[lines.index(20)]  # gone = NULL executed
+    assert not freed_nodes(after_reset)
+
+    # ``kept = NULL`` leaks its block: retained briefly, then dropped from the canvas.
+    leaked = [s for s in run.snapshots[lines.index(21) :] if live_nodes(s)]
+    assert 1 <= len(leaked) <= settings.orphan_retention_steps + 1
+    assert not live_nodes(run.snapshots[-1])
+
+
+# --------------------------------------------------------------------------- syntax-driven
+def test_value_origin_marks_the_quicksort_pivot(settings: Settings) -> None:
+    run = trace("quicksort.c", settings)
+    marked = [
+        s for s in run.snapshots if "pivot" in s.value_origins and s.call_stack[-1] == "partition"
+    ]
+    assert marked
+    snap = marked[0]
+    high = snap.stack_frames.locals["high"]
+    assert snap.value_origins["pivot"].array == "arr"
+    assert snap.value_origins["pivot"].index == high
+    arr = array(snap, "arr")
+    assert arr is not None
+    assert arr.capacity == 6  # length proven from the caller's fixed array
+    assert run.stdout == "1 9\n"
+
+
+# --------------------------------------------------------------------------- engine
+def test_compile_error_event(settings: Settings) -> None:
+    events = list(TraceEngine(settings).run("int main(void) { return x; }"))
+    assert len(events) == 1
+    assert isinstance(events[0], CompileErrorEvent)
+    assert "x" in events[0].stderr
+    assert str(settings.workspace_root) not in events[0].stderr
+
+
+def test_crash_completes_with_signal(settings: Settings) -> None:
+    events = list(TraceEngine(settings).run(fixture_source("segfault.c")))
+    last = events[-1]
+    assert isinstance(last, CompletedEvent)
+    assert last.signal == "SIGSEGV"
+
+
+def test_closing_the_stream_early_tears_everything_down(settings: Settings) -> None:
+    cancel = threading.Event()
+    engine = TraceEngine(settings, cancel_event=cancel)
+    stream = engine.run(fixture_source("avl_rotations.c"))
+    for count, _ in enumerate(stream, start=1):
+        if count == 25:
+            break
+    stream.close()
+    assert engine.session is not None
+    assert not engine.session.transport.alive
+    assert not any(settings.workspace_root.iterdir())
+
+
+def test_cancel_event_stops_the_trace_silently(settings: Settings) -> None:
+    cancel = threading.Event()
+    seen = 0
+    for event in TraceEngine(settings, cancel_event=cancel).run(fixture_source("avl_rotations.c")):
+        seen += 1
+        assert isinstance(event, ExecutionSnapshot)
+        if seen == 10:
+            cancel.set()
+    assert seen == 10
