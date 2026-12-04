@@ -41,27 +41,44 @@ class BufferBoundsInferer:
         self.max_array = max_array_elements
         self._ledger: dict[str, int] = {}
         self._bound_candidates: dict[str, list[str]] = {}
+        self._alloc_candidates: dict[str, list[str]] = {}
+
+    def remember(self, address: str, length: int) -> None:
+        """Record a length proven elsewhere (a fixed array's DWARF bound) for its address."""
+        if 1 <= length <= PLAUSIBLE_LENGTH_MAX:
+            self._ledger[address] = length
+
+    def known_length(self, address: str) -> int | None:
+        return self._ledger.get(address)
 
     def forget(self, address: str) -> None:
         """Drop a validated length when its block is freed (addresses get reused)."""
         self._ledger.pop(address, None)
 
+    def alloc_candidates(self, ptr_leaf: str) -> list[str]:
+        """Identifiers in the size of an allocation stored into ``ptr_leaf``."""
+        cached = self._alloc_candidates.get(ptr_leaf)
+        if cached is None:
+            alloc_re = re.compile(
+                rf"\b{re.escape(ptr_leaf)}\s*(?:\[[^\]]+\])?\s*=\s*(?:\([^\)]*\)\s*)?"
+                rf"(?:malloc|calloc|realloc)\s*\(\s*([^,\)\*]+)"
+            )
+            cached = []
+            for match in alloc_re.finditer(self.source.code_text):
+                for ident in extract_ordered_identifiers(match.group(1)):
+                    if ident not in C_SYNTAX_KEYWORDS and ident not in cached:
+                        cached.append(ident)
+            self._alloc_candidates[ptr_leaf] = cached
+        return cached
+
     def bound_candidates(self, ptr_leaf: str) -> list[str]:
+        """Allocation-size identifiers first, then ``< n`` / ``n - 1`` loop bounds."""
         cached = self._bound_candidates.get(ptr_leaf)
         if cached is not None:
             return cached
-        src = self.source.clean_text
-        esc = re.escape(ptr_leaf)
-        alloc_re = re.compile(
-            rf"\b{esc}\s*(?:\[[^\]]+\])?\s*=\s*(?:\([^\)]*\)\s*)?"
-            rf"(?:malloc|calloc|realloc)\s*\(\s*([^,\)\*]+)"
-        )
-        found: list[str] = []
-        for match in alloc_re.finditer(src):
-            for ident in extract_ordered_identifiers(match.group(1)):
-                if ident not in found:
-                    found.append(ident)
-        if re.search(rf"\b{esc}\s*\[", src):
+        src = self.source.code_text
+        found = list(self.alloc_candidates(ptr_leaf))
+        if re.search(rf"\b{re.escape(ptr_leaf)}\s*\[", src):
             for pattern in (BOUND_LT_RE, MINUS_ONE_RE):
                 for match in pattern.finditer(src):
                     ident = match.group(1)
@@ -88,12 +105,15 @@ class BufferBoundsInferer:
 
         candidates = self.bound_candidates(ptr_leaf)
         field_cursors = self.cursors.field_subscript_cursors(ptr_leaf)
+        # An identifier sizing this pointer's own allocation is its length even when it
+        # also appears in a subscript (``m[rows - 1]``); loop bounds must not be cursors.
+        alloc = set(self.alloc_candidates(ptr_leaf))
 
         for cand in candidates:
             value = sister_scalars.get(cand)
             if (
                 value is not None
-                and cand not in field_cursors
+                and (cand in alloc or cand not in field_cursors)
                 and 1 <= value <= PLAUSIBLE_LENGTH_MAX
             ):
                 return remember(min(value, self.max_struct_buffer))
@@ -109,7 +129,8 @@ class BufferBoundsInferer:
         local_cursors = self.cursors.proven_indices(ctx.func, ptr_leaf, ctx.line)
         for cand in candidates:
             value = frame_scalars.get(cand)
-            if value is not None and cand not in local_cursors and 1 <= value <= self.max_array:
+            usable = cand in alloc or cand not in local_cursors
+            if value is not None and usable and 1 <= value <= self.max_array:
                 return remember(value)
 
         for k, v in sister_scalars.items():

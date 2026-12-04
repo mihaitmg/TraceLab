@@ -241,3 +241,29 @@ def test_value_origin_evaluates_compound_index_safely() -> None:
     origins = resolve_value_origins(cands, {"k": 8, "j": 2}, {"a": [4, 8, 8]}, evaluate)
     assert origins == {"k": ValueOrigin(array="a", index=1)}
     assert calls == ["j - 1"]
+
+
+ROW_MATRIX = """#include <stdlib.h>
+int main(void) {
+    int rows = 3, cols = 4;
+    int **grid = malloc(rows * sizeof(int *));
+    for (int r = 0; r < rows; r++)
+        grid[r] = malloc(cols * sizeof(int));
+    return grid[rows - 1][cols - 1];
+}
+"""
+
+
+def test_allocation_size_wins_over_subscript_use() -> None:
+    src = CSourceIndex(ROW_MATRIX)
+    cursors = IndexCursorAnalyzer(src)
+    bounds = BufferBoundsInferer(
+        src, cursors, max_struct_buffer_elements=64, max_array_elements=256
+    )
+    # ``rows`` appears in ``grid[rows - 1]`` (a proven subscript) yet sizes the allocation.
+    assert "rows" in cursors.proven_indices("main", "grid")
+    assert bounds.alloc_candidates("grid") == ["rows", "cols"]
+    ctx = StopContext("main", 7, ("main",))
+    assert bounds.infer(ctx, "grid", {}, {"rows": 3, "cols": 4, "r": 1}) == 3
+    # Preprocessor lines never contribute ``< stdlib`` style bounds.
+    assert "stdlib" not in bounds.bound_candidates("grid")

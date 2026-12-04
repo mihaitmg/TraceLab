@@ -28,6 +28,9 @@ from tracelab.analysis.c_lexicon import leaf_name
 from tracelab.contracts.snapshot import GraphEdge
 from tracelab.heap.address_space import is_null_or_invalid_address
 
+UNKNOWN_BLOCK_TYPE = "heap block"
+"""Type of a block first seen when it is freed (a primitive buffer, typically)."""
+
 
 class BlockState(StrEnum):
     ALLOCATED = "allocated"
@@ -108,7 +111,7 @@ class HeapLedger:
                 last_seen_step=step,
             )
             self._blocks[address] = block
-        elif not block.type or block.type == "struct":
+        elif not block.type or block.type == UNKNOWN_BLOCK_TYPE:
             block.type = type_name
         return block
 
@@ -141,7 +144,7 @@ class HeapLedger:
         if block is None:
             block = HeapBlock(
                 address=address,
-                type="struct",
+                type=UNKNOWN_BLOCK_TYPE,
                 fields={"status": "FREED"},
                 label="FREED",
                 allocated_at_step=step,

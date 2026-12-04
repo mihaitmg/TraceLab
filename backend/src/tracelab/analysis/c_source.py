@@ -27,6 +27,12 @@ from tracelab.analysis.c_lexicon import (
 from tracelab.analysis.declarations import parse_parameter_names
 
 _PREPROCESSOR_RE = re.compile(r"^[ \t]*#(?:[^\n]*\\\n)*[^\n]*", re.MULTILINE)
+
+
+def _blank(match: re.Match[str]) -> str:
+    return re.sub(r"[^\n]", " ", match.group(0))
+
+
 _FUNC_HEADER_RE = re.compile(rf"({IDENT})\s*\(([^()]*(?:\([^()]*\)[^()]*)*)\)\s*$")
 
 
@@ -51,6 +57,8 @@ class CSourceIndex:
     def __init__(self, text: str) -> None:
         self.raw_lines: list[str] = ["", *text.splitlines()]
         self.clean_text: str = strip_comments_and_literals(text)
+        self.code_text: str = _PREPROCESSOR_RE.sub(_blank, self.clean_text)
+        """:attr:`clean_text` with preprocessor directives blanked (offsets preserved)."""
         self.clean_lines: list[str] = [
             "",
             *(line.strip() for line in self.clean_text.splitlines()),
@@ -147,10 +155,7 @@ class CSourceIndex:
     def _scan_functions(self) -> dict[str, FunctionSpan]:
         """Find every function definition at brace depth 0."""
 
-        def blank(match: re.Match[str]) -> str:
-            return re.sub(r"[^\n]", " ", match.group(0))
-
-        text = _PREPROCESSOR_RE.sub(blank, self.clean_text)
+        text = self.code_text
         spans: dict[str, FunctionSpan] = {}
         depth = 0
         segment_start = 0
