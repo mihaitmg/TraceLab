@@ -102,11 +102,17 @@ def run_trace(
                         assert cancel_event is not None
                         cancel_event.set()
                     alive = stepper.step(snapshot.depth)
-                session.run_to_exit()
+                # Like TraceEngine: a trace that ends by stepping into the C runtime
+                # (glibc built with debug info, e.g. libc6-dbg) still has to run to exit.
+                final = stepper.termination
+                if final is None or not final.terminal:
+                    final = session.run_to_exit()
+                run.termination = final
                 run.output += session.take_program_output()
         except Exception as exc:
             run.error = exc
-        run.termination = stepper.termination
+        if run.termination is None:
+            run.termination = stepper.termination
     return run
 
 
