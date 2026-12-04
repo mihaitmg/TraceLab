@@ -10,7 +10,10 @@
 | M5 | Valgrind Memcheck audit (single pass: XML + xtree totals, truncation-tolerant parser, report renderer) | ✅ |
 | M6 | FastAPI WebSocket + audit API, bounded session registry, JSON schema export | ✅ |
 | M7 | Hardened Docker image, seccomp, compose, entrypoint, docker CI + smoke job | ✅ |
-| M8–M11 | Frontend (shell, arrays, graph, audit view) | ⏳ |
+| M8 | Frontend scaffold, generated wire contracts, trace client, session store, editor, execution controls, I/O, inspector, presets | ✅ |
+| M9 | Array & matrix visualizer | ⏳ |
+| M10 | Cytoscape pointer & logical graph visualizer | ⏳ |
+| M11 | Valgrind audit view | ⏳ |
 | M12 | Documentation | ⏳ |
 
 ## Notes for later milestones
@@ -52,6 +55,22 @@
   `personality(ADDR_NO_RANDOMIZE)`. Under the default profile the stack is randomized and
   the address classifier's stack window no longer matches. `docker/seccomp/generate.py`
   regenerates `tracelab.json` from pinned upstream `moby/profiles` `seccomp/v0.3.0`.
-- `frontend/.gitkeep` keeps the Docker `frontend-build` stage working until M8 scaffolds
-  the app (the stage serves a placeholder page when there is no `package.json`). M8 should
-  add the frontend CI job and the `contracts` drift check to `.github/workflows/ci.yml`.
+- Frontend stack: React 19, TypeScript 6.0 (typescript-eslint supports `<6.1`; TS 7 is the
+  native compiler and is not supported by the lint tooling yet), Vite 8 (Rolldown), Tailwind v4,
+  Vitest + jsdom, zustand, Monaco bundled locally (`monacoSetup.ts`, no CDN loader).
+- `make contracts` writes `backend/build/contracts.schema.json` (ignored) and regenerates
+  `frontend/src/api/contracts.gen.ts` (committed); CI fails on drift (`make contracts-check`).
+- `GraphNode` gained `freed_via` (`"free"` observed call / `"tcache"` allocator metadata) and
+  `freed_by` (the `free()` pointer expression) for M10's freed-block styling.
+- The trace client (`api/traceClient.ts`) delivers exactly one terminal event per run and
+  synthesizes `ServerUnreachable` / `ConnectionLost` / `ProtocolError`; it reconnects with
+  backoff only before the first snapshot (socket never opened, or `ServerBusy` 1013).
+- Stepping is time travel over the recording: step over/out compare `call_stack` depth.
+  Shortcuts: F10 over, F11 into, Shift+F11 out, Shift+F10 back, F8 play/pause, Ctrl+Enter run.
+- The editor is read-only while a trace is loaded ("Edit source" clears it), so a stray
+  keystroke never invalidates a long recording.
+- Dev: the Vite proxy must forward `Host` unchanged (no `changeOrigin`), otherwise the
+  backend's same-origin guard rejects the trace socket. `TRACELAB_BACKEND_URL` overrides the
+  proxy target (default `http://127.0.0.1:8080`).
+- Every preset in `frontend/src/presets/c/` was traced to completion by `TraceEngine` before
+  shipping; rerun that check when a preset changes.
