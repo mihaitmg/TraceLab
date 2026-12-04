@@ -4,6 +4,12 @@
  */
 import type {
   ArraySnapshot,
+  AuditRequest,
+  AuditResponse,
+  HeapSummary,
+  LeakSummary,
+  ValgrindDiagnostic,
+  ValgrindFrame,
   CompileErrorEvent,
   CompletedEvent,
   CompoundElement,
@@ -20,6 +26,12 @@ import type {
 
 export type {
   ArraySnapshot,
+  AuditRequest,
+  AuditResponse,
+  HeapSummary,
+  LeakSummary,
+  ValgrindDiagnostic,
+  ValgrindFrame,
   CompileErrorEvent,
   CompletedEvent,
   CompoundElement,

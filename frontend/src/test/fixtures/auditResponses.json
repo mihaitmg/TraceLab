@@ -1,0 +1,336 @@
+{
+  "leak_and_uaf": {
+    "status": "completed",
+    "is_clean": false,
+    "compile_error": null,
+    "detail": null,
+    "exit_code": 0,
+    "signal": null,
+    "stdout": "stale=2\npad=10\n",
+    "stderr": "",
+    "log": "Invalid read of size 4\n   at 0x4011B6: main (target.c:17)\n Address 0x4ac6090 is 0 bytes inside a block of size 16 free'd\n Block was alloc'd at\n\nHEAP SUMMARY:\n    in use at exit: 16 bytes in 1 blocks\n  total heap usage: 3 allocs, 2 frees, 4,128 bytes allocated\n\n16 bytes in 1 blocks are definitely lost in loss record 1 of 1\n   at 0x48898A8: malloc (vg_replace_malloc.c:446)\n   by 0x401167: main (target.c:10)\n\nLEAK SUMMARY:\n   definitely lost: 16 bytes in 1 blocks\n   indirectly lost: 0 bytes in 0 blocks\n     possibly lost: 0 bytes in 0 blocks\n   still reachable: 0 bytes in 0 blocks\n        suppressed: 0 bytes in 0 blocks\n\nERROR SUMMARY: 1 errors from 1 contexts",
+    "heap_summary": {
+      "in_use_at_exit_bytes": 16,
+      "in_use_at_exit_blocks": 1,
+      "total_allocs": 3,
+      "total_frees": 2,
+      "total_bytes_allocated": 4128
+    },
+    "leak_summary": {
+      "definitely_lost_bytes": 16,
+      "definitely_lost_blocks": 1,
+      "indirectly_lost_bytes": 0,
+      "indirectly_lost_blocks": 0,
+      "possibly_lost_bytes": 0,
+      "possibly_lost_blocks": 0,
+      "still_reachable_bytes": 0,
+      "still_reachable_blocks": 0,
+      "suppressed_bytes": 0,
+      "suppressed_blocks": 0
+    },
+    "errors": [
+      {
+        "id": "0x0",
+        "kind": "InvalidRead",
+        "what": "Invalid read of size 4",
+        "auxwhat": [
+          "Address 0x4ac6090 is 0 bytes inside a block of size 16 free'd",
+          "Block was alloc'd at"
+        ],
+        "bytes_leaked": 0,
+        "blocks_leaked": 0,
+        "file": "target.c",
+        "line": 17,
+        "function": "main",
+        "occurrences": 1,
+        "stack": [
+          {
+            "ip": "0x4011B6",
+            "fn": "main",
+            "file": "target.c",
+            "line": 17,
+            "is_user_code": true
+          }
+        ]
+      },
+      {
+        "id": "0x1",
+        "kind": "Leak_DefinitelyLost",
+        "what": "16 bytes in 1 blocks are definitely lost in loss record 1 of 1",
+        "auxwhat": [],
+        "bytes_leaked": 16,
+        "blocks_leaked": 1,
+        "file": "target.c",
+        "line": 10,
+        "function": "main",
+        "occurrences": 1,
+        "stack": [
+          {
+            "ip": "0x48898A8",
+            "fn": "malloc",
+            "file": "vg_replace_malloc.c",
+            "line": 446,
+            "is_user_code": false
+          },
+          {
+            "ip": "0x401167",
+            "fn": "main",
+            "file": "target.c",
+            "line": 10,
+            "is_user_code": true
+          }
+        ]
+      }
+    ]
+  },
+  "categories": {
+    "status": "completed",
+    "is_clean": false,
+    "compile_error": null,
+    "detail": null,
+    "exit_code": 0,
+    "signal": null,
+    "stdout": "done 1\n",
+    "stderr": "",
+    "log": "Invalid write of size 4\n   at 0x401227: main (target.c:35)\n Address 0x4ac61c0 is 0 bytes after a block of size 16 alloc'd\n\nHEAP SUMMARY:\n    in use at exit: 112 bytes in 4 blocks\n  total heap usage: 6 allocs, 2 frees, 4,224 bytes allocated\n\n16 bytes in 1 blocks are still reachable in loss record 1 of 4\n   at 0x48898A8: malloc (vg_replace_malloc.c:446)\n   by 0x40116E: make_link (target.c:13)\n   by 0x4011A4: main (target.c:21)\n\n16 bytes in 1 blocks are indirectly lost in loss record 2 of 4\n   at 0x48898A8: malloc (vg_replace_malloc.c:446)\n   by 0x40116E: make_link (target.c:13)\n   by 0x4011DF: main (target.c:29)\n\n32 (16 direct, 16 indirect) bytes in 1 blocks are definitely lost in loss record 3 of 4\n   at 0x48898A8: malloc (vg_replace_malloc.c:446)\n   by 0x40116E: make_link (target.c:13)\n   by 0x4011EC: main (target.c:29)\n\n64 bytes in 1 blocks are possibly lost in loss record 4 of 4\n   at 0x48898A8: malloc (vg_replace_malloc.c:446)\n   by 0x4011B5: main (target.c:24)\n\nLEAK SUMMARY:\n   definitely lost: 16 bytes in 1 blocks\n   indirectly lost: 16 bytes in 1 blocks\n     possibly lost: 64 bytes in 1 blocks\n   still reachable: 16 bytes in 1 blocks\n        suppressed: 0 bytes in 0 blocks\n\nERROR SUMMARY: 1 errors from 1 contexts",
+    "heap_summary": {
+      "in_use_at_exit_bytes": 112,
+      "in_use_at_exit_blocks": 4,
+      "total_allocs": 6,
+      "total_frees": 2,
+      "total_bytes_allocated": 4224
+    },
+    "leak_summary": {
+      "definitely_lost_bytes": 16,
+      "definitely_lost_blocks": 1,
+      "indirectly_lost_bytes": 16,
+      "indirectly_lost_blocks": 1,
+      "possibly_lost_bytes": 64,
+      "possibly_lost_blocks": 1,
+      "still_reachable_bytes": 16,
+      "still_reachable_blocks": 1,
+      "suppressed_bytes": 0,
+      "suppressed_blocks": 0
+    },
+    "errors": [
+      {
+        "id": "0x0",
+        "kind": "InvalidWrite",
+        "what": "Invalid write of size 4",
+        "auxwhat": [
+          "Address 0x4ac61c0 is 0 bytes after a block of size 16 alloc'd"
+        ],
+        "bytes_leaked": 0,
+        "blocks_leaked": 0,
+        "file": "target.c",
+        "line": 35,
+        "function": "main",
+        "occurrences": 1,
+        "stack": [
+          {
+            "ip": "0x401227",
+            "fn": "main",
+            "file": "target.c",
+            "line": 35,
+            "is_user_code": true
+          }
+        ]
+      },
+      {
+        "id": "0x1",
+        "kind": "Leak_StillReachable",
+        "what": "16 bytes in 1 blocks are still reachable in loss record 1 of 4",
+        "auxwhat": [],
+        "bytes_leaked": 16,
+        "blocks_leaked": 1,
+        "file": "target.c",
+        "line": 13,
+        "function": "make_link",
+        "occurrences": 1,
+        "stack": [
+          {
+            "ip": "0x48898A8",
+            "fn": "malloc",
+            "file": "vg_replace_malloc.c",
+            "line": 446,
+            "is_user_code": false
+          },
+          {
+            "ip": "0x40116E",
+            "fn": "make_link",
+            "file": "target.c",
+            "line": 13,
+            "is_user_code": true
+          },
+          {
+            "ip": "0x4011A4",
+            "fn": "main",
+            "file": "target.c",
+            "line": 21,
+            "is_user_code": true
+          }
+        ]
+      },
+      {
+        "id": "0x2",
+        "kind": "Leak_IndirectlyLost",
+        "what": "16 bytes in 1 blocks are indirectly lost in loss record 2 of 4",
+        "auxwhat": [],
+        "bytes_leaked": 16,
+        "blocks_leaked": 1,
+        "file": "target.c",
+        "line": 13,
+        "function": "make_link",
+        "occurrences": 1,
+        "stack": [
+          {
+            "ip": "0x48898A8",
+            "fn": "malloc",
+            "file": "vg_replace_malloc.c",
+            "line": 446,
+            "is_user_code": false
+          },
+          {
+            "ip": "0x40116E",
+            "fn": "make_link",
+            "file": "target.c",
+            "line": 13,
+            "is_user_code": true
+          },
+          {
+            "ip": "0x4011DF",
+            "fn": "main",
+            "file": "target.c",
+            "line": 29,
+            "is_user_code": true
+          }
+        ]
+      },
+      {
+        "id": "0x3",
+        "kind": "Leak_DefinitelyLost",
+        "what": "32 (16 direct, 16 indirect) bytes in 1 blocks are definitely lost in loss record 3 of 4",
+        "auxwhat": [],
+        "bytes_leaked": 32,
+        "blocks_leaked": 1,
+        "file": "target.c",
+        "line": 13,
+        "function": "make_link",
+        "occurrences": 1,
+        "stack": [
+          {
+            "ip": "0x48898A8",
+            "fn": "malloc",
+            "file": "vg_replace_malloc.c",
+            "line": 446,
+            "is_user_code": false
+          },
+          {
+            "ip": "0x40116E",
+            "fn": "make_link",
+            "file": "target.c",
+            "line": 13,
+            "is_user_code": true
+          },
+          {
+            "ip": "0x4011EC",
+            "fn": "main",
+            "file": "target.c",
+            "line": 29,
+            "is_user_code": true
+          }
+        ]
+      },
+      {
+        "id": "0x4",
+        "kind": "Leak_PossiblyLost",
+        "what": "64 bytes in 1 blocks are possibly lost in loss record 4 of 4",
+        "auxwhat": [],
+        "bytes_leaked": 64,
+        "blocks_leaked": 1,
+        "file": "target.c",
+        "line": 24,
+        "function": "main",
+        "occurrences": 1,
+        "stack": [
+          {
+            "ip": "0x48898A8",
+            "fn": "malloc",
+            "file": "vg_replace_malloc.c",
+            "line": 446,
+            "is_user_code": false
+          },
+          {
+            "ip": "0x4011B5",
+            "fn": "main",
+            "file": "target.c",
+            "line": 24,
+            "is_user_code": true
+          }
+        ]
+      }
+    ]
+  },
+  "clean": {
+    "status": "completed",
+    "is_clean": true,
+    "compile_error": null,
+    "detail": null,
+    "exit_code": 0,
+    "signal": null,
+    "stdout": "square=16\nfact=6\n",
+    "stderr": "",
+    "log": "HEAP SUMMARY:\n    in use at exit: 0 bytes in 0 blocks\n  total heap usage: 2 allocs, 2 frees, 4,100 bytes allocated\n\nAll heap blocks were freed -- no leaks are possible\n\nERROR SUMMARY: 0 errors from 0 contexts",
+    "heap_summary": {
+      "in_use_at_exit_bytes": 0,
+      "in_use_at_exit_blocks": 0,
+      "total_allocs": 2,
+      "total_frees": 2,
+      "total_bytes_allocated": 4100
+    },
+    "leak_summary": {
+      "definitely_lost_bytes": 0,
+      "definitely_lost_blocks": 0,
+      "indirectly_lost_bytes": 0,
+      "indirectly_lost_blocks": 0,
+      "possibly_lost_bytes": 0,
+      "possibly_lost_blocks": 0,
+      "still_reachable_bytes": 0,
+      "still_reachable_blocks": 0,
+      "suppressed_bytes": 0,
+      "suppressed_blocks": 0
+    },
+    "errors": []
+  },
+  "compile_error": {
+    "status": "compile_error",
+    "is_clean": false,
+    "compile_error": "target.c: In function \u2018main\u2019:\ntarget.c:1:25: error: \u2018x\u2019 undeclared (first use in this function)\n    1 | int main(void) { return x; }\n      |                         ^\ntarget.c:1:25: note: each undeclared identifier is reported only once for each function it appears in\n",
+    "detail": null,
+    "exit_code": null,
+    "signal": null,
+    "stdout": "",
+    "stderr": "",
+    "log": "",
+    "heap_summary": {
+      "in_use_at_exit_bytes": 0,
+      "in_use_at_exit_blocks": 0,
+      "total_allocs": 0,
+      "total_frees": 0,
+      "total_bytes_allocated": 0
+    },
+    "leak_summary": {
+      "definitely_lost_bytes": 0,
+      "definitely_lost_blocks": 0,
+      "indirectly_lost_bytes": 0,
+      "indirectly_lost_blocks": 0,
+      "possibly_lost_bytes": 0,
+      "possibly_lost_blocks": 0,
+      "still_reachable_bytes": 0,
+      "still_reachable_blocks": 0,
+      "suppressed_bytes": 0,
+      "suppressed_blocks": 0
+    },
+    "errors": []
+  }
+}
