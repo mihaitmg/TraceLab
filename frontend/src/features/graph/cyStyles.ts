@@ -1,7 +1,8 @@
 /**
  * Cytoscape stylesheet. Node visuals are SVG images (`nodeSvg.ts`); this sheet sizes
- * them, adds state overlays, and styles edges by role: field links, the active
- * traversal edge, dangling references (live → freed) and links stored in freed blocks.
+ * them, adds state overlays, and styles edges by role: field links, root self-loops, the
+ * active traversal edge, dangling references (live → freed) and links stored in freed
+ * blocks.
  */
 import type cytoscape from "cytoscape";
 import { VERTEX_SIZE } from "./nodeSvg";
@@ -66,6 +67,20 @@ export const GRAPH_STYLESHEET = [
     },
   },
   { selector: 'edge[?logical][label != ""]', style: { color: "#fde047" } },
+  {
+    // A root's self-parent edge (`n->parent = n`, `parent[i] == i`): a loop above the node
+    // with its field label upright at the apex instead of a staggered chord label.
+    selector: "edge[?loop]",
+    style: {
+      "curve-style": "bezier",
+      "loop-direction": "0deg",
+      "loop-sweep": "-40deg",
+      "control-point-step-size": 56,
+      "edge-text-rotation": "none",
+      "text-margin-x": 0,
+      "text-margin-y": -6,
+    },
+  },
   { selector: "edge[?fromReleased]", style: { "line-color": "#7f1d1d", "target-arrow-color": "#7f1d1d", "line-style": "dashed", opacity: 0.7 } },
   { selector: "edge[?intoReleased]", style: { width: 2.8, "line-color": "#ef4444", "target-arrow-color": "#ef4444", "line-style": "dashed" } },
   { selector: "edge[?retained]", style: { "line-style": "dashed", opacity: 0.4 } },

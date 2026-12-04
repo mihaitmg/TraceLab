@@ -40,6 +40,7 @@ export interface EdgeData {
   intoReleased: boolean;
   fromReleased: boolean;
   retained: boolean;
+  loop: boolean;
 }
 
 export function nodeData(node: ViewNode): NodeData {
@@ -68,6 +69,7 @@ export function edgeData(edge: ViewEdge, logical: boolean): EdgeData {
     intoReleased: edge.intoReleased,
     fromReleased: edge.fromReleased,
     retained: edge.retained,
+    loop: edge.loop,
   };
 }
 
@@ -246,12 +248,17 @@ export function runLayout(cy: Core, run: LayoutRun): void {
   cose.run();
 }
 
-/** Screen anchor (top centre) of every node, for the HTML pointer-badge overlay. */
+/**
+ * Screen anchor (top centre) of every node, for the HTML pointer-badge overlay. A root's
+ * self-loop is drawn above its node, so the badges sit above the loop and its label.
+ */
 export function badgeAnchors(cy: Core): Map<string, Point> {
   const anchors = new Map<string, Point>();
   cy.nodes().forEach((node) => {
-    const box = node.renderedBoundingBox({ includeLabels: false });
-    anchors.set(node.id(), { x: node.renderedPosition().x, y: box.y1 });
+    let top = node.renderedBoundingBox({ includeLabels: false }).y1;
+    const loops = node.connectedEdges("[?loop]");
+    if (loops.nonempty()) top = Math.min(top, loops.renderedBoundingBox({ includeLabels: true }).y1);
+    anchors.set(node.id(), { x: node.renderedPosition().x, y: top });
   });
   return anchors;
 }

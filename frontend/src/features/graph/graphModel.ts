@@ -51,6 +51,8 @@ export interface ViewEdge {
   /** Edge stored inside an already freed block. */
   fromReleased: boolean;
   retained: boolean;
+  /** A root pointing to itself (`n->parent = n`): drawn as a loop above the node. */
+  loop: boolean;
   labelOffset: { x: number; y: number };
 }
 
@@ -96,16 +98,13 @@ export function isNullAddress(value: unknown): boolean {
   return classifyValue(value) === "null";
 }
 
-/** Edges whose endpoints both exist; logical self-loops (DSU roots) are suppressed. */
-export function drawableEdges(edges: readonly GraphEdge[], nodeIds: ReadonlySet<string>, dropSelfLoops: boolean): GraphEdge[] {
-  return edges.filter(
-    (e) =>
-      !isNullAddress(e.source) &&
-      !isNullAddress(e.target) &&
-      nodeIds.has(e.source) &&
-      nodeIds.has(e.target) &&
-      !(dropSelfLoops && e.source === e.target),
-  );
+/**
+ * Edges whose endpoints both exist. Self-loops are kept: the backend only emits the
+ * explicit self-reference of a root (`n->parent = n`, `parent[i] == i`) and drops every
+ * other one, so a loop always means "this vertex is its own parent".
+ */
+export function drawableEdges(edges: readonly GraphEdge[], nodeIds: ReadonlySet<string>): GraphEdge[] {
+  return edges.filter((e) => !isNullAddress(e.source) && !isNullAddress(e.target) && nodeIds.has(e.source) && nodeIds.has(e.target));
 }
 
 // ------------------------------------------------------------------ grace window
@@ -240,7 +239,7 @@ export function buildViewGraph({ frame, history, requested }: GraphInput): ViewG
 
   const nodes = source.nodes.filter((n) => !isNullAddress(n.id));
   const byId = new Map(nodes.map((n) => [n.id, n]));
-  const edges = drawableEdges(source.edges, new Set(byId.keys()), view === "logical");
+  const edges = drawableEdges(source.edges, new Set(byId.keys()));
 
   const releasedIds = new Set(nodes.filter((n) => releaseOf(n) !== null).map((n) => n.id));
   const referencedFromLive = new Set(edges.filter((e) => !releasedIds.has(e.source)).map((e) => e.target));
@@ -271,6 +270,7 @@ export function buildViewGraph({ frame, history, requested }: GraphInput): ViewG
       intoReleased: releasedIds.has(e.target) && !releasedIds.has(e.source),
       fromReleased: releasedIds.has(e.source),
       retained: source.retainedEdges.has(key),
+      loop: e.source === e.target,
       labelOffset: labelOffset(e.source, e.target, i),
     };
   });
@@ -306,7 +306,7 @@ export function frameShape(frame: ExecutionSnapshot, requested: ViewMode | null,
   const source = logical ?? frame.graph;
   const nodes = source.nodes.filter((n) => !isNullAddress(n.id)).map(topoNode);
   if (nodes.length === 0) return null;
-  const edges = drawableEdges(source.edges, new Set(nodes.map((n) => n.id)), view === "logical");
+  const edges = drawableEdges(source.edges, new Set(nodes.map((n) => n.id)));
   const topology = detectTopology(nodes, edges, { forest: logical?.is_forest ?? false });
   return { view, strategy: chooseStrategy(view, topology, mode), kind: topology.kind };
 }

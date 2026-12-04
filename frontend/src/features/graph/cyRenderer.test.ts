@@ -1,4 +1,4 @@
-import cytoscape, { type Core } from "cytoscape";
+import cytoscape, { type BoundingBox12, type BoundingBoxOptions, type BoundingBoxWH, type Collection, type Core } from "cytoscape";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { snapshot } from "../../test/builders";
 import { heapNode, link, viewOf } from "../../test/graphFixtures";
@@ -17,6 +17,7 @@ function headless(): Core {
 }
 
 afterEach(() => {
+  vi.restoreAllMocks();
   cy?.destroy();
   cy = null;
 });
@@ -179,6 +180,58 @@ describe("layout and camera", () => {
     expect(core.zoom()).toBe(MAX_ZOOM);
     for (let i = 0; i < 60; i++) zoomBy(core, 0.5);
     expect(core.zoom()).toBe(MIN_ZOOM);
+  });
+});
+
+describe("badgeAnchors", () => {
+  type Box = BoundingBox12 & BoundingBoxWH;
+  type BoxFn = (this: Collection, options?: BoundingBoxOptions) => Box;
+
+  /** DSU roots at y = 100 (node tops at 64), one `parent` self-loop each, plus a plain node. */
+  function rootsWithLoops(): Core {
+    const core = cytoscape({ headless: true, styleEnabled: true, style: GRAPH_STYLESHEET });
+    cy = core;
+    reconcile(core, viewOf("dsu_roots_initialised", "logical"), (id) => ({ x: Number(id.replace("vertex-", "")) * 200, y: 100 }));
+    core.add({ group: "nodes", data: { id: "plain", width: 72, height: 72 }, position: { x: -400, y: 100 } });
+    return core;
+  }
+
+  /**
+   * Headless Cytoscape has no renderer to route edges, so a loop's box collapses onto its
+   * node's centre. Stub the box the canvas renderer reports for a loop drawn above its node.
+   */
+  function stubLoopBox(top: number): void {
+    const proto = Object.getPrototypeOf(cy!.collection()) as { renderedBoundingBox: BoxFn };
+    const original = proto.renderedBoundingBox;
+    vi.spyOn(proto, "renderedBoundingBox").mockImplementation(function (this: Collection, options?: BoundingBoxOptions): Box {
+      const box = original.call(this, options);
+      const loops = this.nonempty() && this.edges("[?loop]").length === this.length;
+      return loops ? { ...box, y1: top, h: box.y2 - top } : box;
+    });
+  }
+
+  it("anchors a node without a loop at the top of its card", () => {
+    const core = rootsWithLoops();
+    const plain = core.getElementById("plain");
+    expect(badgeAnchors(core).get("plain")).toEqual({ x: plain.renderedPosition().x, y: plain.renderedBoundingBox({ includeLabels: false }).y1 });
+  });
+
+  it("lifts a root's badges above its self-loop and label", () => {
+    const core = rootsWithLoops();
+    expect(core.edges("[?loop]")).toHaveLength(6);
+    stubLoopBox(10);
+    const anchors = badgeAnchors(core);
+    const root = core.getElementById("vertex-2");
+    expect(root.renderedBoundingBox({ includeLabels: false }).y1).toBe(64);
+    expect(anchors.get("vertex-2")).toEqual({ x: root.renderedPosition().x, y: 10 });
+    expect(anchors.get("plain")?.y).toBe(core.getElementById("plain").renderedBoundingBox({ includeLabels: false }).y1);
+  });
+
+  it("never lowers an anchor below the card when the loop box lies inside it", () => {
+    const core = rootsWithLoops();
+    // Unstubbed: the headless loop box sits around the node centre (y = 100).
+    expect(core.getElementById("vertex-0").connectedEdges("[?loop]").renderedBoundingBox({ includeLabels: true }).y1).toBeGreaterThan(64);
+    expect(badgeAnchors(core).get("vertex-0")?.y).toBe(64);
   });
 });
 

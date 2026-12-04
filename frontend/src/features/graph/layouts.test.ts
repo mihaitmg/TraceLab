@@ -120,8 +120,12 @@ describe("treeLayout", () => {
     const graph = viewOf("dsu_node_table", "logical");
     const { nodes, edges } = layoutInput(graph);
     const positions = computePositions("tree", nodes, edges, topologyOf(graph));
-    for (const e of edges) expect(at(positions, e.target).y).toBeLessThan(at(positions, e.source).y);
-    const touched = new Set(edges.flatMap((e) => [e.source, e.target]));
+    // A root's self-parent loop is drawn but never ranks or places a node.
+    const links = edges.filter((e) => e.source !== e.target);
+    expect(links.length).toBeLessThan(edges.length);
+    expect(computePositions("tree", nodes, links, topologyOf(graph))).toEqual(positions);
+    for (const e of links) expect(at(positions, e.target).y).toBeLessThan(at(positions, e.source).y);
+    const touched = new Set(links.flatMap((e) => [e.source, e.target]));
     const connectedRight = Math.max(...[...touched].map((id) => at(positions, id).x));
     for (const n of nodes.filter((v) => !touched.has(v.id))) expect(at(positions, n.id).x).toBeGreaterThan(connectedRight);
     expect(overlapping(positions, nodes)).toEqual([]);

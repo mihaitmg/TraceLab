@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { snapshot } from "../../test/builders";
-import { graphFrame, heapNode, link, viewOf } from "../../test/graphFixtures";
+import { graphFrame, heapNode, link, topologyOf, viewOf } from "../../test/graphFixtures";
 import {
   GRACE_FRAMES,
   buildViewGraph,
@@ -16,6 +16,7 @@ import {
   resolveView,
   structureKey,
   vertexCard,
+  vertexMetric,
   withGrace,
 } from "./graphModel";
 import { majority } from "./layouts";
@@ -35,18 +36,37 @@ describe("view selection", () => {
 });
 
 describe("edges", () => {
-  it("drops edges to unknown or null endpoints, and self-loops only on request", () => {
+  it("drops edges to unknown or null endpoints and keeps self-loops", () => {
     const ids = new Set(["a", "b"]);
     const edges = [link("a", "b"), link("a", "0x0"), link("a", "zz"), link("b", "b")];
-    expect(drawableEdges(edges, ids, false)).toHaveLength(2);
-    expect(drawableEdges(edges, ids, true)).toEqual([edges[0]]);
+    expect(drawableEdges(edges, ids)).toEqual([edges[0], edges[3]]);
   });
 
-  it("suppresses DSU self-loops in the logical view", () => {
+  it("draws a DSU root's self-parent edge in the logical view, labelled by its field", () => {
     const frame = snapshot(1, {
-      logical_graph: { nodes: [heapNode("vertex-0", { type: "LogicalVertex", label: "Node 0" })], edges: [link("vertex-0", "vertex-0", "parent")], is_forest: true },
+      logical_graph: { nodes: [heapNode("vertex-0", { type: "LogicalVertex", label: "Node 0 (rank: 0)" })], edges: [link("vertex-0", "vertex-0", "parent")], is_forest: true },
     });
-    expect(buildViewGraph({ frame, history: [], requested: "logical" }).edges).toEqual([]);
+    const [loop, ...rest] = buildViewGraph({ frame, history: [], requested: "logical" }).edges;
+    expect(rest).toEqual([]);
+    expect(loop).toMatchObject({ source: "vertex-0", target: "vertex-0", label: "parent", loop: true });
+  });
+
+  it("shows every vertex of a freshly initialised DSU as a root with its rank", () => {
+    const graph = viewOf("dsu_roots_initialised", "logical");
+    expect(graph.nodes).toHaveLength(6);
+    expect(graph.edges.map((e) => [e.source, e.target, e.label, e.loop])).toEqual(graph.nodes.map((n) => [n.id, n.id, "parent", true]));
+    expect(graph.nodes.map((n) => vertexMetric(n.raw))).toEqual(Array(6).fill("rank: 0"));
+    expect(graph.nodes.every((n) => n.raw.fields.rank === 0 && n.raw.fields.id === n.raw.fields.vertex)).toBe(true);
+    // Self-loops never count as links: the roots stay unlinked vertices for layout.
+    expect(topologyOf(graph).kind).toBe("isolated");
+  });
+
+  it("keeps root loops next to the links of a joined DSU forest", () => {
+    const graph = viewOf("dsu_node_table", "logical");
+    const loops = graph.edges.filter((e) => e.loop).map((e) => e.source);
+    expect(loops).toEqual(["vertex-0", "vertex-4"]);
+    expect(graph.edges.filter((e) => !e.loop)).toHaveLength(4);
+    expect(topologyOf(graph).kind).toBe("forest");
   });
 
   it("labels edges with the real field and the local bound to the active edge", () => {

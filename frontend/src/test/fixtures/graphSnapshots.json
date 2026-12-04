@@ -36,7 +36,8 @@
     "access": null,
     "active_indices": {
      "i": 8
-    }
+    },
+    "frame_depth": 0
    }
   ],
   "graph": {
@@ -45,7 +46,7 @@
      "id": "0x4050f0",
      "type": "struct AVLNode",
      "c_type": "struct AVLNode",
-     "label": "key: 5 · height: 1",
+     "label": "key: 5 \u00b7 height: 1",
      "status": "active",
      "fields": {
       "key": 5,
@@ -70,7 +71,7 @@
      "id": "0x405050",
      "type": "struct AVLNode",
      "c_type": "struct AVLNode",
-     "label": "key: 10 · height: 2",
+     "label": "key: 10 \u00b7 height: 2",
      "status": "active",
      "fields": {
       "key": 10,
@@ -95,7 +96,7 @@
      "id": "0x405030",
      "type": "struct AVLNode",
      "c_type": "struct AVLNode",
-     "label": "key: 20 · height: 3",
+     "label": "key: 20 \u00b7 height: 3",
      "status": "active",
      "fields": {
       "key": 20,
@@ -120,7 +121,7 @@
      "id": "0x405010",
      "type": "struct AVLNode",
      "c_type": "struct AVLNode",
-     "label": "key: 30 · height: 4",
+     "label": "key: 30 \u00b7 height: 4",
      "status": "active",
      "fields": {
       "key": 30,
@@ -146,7 +147,7 @@
      "id": "0x405070",
      "type": "struct AVLNode",
      "c_type": "struct AVLNode",
-     "label": "key: 40 · height: 2",
+     "label": "key: 40 \u00b7 height: 2",
      "status": "active",
      "fields": {
       "key": 40,
@@ -169,7 +170,7 @@
      "id": "0x405090",
      "type": "struct AVLNode",
      "c_type": "struct AVLNode",
-     "label": "key: 50 · height: 1",
+     "label": "key: 50 \u00b7 height: 1",
      "status": "active",
      "fields": {
       "key": 50,
@@ -192,7 +193,7 @@
      "id": "0x4050b0",
      "type": "struct AVLNode",
      "c_type": "struct AVLNode",
-     "label": "key: 25 · height: 2",
+     "label": "key: 25 \u00b7 height: 2",
      "status": "active",
      "fields": {
       "key": 25,
@@ -215,7 +216,7 @@
      "id": "0x4050d0",
      "type": "struct AVLNode",
      "c_type": "struct AVLNode",
-     "label": "key: 22 · height: 1",
+     "label": "key: 22 \u00b7 height: 1",
      "status": "active",
      "fields": {
       "key": 22,
@@ -238,7 +239,7 @@
      "id": "0x405110",
      "type": "struct AVLNode",
      "c_type": "struct AVLNode",
-     "label": "key: 4 · height: 1",
+     "label": "key: 4 \u00b7 height: 1",
      "status": "active",
      "fields": {
       "key": 4,
@@ -339,7 +340,45 @@
    "locals": {
     "node": "0x4050f0",
     "key": 4
-   }
+   },
+   "callers": [
+    {
+     "depth": 0,
+     "function": "main",
+     "line": 89,
+     "locals": {
+      "i": 8,
+      "root": "0x405010"
+     }
+    },
+    {
+     "depth": 1,
+     "function": "insert",
+     "line": 53,
+     "locals": {
+      "node": "0x405010",
+      "key": 4
+     }
+    },
+    {
+     "depth": 2,
+     "function": "insert",
+     "line": 53,
+     "locals": {
+      "node": "0x405030",
+      "key": 4
+     }
+    },
+    {
+     "depth": 3,
+     "function": "insert",
+     "line": 53,
+     "locals": {
+      "node": "0x405050",
+      "key": 4
+     }
+    }
+   ]
   },
   "value_origins": {},
   "stdout_delta": null,
@@ -379,7 +418,8 @@
     "access": null,
     "active_indices": {
      "i": 1
-    }
+    },
+    "frame_depth": 0
    }
   ],
   "graph": {
@@ -388,7 +428,7 @@
      "id": "0x405010",
      "type": "struct AVLNode",
      "c_type": "struct AVLNode",
-     "label": "key: 30 · height: 1",
+     "label": "key: 30 \u00b7 height: 1",
      "status": "active",
      "fields": {
       "key": 30,
@@ -414,7 +454,7 @@
      "id": "0x405030",
      "type": "struct AVLNode",
      "c_type": "struct AVLNode",
-     "label": "key: 20 · height: 1",
+     "label": "key: 20 \u00b7 height: 1",
      "status": "active",
      "fields": {
       "key": 20,
@@ -452,7 +492,18 @@
    "locals": {
     "node": "0x405010",
     "key": 20
-   }
+   },
+   "callers": [
+    {
+     "depth": 0,
+     "function": "main",
+     "line": 89,
+     "locals": {
+      "i": 1,
+      "root": "0x405010"
+     }
+    }
+   ]
   },
   "value_origins": {},
   "stdout_delta": null,
@@ -493,7 +544,8 @@
     "dimensions": null,
     "rows": null,
     "access": null,
-    "active_indices": {}
+    "active_indices": {},
+    "frame_depth": 0
    }
   ],
   "graph": {
@@ -527,7 +579,7 @@
      "id": "0x4050f0",
      "type": "struct AVLNode",
      "c_type": "struct AVLNode",
-     "label": "key: 5 · height: 2",
+     "label": "key: 5 \u00b7 height: 2",
      "status": "active",
      "fields": {
       "key": 5,
@@ -552,7 +604,7 @@
      "id": "0x405030",
      "type": "struct AVLNode",
      "c_type": "struct AVLNode",
-     "label": "key: 20 · height: 3",
+     "label": "key: 20 \u00b7 height: 3",
      "status": "active",
      "fields": {
       "key": 20,
@@ -577,7 +629,7 @@
      "id": "0x405010",
      "type": "struct AVLNode",
      "c_type": "struct AVLNode",
-     "label": "key: 30 · height: 4",
+     "label": "key: 30 \u00b7 height: 4",
      "status": "active",
      "fields": {
       "key": 30,
@@ -603,7 +655,7 @@
      "id": "0x405050",
      "type": "struct AVLNode",
      "c_type": "struct AVLNode",
-     "label": "key: 10 · height: 1",
+     "label": "key: 10 \u00b7 height: 1",
      "status": "active",
      "fields": {
       "key": 10,
@@ -626,7 +678,7 @@
      "id": "0x405070",
      "type": "struct AVLNode",
      "c_type": "struct AVLNode",
-     "label": "key: 40 · height: 2",
+     "label": "key: 40 \u00b7 height: 2",
      "status": "active",
      "fields": {
       "key": 40,
@@ -649,7 +701,7 @@
      "id": "0x405090",
      "type": "struct AVLNode",
      "c_type": "struct AVLNode",
-     "label": "key: 50 · height: 1",
+     "label": "key: 50 \u00b7 height: 1",
      "status": "active",
      "fields": {
       "key": 50,
@@ -672,7 +724,7 @@
      "id": "0x4050b0",
      "type": "struct AVLNode",
      "c_type": "struct AVLNode",
-     "label": "key: 25 · height: 2",
+     "label": "key: 25 \u00b7 height: 2",
      "status": "active",
      "fields": {
       "key": 25,
@@ -695,7 +747,7 @@
      "id": "0x4050d0",
      "type": "struct AVLNode",
      "c_type": "struct AVLNode",
-     "label": "key: 22 · height: 1",
+     "label": "key: 22 \u00b7 height: 1",
      "status": "active",
      "fields": {
       "key": 22,
@@ -795,7 +847,41 @@
   "stack_frames": {
    "locals": {
     "node": "0x405110"
-   }
+   },
+   "callers": [
+    {
+     "depth": 0,
+     "function": "main",
+     "line": 91,
+     "locals": {
+      "root": "0x405010"
+     }
+    },
+    {
+     "depth": 1,
+     "function": "free_tree",
+     "line": 80,
+     "locals": {
+      "node": "0x405010"
+     }
+    },
+    {
+     "depth": 2,
+     "function": "free_tree",
+     "line": 80,
+     "locals": {
+      "node": "0x405030"
+     }
+    },
+    {
+     "depth": 3,
+     "function": "free_tree",
+     "line": 80,
+     "locals": {
+      "node": "0x4050f0"
+     }
+    }
+   ]
   },
   "value_origins": {},
   "stdout_delta": null,
@@ -835,7 +921,8 @@
     "dimensions": null,
     "rows": null,
     "access": null,
-    "active_indices": {}
+    "active_indices": {},
+    "frame_depth": 0
    }
   ],
   "graph": {
@@ -844,7 +931,7 @@
      "id": "0x4050f0",
      "type": "struct AVLNode",
      "c_type": "struct AVLNode",
-     "label": "key: 5 · height: 2",
+     "label": "key: 5 \u00b7 height: 2",
      "status": "active",
      "fields": {
       "key": 5,
@@ -869,7 +956,7 @@
      "id": "0x405030",
      "type": "struct AVLNode",
      "c_type": "struct AVLNode",
-     "label": "key: 20 · height: 3",
+     "label": "key: 20 \u00b7 height: 3",
      "status": "active",
      "fields": {
       "key": 20,
@@ -894,7 +981,7 @@
      "id": "0x405010",
      "type": "struct AVLNode",
      "c_type": "struct AVLNode",
-     "label": "key: 30 · height: 4",
+     "label": "key: 30 \u00b7 height: 4",
      "status": "active",
      "fields": {
       "key": 30,
@@ -920,7 +1007,7 @@
      "id": "0x405050",
      "type": "struct AVLNode",
      "c_type": "struct AVLNode",
-     "label": "key: 10 · height: 1",
+     "label": "key: 10 \u00b7 height: 1",
      "status": "active",
      "fields": {
       "key": 10,
@@ -943,7 +1030,7 @@
      "id": "0x405070",
      "type": "struct AVLNode",
      "c_type": "struct AVLNode",
-     "label": "key: 40 · height: 2",
+     "label": "key: 40 \u00b7 height: 2",
      "status": "active",
      "fields": {
       "key": 40,
@@ -966,7 +1053,7 @@
      "id": "0x405090",
      "type": "struct AVLNode",
      "c_type": "struct AVLNode",
-     "label": "key: 50 · height: 1",
+     "label": "key: 50 \u00b7 height: 1",
      "status": "active",
      "fields": {
       "key": 50,
@@ -989,7 +1076,7 @@
      "id": "0x4050b0",
      "type": "struct AVLNode",
      "c_type": "struct AVLNode",
-     "label": "key: 25 · height: 2",
+     "label": "key: 25 \u00b7 height: 2",
      "status": "active",
      "fields": {
       "key": 25,
@@ -1012,7 +1099,7 @@
      "id": "0x4050d0",
      "type": "struct AVLNode",
      "c_type": "struct AVLNode",
-     "label": "key: 22 · height: 1",
+     "label": "key: 22 \u00b7 height: 1",
      "status": "active",
      "fields": {
       "key": 22,
@@ -1135,7 +1222,33 @@
   "stack_frames": {
    "locals": {
     "node": "0x4050f0"
-   }
+   },
+   "callers": [
+    {
+     "depth": 0,
+     "function": "main",
+     "line": 91,
+     "locals": {
+      "root": "0x405010"
+     }
+    },
+    {
+     "depth": 1,
+     "function": "free_tree",
+     "line": 80,
+     "locals": {
+      "node": "0x405010"
+     }
+    },
+    {
+     "depth": 2,
+     "function": "free_tree",
+     "line": 80,
+     "locals": {
+      "node": "0x405030"
+     }
+    }
+   ]
   },
   "value_origins": {},
   "stdout_delta": null,
@@ -1314,7 +1427,8 @@
     "head": "0x405010",
     "tail": "0x405090",
     "walk": "0x405010"
-   }
+   },
+   "callers": []
   },
   "value_origins": {},
   "stdout_delta": null,
@@ -1488,7 +1602,8 @@
    "locals": {
     "head": "0x405010",
     "tail": "0x405070"
-   }
+   },
+   "callers": []
   },
   "value_origins": {},
   "stdout_delta": null,
@@ -1531,7 +1646,7 @@
      "id": "0x405100",
      "type": "struct Edge",
      "c_type": "struct Edge",
-     "label": "to: 4 · weight: 3",
+     "label": "to: 4 \u00b7 weight: 3",
      "status": "active",
      "fields": {
       "to": 4,
@@ -1554,7 +1669,7 @@
      "id": "0x4050a0",
      "type": "struct Edge",
      "c_type": "struct Edge",
-     "label": "to: 1 · weight: 2",
+     "label": "to: 1 \u00b7 weight: 2",
      "status": "active",
      "fields": {
       "to": 1,
@@ -1575,7 +1690,7 @@
      "id": "0x4050c0",
      "type": "struct Edge",
      "c_type": "struct Edge",
-     "label": "to: 3 · weight: 5",
+     "label": "to: 3 \u00b7 weight: 5",
      "status": "active",
      "fields": {
       "to": 3,
@@ -1596,7 +1711,7 @@
      "id": "0x4050e0",
      "type": "struct Edge",
      "c_type": "struct Edge",
-     "label": "to: 3 · weight: 8",
+     "label": "to: 3 \u00b7 weight: 8",
      "status": "active",
      "fields": {
       "to": 3,
@@ -1617,7 +1732,7 @@
      "id": "0x405080",
      "type": "struct Edge",
      "c_type": "struct Edge",
-     "label": "to: 2 · weight: 1",
+     "label": "to: 2 \u00b7 weight: 1",
      "status": "active",
      "fields": {
       "to": 2,
@@ -1638,7 +1753,7 @@
      "id": "0x405060",
      "type": "struct Edge",
      "c_type": "struct Edge",
-     "label": "to: 1 · weight: 4",
+     "label": "to: 1 \u00b7 weight: 4",
      "status": "active",
      "fields": {
       "to": 1,
@@ -1795,7 +1910,7 @@
       "is_freed": false,
       "is_dangling": false,
       "pointers": [
-       "e→"
+       "e\u2192"
       ],
       "self_ref_order": [],
       "freed_via": null,
@@ -1944,7 +2059,7 @@
      "is_freed": false,
      "is_dangling": false,
      "pointers": [
-      "e→"
+      "e\u2192"
      ],
      "self_ref_order": [],
      "freed_via": null,
@@ -2016,7 +2131,18 @@
     "to": 4,
     "weight": 3,
     "e": "0x405100"
-   }
+   },
+   "callers": [
+    {
+     "depth": 0,
+     "function": "main",
+     "line": 48,
+     "locals": {
+      "n": 5,
+      "g": "0x405010"
+     }
+    }
+   ]
   },
   "value_origins": {},
   "stdout_delta": null,
@@ -2044,7 +2170,7 @@
      3,
      1,
      9,
-     "∞"
+     "\u221e"
     ],
     "dimensions": null,
     "rows": null,
@@ -2053,7 +2179,8 @@
      "v": 3,
      "u": 1,
      "round": 2
-    }
+    },
+    "frame_depth": 0
    },
    {
     "name": "visited",
@@ -2075,7 +2202,8 @@
     "active_indices": {
      "u": 1,
      "round": 2
-    }
+    },
+    "frame_depth": 0
    }
   ],
   "graph": {
@@ -2084,7 +2212,7 @@
      "id": "0x4050c0",
      "type": "struct Edge",
      "c_type": "struct Edge",
-     "label": "to: 3 · weight: 5",
+     "label": "to: 3 \u00b7 weight: 5",
      "status": "active",
      "fields": {
       "to": 3,
@@ -2127,7 +2255,7 @@
      "id": "0x405080",
      "type": "struct Edge",
      "c_type": "struct Edge",
-     "label": "to: 2 · weight: 1",
+     "label": "to: 2 \u00b7 weight: 1",
      "status": "active",
      "fields": {
       "to": 2,
@@ -2148,7 +2276,7 @@
      "id": "0x4050a0",
      "type": "struct Edge",
      "c_type": "struct Edge",
-     "label": "to: 1 · weight: 2",
+     "label": "to: 1 \u00b7 weight: 2",
      "status": "active",
      "fields": {
       "to": 1,
@@ -2169,7 +2297,7 @@
      "id": "0x4050e0",
      "type": "struct Edge",
      "c_type": "struct Edge",
-     "label": "to: 3 · weight: 8",
+     "label": "to: 3 \u00b7 weight: 8",
      "status": "active",
      "fields": {
       "to": 3,
@@ -2190,7 +2318,7 @@
      "id": "0x405100",
      "type": "struct Edge",
      "c_type": "struct Edge",
-     "label": "to: 4 · weight: 3",
+     "label": "to: 4 \u00b7 weight: 3",
      "status": "active",
      "fields": {
       "to": 4,
@@ -2211,7 +2339,7 @@
      "id": "0x405060",
      "type": "struct Edge",
      "c_type": "struct Edge",
-     "label": "to: 1 · weight: 4",
+     "label": "to: 1 \u00b7 weight: 4",
      "status": "active",
      "fields": {
       "to": 1,
@@ -2358,7 +2486,7 @@
       "is_dangling": false,
       "pointers": [
        "v",
-       "e→"
+       "e\u2192"
       ],
       "self_ref_order": [],
       "freed_via": null,
@@ -2368,11 +2496,11 @@
       "id": "vertex-4",
       "type": "LogicalVertex",
       "c_type": "Vertex",
-      "label": "Node 4 (dist: ∞)",
+      "label": "Node 4 (dist: \u221e)",
       "status": "active",
       "fields": {
        "vertex": 4,
-       "dist": "∞"
+       "dist": "\u221e"
       },
       "is_active": false,
       "is_freed": false,
@@ -2515,7 +2643,7 @@
      "is_dangling": false,
      "pointers": [
       "v",
-      "e→"
+      "e\u2192"
      ],
      "self_ref_order": [],
      "freed_via": null,
@@ -2525,11 +2653,11 @@
      "id": "vertex-4",
      "type": "LogicalVertex",
      "c_type": "Vertex",
-     "label": "Node 4 (dist: ∞)",
+     "label": "Node 4 (dist: \u221e)",
      "status": "active",
      "fields": {
       "vertex": 4,
-      "dist": "∞"
+      "dist": "\u221e"
      },
      "is_active": false,
      "is_freed": false,
@@ -2607,7 +2735,8 @@
     "round": 2,
     "n": 5,
     "g": "0x405010"
-   }
+   },
+   "callers": []
   },
   "value_origins": {},
   "stdout_delta": null,
@@ -2630,7 +2759,7 @@
      "id": "0x4050d0",
      "type": "struct UFNode",
      "c_type": "struct UFNode",
-     "label": "id: 4 · rank: 0",
+     "label": "id: 4 \u00b7 rank: 0",
      "status": "active",
      "fields": {
       "id": 4,
@@ -2655,7 +2784,7 @@
      "id": "0x4050f0",
      "type": "struct UFNode",
      "c_type": "struct UFNode",
-     "label": "id: 5 · rank: 0",
+     "label": "id: 5 \u00b7 rank: 0",
      "status": "active",
      "fields": {
       "id": 5,
@@ -2680,7 +2809,7 @@
      "id": "0x405050",
      "type": "struct UFNode",
      "c_type": "struct UFNode",
-     "label": "id: 0 · rank: 2",
+     "label": "id: 0 \u00b7 rank: 2",
      "status": "active",
      "fields": {
       "id": 0,
@@ -2703,7 +2832,7 @@
      "id": "0x405070",
      "type": "struct UFNode",
      "c_type": "struct UFNode",
-     "label": "id: 1 · rank: 0",
+     "label": "id: 1 \u00b7 rank: 0",
      "status": "active",
      "fields": {
       "id": 1,
@@ -2726,7 +2855,7 @@
      "id": "0x405090",
      "type": "struct UFNode",
      "c_type": "struct UFNode",
-     "label": "id: 2 · rank: 1",
+     "label": "id: 2 \u00b7 rank: 1",
      "status": "active",
      "fields": {
       "id": 2,
@@ -2749,7 +2878,7 @@
      "id": "0x4050b0",
      "type": "struct UFNode",
      "c_type": "struct UFNode",
-     "label": "id: 3 · rank: 0",
+     "label": "id: 3 \u00b7 rank: 0",
      "status": "active",
      "fields": {
       "id": 3,
@@ -2932,6 +3061,15 @@
     ],
     "edges": [
      {
+      "source": "vertex-0",
+      "target": "vertex-0",
+      "label": "parent",
+      "field_order_idx": 2,
+      "directed": true,
+      "is_active_edge": false,
+      "active_metric_label": null
+     },
+     {
       "source": "vertex-1",
       "target": "vertex-0",
       "label": "parent",
@@ -2952,6 +3090,15 @@
      {
       "source": "vertex-3",
       "target": "vertex-2",
+      "label": "parent",
+      "field_order_idx": 2,
+      "directed": true,
+      "is_active_edge": false,
+      "active_metric_label": null
+     },
+     {
+      "source": "vertex-4",
+      "target": "vertex-4",
       "label": "parent",
       "field_order_idx": 2,
       "directed": true,
@@ -3096,6 +3243,15 @@
    ],
    "edges": [
     {
+     "source": "vertex-0",
+     "target": "vertex-0",
+     "label": "parent",
+     "field_order_idx": 2,
+     "directed": true,
+     "is_active_edge": false,
+     "active_metric_label": null
+    },
+    {
      "source": "vertex-1",
      "target": "vertex-0",
      "label": "parent",
@@ -3123,6 +3279,15 @@
      "active_metric_label": null
     },
     {
+     "source": "vertex-4",
+     "target": "vertex-4",
+     "label": "parent",
+     "field_order_idx": 2,
+     "directed": true,
+     "is_active_edge": false,
+     "active_metric_label": null
+    },
+    {
      "source": "vertex-5",
      "target": "vertex-4",
      "label": "parent",
@@ -3140,7 +3305,18 @@
     "b": "0x4050f0",
     "ra": "0x4050d0",
     "rb": "0x4050f0"
-   }
+   },
+   "callers": [
+    {
+     "depth": 0,
+     "function": "main",
+     "line": 43,
+     "locals": {
+      "count": 6,
+      "nodes": "0x405010"
+     }
+    }
+   ]
   },
   "value_origins": {},
   "stdout_delta": null,
@@ -3178,7 +3354,8 @@
     "access": null,
     "active_indices": {
      "i": 1
-    }
+    },
+    "frame_depth": 0
    }
   ],
   "graph": {
@@ -3187,7 +3364,7 @@
      "id": "idx-0",
      "type": "IndexNode",
      "c_type": "Index [0]",
-     "label": "[0] → 0",
+     "label": "[0] \u2192 0",
      "status": "active",
      "fields": {
       "index": 0,
@@ -3206,7 +3383,7 @@
      "id": "idx-1",
      "type": "IndexNode",
      "c_type": "Index [1]",
-     "label": "[1] → 0",
+     "label": "[1] \u2192 0",
      "status": "active",
      "fields": {
       "index": 1,
@@ -3227,7 +3404,7 @@
      "id": "idx-2",
      "type": "IndexNode",
      "c_type": "Index [2]",
-     "label": "[2] → 0",
+     "label": "[2] \u2192 0",
      "status": "active",
      "fields": {
       "index": 2,
@@ -3246,7 +3423,7 @@
      "id": "idx-3",
      "type": "IndexNode",
      "c_type": "Index [3]",
-     "label": "[3] → 0",
+     "label": "[3] \u2192 0",
      "status": "active",
      "fields": {
       "index": 3,
@@ -3265,7 +3442,7 @@
      "id": "idx-4",
      "type": "IndexNode",
      "c_type": "Index [4]",
-     "label": "[4] → 0",
+     "label": "[4] \u2192 0",
      "status": "active",
      "fields": {
       "index": 4,
@@ -3284,7 +3461,7 @@
      "id": "idx-5",
      "type": "IndexNode",
      "c_type": "Index [5]",
-     "label": "[5] → 0",
+     "label": "[5] \u2192 0",
      "status": "active",
      "fields": {
       "index": 5,
@@ -3303,7 +3480,7 @@
      "id": "idx-6",
      "type": "IndexNode",
      "c_type": "Index [6]",
-     "label": "[6] → 0",
+     "label": "[6] \u2192 0",
      "status": "active",
      "fields": {
       "index": 6,
@@ -3322,7 +3499,7 @@
      "id": "idx-7",
      "type": "IndexNode",
      "c_type": "Index [7]",
-     "label": "[7] → 0",
+     "label": "[7] \u2192 0",
      "status": "active",
      "fields": {
       "index": 7,
@@ -3554,6 +3731,15 @@
     ],
     "edges": [
      {
+      "source": "vertex-0",
+      "target": "vertex-0",
+      "label": "parent",
+      "field_order_idx": 0,
+      "directed": true,
+      "is_active_edge": false,
+      "active_metric_label": null
+     },
+     {
       "source": "vertex-1",
       "target": "vertex-0",
       "label": "parent",
@@ -3771,6 +3957,15 @@
    ],
    "edges": [
     {
+     "source": "vertex-0",
+     "target": "vertex-0",
+     "label": "parent",
+     "field_order_idx": 0,
+     "directed": true,
+     "is_active_edge": false,
+     "active_metric_label": null
+    },
+    {
      "source": "vertex-1",
      "target": "vertex-0",
      "label": "parent",
@@ -3839,7 +4034,8 @@
   "stack_frames": {
    "locals": {
     "i": 1
-   }
+   },
+   "callers": []
   },
   "value_origins": {},
   "stdout_delta": null,
@@ -3920,7 +4116,8 @@
    "locals": {
     "kept": "0x405010",
     "gone": "0x405030"
-   }
+   },
+   "callers": []
   },
   "value_origins": {},
   "stdout_delta": null,
@@ -4002,7 +4199,8 @@
     "kept": "0x405010",
     "gone": "0x405030",
     "stale": 1029
-   }
+   },
+   "callers": []
   },
   "value_origins": {},
   "stdout_delta": null,
@@ -4044,7 +4242,8 @@
     "access": null,
     "active_indices": {
      "i": 4
-    }
+    },
+    "frame_depth": 0
    }
   ],
   "graph": {
@@ -4053,7 +4252,7 @@
      "id": "0x405010",
      "type": "struct AVLNode",
      "c_type": "struct AVLNode",
-     "label": "key: 30 · height: 3",
+     "label": "key: 30 \u00b7 height: 3",
      "status": "active",
      "fields": {
       "key": 30,
@@ -4079,7 +4278,7 @@
      "id": "0x405070",
      "type": "struct AVLNode",
      "c_type": "struct AVLNode",
-     "label": "key: 40 · height: 2",
+     "label": "key: 40 \u00b7 height: 2",
      "status": "active",
      "fields": {
       "key": 40,
@@ -4104,7 +4303,7 @@
      "id": "0x405030",
      "type": "struct AVLNode",
      "c_type": "struct AVLNode",
-     "label": "key: 20 · height: 3",
+     "label": "key: 20 \u00b7 height: 3",
      "status": "active",
      "fields": {
       "key": 20,
@@ -4130,7 +4329,7 @@
      "id": "0x405050",
      "type": "struct AVLNode",
      "c_type": "struct AVLNode",
-     "label": "key: 10 · height: 1",
+     "label": "key: 10 \u00b7 height: 1",
      "status": "active",
      "fields": {
       "key": 10,
@@ -4153,7 +4352,7 @@
      "id": "0x405090",
      "type": "struct AVLNode",
      "c_type": "struct AVLNode",
-     "label": "key: 50 · height: 1",
+     "label": "key: 50 \u00b7 height: 1",
      "status": "active",
      "fields": {
       "key": 50,
@@ -4219,7 +4418,37 @@
     "x": "0x405010",
     "y": "0x405070",
     "T2": "0x0"
-   }
+   },
+   "callers": [
+    {
+     "depth": 0,
+     "function": "main",
+     "line": 89,
+     "locals": {
+      "i": 4,
+      "root": "0x405030"
+     }
+    },
+    {
+     "depth": 1,
+     "function": "insert",
+     "line": 55,
+     "locals": {
+      "node": "0x405030",
+      "key": 50
+     }
+    },
+    {
+     "depth": 2,
+     "function": "insert",
+     "line": 65,
+     "locals": {
+      "node": "0x405010",
+      "key": 50,
+      "balance": -2
+     }
+    }
+   ]
   },
   "value_origins": {},
   "stdout_delta": null,
@@ -4260,7 +4489,8 @@
     "access": null,
     "active_indices": {
      "i": 2
-    }
+    },
+    "frame_depth": 0
    }
   ],
   "graph": {
@@ -4269,7 +4499,7 @@
      "id": "0x405010",
      "type": "struct AVLNode",
      "c_type": "struct AVLNode",
-     "label": "key: 30 · height: 3",
+     "label": "key: 30 \u00b7 height: 3",
      "status": "active",
      "fields": {
       "key": 30,
@@ -4296,7 +4526,7 @@
      "id": "0x405030",
      "type": "struct AVLNode",
      "c_type": "struct AVLNode",
-     "label": "key: 20 · height: 2",
+     "label": "key: 20 \u00b7 height: 2",
      "status": "active",
      "fields": {
       "key": 20,
@@ -4321,7 +4551,7 @@
      "id": "0x405050",
      "type": "struct AVLNode",
      "c_type": "struct AVLNode",
-     "label": "key: 10 · height: 1",
+     "label": "key: 10 \u00b7 height: 1",
      "status": "active",
      "fields": {
       "key": 10,
@@ -4378,7 +4608,542 @@
     "y": "0x405010",
     "x": "0x405030",
     "T2": "0x0"
+   },
+   "callers": [
+    {
+     "depth": 0,
+     "function": "main",
+     "line": 89,
+     "locals": {
+      "i": 2,
+      "root": "0x405010"
+     }
+    },
+    {
+     "depth": 1,
+     "function": "insert",
+     "line": 63,
+     "locals": {
+      "node": "0x405010",
+      "key": 10,
+      "balance": 2
+     }
+    }
+   ]
+  },
+  "value_origins": {},
+  "stdout_delta": null,
+  "status": "running"
+ },
+ "dsu_roots_initialised": {
+  "event": "snapshot",
+  "schema_version": 2,
+  "step": 34,
+  "line": 40,
+  "source_file": "target.c",
+  "call_stack": [
+   "main"
+  ],
+  "arrays": [],
+  "graph": {
+   "nodes": [
+    {
+     "id": "0x405050",
+     "type": "struct UFNode",
+     "c_type": "struct UFNode",
+     "label": "id: 0 \u00b7 rank: 0",
+     "status": "active",
+     "fields": {
+      "id": 0,
+      "rank": 0,
+      "parent": "0x405050"
+     },
+     "is_active": true,
+     "is_freed": false,
+     "is_dangling": false,
+     "pointers": [
+      "nodes[0]"
+     ],
+     "self_ref_order": [
+      "parent"
+     ],
+     "freed_via": null,
+     "freed_by": null
+    },
+    {
+     "id": "0x405070",
+     "type": "struct UFNode",
+     "c_type": "struct UFNode",
+     "label": "id: 1 \u00b7 rank: 0",
+     "status": "active",
+     "fields": {
+      "id": 1,
+      "rank": 0,
+      "parent": "0x405070"
+     },
+     "is_active": true,
+     "is_freed": false,
+     "is_dangling": false,
+     "pointers": [
+      "nodes[1]"
+     ],
+     "self_ref_order": [
+      "parent"
+     ],
+     "freed_via": null,
+     "freed_by": null
+    },
+    {
+     "id": "0x405090",
+     "type": "struct UFNode",
+     "c_type": "struct UFNode",
+     "label": "id: 2 \u00b7 rank: 0",
+     "status": "active",
+     "fields": {
+      "id": 2,
+      "rank": 0,
+      "parent": "0x405090"
+     },
+     "is_active": true,
+     "is_freed": false,
+     "is_dangling": false,
+     "pointers": [
+      "nodes[2]"
+     ],
+     "self_ref_order": [
+      "parent"
+     ],
+     "freed_via": null,
+     "freed_by": null
+    },
+    {
+     "id": "0x4050b0",
+     "type": "struct UFNode",
+     "c_type": "struct UFNode",
+     "label": "id: 3 \u00b7 rank: 0",
+     "status": "active",
+     "fields": {
+      "id": 3,
+      "rank": 0,
+      "parent": "0x4050b0"
+     },
+     "is_active": true,
+     "is_freed": false,
+     "is_dangling": false,
+     "pointers": [
+      "nodes[3]"
+     ],
+     "self_ref_order": [
+      "parent"
+     ],
+     "freed_via": null,
+     "freed_by": null
+    },
+    {
+     "id": "0x4050d0",
+     "type": "struct UFNode",
+     "c_type": "struct UFNode",
+     "label": "id: 4 \u00b7 rank: 0",
+     "status": "active",
+     "fields": {
+      "id": 4,
+      "rank": 0,
+      "parent": "0x4050d0"
+     },
+     "is_active": true,
+     "is_freed": false,
+     "is_dangling": false,
+     "pointers": [
+      "nodes[4]"
+     ],
+     "self_ref_order": [
+      "parent"
+     ],
+     "freed_via": null,
+     "freed_by": null
+    },
+    {
+     "id": "0x4050f0",
+     "type": "struct UFNode",
+     "c_type": "struct UFNode",
+     "label": "id: 5 \u00b7 rank: 0",
+     "status": "active",
+     "fields": {
+      "id": 5,
+      "rank": 0,
+      "parent": "0x4050f0"
+     },
+     "is_active": true,
+     "is_freed": false,
+     "is_dangling": false,
+     "pointers": [
+      "nodes[5]"
+     ],
+     "self_ref_order": [
+      "parent"
+     ],
+     "freed_via": null,
+     "freed_by": null
+    }
+   ],
+   "edges": [],
+   "logical_graph": {
+    "nodes": [
+     {
+      "id": "vertex-0",
+      "type": "LogicalVertex",
+      "c_type": "Vertex",
+      "label": "Node 0 (rank: 0)",
+      "status": "active",
+      "fields": {
+       "vertex": 0,
+       "id": 0,
+       "rank": 0
+      },
+      "is_active": false,
+      "is_freed": false,
+      "is_dangling": false,
+      "pointers": [],
+      "self_ref_order": [],
+      "freed_via": null,
+      "freed_by": null
+     },
+     {
+      "id": "vertex-1",
+      "type": "LogicalVertex",
+      "c_type": "Vertex",
+      "label": "Node 1 (rank: 0)",
+      "status": "active",
+      "fields": {
+       "vertex": 1,
+       "id": 1,
+       "rank": 0
+      },
+      "is_active": false,
+      "is_freed": false,
+      "is_dangling": false,
+      "pointers": [],
+      "self_ref_order": [],
+      "freed_via": null,
+      "freed_by": null
+     },
+     {
+      "id": "vertex-2",
+      "type": "LogicalVertex",
+      "c_type": "Vertex",
+      "label": "Node 2 (rank: 0)",
+      "status": "active",
+      "fields": {
+       "vertex": 2,
+       "id": 2,
+       "rank": 0
+      },
+      "is_active": false,
+      "is_freed": false,
+      "is_dangling": false,
+      "pointers": [],
+      "self_ref_order": [],
+      "freed_via": null,
+      "freed_by": null
+     },
+     {
+      "id": "vertex-3",
+      "type": "LogicalVertex",
+      "c_type": "Vertex",
+      "label": "Node 3 (rank: 0)",
+      "status": "active",
+      "fields": {
+       "vertex": 3,
+       "id": 3,
+       "rank": 0
+      },
+      "is_active": false,
+      "is_freed": false,
+      "is_dangling": false,
+      "pointers": [],
+      "self_ref_order": [],
+      "freed_via": null,
+      "freed_by": null
+     },
+     {
+      "id": "vertex-4",
+      "type": "LogicalVertex",
+      "c_type": "Vertex",
+      "label": "Node 4 (rank: 0)",
+      "status": "active",
+      "fields": {
+       "vertex": 4,
+       "id": 4,
+       "rank": 0
+      },
+      "is_active": false,
+      "is_freed": false,
+      "is_dangling": false,
+      "pointers": [],
+      "self_ref_order": [],
+      "freed_via": null,
+      "freed_by": null
+     },
+     {
+      "id": "vertex-5",
+      "type": "LogicalVertex",
+      "c_type": "Vertex",
+      "label": "Node 5 (rank: 0)",
+      "status": "active",
+      "fields": {
+       "vertex": 5,
+       "id": 5,
+       "rank": 0
+      },
+      "is_active": false,
+      "is_freed": false,
+      "is_dangling": false,
+      "pointers": [],
+      "self_ref_order": [],
+      "freed_via": null,
+      "freed_by": null
+     }
+    ],
+    "edges": [
+     {
+      "source": "vertex-0",
+      "target": "vertex-0",
+      "label": "parent",
+      "field_order_idx": 2,
+      "directed": true,
+      "is_active_edge": false,
+      "active_metric_label": null
+     },
+     {
+      "source": "vertex-1",
+      "target": "vertex-1",
+      "label": "parent",
+      "field_order_idx": 2,
+      "directed": true,
+      "is_active_edge": false,
+      "active_metric_label": null
+     },
+     {
+      "source": "vertex-2",
+      "target": "vertex-2",
+      "label": "parent",
+      "field_order_idx": 2,
+      "directed": true,
+      "is_active_edge": false,
+      "active_metric_label": null
+     },
+     {
+      "source": "vertex-3",
+      "target": "vertex-3",
+      "label": "parent",
+      "field_order_idx": 2,
+      "directed": true,
+      "is_active_edge": false,
+      "active_metric_label": null
+     },
+     {
+      "source": "vertex-4",
+      "target": "vertex-4",
+      "label": "parent",
+      "field_order_idx": 2,
+      "directed": true,
+      "is_active_edge": false,
+      "active_metric_label": null
+     },
+     {
+      "source": "vertex-5",
+      "target": "vertex-5",
+      "label": "parent",
+      "field_order_idx": 2,
+      "directed": true,
+      "is_active_edge": false,
+      "active_metric_label": null
+     }
+    ],
+    "is_forest": true
    }
+  },
+  "logical_graph": {
+   "nodes": [
+    {
+     "id": "vertex-0",
+     "type": "LogicalVertex",
+     "c_type": "Vertex",
+     "label": "Node 0 (rank: 0)",
+     "status": "active",
+     "fields": {
+      "vertex": 0,
+      "id": 0,
+      "rank": 0
+     },
+     "is_active": false,
+     "is_freed": false,
+     "is_dangling": false,
+     "pointers": [],
+     "self_ref_order": [],
+     "freed_via": null,
+     "freed_by": null
+    },
+    {
+     "id": "vertex-1",
+     "type": "LogicalVertex",
+     "c_type": "Vertex",
+     "label": "Node 1 (rank: 0)",
+     "status": "active",
+     "fields": {
+      "vertex": 1,
+      "id": 1,
+      "rank": 0
+     },
+     "is_active": false,
+     "is_freed": false,
+     "is_dangling": false,
+     "pointers": [],
+     "self_ref_order": [],
+     "freed_via": null,
+     "freed_by": null
+    },
+    {
+     "id": "vertex-2",
+     "type": "LogicalVertex",
+     "c_type": "Vertex",
+     "label": "Node 2 (rank: 0)",
+     "status": "active",
+     "fields": {
+      "vertex": 2,
+      "id": 2,
+      "rank": 0
+     },
+     "is_active": false,
+     "is_freed": false,
+     "is_dangling": false,
+     "pointers": [],
+     "self_ref_order": [],
+     "freed_via": null,
+     "freed_by": null
+    },
+    {
+     "id": "vertex-3",
+     "type": "LogicalVertex",
+     "c_type": "Vertex",
+     "label": "Node 3 (rank: 0)",
+     "status": "active",
+     "fields": {
+      "vertex": 3,
+      "id": 3,
+      "rank": 0
+     },
+     "is_active": false,
+     "is_freed": false,
+     "is_dangling": false,
+     "pointers": [],
+     "self_ref_order": [],
+     "freed_via": null,
+     "freed_by": null
+    },
+    {
+     "id": "vertex-4",
+     "type": "LogicalVertex",
+     "c_type": "Vertex",
+     "label": "Node 4 (rank: 0)",
+     "status": "active",
+     "fields": {
+      "vertex": 4,
+      "id": 4,
+      "rank": 0
+     },
+     "is_active": false,
+     "is_freed": false,
+     "is_dangling": false,
+     "pointers": [],
+     "self_ref_order": [],
+     "freed_via": null,
+     "freed_by": null
+    },
+    {
+     "id": "vertex-5",
+     "type": "LogicalVertex",
+     "c_type": "Vertex",
+     "label": "Node 5 (rank: 0)",
+     "status": "active",
+     "fields": {
+      "vertex": 5,
+      "id": 5,
+      "rank": 0
+     },
+     "is_active": false,
+     "is_freed": false,
+     "is_dangling": false,
+     "pointers": [],
+     "self_ref_order": [],
+     "freed_via": null,
+     "freed_by": null
+    }
+   ],
+   "edges": [
+    {
+     "source": "vertex-0",
+     "target": "vertex-0",
+     "label": "parent",
+     "field_order_idx": 2,
+     "directed": true,
+     "is_active_edge": false,
+     "active_metric_label": null
+    },
+    {
+     "source": "vertex-1",
+     "target": "vertex-1",
+     "label": "parent",
+     "field_order_idx": 2,
+     "directed": true,
+     "is_active_edge": false,
+     "active_metric_label": null
+    },
+    {
+     "source": "vertex-2",
+     "target": "vertex-2",
+     "label": "parent",
+     "field_order_idx": 2,
+     "directed": true,
+     "is_active_edge": false,
+     "active_metric_label": null
+    },
+    {
+     "source": "vertex-3",
+     "target": "vertex-3",
+     "label": "parent",
+     "field_order_idx": 2,
+     "directed": true,
+     "is_active_edge": false,
+     "active_metric_label": null
+    },
+    {
+     "source": "vertex-4",
+     "target": "vertex-4",
+     "label": "parent",
+     "field_order_idx": 2,
+     "directed": true,
+     "is_active_edge": false,
+     "active_metric_label": null
+    },
+    {
+     "source": "vertex-5",
+     "target": "vertex-5",
+     "label": "parent",
+     "field_order_idx": 2,
+     "directed": true,
+     "is_active_edge": false,
+     "active_metric_label": null
+    }
+   ],
+   "is_forest": true
+  },
+  "stack_frames": {
+   "locals": {
+    "count": 6,
+    "nodes": "0x405010"
+   },
+   "callers": []
   },
   "value_origins": {},
   "stdout_delta": null,

@@ -14,7 +14,10 @@ const EDGES = [
 ] as const;
 
 export function GraphLegend({ view }: { view: ViewMode }) {
-  const items = view === "physical" ? [...PHYSICAL, EDGES[1]] : [{ label: "pointed by a local", swatch: "rounded-full border-2 border-amber-500" }, EDGES[0]];
+  const items =
+    view === "physical"
+      ? [...PHYSICAL, EDGES[1]]
+      : [{ label: "pointed by a local", swatch: "rounded-full border-2 border-amber-500" }, EDGES[0], { label: "root (own parent)", swatch: "h-2.5 rounded-t-full border-2 border-b-0 border-sky-400" }];
   return (
     <div className="pointer-events-none absolute bottom-4 right-4 z-10 hidden flex-col gap-1 rounded-lg border border-slate-800 bg-slate-900/85 px-2.5 py-2 font-mono text-[10px] text-slate-400 shadow-lg backdrop-blur md:flex">
       {items.map((item) => (
