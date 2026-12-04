@@ -95,7 +95,7 @@ export function MatrixCard({ matrix, frame, previous }: MatrixCardProps) {
                     return (
                       <td
                         key={wasWritten ? `${String(c)}@${String(frame.step)}` : c}
-                        title={missing ? `${matrix.name}[${String(r)}][${String(c)}] not readable (row not allocated)` : `${matrix.name}[${String(r)}][${String(c)}] = ${text}`}
+                        title={missing ? `${matrix.name}[${String(r)}][${String(c)}] not readable (row not allocated or freed)` : `${matrix.name}[${String(r)}][${String(c)}] = ${text}`}
                         className={cn(
                           "h-9 w-11 rounded-md border px-1 text-center align-middle transition-colors",
                           wasWritten && "animate-change-pulse",
