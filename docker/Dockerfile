@@ -4,7 +4,7 @@
 #   docker build -f docker/Dockerfile --target runtime -t tracelab:local .
 #
 # Stages:
-#   frontend-build  Vite production bundle (placeholder page until the frontend exists)
+#   frontend-build  Vite production bundle (typechecked with tsc -b first)
 #   toolchain       gcc + gdb + valgrind + libc debug symbols + python + tini + prlimit
 #   deps            locked runtime virtualenv (uv, no dev tools)
 #   test-env        deps + dev tools + tests (debuggable: docker run tracelab:test-env ...)
@@ -20,15 +20,10 @@ FROM ${UV_IMAGE} AS uv
 # ------------------------------------------------------------------ frontend-build
 FROM ${NODE_IMAGE} AS frontend-build
 WORKDIR /src/frontend
+COPY frontend/package.json frontend/package-lock.json ./
+RUN --mount=type=cache,target=/root/.npm npm ci --no-audit --no-fund
 COPY frontend/ ./
-RUN if [ -f package.json ]; then \
-        npm ci --no-audit --no-fund && npm run build; \
-    else \
-        mkdir -p dist && \
-        printf '%s\n' '<!doctype html><html><head><meta charset="utf-8"><title>TraceLab</title></head>' \
-            '<body><p>TraceLab API is running. The web client has not been built yet.</p></body></html>' \
-            > dist/index.html; \
-    fi
+RUN npm run build
 
 # ------------------------------------------------------------------ toolchain
 FROM ${UBUNTU_IMAGE} AS toolchain
