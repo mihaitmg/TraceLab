@@ -1,0 +1,434 @@
+{
+ "uaf_before_free": {
+  "event": "snapshot",
+  "schema_version": 4,
+  "step": 7,
+  "line": 18,
+  "source_file": "target.c",
+  "call_stack": [
+   "main"
+  ],
+  "arrays": [],
+  "graph": {
+   "nodes": [
+    {
+     "id": "0x405010",
+     "type": "struct Cell",
+     "c_type": "struct Cell",
+     "label": "id: 1",
+     "status": "active",
+     "fields": {
+      "id": 1,
+      "next": "NULL"
+     },
+     "is_active": true,
+     "is_freed": false,
+     "is_dangling": false,
+     "pointers": [
+      "kept"
+     ],
+     "self_ref_order": [
+      "next"
+     ],
+     "freed_via": null,
+     "freed_by": null
+    },
+    {
+     "id": "0x405030",
+     "type": "struct Cell",
+     "c_type": "struct Cell",
+     "label": "id: 2",
+     "status": "active",
+     "fields": {
+      "id": 2,
+      "next": "0x405010"
+     },
+     "is_active": true,
+     "is_freed": false,
+     "is_dangling": false,
+     "pointers": [
+      "gone"
+     ],
+     "self_ref_order": [
+      "next"
+     ],
+     "freed_via": null,
+     "freed_by": null
+    }
+   ],
+   "edges": [
+    {
+     "source": "0x405030",
+     "target": "0x405010",
+     "label": "next",
+     "field_order_idx": 1,
+     "directed": true,
+     "is_active_edge": false,
+     "active_metric_label": null
+    }
+   ],
+   "logical_graph": null
+  },
+  "logical_graph": null,
+  "stack_frames": {
+   "locals": {
+    "kept": "0x405010",
+    "gone": "0x405030"
+   },
+   "hazards": {},
+   "callers": []
+  },
+  "value_origins": {},
+  "memory_warnings": [],
+  "stdout_delta": null,
+  "status": "running"
+ },
+ "uaf_after_free": {
+  "event": "snapshot",
+  "schema_version": 4,
+  "step": 8,
+  "line": 19,
+  "source_file": "target.c",
+  "call_stack": [
+   "main"
+  ],
+  "arrays": [],
+  "graph": {
+   "nodes": [
+    {
+     "id": "0x405030",
+     "type": "struct Cell",
+     "c_type": "struct Cell",
+     "label": "FREED",
+     "status": "freed",
+     "fields": {
+      "id": 2,
+      "next": "0x405010"
+     },
+     "is_active": true,
+     "is_freed": true,
+     "is_dangling": true,
+     "pointers": [
+      "gone"
+     ],
+     "self_ref_order": [
+      "next"
+     ],
+     "freed_via": "free",
+     "freed_by": "gone"
+    },
+    {
+     "id": "0x405010",
+     "type": "struct Cell",
+     "c_type": "struct Cell",
+     "label": "id: 1",
+     "status": "active",
+     "fields": {
+      "id": 1,
+      "next": "NULL"
+     },
+     "is_active": true,
+     "is_freed": false,
+     "is_dangling": false,
+     "pointers": [
+      "kept"
+     ],
+     "self_ref_order": [
+      "next"
+     ],
+     "freed_via": null,
+     "freed_by": null
+    }
+   ],
+   "edges": [
+    {
+     "source": "0x405030",
+     "target": "0x405010",
+     "label": "next",
+     "field_order_idx": 1,
+     "directed": true,
+     "is_active_edge": false,
+     "active_metric_label": null
+    }
+   ],
+   "logical_graph": null
+  },
+  "logical_graph": null,
+  "stack_frames": {
+   "locals": {
+    "kept": "0x405010",
+    "gone": "0x405030"
+   },
+   "hazards": {
+    "gone": {
+     "kind": "dangling",
+     "address": "0x405030",
+     "freed_via": "free",
+     "line": null,
+     "expression": null
+    }
+   },
+   "callers": []
+  },
+  "value_origins": {},
+  "memory_warnings": [],
+  "stdout_delta": null,
+  "status": "running"
+ },
+ "uaf_read": {
+  "event": "snapshot",
+  "schema_version": 4,
+  "step": 9,
+  "line": 20,
+  "source_file": "target.c",
+  "call_stack": [
+   "main"
+  ],
+  "arrays": [],
+  "graph": {
+   "nodes": [
+    {
+     "id": "0x405030",
+     "type": "struct Cell",
+     "c_type": "struct Cell",
+     "label": "FREED",
+     "status": "freed",
+     "fields": {
+      "id": 2,
+      "next": "0x405010"
+     },
+     "is_active": true,
+     "is_freed": true,
+     "is_dangling": true,
+     "pointers": [
+      "gone"
+     ],
+     "self_ref_order": [
+      "next"
+     ],
+     "freed_via": "free",
+     "freed_by": "gone"
+    },
+    {
+     "id": "0x405010",
+     "type": "struct Cell",
+     "c_type": "struct Cell",
+     "label": "id: 1",
+     "status": "active",
+     "fields": {
+      "id": 1,
+      "next": "NULL"
+     },
+     "is_active": true,
+     "is_freed": false,
+     "is_dangling": false,
+     "pointers": [
+      "kept"
+     ],
+     "self_ref_order": [
+      "next"
+     ],
+     "freed_via": null,
+     "freed_by": null
+    }
+   ],
+   "edges": [
+    {
+     "source": "0x405030",
+     "target": "0x405010",
+     "label": "next",
+     "field_order_idx": 1,
+     "directed": true,
+     "is_active_edge": false,
+     "active_metric_label": null
+    }
+   ],
+   "logical_graph": null
+  },
+  "logical_graph": null,
+  "stack_frames": {
+   "locals": {
+    "kept": "0x405010",
+    "gone": "0x405030",
+    "stale": 1029
+   },
+   "hazards": {
+    "gone": {
+     "kind": "dangling",
+     "address": "0x405030",
+     "freed_via": "free",
+     "line": null,
+     "expression": null
+    },
+    "stale": {
+     "kind": "uaf_read",
+     "address": "0x405030",
+     "freed_via": "free",
+     "line": 19,
+     "expression": "gone->id"
+    }
+   },
+   "callers": []
+  },
+  "value_origins": {},
+  "memory_warnings": [
+   {
+    "kind": "use_after_free",
+    "access": "read",
+    "line": 19,
+    "function": "main",
+    "expression": "gone->id",
+    "pointer": "gone",
+    "address": "0x405030",
+    "freed_via": "free",
+    "index": null,
+    "length": null,
+    "target": "stale"
+   }
+  ],
+  "stdout_delta": null,
+  "status": "running"
+ },
+ "oob_read": {
+  "event": "snapshot",
+  "schema_version": 4,
+  "step": 14,
+  "line": 12,
+  "source_file": "target.c",
+  "call_stack": [
+   "main"
+  ],
+  "arrays": [
+   {
+    "name": "scores",
+    "type": "int",
+    "kind": "array",
+    "element_type": "int",
+    "is_compound": false,
+    "capacity": 4,
+    "elements": [
+     7,
+     3,
+     9,
+     4
+    ],
+    "dimensions": null,
+    "rows": null,
+    "access": null,
+    "active_indices": {},
+    "frame_depth": 0
+   }
+  ],
+  "graph": {
+   "nodes": [],
+   "edges": [],
+   "logical_graph": null
+  },
+  "logical_graph": null,
+  "stack_frames": {
+   "locals": {
+    "k": 4,
+    "total": 23
+   },
+   "hazards": {
+    "total": {
+     "kind": "oob_read",
+     "address": null,
+     "freed_via": null,
+     "line": 13,
+     "expression": "scores[k]"
+    }
+   },
+   "callers": []
+  },
+  "value_origins": {},
+  "memory_warnings": [
+   {
+    "kind": "out_of_bounds",
+    "access": "read",
+    "line": 13,
+    "function": "main",
+    "expression": "scores[k]",
+    "pointer": "scores",
+    "address": null,
+    "freed_via": null,
+    "index": 4,
+    "length": 4,
+    "target": "total"
+   }
+  ],
+  "stdout_delta": null,
+  "status": "running"
+ },
+ "oob_write": {
+  "event": "snapshot",
+  "schema_version": 4,
+  "step": 24,
+  "line": 19,
+  "source_file": "target.c",
+  "call_stack": [
+   "main"
+  ],
+  "arrays": [
+   {
+    "name": "scores",
+    "type": "int",
+    "kind": "array",
+    "element_type": "int",
+    "is_compound": false,
+    "capacity": 4,
+    "elements": [
+     7,
+     3,
+     9,
+     4
+    ],
+    "dimensions": null,
+    "rows": null,
+    "access": null,
+    "active_indices": {},
+    "frame_depth": 0
+   }
+  ],
+  "graph": {
+   "nodes": [],
+   "edges": [],
+   "logical_graph": null
+  },
+  "logical_graph": null,
+  "stack_frames": {
+   "locals": {
+    "total": 23,
+    "slots": "0x405010"
+   },
+   "hazards": {
+    "total": {
+     "kind": "oob_read",
+     "address": null,
+     "freed_via": null,
+     "line": 13,
+     "expression": "scores[k]"
+    }
+   },
+   "callers": []
+  },
+  "value_origins": {},
+  "memory_warnings": [
+   {
+    "kind": "out_of_bounds",
+    "access": "write",
+    "line": 18,
+    "function": "main",
+    "expression": "slots[3]",
+    "pointer": "slots",
+    "address": null,
+    "freed_via": null,
+    "index": 3,
+    "length": 3,
+    "target": null
+   }
+  ],
+  "stdout_delta": null,
+  "status": "running"
+ }
+}
