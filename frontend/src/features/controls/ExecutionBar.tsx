@@ -15,11 +15,18 @@ import {
   Square,
 } from "lucide-react";
 import type { TraceMode } from "../../api/contracts";
+import { Dropdown } from "../../components/Dropdown";
+import type { DropdownOption } from "../../components/dropdownOptions";
 import { IconButton } from "../../components/IconButton";
 import { cn } from "../../lib/cn";
 import { MAX_SPEED_MS, MIN_SPEED_MS, selectIsLive, traceStore, useTrace } from "../../session/traceStore";
 import { shortcutLabel } from "./shortcuts";
 import { Timeline } from "./Timeline";
+
+const TRACE_MODES: readonly DropdownOption<TraceMode>[] = [
+  { value: "into", label: "into calls", hint: "Step into user functions" },
+  { value: "over", label: "over calls", hint: "Each call is one step" },
+];
 
 export interface ExecutionBarProps {
   onRun: () => void;
@@ -61,20 +68,17 @@ export function ExecutionBar({ onRun }: ExecutionBarProps) {
           />
         )}
 
-        <label className="flex h-8 items-center gap-1.5 rounded-md border border-slate-700/80 bg-slate-900 px-2 text-xs text-slate-400" title="Granularity the backend records: step into user functions, or treat each call as one step">
-          <span className="hidden sm:inline">Trace</span>
-          <select
-            className="cursor-pointer bg-transparent font-mono text-slate-200 outline-none disabled:cursor-not-allowed"
-            value={traceMode}
-            disabled={live}
-            onChange={(e) => {
-              actions.setTraceMode(e.target.value as TraceMode);
-            }}
-          >
-            <option value="into">into calls</option>
-            <option value="over">over calls</option>
-          </select>
-        </label>
+        <Dropdown
+          className="w-40"
+          label="Trace granularity"
+          caption="Trace"
+          title="Granularity the backend records: step into user functions, or treat each call as one step"
+          value={traceMode}
+          options={TRACE_MODES}
+          disabled={live}
+          valueClassName="font-mono"
+          onChange={actions.setTraceMode}
+        />
 
         <div className="mx-1 h-5 w-px bg-line" />
 

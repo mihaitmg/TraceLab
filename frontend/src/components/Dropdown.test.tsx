@@ -1,0 +1,131 @@
+import { fireEvent, render, screen, within } from "@testing-library/react";
+import { useState } from "react";
+import { describe, expect, it, vi } from "vitest";
+import { Dropdown } from "./Dropdown";
+import { type DropdownOption, groupOptions } from "./dropdownOptions";
+
+type Fruit = "apple" | "pear" | "fig" | "kiwi";
+
+const OPTIONS: readonly DropdownOption<Fruit>[] = [
+  { value: "apple", label: "Apple", group: "Pome" },
+  { value: "pear", label: "Pear", group: "Pome", hint: "Juicy" },
+  { value: "fig", label: "Fig", group: "Other" },
+  { value: "kiwi", label: "Kiwi", group: "Other" },
+];
+
+function Harness({ initial = "pear", onChange, disabled = false }: { initial?: Fruit | null; onChange?: (v: Fruit) => void; disabled?: boolean }) {
+  const [value, setValue] = useState<Fruit | null>(initial);
+  return (
+    <div>
+      <button type="button">outside</button>
+      <Dropdown
+        label="Fruit"
+        placeholder="Pick one"
+        value={value}
+        options={OPTIONS}
+        disabled={disabled}
+        onChange={(next) => {
+          setValue(next);
+          onChange?.(next);
+        }}
+      />
+    </div>
+  );
+}
+
+const trigger = () => screen.getByRole("button", { name: "Fruit" });
+
+describe("Dropdown", () => {
+  it("shows the selected label, or the placeholder", () => {
+    const { unmount } = render(<Harness />);
+    expect(trigger()).toHaveTextContent("Pear");
+    expect(trigger()).toHaveAttribute("aria-expanded", "false");
+    unmount();
+    render(<Harness initial={null} />);
+    expect(trigger()).toHaveTextContent("Pick one");
+  });
+
+  it("opens a grouped listbox and chooses with the mouse", () => {
+    const onChange = vi.fn();
+    render(<Harness onChange={onChange} />);
+    fireEvent.click(trigger());
+    const list = screen.getByRole("listbox", { name: "Fruit" });
+    expect(within(list).getAllByRole("group").map((g) => g.textContent)).toEqual([expect.stringContaining("Pome"), expect.stringContaining("Other")]);
+    expect(within(list).getByRole("option", { name: /Pear/ })).toHaveAttribute("aria-selected", "true");
+    fireEvent.click(within(list).getByRole("option", { name: "Fig" }));
+    expect(onChange).toHaveBeenCalledWith("fig");
+    expect(screen.queryByRole("listbox")).toBeNull();
+    expect(trigger()).toHaveTextContent("Fig");
+    expect(trigger()).toHaveFocus();
+  });
+
+  it("navigates with the keyboard from the current value", () => {
+    const onChange = vi.fn();
+    render(<Harness onChange={onChange} />);
+    fireEvent.keyDown(trigger(), { key: "ArrowDown" });
+    const list = screen.getByRole("listbox");
+    expect(list).toHaveFocus();
+    const activeLabel = () => document.getElementById(list.getAttribute("aria-activedescendant") ?? "")?.textContent;
+    expect(activeLabel()).toContain("Pear");
+    fireEvent.keyDown(list, { key: "ArrowDown" });
+    fireEvent.keyDown(list, { key: "ArrowDown" });
+    expect(activeLabel()).toBe("Kiwi");
+    fireEvent.keyDown(list, { key: "ArrowDown" });
+    expect(activeLabel()).toBe("Kiwi");
+    fireEvent.keyDown(list, { key: "Home" });
+    expect(activeLabel()).toBe("Apple");
+    fireEvent.keyDown(list, { key: "End" });
+    fireEvent.keyDown(list, { key: "ArrowUp" });
+    fireEvent.keyDown(list, { key: "Enter" });
+    expect(onChange).toHaveBeenCalledWith("fig");
+  });
+
+  it("closes on Escape and returns focus without choosing", () => {
+    const onChange = vi.fn();
+    render(<Harness onChange={onChange} />);
+    fireEvent.keyDown(trigger(), { key: "Enter" });
+    fireEvent.keyDown(screen.getByRole("listbox"), { key: "Escape" });
+    expect(screen.queryByRole("listbox")).toBeNull();
+    expect(trigger()).toHaveFocus();
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it("closes on a press outside", () => {
+    render(<Harness />);
+    fireEvent.click(trigger());
+    expect(screen.getByRole("listbox")).toBeInTheDocument();
+    fireEvent.mouseDown(screen.getByRole("button", { name: "outside" }));
+    expect(screen.queryByRole("listbox")).toBeNull();
+  });
+
+  it("does not choose the current value again", () => {
+    const onChange = vi.fn();
+    render(<Harness onChange={onChange} />);
+    fireEvent.click(trigger());
+    fireEvent.click(screen.getByRole("option", { name: /Pear/ }));
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it("cannot be opened while disabled", () => {
+    render(<Harness disabled />);
+    expect(trigger()).toBeDisabled();
+    fireEvent.keyDown(trigger(), { key: "ArrowDown" });
+    expect(screen.queryByRole("listbox")).toBeNull();
+  });
+});
+
+describe("groupOptions", () => {
+  it("keeps the first-use order of groups and the original option indices", () => {
+    const groups = groupOptions<Fruit>([
+      { value: "fig", label: "Fig", group: "B" },
+      { value: "apple", label: "Apple", group: "A" },
+      { value: "kiwi", label: "Kiwi", group: "B" },
+      { value: "pear", label: "Pear" },
+    ]);
+    expect(groups.map((g) => [g.name, g.options.map((o) => o.index)])).toEqual([
+      ["B", [0, 2]],
+      ["A", [1]],
+      [null, [3]],
+    ]);
+  });
+});

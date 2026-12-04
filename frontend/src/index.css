@@ -36,6 +36,11 @@
 }
 
 @layer base {
+  /* Native widgets (scrollbars, form controls, popups) use their dark palette. */
+  :root {
+    color-scheme: dark;
+  }
+
   html,
   body,
   #root {
