@@ -27,6 +27,7 @@ def test_three_state_lifecycle() -> None:
     ledger.mark_freed(ADDR, step=4, freed_by="list->head")
     assert _state(ledger) is BlockState.FREED
     assert block.freed_by_var == "head"
+    assert block.freed_by_expr == "list->head"
     assert ledger.freed_on(4) == [block]
     assert ledger.is_released(ADDR)
 

@@ -51,6 +51,8 @@ class HeapBlock:
     allocated_at_step: int = 0
     freed_at_step: int | None = None
     freed_by_var: str | None = None
+    freed_by_expr: str | None = None
+    """Pointer expression passed to the observed ``free()`` (``None``: release inferred)."""
     last_seen_step: int = 0
     observed_clean: bool = False
     """Contents were seen without allocator free-list metadata at least once."""
@@ -160,6 +162,7 @@ class HeapLedger:
             block.freed_at_step = step
         if by_var:
             block.freed_by_var = by_var
+            block.freed_by_expr = freed_by
         return block
 
     def purge_unreferenced(self, step: int, references: dict[str, int]) -> list[str]:

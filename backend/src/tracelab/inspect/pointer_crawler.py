@@ -273,6 +273,7 @@ class PointerCrawler:
         addr: str, type_name: str, block: HeapBlock | None, state: CrawlState
     ) -> GraphNode:
         pointing = state.pointers.get(addr, [])
+        freed_by = block.freed_by_expr if block else None
         return GraphNode(
             id=addr,
             type=type_name,
@@ -285,6 +286,8 @@ class PointerCrawler:
             is_dangling=True,
             pointers=list(pointing),
             self_ref_order=list(block.self_ref_order) if block else [],
+            freed_via=("free" if freed_by else "tcache") if block else None,
+            freed_by=freed_by,
         )
 
     # ------------------------------------------------------------------ one node

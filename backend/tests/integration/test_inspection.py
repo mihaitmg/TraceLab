@@ -289,6 +289,8 @@ def test_freed_block_is_shown_then_dangles_then_is_purged(settings: Settings) ->
     assert freed.pointers == ["gone"]
     assert freed.is_dangling
     assert freed.fields["id"] == 2  # last observed contents, never re-read
+    assert freed.freed_via == "free"
+    assert freed.freed_by == "gone"
 
     still_dangling = run.snapshots[lines.index(19)]
     assert [n.id for n in freed_nodes(still_dangling)] == [freed.id]

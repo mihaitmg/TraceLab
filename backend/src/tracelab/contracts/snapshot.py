@@ -77,6 +77,11 @@ class GraphNode(WireModel):
     """Stack variables (or ``table[i]`` slots) currently pointing at this node."""
     self_ref_order: list[str] = Field(default_factory=list)
     """Self-referential pointer fields in declaration order (tree slot ordering)."""
+    freed_via: Literal["free", "tcache"] | None = None
+    """How a freed block was released: an observed ``free()`` call, or glibc tcache
+    metadata found in its bytes (released by a path source-level tracking missed)."""
+    freed_by: str | None = None
+    """Pointer expression of the observed ``free()`` call (``freed_via == "free"``)."""
 
 
 class GraphEdge(WireModel):
