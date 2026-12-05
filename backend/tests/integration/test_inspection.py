@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import os
 import re
+import sys
 import threading
 import time
 from collections import Counter
@@ -30,6 +32,28 @@ pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("no_leftovers")]
 
 # A cast of an address below the first page, e.g. ``*((struct N *)0x0)``.
 _LOW_DEREF_RE = re.compile(r"\*\s*\(\s*\([^()]*\*\s*\)\s*\(?\s*0x0*[0-9a-fA-F]{1,3}\s*\)?\s*\)")
+
+# Wall-clock ceilings of the 24-node AVL trace (about 1,950 stops). It takes 4-5 s
+# on a developer machine and about 7.5 s there under branch coverage; a virtualised
+# CI runner under coverage needed 11 s. A real regression (per-step sleeps such as
+# pygdbmi's 200 ms polling, or one GDB round trip per expression) costs minutes.
+AVL_TRACE_BUDGET_SEC = 20.0
+AVL_TRACE_BUDGET_SLOW_SEC = 25.0
+"""On a CI runner (``CI`` set) or under a coverage tracer."""
+
+
+def _slow_environment() -> bool:
+    """CI runner, or a line tracer / coverage monitor slowing every Python call."""
+    if os.environ.get("CI"):
+        return True
+    return (
+        sys.gettrace() is not None
+        or sys.monitoring.get_tool(sys.monitoring.COVERAGE_ID) is not None
+    )
+
+
+def avl_trace_budget() -> float:
+    return AVL_TRACE_BUDGET_SLOW_SEC if _slow_environment() else AVL_TRACE_BUDGET_SEC
 
 
 class RecordingEvaluator(ExpressionEvaluator):
@@ -114,7 +138,8 @@ def test_avl_24_node_trace_is_fast_and_never_dereferences_null(settings: Setting
     run = trace("avl_rotations.c", settings)
     assert run.completed.exit_code == 0
     assert len(run.snapshots) > 1000
-    assert run.elapsed < 10.0, f"24-node AVL trace took {run.elapsed:.1f}s"
+    budget = avl_trace_budget()
+    assert run.elapsed < budget, f"24-node AVL trace took {run.elapsed:.1f}s (budget {budget}s)"
 
     # ``AVLNode *T2 = x->right;`` holding NULL is shown as a local and never crawled.
     null_t2 = [s for s in run.snapshots if s.stack_frames.locals.get("T2") == "0x0"]

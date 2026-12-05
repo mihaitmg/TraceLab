@@ -1,6 +1,6 @@
 # TraceLab Rebuild — Progress Log
 
-**Status: complete.** Every milestone from M0 to M12 is done and verified. The user-facing
+**Status: complete.** Every milestone from M0 to M12.1 is done and verified. The user-facing
 documentation is [README.md](../README.md), [architecture.md](architecture.md) and
 [security.md](security.md); this log keeps the engineering notes behind each decision.
 
@@ -26,6 +26,7 @@ documentation is [README.md](../README.md), [architecture.md](architecture.md) a
 | M11.4 | Real-time memory safety: per-line access analysis, live use-after-free / out-of-bounds warnings, dangling and tainted locals (wire schema v4), Locals hazard tags, live warning banner and editor gutter markers | ✅ |
 | M11.5 | Cross-platform portability: native linux/amd64 + linux/arm64 image, LF-only checkouts, address-space windows measured from the kernel, entrypoint ptrace/ASLR probes, `docker-run` / `docker-stop` / `docker-save` targets and offline archive, CI on `rebuild` running the make targets with a native arm64 leg | ✅ |
 | M12 | Documentation (README overview, quickstart for `make dev` / `make docker-run` / `make docker-save`, hazard diagnostics, shortcuts and security highlights; `docs/architecture.md`; `docs/security.md`), prototype exports deleted, full verification | ✅ |
+| M12.1 | CI fixes: environment-aware AVL wall-clock budget, memoised DWARF field shapes, Docker job decoupled from the native jobs (no more unexpanded `Docker ${{ matrix.arch }}`), `rebuild` branch retired | ✅ |
 
 ## Engineering notes
 
@@ -284,3 +285,30 @@ documentation is [README.md](../README.md), [architecture.md](architecture.md) a
   `DOCKER_CONTEXT=default make docker-smoke TRACELAB_PORT=18080` on a native amd64 Docker
   Engine (health, 6 bundled assets, AVL trace of 1948 steps in 4.8 s, deterministic heap
   addresses, Memcheck audit, hardening, no leftover processes).
+- Fixed (M12.1): on GitHub's `ubuntu-24.04` runner the AVL trace took 10.99 s under
+  `make be-test` against a fixed 10 s assertion. Below Python 3.14, coverage measures
+  branches with the `ctrace` core (a `sys.settrace` tracer on every Python call; only
+  3.14+ defaults to the cheaper `sysmon` core), and the runner's system Python is 3.12.
+  That nearly doubles the trace: 4.7 s plain, 8.3 s under `COVERAGE_CORE=ctrace` on a
+  developer machine. The budget is now 20 s, or 25 s when `CI`
+  is set or a tracer / coverage monitor is active (`sys.gettrace()`,
+  `sys.monitoring.get_tool(COVERAGE_ID)`); pytest-cov 7 no longer exports
+  `COV_CORE_SOURCE`. `make docker-test-int` forwards `CI` into the container.
+- Profiling (M12.1): per-line analysis was already memoised (`analyze_line` is an
+  `lru_cache`); the repeated pure work was the crawler asking `TypeResolver.field_shape`
+  for every field of every node at every step (232k calls, 464k `strip_qualifiers` regex
+  passes for a handful of spellings). `field_shape` now memoises the part its declared
+  type decides (the value fallback still runs per call) and `strip_qualifiers` is an
+  `lru_cache`: about 8% off the plain trace (4.3 s) and 10% under ctrace coverage (7.5 s).
+  What remains is runtime-value parsing (MI records, addresses, scalars) and pygdbmi's
+  eager debug formatting (1.65M `logging.debug` calls), none of it memoisable per line.
+- Fixed (M12.1): the Docker job had `needs: [backend, frontend]`, so the failing backend
+  job made GitHub skip it before expanding the matrix, and the UI showed the raw
+  `Docker ${{ matrix.arch }}` name. It now has no `needs:` and no job-level `if:` (the
+  image build repeats the lint and tests) and starts in parallel; the arm64 leg is still
+  dropped for private repositories by the matrix expression itself. CI triggers on `main`
+  pushes and pull requests only; the `rebuild` branch was deleted after it was confirmed
+  identical to `main`.
+- Verified (M12.1): `make ci` (488 backend tests at 90%, 317 Vitest tests), actionlint on
+  `ci.yml`, and `make docker-test` with `CI=true` on a native amd64 Docker Engine (429
+  unit tests in the build, 59 integration tests in the hardened sandbox).

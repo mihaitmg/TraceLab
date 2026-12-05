@@ -109,6 +109,19 @@ def test_field_shape_uses_dwarf_then_value(resolver: TypeResolver) -> None:
     assert not resolver.field_shape("", "42").is_pointer
 
 
+def test_field_shape_is_memoised_per_declared_type_but_not_per_value(
+    resolver: TypeResolver,
+) -> None:
+    # A type that settles pointer-ness is resolved once and shared by every value.
+    first = resolver.field_shape("struct Vertex *", "0x0")
+    assert resolver.field_shape("struct Vertex *", "0x4052a0") is first
+    assert resolver.field_shape("const int", "0x10") is resolver.field_shape("const int", "7")
+    # A type that settles nothing (an enum is OTHER) still follows each value.
+    assert resolver.field_shape("Color", "0x4052a0").is_pointer
+    assert not resolver.field_shape("Color", "1").is_pointer
+    assert resolver.field_shape("Color", "0x10").is_pointer
+
+
 def test_struct_target_resolves_typedef(resolver: TypeResolver) -> None:
     assert resolver.struct_target("Vertex *", "struct X") == "struct Vertex"
     assert resolver.struct_target("struct Item *", "struct X") == "struct Item"

@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, rebuild]
+    branches: [main]
   pull_request:
   workflow_dispatch:
 
@@ -84,10 +84,14 @@ jobs:
   # The same make targets as a local run, natively on each CPU architecture the image
   # supports. GDB and Valgrind cannot run under emulation, so arm64 needs a real arm64
   # runner; GitHub's hosted ones (ubuntu-24.04-arm) are not offered to every private
-  # repository, so that leg runs for public repositories only.
+  # repository, so the matrix itself drops that leg for private repositories.
+  #
+  # No `needs:` and no job-level `if:`: the image build runs its own lint, unit and
+  # integration tests, so this job starts in parallel with the native ones. A job that
+  # GitHub skips is never expanded, which hides every leg behind its unexpanded name
+  # template (`Docker ${{ matrix.arch }}`); a failing backend job used to do exactly that.
   docker:
-    name: Docker ${{ matrix.arch }} (image tests, hardened smoke, portable archive)
-    needs: [backend, frontend]
+    name: Docker linux/${{ matrix.arch }} (image tests, hardened smoke, portable archive)
     strategy:
       fail-fast: false
       matrix:

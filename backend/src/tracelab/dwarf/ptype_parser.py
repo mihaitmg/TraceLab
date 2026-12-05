@@ -15,6 +15,7 @@ the ordered field declarations. They never interpret field *names*.
 from __future__ import annotations
 
 import re
+from functools import lru_cache
 
 FIXED_ARRAY_RE = re.compile(r"^([a-zA-Z_][a-zA-Z0-9_\s\*]*?)\s*\[(\d+)\]$")
 FIXED_2D_ARRAY_RE = re.compile(r"^([a-zA-Z_][a-zA-Z0-9_\s\*]*?)\s*\[(\d+)\]\s*\[(\d+)\]$")
@@ -26,8 +27,12 @@ _QUALIFIER_RE = re.compile(r"\b(?:const|volatile|restrict)\b")
 _SPACES_RE = re.compile(r"\s+")
 
 
+@lru_cache(maxsize=4096)
 def strip_qualifiers(type_name: str) -> str:
-    """Drop cv-qualifiers and normalise whitespace (``const char *`` -> ``char *``)."""
+    """Drop cv-qualifiers and normalise whitespace (``const char *`` -> ``char *``).
+
+    Pure and called for every type lookup, so a program's few spellings are cached.
+    """
     text = _QUALIFIER_RE.sub(" ", type_name)
     return _SPACES_RE.sub(" ", text).replace("* *", "**").strip()
 

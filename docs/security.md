@@ -382,5 +382,5 @@ The controls are tested, not only configured:
     concurrent traces never kill each other;
   - the origin, body-size and CORS guards, registry capacity and `ServerBusy`;
   - sandbox paths stripped from diagnostics, and truncated or DTD-bearing Memcheck XML.
-- **CI** runs all of the above on every push to `main` and `rebuild` and on pull requests,
-  natively on amd64, with an arm64 leg for public repositories.
+- **CI** runs all of the above on every push to `main` and on pull requests, natively on
+  amd64, with an arm64 leg for public repositories.

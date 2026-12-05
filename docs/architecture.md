@@ -761,7 +761,9 @@ wrapper and never positioned with Tailwind utilities. Node styles keep
 | Contracts | `make contracts-check` | Generated TypeScript matches the Pydantic models |
 | Container | `make docker-test`, `make docker-smoke` | Integration tests under the runtime sandbox flags; a booted stack checked for UI assets, a full AVL trace, deterministic addresses, an audit, hardening and leftover processes |
 
-CI ([`.github/workflows/ci.yml`](../.github/workflows/ci.yml)) runs the backend and
-frontend jobs on every push to `main` and `rebuild` and on pull requests, then the Docker
-job (`docker-test`, `docker-smoke`, `docker-save`) natively on amd64, plus an arm64 leg for
-public repositories.
+CI ([`.github/workflows/ci.yml`](../.github/workflows/ci.yml)) runs on every push to
+`main` and on pull requests. The backend, frontend and Docker jobs start in parallel; the
+Docker job (`docker-test`, `docker-smoke`, `docker-save`) runs natively on amd64, plus an
+arm64 leg that the matrix adds for public repositories only. It does not wait for the
+native jobs: the image build repeats their lint and tests, and a job skipped behind a
+failed dependency would hide every matrix leg.

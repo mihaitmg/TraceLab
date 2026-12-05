@@ -79,12 +79,17 @@ class FieldShape:
     target: str
 
 
+_VALUE_POINTER = FieldShape(True, TypeKind.OTHER, "")
+"""A field whose type settles nothing but whose value reads as an address."""
+
+
 class TypeResolver:
     def __init__(self, ptype: PtypeQuery) -> None:
         self._ptype = ptype
         self._types: dict[str, TypeInfo] = {}
         self._structs: dict[str, StructLayout] = {}
         self._ptype_cache: dict[str, str] = {}
+        self._field_shapes: dict[str, tuple[FieldShape | None, str]] = {}
 
     # ------------------------------------------------------------------ public
     def resolve(self, raw_type: str) -> TypeInfo:
@@ -112,18 +117,21 @@ class TypeResolver:
         return layout.has_struct_links
 
     def field_shape(self, declared_type: str, raw_value: str) -> FieldShape:
-        """Pointer-ness of a struct field from its DWARF type, else from its value."""
-        clean = strip_qualifiers(declared_type)
-        if clean:
-            if clean in PRIMITIVE_TYPES:
-                return FieldShape(False, TypeKind.PRIMITIVE, clean)
-            info = self.resolve(clean)
-            if info.is_pointer or "*" in clean:
-                return FieldShape(True, info.kind, info.target)
-            if info.kind in {TypeKind.PRIMITIVE, TypeKind.STRUCT_VAL}:
-                return FieldShape(False, info.kind, info.target)
+        """Pointer-ness of a struct field from its DWARF type, else from its value.
+
+        The crawler asks this for every field of every node at every step. The part
+        decided by the declared type is memoised per spelling (type resolution never
+        changes within a session); the value fallback is evaluated on every call.
+        """
+        declared = self._field_shapes.get(declared_type)
+        if declared is None:
+            declared = self._declared_shape(strip_qualifiers(declared_type))
+            self._field_shapes[declared_type] = declared
+        shape, clean = declared
+        if shape is not None:
+            return shape
         if extract_hex_address(raw_value) or raw_value.strip().lower().startswith("0x"):
-            return FieldShape(True, TypeKind.OTHER, "")
+            return _VALUE_POINTER
         return FieldShape(False, TypeKind.PRIMITIVE, clean or "int")
 
     def struct_target(self, spelling: str, fallback: str) -> str:
@@ -137,6 +145,19 @@ class TypeResolver:
         return clean
 
     # ------------------------------------------------------------------ internals
+    def _declared_shape(self, clean: str) -> tuple[FieldShape | None, str]:
+        """``(shape, clean)``; the shape is ``None`` when the type alone settles nothing."""
+        if not clean:
+            return None, clean
+        if clean in PRIMITIVE_TYPES:
+            return FieldShape(False, TypeKind.PRIMITIVE, clean), clean
+        info = self.resolve(clean)
+        if info.is_pointer or "*" in clean:
+            return FieldShape(True, info.kind, info.target), clean
+        if info.kind in {TypeKind.PRIMITIVE, TypeKind.STRUCT_VAL}:
+            return FieldShape(False, info.kind, info.target), clean
+        return None, clean
+
     def _query(self, type_name: str) -> str:
         cached = self._ptype_cache.get(type_name)
         if cached is None:
