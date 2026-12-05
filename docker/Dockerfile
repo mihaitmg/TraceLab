@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1.7
 #
-# TraceLab image, built from the repository root:
-#   docker build -f docker/Dockerfile --target runtime -t tracelab:local .
+# TraceLab image, built from the repository root (or with `make docker-build`):
+#   docker build -f docker/Dockerfile --target runtime -t tracelab:latest .
 #
 # Stages:
 #   frontend-build  Vite production bundle (typechecked with tsc -b first)
@@ -9,7 +9,13 @@
 #   deps            locked runtime virtualenv (uv, no dev tools)
 #   test-env        deps + dev tools + tests (debuggable: docker run tracelab:test-env ...)
 #   test            runs ruff, mypy --strict and the unit tests (CI target)
-#   runtime         toolchain + venv + static frontend, non-root, read-only friendly
+#   runtime         toolchain + venv + static frontend + seccomp profile, non-root,
+#                   read-only friendly: one container serves the whole application
+#
+# Architectures: every base image is multi-platform and no step names a CPU, so the
+# image builds natively for linux/amd64 and linux/arm64 (Apple Silicon included). Run
+# it on the architecture it was built for: under CPU emulation (QEMU, Rosetta) ptrace
+# is unavailable, GDB cannot trace, and the entrypoint refuses to start.
 
 ARG UBUNTU_IMAGE=ubuntu:24.04
 ARG NODE_IMAGE=node:24-slim
@@ -18,7 +24,9 @@ ARG UV_IMAGE=ghcr.io/astral-sh/uv:0.13
 FROM ${UV_IMAGE} AS uv
 
 # ------------------------------------------------------------------ frontend-build
-FROM ${NODE_IMAGE} AS frontend-build
+# Static files are architecture-independent: build them once on the build host, so a
+# cross-build (--platform linux/arm64 on an amd64 machine) never runs npm under QEMU.
+FROM --platform=$BUILDPLATFORM ${NODE_IMAGE} AS frontend-build
 WORKDIR /src/frontend
 COPY frontend/package.json frontend/package-lock.json ./
 RUN --mount=type=cache,target=/root/.npm npm ci --no-audit --no-fund
@@ -81,10 +89,19 @@ RUN ruff check . \
 
 # ------------------------------------------------------------------ runtime
 FROM toolchain AS runtime
+LABEL org.opencontainers.image.title="TraceLab" \
+      org.opencontainers.image.description="DWARF-driven C execution and memory visualizer (GDB/MI, Valgrind Memcheck)" \
+      org.tracelab.seccomp-profile="/usr/share/tracelab/seccomp.json"
 COPY --from=deps /opt/venv /opt/venv
 COPY --from=frontend-build /src/frontend/dist /app/static
 COPY --chmod=0755 docker/entrypoint.sh /usr/local/bin/tracelab-entrypoint
-RUN install -d -o tracelab -g tracelab -m 0770 /sandbox/workspace
+# Seccomp is applied by the Docker daemon, not from inside the image; this copy lets the
+# profile be recovered from the image alone:
+#   docker run --rm --entrypoint cat tracelab:latest /usr/share/tracelab/seccomp.json
+# (Created first: COPY --chmod would also give the new parent directory mode 0644.)
+RUN install -d -o tracelab -g tracelab -m 0770 /sandbox/workspace \
+    && install -d -m 0755 /usr/share/tracelab
+COPY --chmod=0644 docker/seccomp/tracelab.json /usr/share/tracelab/seccomp.json
 ENV PATH=/opt/venv/bin:$PATH \
     HOME=/tmp \
     PYTHONDONTWRITEBYTECODE=1 \

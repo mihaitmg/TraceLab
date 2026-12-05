@@ -23,6 +23,16 @@ trap 'rm -rf "${probe}"' EXIT
 printf 'int main(void) { return 0; }\n' > "${probe}/probe.c"
 gcc -o "${probe}/probe" "${probe}/probe.c" || die "gcc cannot build in ${WORKSPACE}"
 "${probe}/probe" || die "${WORKSPACE} is mounted noexec; compiled programs cannot run"
+
+# GDB traces through ptrace, which CPU emulation (QEMU, Rosetta) does not provide: an
+# amd64 image on an arm64 host, or the reverse, would accept traces and fail every one.
+gdb -nx -batch -return-child-result -ex run --args "${probe}/probe" >/dev/null 2>&1 \
+    || die "gdb cannot trace programs (ptrace unavailable). This $(uname -m) image is likely running under CPU emulation: build it on this machine (make docker-build) or load an archive built for this host's CPU."
+
+# Identical addresses across runs need personality(ADDR_NO_RANDOMIZE), which Docker's
+# default seccomp profile refuses and docker/seccomp/tracelab.json allows.
+setarch "$(uname -m)" --addr-no-randomize true 2>/dev/null \
+    || log "warning: cannot disable ASLR, so heap addresses will change between runs; start the container with docker/seccomp/tracelab.json (docker/compose.yaml does)"
 rm -rf "${probe}"
 trap - EXIT
 
