@@ -36,8 +36,9 @@ one that calls it `AVLNode`.
 ## Highlights
 
 - **Fast step-by-step tracing.** The GDB/MI transport is a custom non-blocking pipe
-  with tokenized commands and batched expression evaluation. The test suite requires a
-  24-node AVL insertion trace (over 1,000 recorded stops) to finish in under 10 seconds.
+  with tokenized commands and batched expression evaluation. A 24-node AVL insertion
+  trace (about 1,950 recorded stops) takes about 5 seconds; the test suite fails it past
+  20 seconds (25 on CI or under coverage), far below the minutes a per-step sleep costs.
 - **Step into or over.** In `into` mode, library frames (`malloc`, `printf`, glibc
   internals, system headers) are left automatically with `-exec-finish`, so only your
   code is recorded.
