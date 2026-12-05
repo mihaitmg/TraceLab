@@ -1,33 +1,349 @@
 # TraceLab
 
-Deterministic, DWARF-driven C execution and memory visualization platform.
+**A deterministic, DWARF-driven C execution and memory visualizer.**
 
-TraceLab compiles C source with full debug symbols (`-g3 -O0`), traces execution
-step by step through GDB/MI, audits heap leaks and memory errors with Valgrind
-Memcheck, and renders stack arrays, 2D matrices, heap structs, pointer meshes and
-graph topologies in real time.
+TraceLab compiles a C program with full debug information (`-g3 -O0`), runs it under
+GDB/MI one source line at a time, and shows what happens in memory at every step:
+stack arrays and 2D matrices with their live index cursors, heap structs as memory
+cards, the pointers between them, and the mathematical graph (trees, union-find
+forests, adjacency lists) the pointers encode. Use-after-free and out-of-bounds
+accesses are flagged on the line that commits them. An on-demand Valgrind Memcheck
+audit sorts leaks into categories and reports invalid reads and writes with stack
+traces.
 
-> Status: clean-slate rebuild in progress — see [`docs/PROGRESS.md`](docs/PROGRESS.md).
+Struct names, field names and variable names are never hardcoded. Types, pointer
+relationships, array lengths, subscript cursors and graph shapes are all inferred from
+DWARF metadata, C syntax and the pointer topology seen at run time. A program that calls
+its tree node `struct Banana { struct Banana *l, *r; }` is drawn as a tree, just like
+one that calls it `AVLNode`.
 
-## Repository layout
+---
 
-| Path        | Contents                                              |
-|-------------|-------------------------------------------------------|
-| `backend/`  | Python 3.12+ engine: GDB/MI transport, DWARF, analysis, API |
-| `frontend/` | React + TypeScript visualizer                         |
-| `docker/`   | Hardened multi-stage image, seccomp profile, compose  |
-| `docs/`     | Architecture notes and progress log                   |
+## Contents
 
-## Quick start
+- [Highlights](#highlights)
+- [Architecture at a glance](#architecture-at-a-glance)
+- [Quickstart](#quickstart)
+- [Using TraceLab](#using-tracelab)
+- [Real-time memory hazard diagnostics](#real-time-memory-hazard-diagnostics)
+- [Keyboard shortcuts](#keyboard-shortcuts)
+- [Security model](#security-model)
+- [Development](#development)
+- [Configuration](#configuration)
+- [Known limits](#known-limits)
+- [Further reading](#further-reading)
 
-```bash
-make setup      # install backend (uv) and frontend (npm) dependencies
-make ci         # run every lint, typecheck, test and build gate
-make dev        # backend on :8080 (auto-reload) + Vite on :5173; Ctrl+C stops both
+## Highlights
+
+- **Fast step-by-step tracing.** The GDB/MI transport is a custom non-blocking pipe
+  with tokenized commands and batched expression evaluation. The test suite requires a
+  24-node AVL insertion trace (over 1,000 recorded stops) to finish in under 10 seconds.
+- **Step into or over.** In `into` mode, library frames (`malloc`, `printf`, glibc
+  internals, system headers) are left automatically with `-exec-finish`, so only your
+  code is recorded.
+- **Scope-aware locals.** A variable is only shown once its declaration has run and
+  while execution is inside its `{ ... }` block. GDB itself lists every local from the
+  function prologue on, garbage values included.
+- **Heap lifecycle.** Each block moves through `ALLOCATED`, then `FREED` (still drawn
+  with `[FREED]`, or `[FREED · DANGLING]` while something points at it), then `PURGED`.
+  Blocks released through glibc's tcache are detected from allocator metadata.
+- **Two graph views.**
+  - *Physical memory*: SVG struct cards with one row per field, `⏚ NULL` ground
+    symbols and floating pointer badges (`head ↓`).
+  - *Logical graph*: the projected `G = (V, E)`, with edges labelled by real field
+    names.
+- **Topology-adaptive layouts.** Trees and forests get a tidy hierarchical layout,
+  DAGs a layered (longest-path) one, linked lists lanes, circular lists a ring, and
+  cyclic meshes a force-directed layout with an anti-overlap guard. A split button
+  overrides the choice.
+- **Arrays and matrices.** Bars or cells for 1D arrays, `int dp[R][C]` and `int **`
+  matrices, struct arrays, and buffers owned by structs. Index cursors appear only
+  where the source proves the variable is used as a subscript of that array.
+- **Time travel.** The whole run is recorded, so step back, scrub the timeline, inspect
+  a caller frame, or replay at any speed without re-running the program.
+- **Valgrind Memcheck audit.** One click gives leak categories (definitely, indirectly
+  or possibly lost, still reachable), invalid reads and writes, editor markers and
+  click-to-jump stack frames.
+- **Hardened by default.** Programs run in a non-root, read-only container with no
+  capabilities, a custom seccomp profile, `prlimit` resource caps, and a bounded
+  session registry. See [docs/security.md](docs/security.md).
+
+## Architecture at a glance
+
+```mermaid
+flowchart LR
+  subgraph Browser["Browser · React + TypeScript"]
+    Editor["Monaco editor"] --> Store["zustand stores<br/>(trace, audit, workspace)"]
+    Store --> Arrays["Array & matrix view"]
+    Store --> Graph["Cytoscape graph view"]
+    Store --> Audit["Memory audit view"]
+  end
+  subgraph Server["Backend · Python 3.12 + FastAPI"]
+    WS["WS /ws/trace"] --> Engine["TraceEngine"]
+    Engine --> GDB["GDB/MI session<br/>stepper · frames · DWARF"]
+    Engine --> Inspect["Inspection passes<br/>arrays · heap crawl · logical graph · memory safety"]
+    HTTP["POST /api/audit"] --> VG["Valgrind Memcheck runner"]
+  end
+  Store -- "start request" --> WS
+  WS -- "v4 snapshots" --> Store
+  Audit -- "audit request" --> HTTP
 ```
 
-`make dev` checks the toolchain, syncs the backend environment, installs frontend
-packages when `node_modules` is missing or older than the lockfile, and keeps
-per-session workspaces in `/tmp/tracelab-workspace` (override with
-`TRACELAB_WORKSPACE_ROOT`; `DEV_BACKEND_PORT` moves the backend). Tracing needs a
-Linux host with `gcc`, `gdb`, `valgrind` and `prlimit`; elsewhere use the Docker image.
+| Layer | Technology | Responsibility |
+| --- | --- | --- |
+| Sandbox | gcc, `prlimit`, per-session tmpfs directories | Compile with `-g3 -O0 -no-pie`, cap every child process, clean up deterministically |
+| Debugger | GDB/MI 3 over a custom non-blocking transport | Tokenized, batched commands; never changes the selected frame away from frame 0 |
+| Analysis | Pure-Python C lexical analyzers | Declarations, block scopes, subscript cursors, matrix accesses, buffer bounds, memory accesses |
+| Inspection | DWARF type resolver and heap ledger | Classify variables, read arrays, crawl the pointer graph, project the logical graph |
+| Audit | Valgrind Memcheck (one run, XML and xtree output) | Leak categories, invalid accesses, a human-readable report |
+| API | FastAPI, uvicorn, Pydantic v2 | WebSocket trace stream, audit endpoint, JSON Schema export |
+| Frontend | React 19, TypeScript, Vite, Tailwind v4, zustand, Monaco, Cytoscape.js | Recording and time travel, visualizers, audit UI |
+
+The wire contract is defined once, as Pydantic models. The frontend's TypeScript types
+are generated from them, and CI fails when the generated file drifts. The full design
+is in [docs/architecture.md](docs/architecture.md).
+
+## Quickstart
+
+```bash
+git clone <repository-url> tracelab
+cd tracelab
+```
+
+### Option 1: Docker (recommended, any OS)
+
+You need Docker with the Compose plugin: Docker Engine on Linux, Docker Desktop on
+macOS, or Docker Desktop with the WSL2 backend on Windows (run `make` from WSL).
+
+```bash
+make docker-run     # build tracelab:latest and start the hardened container
+                    # → http://localhost:8080
+make docker-stop    # stop and remove it
+```
+
+The port is bound to `127.0.0.1` only. Use another port with
+`make docker-run TRACELAB_PORT=18080`. On a small Docker Desktop VM, lower the resource
+caps: `TRACELAB_CPUS=1 TRACELAB_MEMORY=1g make docker-run`.
+
+The image builds natively for `linux/amd64` and `linux/arm64`, Apple Silicon included.
+It must run on the CPU architecture it was built for. GDB needs `ptrace`, which CPU
+emulation (QEMU, Rosetta) does not provide, so the container refuses to start under
+emulation and tells you why.
+
+### Option 2: Local development (`make dev`, Linux)
+
+Requirements: `uv`, Node.js 24 or newer with `npm`, and, for tracing and audits, `gcc`, `gdb`,
+`valgrind` and `prlimit` (from `util-linux`). Installing `libc6-dbg` (Debian/Ubuntu)
+lets the stepper recognize glibc frames.
+
+```bash
+make dev            # backend on :8080 (auto-reload) + Vite on :5173
+                    # → http://localhost:5173 ; Ctrl+C stops both servers
+```
+
+`make dev` checks the toolchain, syncs the backend environment, and installs frontend
+packages when `node_modules` is missing or older than the lockfile. Per-session
+workspaces go to `/tmp/tracelab-workspace` (override with `TRACELAB_WORKSPACE_ROOT`).
+`DEV_BACKEND_PORT` moves the backend. On macOS and Windows, use Docker instead:
+GDB tracing and Valgrind need a Linux kernel.
+
+### Option 3: Portable offline archive (`make docker-save`)
+
+This packages the image, `compose.yaml` and the seccomp profile into one archive that
+runs on another machine without network access or a source checkout.
+
+```bash
+make docker-save                              # → dist/tracelab-portable.tar.gz (this machine's CPU)
+make docker-save DOCKER_PLATFORM=linux/arm64  # for Apple Silicon or other arm64 hosts
+```
+
+Build the archive on Linux or macOS (on Windows, from WSL2). Run it on any Docker host
+with the same CPU architecture: Linux, macOS (Docker Desktop) or Windows (Docker Desktop
+with WSL2). The commands are the same in bash, zsh and PowerShell, because Windows 10
+and later ship `tar`:
+
+```bash
+tar -xzf tracelab-portable.tar.gz
+cd tracelab-portable
+docker load -i tracelab-image.tar
+docker compose up -d --wait        # → http://localhost:8080
+docker compose down                # stop it
+```
+
+Settings live in the bundled `.env` (`TRACELAB_PORT`, `TRACELAB_CPUS`,
+`TRACELAB_MEMORY`), and the shell environment overrides them. Keep the `seccomp/` folder
+next to `compose.yaml`. The bundled `README.txt` records the image's platform and build
+date.
+
+## Using TraceLab
+
+1. **Pick a preset or write C.** The preset menu holds an AVL tree with rotations,
+   Dijkstra on adjacency lists, union-find (parent array and node table), quicksort,
+   binary search, a min-path matrix DP, an `int **` matrix, doubly and circular linked
+   lists, and a leak with a use-after-free. Your source and stdin are kept in browser
+   local storage.
+2. **Run** (`Ctrl+Enter`). Choose the granularity first: *into* records every line of
+   every user function, *over* records each call as one step. Program input goes in the
+   I/O drawer. Snapshots stream in while the program runs. The editor is read-only
+   while a trace is loaded; *Edit source* unlocks it and clears the trace.
+3. **Step through the recording.** Step over, into and out work on the recorded call
+   depth, and you can step back, play and pause at 40–1500 ms per step, or drag the
+   timeline. Clicking a frame in the *Call stack* panel shows that caller's locals and
+   arrays.
+4. **Read the visualizers.**
+   - *Arrays & matrices*: bars or cells, proven index cursors, the slot a value was
+     loaded from (a quicksort pivot, for example), cells changed since the previous
+     step, and the `[row][col]` cell being accessed.
+   - *Pointers & graph*: switch between the physical memory cards and the logical
+     graph. *Re-Layout / Center* re-frames the canvas, and its dropdown overrides the
+     automatic layout (Auto, Hierarchical, Organic, Circular).
+   - *Memory audit*: runs Valgrind Memcheck on the current source and stdin. It shows a
+     verdict, leak categories, the heap balance and diagnostics grouped by kind.
+     Clicking a stack frame jumps to that line in the editor.
+
+## Real-time memory hazard diagnostics
+
+During a trace, every memory access on the line about to run is judged against the
+heap and bounds state it will actually see. The verdict arrives with the next step:
+
+| Signal | Meaning | Where it shows |
+| --- | --- | --- |
+| **Use-after-free** (error) | A dereference (`p->f`, `*p`, `p[i]`) through a pointer whose block was released by an observed `free()`, or whose bytes carry glibc tcache metadata | Banner at the bottom of the editor (click to jump), rose gutter marker |
+| **Out-of-bounds** (warning) | A subscript outside `[0, length)` when the length is *proven*: DWARF dimensions of a fixed array, or the byte size captured when the heap block was allocated | Banner, amber gutter marker |
+| `dangling` | A local that holds the address of a freed or purged block | Hazard tag on the local in *Locals* |
+| `uaf_read` / `oob_read` | A local that received a value read from freed or out-of-bounds memory. The tag stays until the variable is assigned again or its frame returns | Hazard tag on the local in *Locals* |
+
+Every warning names the access as written (`gone->id`, `scores[k]`), the pointer or
+array, the read/write direction, and the released address or the index and length
+involved. Inferred buffer lengths are good enough to draw a buffer but never produce an
+out-of-bounds verdict, so the live warnings have no false positives from guessed
+lengths. Valgrind still catches what the live analysis cannot follow (see
+[Known limits](#known-limits)).
+
+## Keyboard shortcuts
+
+| Shortcut | Action |
+| --- | --- |
+| `Ctrl+Enter` (`Cmd+Enter` on macOS) | Run, or re-run, the trace |
+| `F10` | Step over (skip deeper call frames) |
+| `F11` | Step into (next recorded stop) |
+| `Shift+F11` | Step out (run until the current function returns) |
+| `Shift+F10` | Step back |
+| `F8` | Play / pause auto-play |
+
+The shortcuts work everywhere, including inside the editor and the stdin field. None
+of them types text.
+
+## Security model
+
+TraceLab compiles and executes whatever C code it receives. That is its purpose, so the
+container is treated as a hostile-code sandbox:
+
+- **Non-root, read-only container.** The service runs as uid 1001 with a read-only
+  root filesystem, `cap_drop: ALL` and `no-new-privileges`. The only place an
+  executable can be written is a `nosuid,nodev` tmpfs.
+- **Custom seccomp profile.** It is Docker's default profile (pinned upstream
+  `moby/profiles`) plus exactly one rule: `personality(ADDR_NO_RANDOMIZE)`, so GDB can
+  disable ASLR and every run sees the same addresses.
+- **`prlimit` on every process.** The compiler, GDB, the traced program and Valgrind
+  each get their own limits on address space, CPU time, file size and process count,
+  with core dumps disabled. The traced program's limits are applied by GDB's
+  `exec-wrapper`, so they are in place before its first instruction.
+- **Deterministic cleanup.** Each child runs in its own process group, which is killed
+  as a whole. `tini` reaps orphans as PID 1, and each session's workspace is removed
+  however it ends. The smoke test checks that no `gdb` or `valgrind` process survives a
+  session.
+- **Bounded session registry.** At most `TRACELAB_MAX_CONCURRENT_SESSIONS` (default 4)
+  traces and audits run at once. Extra requests get `ServerBusy` (WebSocket close
+  code 1013, HTTP 503).
+- **Hardened API.** Same-origin WebSocket checks against cross-site WebSocket
+  hijacking, a 256 KiB request body limit, source and stdin capped at 65,536
+  characters each, and an XML parser that refuses DTDs.
+
+There is **no authentication**, and submitted programs can open network sockets. Keep
+the port on loopback (the default) or put an authenticating proxy and an egress
+firewall in front of it. The threat model, the residual risks and the full list of
+controls are in [docs/security.md](docs/security.md).
+
+## Development
+
+```bash
+make help           # list every target
+make setup          # install backend (uv, frozen lockfile) and frontend (npm ci) dependencies
+make ci             # every gate below, as CI runs it
+```
+
+| Target | What it runs |
+| --- | --- |
+| `make be-lint` / `be-format` | `ruff check` and `ruff format --check` (or apply fixes) |
+| `make be-type` | `mypy --strict` |
+| `make be-test` | `pytest` with coverage: unit tests plus integration tests against real gcc, gdb and valgrind |
+| `make be-test-unit` / `be-test-int` | Only the unit tests (no toolchain needed), or only the integration tests |
+| `make fe-type` / `fe-lint` / `fe-test` / `fe-build` | `tsc --noEmit`, `eslint --max-warnings=0`, Vitest, and the Vite production bundle |
+| `make contracts` / `contracts-check` | Regenerate `frontend/src/api/contracts.gen.ts` from the Pydantic models, or fail on drift |
+| `make docker-test` | Lint and unit tests inside the image build, then integration tests in the hardened sandbox |
+| `make docker-smoke` | Build, boot the stack, and smoke-test the UI assets, a full AVL trace, deterministic addresses, an audit, the container hardening and process cleanup |
+
+The integration tests compile real C fixtures in
+[backend/tests/fixtures/c/](backend/tests/fixtures/c/): AVL rotations, Dijkstra, DSU
+forests (array and node table), DP matrices, `int **` matrices, circular and doubly
+linked lists, quicksort, out-parameters, out-of-bounds accesses, Memcheck leak
+categories, leaks with use-after-free, a segfault, an infinite loop and `scanf` input.
+GitHub Actions ([.github/workflows/ci.yml](.github/workflows/ci.yml)) runs the backend
+and frontend gates, then `docker-test`, `docker-smoke` and `docker-save` natively on
+amd64, plus an arm64 leg for public repositories.
+
+### Repository layout
+
+| Path | Contents |
+| --- | --- |
+| [backend/src/tracelab/](backend/src/tracelab/) | `sandbox/`, `gdb/`, `dwarf/`, `analysis/`, `heap/`, `inspect/`, `valgrind/`, `trace/`, `contracts/`, `api/` |
+| [backend/tests/](backend/tests/) | `unit/`, `integration/` (real toolchain), `api/`, and the C fixtures |
+| [backend/scripts/](backend/scripts/) | `dev.py` (the `make dev` supervisor), `export_schema.py`, `smoke.py` |
+| [frontend/src/](frontend/src/) | `api/` (wire client and generated contracts), `session/` (stores), `features/` (editor, controls, inspector, arrays, graph, safety, audit), `presets/` |
+| [docker/](docker/) | Multi-stage `Dockerfile`, `compose.yaml`, `entrypoint.sh`, `save-portable.sh`, `seccomp/` |
+| [docs/](docs/) | Architecture, security and the milestone log |
+
+## Configuration
+
+The backend reads `TRACELAB_*` environment variables
+([backend/src/tracelab/config.py](backend/src/tracelab/config.py)). The most useful ones:
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `TRACELAB_WORKSPACE_ROOT` | `/sandbox/workspace` | Where per-session directories are created (`make dev` uses `/tmp/tracelab-workspace`) |
+| `TRACELAB_MAX_CONCURRENT_SESSIONS` | `4` | Traces plus audits running at once |
+| `TRACELAB_MAX_STEPS` | `5000` | Recorded stops per trace |
+| `TRACELAB_SESSION_TIMEOUT_SEC` | `60` | Wall-clock budget of one trace |
+| `TRACELAB_STEP_INACTIVITY_TIMEOUT_SEC` | `3` | Longest a single step may run (catches infinite loops on one line) |
+| `TRACELAB_VALGRIND_TIMEOUT_SEC` | `8` | Wall-clock budget of one audit |
+| `TRACELAB_ALLOWED_ORIGINS` | `[]` | Extra browser origins as a JSON list (same-origin is always allowed) |
+| `TRACELAB_STATIC_DIR` | unset | Serve the built frontend at `/` (set in the image) |
+
+Docker and `make` variables: `TRACELAB_PORT` (host port, default `8080`),
+`TRACELAB_IMAGE` (default `tracelab:latest`), `TRACELAB_CPUS` / `TRACELAB_MEMORY`
+(container caps, default `2` / `2g`), `DOCKER_PLATFORM` (cross-build target),
+`DEV_BACKEND_PORT`, and `TRACELAB_BACKEND_URL` (the Vite dev proxy target).
+
+## Known limits
+
+- Tracing needs a Linux kernel and a native CPU architecture. There is no `ptrace`
+  under CPU emulation.
+- Live memory-safety verdicts arrive with the next stop, so an access on the last line
+  before exit, or one that crashes the program, is reported only by the Valgrind audit.
+  `free(p); x = p->v;` written on a single line is missed, and pointer arithmetic
+  (`*(p + i)`), interior pointers and casts of expressions are not followed.
+- Inspection is capped to keep traces responsive: 256 array elements, 16×16 matrices,
+  48 graph nodes, 5,000 steps.
+- Valgrind auxiliary stacks (`Block was alloc'd at` / `free'd at`) are not parsed into
+  frames yet. The text line is kept.
+
+## Further reading
+
+- [docs/architecture.md](docs/architecture.md): the execution, inspection and Valgrind
+  pipelines, the v4 wire contract, the memory-safety analyzer, the frontend stores, the
+  array model and the graph layout engine.
+- [docs/security.md](docs/security.md): the threat model, seccomp, `prlimit`, container
+  hardening and the session registry.
+- [docs/PROGRESS.md](docs/PROGRESS.md): the milestone log, with the engineering notes
+  behind each decision.

@@ -1,0 +1,386 @@
+# TraceLab Security Model
+
+TraceLab compiles and runs whatever C program it receives, under a debugger, with the
+toolchain installed. Remote code execution is the product, not a bug. Security
+therefore means confining that execution: to the container, to bounded resources, and to
+a lifetime that ends with the session. This document covers the threat model and every
+control in place, explains why the one seccomp deviation is safe, and lists the risks
+that remain.
+
+## Contents
+
+1. [Threat model](#1-threat-model)
+2. [Defense in depth at a glance](#2-defense-in-depth-at-a-glance)
+3. [Container hardening](#3-container-hardening)
+4. [Custom seccomp profile](#4-custom-seccomp-profile)
+5. [Process isolation with prlimit](#5-process-isolation-with-prlimit)
+6. [Deterministic teardown](#6-deterministic-teardown)
+7. [Bounded session registry](#7-bounded-session-registry)
+8. [API surface](#8-api-surface)
+9. [Determinism versus hardening](#9-determinism-versus-hardening)
+10. [Residual risks and deployment guidance](#10-residual-risks-and-deployment-guidance)
+11. [How the controls are verified](#11-how-the-controls-are-verified)
+
+---
+
+## 1. Threat model
+
+**Adversary.** Anyone who can reach the TraceLab port can submit arbitrary C source and
+stdin, over the trace WebSocket or the audit endpoint. Assume the program is written to
+misbehave: fork bombs, memory and disk exhaustion, infinite loops, giant output, attempts
+to escape the container, attempts to keep processes alive after the session, and attempts
+to attack the server process itself. A second adversary is a malicious web page open in
+the user's browser that tries to drive a locally running TraceLab (cross-site WebSocket
+hijacking).
+
+**Assets, in priority order.**
+
+1. The host: kernel, filesystem, other containers and processes.
+2. The availability of the TraceLab service itself.
+3. Determinism and correctness of traces: identical addresses on every run, and no
+   process from one session interfering with the next.
+
+**Trust boundaries.**
+
+```text
+ browser ──HTTP/WS (127.0.0.1)──▶ uvicorn + FastAPI (uid 1001) ──spawn──▶ gcc / gdb / valgrind
+                                     trusted code                           trusted binaries
+                                                                                 │ exec via prlimit
+                                                                                 ▼
+                                                                        submitted program
+                                                                        UNTRUSTED code
+ ════════════════════════ container boundary: seccomp, no capabilities, read-only root ════
+                                              host kernel
+```
+
+**Out of scope by design.** Concurrent sessions are *not* isolated from each other.
+Every session runs as the same unprivileged user inside one container, so the container is
+a single trust domain (see [section 10](#10-residual-risks-and-deployment-guidance)).
+TraceLab has no user accounts and no authentication; it is a single-user tool that binds
+to loopback by default.
+
+## 2. Defense in depth at a glance
+
+| Layer | Control | Stops |
+| --- | --- | --- |
+| Network exposure | Port published on `127.0.0.1` only; same-origin WebSocket check | Remote access by default; malicious pages driving the debugger |
+| API | Body, message, source and stdin size caps; strict request models; start timeout | Oversized payloads, malformed requests, idle sockets |
+| Admission | Bounded session registry (default 4) | Unbounded parallel debuggers |
+| Process limits | `prlimit` on gcc, gdb, the program and Valgrind | Memory, CPU, file-size, fork and core-dump exhaustion |
+| Time budgets | Compile 5 s, trace 60 s, single step 3 s, audit 8 s | Infinite loops, hangs, slow compiles |
+| Teardown | Process groups, SIGTERM then SIGKILL sweeps, `tini` as PID 1, workspace removal | Zombie or orphaned GDB, Valgrind and program processes; leftover files |
+| Filesystem | Read-only root; workspace tmpfs `nosuid,nodev` with a size cap; `/tmp` `noexec` | Tampering with the image, setuid binaries, device nodes, disk exhaustion |
+| Privileges | Non-root uid 1001, `cap_drop: ALL`, `no-new-privileges` | Privilege escalation inside the container |
+| Kernel attack surface | Docker's default seccomp allow-list plus one `personality` value | Dangerous syscalls (`mount`, `bpf`, `kexec_load`, module loading, …) |
+| Container resources | `pids_limit: 256`, 2 GiB memory without swap, 2 CPUs, `nofile` 4096 | Host-level exhaustion when everything else fails |
+
+## 3. Container hardening
+
+The runtime image (`docker/Dockerfile`, target `runtime`) and `docker/compose.yaml`
+together form the sandbox. The same settings ship in the portable archive
+(`make docker-save`), so an offline install is hardened identically.
+
+### Image
+
+- **Multi-stage build.** The runtime stage contains only the toolchain (`gcc`,
+  `libc6-dev`, `gdb`, `valgrind`, `libc6-dbg`), `python3`, `tini`, `util-linux`
+  (`prlimit`), the locked virtualenv and the static frontend. No `uv`, `npm`, compilers
+  for other languages, tests or dev tools.
+- **Non-root user.** `tracelab` (uid/gid 1001) has no home directory (`/nonexistent`) and
+  a `nologin` shell; `HOME=/tmp`. The image's `USER` is `tracelab:tracelab`.
+- **`tini -g` as PID 1.** It reaps orphaned processes (a crashed GDB's inferior, for
+  example) and forwards signals to the whole process group, so container shutdown takes
+  every child with it.
+- **Single uvicorn worker** with `--ws-max-size 262144`, `--timeout-graceful-shutdown 10`
+  and `--no-server-header`; a `HEALTHCHECK` polls `/api/health`.
+- **Bundled seccomp profile** at `/usr/share/tracelab/seccomp.json` (label
+  `org.tracelab.seccomp-profile`). Seccomp is applied by the Docker daemon, not from
+  inside the image; the copy lets an operator recover the exact profile from the image
+  alone.
+
+### Runtime (`compose.yaml`)
+
+| Setting | Value | Purpose |
+| --- | --- | --- |
+| `ports` | `127.0.0.1:${TRACELAB_PORT:-8080}:8080` | Never listen on external interfaces |
+| `read_only` | `true` | The image (code, venv, toolchain) cannot be modified |
+| `tmpfs /sandbox/workspace` | `size=512m,mode=0770,uid=1001,gid=1001,exec,nosuid,nodev` | The only writable location where binaries may run; no setuid, no devices, size-capped |
+| `tmpfs /tmp` | `size=64m,mode=1777,noexec,nosuid,nodev` | Scratch space that can never hold an executable |
+| `cap_drop` | `ALL` | No capabilities at all: no `CAP_SYS_PTRACE`, `CAP_NET_RAW`, `CAP_CHOWN`, … |
+| `security_opt` | `no-new-privileges:true`, `seccomp=./seccomp/tracelab.json` | Block setuid escalation; restrict syscalls |
+| `pids_limit` | `256` | Container-wide fork-bomb ceiling |
+| `mem_limit` / `memswap_limit` | `${TRACELAB_MEMORY:-2g}` (equal, so no swap) | Memory ceiling for everything in the container |
+| `cpus` | `${TRACELAB_CPUS:-2}` | CPU ceiling |
+| `ulimits` | `core: 0`, `nofile: 4096` | No core files; bounded descriptors |
+| `pull_policy` | `never` | The image is built locally or loaded from the archive, never pulled |
+| `environment` | `TRACELAB_MAX_CONCURRENT_SESSIONS: "4"` | Admission bound (see section 7) |
+
+GDB needs no extra capability: it only traces its own children, which an unprivileged
+process may do, and the seccomp profile already permits `ptrace` (section 4). The one
+exception is a host that sets Yama `kernel.yama.ptrace_scope` to 2 or 3, which forbids
+unprivileged tracing altogether; the entrypoint's GDB probe then refuses to start.
+
+### Entrypoint checks (`docker/entrypoint.sh`)
+
+The entrypoint refuses to start a misconfigured sandbox instead of failing later, trace by
+trace:
+
+1. `ulimit -c 0`: crashing programs never write core files to the workspace.
+2. `gcc`, `gdb`, `valgrind` and `prlimit` must be installed.
+3. **Refuses to run as root.**
+4. The workspace must exist and be writable by the service user.
+5. A probe program is compiled and executed in the workspace: a `noexec` mount would let
+   `gcc` succeed and then fail every trace with `EACCES`.
+6. `gdb` must be able to run the probe. Under CPU emulation (QEMU, Rosetta) `ptrace` is
+   unavailable, and the container exits with an explanation instead of accepting traces
+   it can never complete.
+7. `setarch -R` is tried. If it fails, a warning says the container was started without
+   the TraceLab seccomp profile and that addresses will change between runs.
+8. Anything a previous run left in the workspace is deleted.
+
+## 4. Custom seccomp profile
+
+`docker/seccomp/tracelab.json` is Docker's default seccomp profile, taken unchanged from
+the pinned upstream `moby/profiles` tag `seccomp/v0.3.0`, plus **exactly one rule**.
+`docker/seccomp/generate.py` regenerates it reproducibly from that tag.
+
+### The baseline
+
+The upstream profile is an allow-list. The default action is `SCMP_ACT_ERRNO` with
+`EPERM`, so any syscall not listed fails. Some syscalls are never allowed: `pivot_root`,
+`kexec_load`, `keyctl` / `add_key` / `request_key`, `swapon`, `userfaultfd` and
+`io_uring_setup`. Others are allowed only with a capability the container does not hold:
+`mount`, `umount2`, `unshare`, `setns`, `bpf`, `perf_event_open`,
+`init_module` / `finit_module`, `open_by_handle_at`, `reboot` and clock setting.
+`clone3` returns `ENOSYS`, so glibc falls back to `clone`, which the filter can inspect,
+and `clone` itself is masked against namespace-creation flags.
+
+### The one addition: `personality(ADDR_NO_RANDOMIZE)`
+
+```json
+{
+  "names": ["personality"],
+  "action": "SCMP_ACT_ALLOW",
+  "args": [{ "index": 0, "value": 262144, "op": "SCMP_CMP_EQ" }]
+}
+```
+
+`262144` is `0x0040000`, `ADDR_NO_RANDOMIZE`. GDB's `disable-randomization` (set on every
+session) calls `personality(ADDR_NO_RANDOMIZE)` in the forked child just before it execs
+the program, so the program's heap, stack and libraries land at the same addresses on
+every run. TraceLab depends on that for reproducible traces, stable pointer identities
+across steps, and the address-window classifier. Upstream allows only a few fixed
+`personality` values (`0x0`, `0x8`, `0x20000`, `0x20008` and the `0xffffffff` query), so
+without this rule GDB's call fails and every run is randomized.
+
+The rule is an exact-value match (`SCMP_CMP_EQ`): no other personality flag
+(`READ_IMPLIES_EXEC`, `ADDR_COMPAT_LAYOUT`, `MMAP_PAGE_ZERO`, …) becomes reachable, alone
+or combined. Disabling ASLR affects only the process that requests it and the programs it
+execs. Here that is the submitted program, which is already attacker-controlled code
+running with the service user's privileges, so ASLR inside it protects nothing.
+Randomization for the server and GDB is unaffected.
+
+### `arch_prctl` and `ptrace`: inherited, not added
+
+Two syscalls a debugger sandbox needs are already in the upstream allow-list, and the
+profile keeps them exactly as upstream ships them:
+
+- **`arch_prctl`** is allowed on `amd64` and `x32`. On x86-64, glibc's startup code calls
+  `arch_prctl(ARCH_SET_FS, …)` to install the thread pointer used for thread-local
+  storage, so every dynamically linked program needs it, including the traced program,
+  GDB, Valgrind and Python. arm64 has no `arch_prctl`: user space sets the thread
+  pointer register directly, and the profile's separate arm rules cover the remaining
+  architecture-specific calls. TraceLab makes no change here; no extra x86 rule was
+  needed to make GDB work.
+- **`ptrace`, `process_vm_readv`, `process_vm_writev`** are allowed without
+  `CAP_SYS_PTRACE` on kernels ≥ 4.8. Since 4.8, seccomp is re-checked after a ptrace
+  stop, so a tracer cannot use `ptrace` to skip the filter. GDB only traces children it
+  starts itself.
+
+### Why integration tests cannot run during `docker build`
+
+Build steps always run under Docker's default profile, which refuses the
+`ADDR_NO_RANDOMIZE` personality. `make docker-test` therefore runs lint and unit tests in
+the build, then the integration tests in a container started with the TraceLab profile
+and the same sandbox flags as production (`--cap-drop ALL`, `no-new-privileges`,
+`--read-only`, a pids limit and an exec-enabled tmpfs).
+
+## 5. Process isolation with prlimit
+
+Every child process gets its own resource limits. Limits are applied in two ways,
+depending on whether the code is trusted:
+
+- **Trusted binaries (`gcc`, `gdb`)** are spawned with `start_new_session=True` and limited
+  from the parent with `prlimit(2)` immediately after spawn (`sandbox/limits.py`).
+  `preexec_fn` is avoided because it is unsafe in a multi-threaded server.
+- **Untrusted code only ever starts under `prlimit(1)`.** GDB's `exec-wrapper` is
+  `prlimit --core=0 --as=… --cpu=… --fsize=… --nproc=… --`, so the limits are in place
+  before the submitted program's first instruction. Valgrind is exec'd through the same
+  wrapper, so its guest program inherits the limits from the start.
+
+| Limit | Compiler | GDB | Submitted program | Valgrind |
+| --- | --- | --- | --- | --- |
+| Address space (`RLIMIT_AS`) | 1 GiB | 2 GiB | 512 MiB | 1 GiB (shadow memory) |
+| CPU time (`RLIMIT_CPU`) | 6 s | 90 s (session + program) | 30 s | 30 s |
+| File size (`RLIMIT_FSIZE`) | 64 MiB | 16 MiB | 16 MiB | 16 MiB |
+| Processes (`RLIMIT_NPROC`) | n/a | current + 96 | current + 64 | current + 64 |
+| Core dumps (`RLIMIT_CORE`) | 0 | 0 | 0 | 0 |
+| Wall clock | 5 s | 60 s per trace, 3 s per step | inside GDB's budget | 8 s |
+
+`RLIMIT_NPROC` counts every task (thread) the UID owns, so the budget is computed as
+"tasks this UID owns right now, plus N" (`_uid_task_count()` scans `/proc`). A fork bomb
+in the program stops at its own budget, and `pids_limit: 256` stops the container as a
+whole. Limits applied from the parent are clamped to any lower hard limit already in
+place. All of them are configurable through the `TRACELAB_INFERIOR_*`,
+`TRACELAB_DEBUGGER_*` and `TRACELAB_VALGRIND_*` settings
+(`backend/src/tracelab/config.py`).
+
+**Output caps.** Program output is collected from a private pty and capped at 1 MiB per
+trace (then `[output truncated]`). Audit stdout, stderr and the Valgrind log are capped at
+64 KiB; the Memcheck XML is read up to 64 MiB, the xtree report up to 16 MiB, and at most
+500 diagnostics are kept.
+
+**Workspaces.** Each session compiles in its own `trace-XXXX` or `audit-XXXX` directory,
+created by `mkdtemp` with mode 0700 on the workspace tmpfs and removed in a `finally`
+block, however the session ends. Diagnostics shown to the user have the workspace path
+stripped.
+
+## 6. Deterministic teardown
+
+The goal is zero zombie or orphaned GDB, Valgrind and program processes, whatever the
+exit path.
+
+- **Process groups.** gcc, GDB and Valgrind are each the leader of a new session.
+  `terminate_process()` sends SIGTERM to the whole group, waits 0.5 s, escalates to
+  SIGKILL, reaps the leader, and then sweeps the group with SIGKILL anyway, because
+  grandchildren may outlive the leader.
+- **GDB shutdown** (`MiTransport.close()`): `-gdb-exit`, a short grace period, the group
+  sweep above, and then a separate SIGKILL to the program's own process group. A ptraced
+  process survives its tracer's SIGKILL, so it is killed explicitly.
+- **Client disconnect.** A watcher task sets the session's cancel event the instant the
+  socket closes. The transport checks it on every 1.5 ms tick, so an in-flight step
+  returns promptly. The trace generator is then closed on a worker thread, which unwinds
+  its `with` blocks: GDB and the program are killed and the workspace is deleted.
+- **Server shutdown.** The FastAPI lifespan calls `SessionRegistry.shutdown()`, which
+  refuses new sessions, cancels every live one, and waits for their workers to unwind.
+  `tini -g` forwards the container's stop signal to the whole group and reaps anything
+  left.
+- **Container start.** The entrypoint wipes the workspace, in case a persistent mount
+  replaced the tmpfs.
+
+## 7. Bounded session registry
+
+`trace/registry.py` bounds how many debuggers and audits can run at once:
+
+- **Capacity** is `TRACELAB_MAX_CONCURRENT_SESSIONS` (default 4, set explicitly in
+  `compose.yaml`). Traces and audits share the bound, since both run gcc plus a heavy
+  tool.
+- **`claim(kind)`** is a context manager that reserves a slot under a lock or raises
+  `ServerBusy`. The slot is released however the block exits.
+- **Rejection is explicit.** A trace socket receives `ErrorEvent(error_type="ServerBusy")`
+  and close code **1013** (try again later). An audit receives HTTP **503** with
+  `Retry-After: 2`. The frontend retries with backoff only before the first snapshot.
+- **One worker per slot.** The registry owns a `ThreadPoolExecutor` with exactly
+  `capacity` workers. Blocking GDB and Valgrind work runs there, never on the event loop,
+  so one slow session cannot stall the server's I/O.
+- **Per-session isolation of control.** Each `SessionHandle` has its own cancel event and
+  its own processes. Starting, cancelling or finishing one session never touches another.
+  The prototype this project replaced killed every tracer when a new one started.
+- **Shutdown** sets a closed flag (new claims fail), cancels every handle and waits for
+  the pool.
+
+`GET /api/health` reports `active_sessions` and `capacity`.
+
+## 8. API surface
+
+| Control | Where | Detail |
+| --- | --- | --- |
+| Loopback binding | `compose.yaml` | Only `127.0.0.1` is published |
+| Same-origin WebSocket | `api/guards.py` `origin_allowed` | Browsers do not apply CORS to WebSockets. `/ws/trace` closes with 1008 unless `Origin` matches `Host` or is listed in `TRACELAB_ALLOWED_ORIGINS`. This defends against cross-site WebSocket hijacking: a malicious page cannot drive a local TraceLab. Clients that send no `Origin` (scripts) are allowed; this is not authentication |
+| CORS | `api/app.py` | Off unless `TRACELAB_ALLOWED_ORIGINS` is set; then only `GET`/`POST`, `Content-Type`, no credentials |
+| Body size | `BodySizeLimit` middleware | HTTP bodies over 256 KiB are rejected with 413 before being read; chunked bodies without `Content-Length` get 411 |
+| WebSocket message size | uvicorn `--ws-max-size 262144` | 256 KiB per frame |
+| Source and stdin | `contracts/protocol.py` | At most 65,536 characters each; empty source is rejected |
+| Strict models | `WireModel` (`extra="forbid"`) | Unknown fields are rejected, not ignored |
+| Start timeout | `ws_start_timeout_sec` (30 s) | A socket that never sends its start request is closed (1008) |
+| XML parsing | `valgrind/xml_parser.py` | Any document declaring a DTD or entity is rejected outright (no entity-expansion attacks); incremental parsing tolerates truncation |
+| Path hygiene | `compiler.py`, `valgrind/runner.py` | Workspace and sandbox paths are stripped from compiler diagnostics and Valgrind logs |
+| Server header | uvicorn `--no-server-header` | No version banner |
+
+## 9. Determinism versus hardening
+
+Two deliberate choices trade a hardening feature of the *submitted program* for
+reproducible traces:
+
+- **ASLR off** for the traced program (section 4).
+- **`-no-pie`**, so text and data sit at `0x400000` and the address-window classifier can
+  tell heap and data pointers from stack and library ones.
+
+Both affect only the untrusted program, which already runs arbitrary code with the same
+privileges these mitigations would protect. The server, GDB and Valgrind keep the
+system's normal randomization.
+
+## 10. Residual risks and deployment guidance
+
+These risks are known and accepted for the intended use: a single user on their own
+machine, with the port on loopback.
+
+- **No authentication.** Anyone who can reach the port can run code in the sandbox. Keep
+  the default `127.0.0.1` binding. To share an instance, put it behind an authenticating
+  reverse proxy with TLS, and add the proxy's origin to `TRACELAB_ALLOWED_ORIGINS`.
+- **Outbound network access.** The container uses Docker's default bridge network, and
+  the seccomp profile allows `AF_INET` / `AF_INET6` sockets, so a submitted program can
+  open network connections. Where that matters, attach the service to a network without
+  external egress (an `internal: true` Docker network behind a reverse proxy) or enforce
+  an egress firewall on the host.
+- **No isolation between concurrent sessions.** All sessions run as uid 1001 in one
+  container. A malicious program can signal processes of the same UID, `ptrace` them
+  when the host's Yama `ptrace_scope` is 0, read other sessions' workspaces, fill the
+  shared workspace tmpfs, or kill the server (`restart: unless-stopped` brings it back). For mutually untrusted
+  users, run one container per user or per session.
+- **Shared kernel.** A container is not a virtual machine. Seccomp and dropped
+  capabilities shrink the kernel attack surface, but a kernel vulnerability reachable
+  through the allowed syscalls could still lead to a host compromise. For hostile,
+  multi-tenant exposure, use a stronger boundary: a dedicated VM, or a sandboxed runtime
+  such as gVisor or Kata Containers (verify that GDB's `ptrace` and Valgrind work under it
+  first).
+- **Readable image contents.** The program can read any file the service user can read
+  in the container, and compiler tricks such as `#include "/etc/passwd"` reveal the same
+  files. The image contains no secrets. Never pass credentials to the container through
+  environment variables or mounts.
+- **Denial of service within the caps.** A session can consume its full budget (60 s,
+  CPU and memory limits), and four such sessions occupy the service until their budgets
+  expire. Lower `TRACELAB_MAX_CONCURRENT_SESSIONS`, `TRACELAB_CPUS` or `TRACELAB_MEMORY`
+  for smaller hosts.
+
+**Never** run the container with `--privileged`, add capabilities (`CAP_SYS_PTRACE` is not
+needed), replace the profile with `seccomp=unconfined`, mount host directories into it, or
+publish the port on `0.0.0.0` without an authenticating proxy in front.
+
+## 11. How the controls are verified
+
+The controls are tested, not only configured:
+
+- **`make docker-smoke`** builds the image, starts it with `compose.yaml`, and checks:
+  - `/api/health` and every bundled frontend asset;
+  - a full WebSocket trace of the 24-node AVL fixture;
+  - identical heap addresses across two runs (proves `ADDR_NO_RANDOMIZE` works under the
+    profile);
+  - a Memcheck audit;
+  - the hardening: uid 1001, a write to the root filesystem fails, `CapEff` is all zeros,
+    `NoNewPrivs: 1`, `Seccomp: 2`, `setarch -R` succeeds (only the TraceLab profile allows
+    it), and the bundled profile matches `docker/seccomp/tracelab.json`;
+  - that no `gdb`, `valgrind`, `memcheck` or program process remains after the sessions
+    end.
+- **`make docker-test`** runs the backend integration suite inside the image under the
+  production sandbox flags.
+- **Backend tests** cover:
+  - budgets: a one-line infinite loop and a call that never returns hit the step timeout;
+    the session timeout and the step budget are enforced; a Valgrind timeout leaves no
+    processes behind;
+  - cancellation: a client disconnect cancels only that session and kills its GDB, and
+    concurrent traces never kill each other;
+  - the origin, body-size and CORS guards, registry capacity and `ServerBusy`;
+  - sandbox paths stripped from diagnostics, and truncated or DTD-bearing Memcheck XML.
+- **CI** runs all of the above on every push to `main` and `rebuild` and on pull requests,
+  natively on amd64, with an arm64 leg for public repositories.
