@@ -2,8 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, rebuild]
   pull_request:
+  workflow_dispatch:
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -80,48 +81,21 @@ jobs:
       - name: Generated wire contracts are up to date
         run: make contracts-check
 
+  # The same make targets as a local run, natively on each CPU architecture the image
+  # supports. GDB and Valgrind cannot run under emulation, so arm64 needs a real arm64
+  # runner; GitHub's hosted ones (ubuntu-24.04-arm) are not offered to every private
+  # repository, so that leg runs for public repositories only.
   docker:
-    name: Docker (image tests, hardened smoke)
-    runs-on: ubuntu-24.04
+    name: Docker ${{ matrix.arch }} (image tests, hardened smoke, portable archive)
     needs: [backend, frontend]
-    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: ${{ fromJSON(github.event.repository.private && '["amd64"]' || '["amd64", "arm64"]') }}
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
-
-      - uses: docker/setup-buildx-action@v3
-
-      - name: Build test stage (ruff, mypy, unit tests)
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          file: docker/Dockerfile
-          target: test
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-
-      - name: Build test environment image
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          file: docker/Dockerfile
-          target: test-env
-          tags: tracelab:test-env
-          load: true
-          cache-from: type=gha
-
-      - name: Build runtime image
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          file: docker/Dockerfile
-          target: runtime
-          tags: tracelab:local
-          load: true
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-
-      - name: Integration tests in the hardened sandbox
-        run: make docker-test-int
 
       - uses: astral-sh/setup-uv@v6
         with:
@@ -131,5 +105,13 @@ jobs:
       - name: Install smoke test dependencies
         run: make be-setup
 
-      - name: Hardened compose smoke test
+      - name: Image lint and unit tests, integration tests in the hardened sandbox
+        run: make docker-test
+
+      - name: Runtime image smoke test (UI, traces, audit, sandbox)
         run: make docker-smoke
+
+      - name: Portable archive
+        run: |
+          make docker-save
+          tar -tzvf dist/tracelab-portable.tar.gz
