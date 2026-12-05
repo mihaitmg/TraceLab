@@ -1,0 +1,31 @@
+# Keep LF line endings in the repository and in every checkout, on every OS.
+# A CRLF shebang or Makefile breaks container entrypoints and builds, which is what a
+# Windows checkout with core.autocrlf=true would otherwise produce.
+* text=auto eol=lf
+
+*.sh        text eol=lf
+*.py        text eol=lf
+*.ts        text eol=lf
+*.tsx       text eol=lf
+*.js        text eol=lf
+*.c         text eol=lf
+*.h         text eol=lf
+*.json      text eol=lf
+*.yaml      text eol=lf
+*.yml       text eol=lf
+*.toml      text eol=lf
+*.lock      text eol=lf
+*.md        text eol=lf
+*.css       text eol=lf
+*.html      text eol=lf
+Makefile    text eol=lf
+Dockerfile  text eol=lf
+
+# Binary assets: never converted or diffed as text.
+*.png       binary
+*.jpg       binary
+*.ico       binary
+*.woff      binary
+*.woff2     binary
+*.gz        binary
+*.tar       binary
