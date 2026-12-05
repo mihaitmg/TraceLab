@@ -1,7 +1,3 @@
-# Temporary legacy reference exports (delete after rebuild)
-legacy_*.xml
-legacy_*.md
-
 # Python / Backend
 .venv/
 venv/

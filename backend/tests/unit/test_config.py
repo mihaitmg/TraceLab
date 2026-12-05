@@ -5,7 +5,7 @@ import pytest
 from tracelab.config import Settings
 
 
-def test_defaults_match_legacy_budgets() -> None:
+def test_defaults_match_documented_budgets() -> None:
     s = Settings()
     assert s.max_steps == 5000
     assert s.session_timeout_sec == 60.0

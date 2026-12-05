@@ -2,8 +2,6 @@
 .github
 .claude
 .editorconfig
-legacy_*.xml
-legacy_*.md
 docs
 build
 dist

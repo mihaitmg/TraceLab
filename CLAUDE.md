@@ -9,12 +9,12 @@
 ## 1. Project Mission
 **TraceLab** is a deterministic, DWARF-driven C execution and memory visualization platform. It compiles user C source code with full debug symbols (`-g3 -O0`), traces execution step-by-step via GDB/MI, audits heap leaks and memory errors via Valgrind Memcheck, and renders live stack arrays, 2D matrices, heap structs, pointer meshes, and mathematical graph topologies in real time.
 
-This repository is a **clean-slate, portfolio-grade rebuild** derived from the functional requirements and edge-case resolutions captured in `legacy_backend.xml` and `legacy_frontend.xml`.
+This repository is a **clean-slate, portfolio-grade rebuild** derived from the functional requirements and edge-case resolutions of the original prototype. The prototype's source exports were audited for zero feature loss and deleted at milestone M12; this specification and the code are now the only sources of truth.
 
 ---
 
 ## 2. Autonomous Engineering Mandate
-Before writing production code, thoroughly audit `legacy_backend.xml` and `legacy_frontend.xml` and make deliberate architectural choices across:
+Before writing production code, verify it against the invariants below and make deliberate architectural choices across:
 1. **Tech Stack & Modularization:** Evaluate the legacy stack (Python/FastAPI + `pygdbmi` + GDB/Valgrind + React/TypeScript/Tailwind/Cytoscape.js). Keep what is optimal, modernize where justified, and **decompose monolithic files** (`gdb_engine.py`, `GraphVisualizer.tsx`) into clean, single-responsibility modules (e.g., MI transport, DWARF type resolver, lexical scope analyzer, heap lifecycle tracker, layout classifiers, SVG card builders, Cytoscape renderer).
 2. **Containerization & Sandbox Security:** Design a reproducible, hardened Docker setup (multi-stage build, isolated `tmpfs` compilation workspace, GCC + GDB + Valgrind preinstalled, deterministic process cleanup with zero zombie GDB processes).
 3. **CI/CD & Automated Testing:** Configure GitHub Actions workflows (`.github/workflows/ci.yml`) and a `Makefile` / task runner that automatically executes:
@@ -72,6 +72,6 @@ Before writing production code, thoroughly audit `legacy_backend.xml` and `legac
 ---
 
 ## 4. Workflow Rules
-- **Plan First:** In Plan Mode, audit `legacy_backend.xml` and `legacy_frontend.xml`, verify zero feature loss, and present the proposed stack, directory layout, Docker/CI setup, and milestone commit plan before creating files.
+- **Plan First:** In Plan Mode, verify zero feature loss against this specification and `docs/`, and present the proposed stack, directory layout, Docker/CI setup, and milestone commit plan before creating files.
 - **Verify Every Milestone:** Run tests/builds (`pytest`, `tsc`, `vite build`, Docker build) before committing each phase.
-- **Cleanup:** Once the new codebase passes all checks and is committed, remind the user to delete `legacy_backend.xml` and `legacy_frontend.xml`.
+- **Cleanup:** Done at M12: the prototype's source exports were deleted once the rebuild passed every check. Do not reintroduce them.
