@@ -1,20 +1,26 @@
-# Hardened TraceLab runtime.
-#   docker compose -f docker/compose.yaml up -d --wait
+# Hardened TraceLab runtime. From the repository root:
+#   make docker-run     build tracelab:latest and start it on TRACELAB_PORT (default 8080)
+#   make docker-stop    stop and remove it
+# With the image already built or loaded (docker load), from this file's directory:
+#   docker compose up -d --wait
 #
 # The container runs untrusted C programs under gdb and valgrind, so it is locked down:
 # non-root user, read-only root filesystem, no capabilities, no privilege escalation,
 # Docker's default seccomp profile plus one personality() value for GDB, a pids limit,
 # memory/CPU caps, and an exec-enabled tmpfs as the only writable code location.
+#
+# Nothing here is specific to a host OS or CPU: the seccomp path is relative to this
+# file, so it runs unchanged on Linux, macOS (Docker Desktop) and Windows (Docker
+# Desktop with WSL2), and inside the portable archive (make docker-save).
 name: tracelab
 
 services:
   tracelab:
-    build:
-      context: ..
-      dockerfile: docker/Dockerfile
-      target: runtime
-    image: tracelab:local
+    image: ${TRACELAB_IMAGE:-tracelab:latest}
+    # Built locally (make docker-build) or loaded from the portable archive; never pulled.
+    pull_policy: never
     ports:
+      # Loopback only: the service compiles and runs whatever C code it receives.
       - "127.0.0.1:${TRACELAB_PORT:-8080}:8080"
     environment:
       TRACELAB_MAX_CONCURRENT_SESSIONS: "4"
@@ -29,9 +35,11 @@ services:
       - no-new-privileges:true
       - seccomp=./seccomp/tracelab.json
     pids_limit: 256
-    mem_limit: 2g
-    memswap_limit: 2g
-    cpus: 2
+    # Docker Desktop VMs can be smaller than a Linux host: lower these if it has fewer
+    # than 2 CPUs or little memory (e.g. TRACELAB_CPUS=1 TRACELAB_MEMORY=1g).
+    mem_limit: ${TRACELAB_MEMORY:-2g}
+    memswap_limit: ${TRACELAB_MEMORY:-2g}
+    cpus: ${TRACELAB_CPUS:-2}
     ulimits:
       core: 0
       nofile:

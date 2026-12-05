@@ -10,8 +10,8 @@ UV       := uv --directory $(BACKEND)
 .PHONY: help setup be-setup fe-setup \
         be-lint be-format be-type be-test-unit be-test-int be-test \
         fe-lint fe-type fe-test fe-build \
-        contracts contracts-check docker-test docker-test-int docker-build docker-smoke \
-        dev-check dev-setup dev ci
+        contracts contracts-check docker-test docker-test-int docker-build docker-run \
+        docker-stop docker-save docker-smoke dev-check dev-setup dev ci
 
 help: ## List available targets
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | \
@@ -69,9 +69,19 @@ contracts-check: contracts ## Fail if generated contracts drifted
 	git diff --exit-code -- $(FRONTEND)/src/api/contracts.gen.ts
 
 # ---------------------------------------------------------------- docker
-TRACELAB_PORT ?= 8080
-export TRACELAB_PORT
+# Images are built for this machine's CPU (linux/amd64 or linux/arm64) unless
+# DOCKER_PLATFORM names another one, e.g. `make docker-save DOCKER_PLATFORM=linux/arm64`
+# to ship to an Apple Silicon Mac. GDB cannot ptrace under CPU emulation, so an image
+# only traces on the architecture it was built for.
+TRACELAB_IMAGE   ?= tracelab:latest
+TRACELAB_PORT    ?= 8080
+DOCKER_PLATFORM  ?=
+PORTABLE_ARCHIVE ?= dist/tracelab-portable.tar.gz
+export TRACELAB_IMAGE TRACELAB_PORT
 COMPOSE := docker compose -f docker/compose.yaml
+# --wait-timeout: an entrypoint that refuses to start puts the container in a restart
+# loop, and `up --wait` would otherwise wait for it forever.
+COMPOSE_UP := $(COMPOSE) up -d --wait --wait-timeout 120
 
 # Same sandbox as compose.yaml: no capabilities, no-new-privileges, the TraceLab seccomp
 # profile, read-only root and an exec-enabled tmpfs for the per-test workspaces.
@@ -88,16 +98,29 @@ docker-test-int: ## Integration tests inside an already built tracelab:test-env 
 	docker run --rm $(DOCKER_SANDBOX) tracelab:test-env \
 		pytest -p no:cacheprovider -q -m integration
 
-docker-build: ## Build hardened runtime image
-	docker build -f docker/Dockerfile --target runtime -t tracelab:local .
+docker-build: ## Build the self-contained runtime image (tracelab:latest; DOCKER_PLATFORM=linux/arm64 to cross-build)
+	docker build -f docker/Dockerfile --target runtime \
+		$(if $(DOCKER_PLATFORM),--platform $(DOCKER_PLATFORM)) -t $(TRACELAB_IMAGE) .
 
-docker-smoke: ## Boot hardened compose stack and run smoke checks
-	$(COMPOSE) up -d --wait
-	SMOKE_URL=http://127.0.0.1:$(TRACELAB_PORT) SMOKE_COMPOSE_FILE=$(CURDIR)/docker/compose.yaml \
-		$(UV) run python scripts/smoke.py; \
-		status=$$?; \
+docker-run: docker-build ## Build, then start the hardened container on TRACELAB_PORT (default 8080)
+	@$(COMPOSE_UP) || { $(COMPOSE) logs --no-color --tail 40; exit 1; }
+	@echo "TraceLab is running at http://localhost:$(TRACELAB_PORT)  (stop it with: make docker-stop)"
+
+docker-stop: ## Stop and remove the TraceLab container
+	$(COMPOSE) down --volumes --remove-orphans
+
+docker-save: docker-build ## Export image + compose.yaml + seccomp profile to dist/tracelab-portable.tar.gz (offline, docker load)
+	docker/save-portable.sh $(TRACELAB_IMAGE) $(PORTABLE_ARCHIVE)
+
+docker-smoke: docker-build ## Build, boot the hardened stack and smoke-test UI, traces, audit and sandbox
+	@status=0; \
+		$(COMPOSE_UP) || status=$$?; \
+		if [ $$status -eq 0 ]; then \
+			SMOKE_URL=http://127.0.0.1:$(TRACELAB_PORT) SMOKE_COMPOSE_FILE=$(CURDIR)/docker/compose.yaml \
+				$(UV) run python scripts/smoke.py || status=$$?; \
+		fi; \
 		if [ $$status -ne 0 ]; then $(COMPOSE) logs --no-color; fi; \
-		$(COMPOSE) down --volumes; exit $$status
+		$(COMPOSE) down --volumes --remove-orphans; exit $$status
 
 # ---------------------------------------------------------------- local development
 DEV_BACKEND_PORT ?= 8080
