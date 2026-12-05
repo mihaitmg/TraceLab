@@ -1,9 +1,10 @@
 """Smoke test a running TraceLab container.
 
-Checks the health probe, a full WebSocket trace of the 24-node AVL fixture,
-deterministic heap addresses across runs (GDB's ASLR switch works under the
-seccomp profile), a Memcheck audit, and, when a compose file is given, the
-container hardening and that no gdb/valgrind processes outlive their sessions.
+Checks the health probe, the bundled frontend (index.html and every asset it
+loads), a full WebSocket trace of the 24-node AVL fixture, deterministic heap
+addresses across runs (GDB's ASLR switch works under the seccomp profile), a
+Memcheck audit, and, when a compose file is given, the container hardening and
+that no gdb/valgrind processes outlive their sessions.
 
 Usage: python scripts/smoke.py [--url http://127.0.0.1:8080] [--compose-file FILE]
 (``SMOKE_URL`` / ``SMOKE_COMPOSE_FILE`` work too.)
@@ -14,6 +15,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -24,8 +26,11 @@ from typing import Any
 from websockets.sync.client import connect
 
 FIXTURES = Path(__file__).resolve().parents[1] / "tests" / "fixtures" / "c"
+SECCOMP_PROFILE = Path(__file__).resolve().parents[2] / "docker" / "seccomp" / "tracelab.json"
+BUNDLED_PROFILE = "/usr/share/tracelab/seccomp.json"
 SERVICE = "tracelab"
 DEBUG_PROCESSES = ("gdb", "valgrind", "memcheck", "target")
+ASSET_RE = re.compile(r'(?:src|href)="(/assets/[^"]+)"')
 
 
 class SmokeFailure(AssertionError):
@@ -44,6 +49,12 @@ def http_json(url: str, payload: dict[str, Any] | None = None) -> Any:
     )
     with urllib.request.urlopen(request, timeout=60) as response:  # noqa: S310
         return json.load(response)
+
+
+def http_get(url: str) -> tuple[str, bytes]:
+    """``(content type, body)`` of a GET; urllib raises on any non-2xx status."""
+    with urllib.request.urlopen(url, timeout=30) as response:  # noqa: S310
+        return response.headers.get_content_type(), response.read()
 
 
 def trace(base: str, fixture: str) -> list[dict[str, Any]]:
@@ -73,6 +84,18 @@ def step_health(base: str) -> None:
     health = http_json(f"{base}/api/health")
     check(health["status"] == "ok", f"health: {health}")
     print(f"ok  health: v{health['version']}, capacity {health['capacity']}")
+
+
+def step_frontend(base: str) -> None:
+    content_type, body = http_get(f"{base}/")
+    html = body.decode()
+    check(content_type == "text/html" and '<div id="root">' in html, "frontend: no index.html")
+    assets = ASSET_RE.findall(html)
+    check(any(a.endswith(".js") for a in assets), f"frontend: no script bundle in {assets}")
+    for asset in assets:
+        _, payload = http_get(base + asset)
+        check(len(payload) > 0, f"frontend: empty asset {asset}")
+    print(f"ok  frontend: index.html and {len(assets)} bundled assets")
 
 
 def step_avl_trace(base: str) -> None:
@@ -115,7 +138,19 @@ def step_hardening(compose_file: str) -> None:
     check(caps.stdout.split()[-1].strip("0") == "", f"effective capabilities: {caps.stdout}")
     nnp = compose(compose_file, "exec", "-T", SERVICE, "grep", "^NoNewPrivs", "/proc/self/status")
     check(nnp.stdout.split()[-1] == "1", "no-new-privileges is not set")
-    print("ok  hardening: uid 1001, read-only rootfs, no capabilities, no-new-privs")
+    seccomp = compose(compose_file, "exec", "-T", SERVICE, "grep", "^Seccomp:", "/proc/self/status")
+    check(seccomp.stdout.split()[-1] == "2", f"no seccomp filter: {seccomp.stdout.strip()}")
+    # Docker's default profile refuses this personality; only the TraceLab profile allows it.
+    aslr = compose(compose_file, "exec", "-T", SERVICE, "sh", "-c", 'setarch "$(uname -m)" -R true')
+    check(aslr.returncode == 0, f"TraceLab seccomp profile not applied: {aslr.stderr.strip()}")
+    bundled = compose(compose_file, "exec", "-T", SERVICE, "cat", BUNDLED_PROFILE)
+    check(bundled.returncode == 0, f"bundled profile unreadable: {bundled.stderr.strip()}")
+    same = json.loads(bundled.stdout) == json.loads(SECCOMP_PROFILE.read_text())
+    check(same, f"{BUNDLED_PROFILE} differs from docker/seccomp/tracelab.json")
+    print(
+        "ok  hardening: uid 1001, read-only rootfs, no capabilities, no-new-privs, "
+        "TraceLab seccomp profile"
+    )
 
 
 def step_no_leftovers(compose_file: str) -> None:
@@ -140,6 +175,7 @@ def main() -> int:
     base = args.url.rstrip("/")
     try:
         step_health(base)
+        step_frontend(base)
         step_avl_trace(base)
         step_deterministic_addresses(base)
         step_audit(base)
