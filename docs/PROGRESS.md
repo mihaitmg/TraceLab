@@ -1,7 +1,11 @@
 # TraceLab Rebuild — Progress Log
 
+**Status: complete.** Every milestone from M0 to M12 is done and verified. The user-facing
+documentation is [README.md](../README.md), [architecture.md](architecture.md) and
+[security.md](security.md); this log keeps the engineering notes behind each decision.
+
 | Milestone | Scope | Status |
-|-----------|-------|--------|
+| --- | --- | --- |
 | M0 | Monorepo scaffold, editorconfig, Makefile | ✅ |
 | M1 | Backend foundation (uv/ruff/mypy/pytest, v2 contracts, MI value parsers, null guards, CI job) | ✅ |
 | M2 | Lexical analysis (source index, declarations, scope filter, cursors, matrix access, buffer bounds, value origins) | ✅ |
@@ -21,9 +25,9 @@
 | M11.3 | Self-contained `make dev` (toolchain check, dependency setup, clean shutdown of both servers), wire schema v3 with a frontend version guard | ✅ |
 | M11.4 | Real-time memory safety: per-line access analysis, live use-after-free / out-of-bounds warnings, dangling and tainted locals (wire schema v4), Locals hazard tags, live warning banner and editor gutter markers | ✅ |
 | M11.5 | Cross-platform portability: native linux/amd64 + linux/arm64 image, LF-only checkouts, address-space windows measured from the kernel, entrypoint ptrace/ASLR probes, `docker-run` / `docker-stop` / `docker-save` targets and offline archive, CI on `rebuild` running the make targets with a native arm64 leg | ✅ |
-| M12 | Documentation | ⏳ |
+| M12 | Documentation (README overview, quickstart for `make dev` / `make docker-run` / `make docker-save`, hazard diagnostics, shortcuts and security highlights; `docs/architecture.md`; `docs/security.md`), prototype exports deleted, full verification | ✅ |
 
-## Notes for later milestones
+## Engineering notes
 
 - The inferior runs on a private pty with stdin always redirected (`/dev/null` when no
   input is given). Program output is collected per step via `GdbSession.take_program_output()`
@@ -258,3 +262,25 @@
   Alpine) fails with `Try again` while glibc resolves it, so an uncached `uv sync` step
   fails. Building with `--add-host files.pythonhosted.org=<a Fastly IPv4>` or on a native
   Docker Engine avoids it; it is a host network issue, not an image issue.
+- Documentation (M12): `README.md` (overview, architecture summary, the three ways to run
+  it, hazard diagnostics, shortcuts, security highlights, make targets, configuration,
+  known limits), `docs/architecture.md` (backend pipelines, wire contract v4, memory-safety
+  analyzer, frontend stores, array model, graph layout engine) and `docs/security.md`
+  (threat model, seccomp, `prlimit`, container hardening, session registry, residual
+  risks). Update them together with any change to the wire contract, budgets, limits or
+  sandbox flags: they quote the defaults from `config.py`, `compose.yaml` and the
+  seccomp profile.
+- Seccomp wording (M12): the profile's only TraceLab rule is
+  `personality(ADDR_NO_RANDOMIZE)`. `arch_prctl` (amd64/x32) and `ptrace` (kernel >= 4.8)
+  are upstream rules kept unchanged; `security.md` explains why both matter.
+- Residual risks recorded in `security.md`: no authentication, outbound network access
+  from submitted programs (default bridge network, `AF_INET` sockets allowed), no
+  isolation between concurrent sessions (one UID, one container), and the shared kernel.
+- The prototype's source exports were deleted at M12, their ignore rules removed, and
+  `CLAUDE.md` now points at the specification and `docs/` instead; a case-insensitive
+  `git grep` for their file-name prefix returns nothing.
+- Verified (M12): `make ci` (ruff, `mypy --strict` over 100 files, 487 backend tests at 90%
+  coverage, ESLint, `tsc`, 317 Vitest tests, Vite build, no contract drift) and
+  `DOCKER_CONTEXT=default make docker-smoke TRACELAB_PORT=18080` on a native amd64 Docker
+  Engine (health, 6 bundled assets, AVL trace of 1948 steps in 4.8 s, deterministic heap
+  addresses, Memcheck audit, hardening, no leftover processes).
