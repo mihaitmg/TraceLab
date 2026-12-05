@@ -20,6 +20,7 @@
 | M11.2 | Crash fix for snapshots without caller-frame fields (blank screen entering `quick_sort()` against a stale backend), frame-aware array card keys, top-level ErrorBoundary | ✅ |
 | M11.3 | Self-contained `make dev` (toolchain check, dependency setup, clean shutdown of both servers), wire schema v3 with a frontend version guard | ✅ |
 | M11.4 | Real-time memory safety: per-line access analysis, live use-after-free / out-of-bounds warnings, dangling and tainted locals (wire schema v4), Locals hazard tags, live warning banner and editor gutter markers | ✅ |
+| M11.5 | Cross-platform portability: native linux/amd64 + linux/arm64 image, LF-only checkouts, address-space windows measured from the kernel, entrypoint ptrace/ASLR probes, `docker-run` / `docker-stop` / `docker-save` targets and offline archive, CI on `rebuild` running the make targets with a native arm64 leg | ✅ |
 | M12 | Documentation | ⏳ |
 
 ## Notes for later milestones
@@ -209,3 +210,51 @@
   and `CodeEditor` `safetyMarkers` (`tl-safety-uaf-*` / `tl-safety-oob-*`). Locals rows
   carry `data-hazard`. `src/test/fixtures/safetySnapshots.json` holds snapshots recorded
   from `leak_and_uaf.c` and the backend's `out_of_bounds.c`.
+- Portability (M11.5): the image names no CPU anywhere and builds natively for
+  `linux/amd64` and `linux/arm64`. `frontend-build` runs on `$BUILDPLATFORM` (static
+  output), so `make docker-build DOCKER_PLATFORM=linux/arm64` never runs npm under QEMU.
+  An image only traces on the architecture it was built for: QEMU and Rosetta provide no
+  ptrace. The entrypoint therefore refuses to start when `gdb` cannot run a probe binary,
+  and warns when `setarch -R` fails (container started without the TraceLab seccomp
+  profile, so addresses are randomized).
+- Address windows (M11.5): `heap/address_space.py` no longer hardcodes the x86-64
+  `0x7f…` range. `AddressLayout(user_top)` places the rejected library/mmap window and
+  the top-of-stack allowances below the end of the user address space, which
+  `host_layout()` reads once from the `[stack]` line of `/proc/self/maps`, rounded up to a
+  power of two (2**47 on x86-64, 2**48 or 2**39 on arm64; `platform.machine()` fallback).
+  The x86-64 values are unchanged. The classifiers take an optional `layout`; tests pin
+  one so they pass on any host.
+- Docker targets (M11.5): `docker-build` (`tracelab:latest`, `TRACELAB_IMAGE` overrides),
+  `docker-run` (builds, `up --wait --wait-timeout 120`, prints the URL), `docker-stop`,
+  `docker-save` (`docker/save-portable.sh` → `dist/tracelab-portable.tar.gz`: image tar,
+  `compose.yaml`, `seccomp/tracelab.json`, `.env` with image and port, `README.txt` with
+  the platform and the extract / `docker load` / `docker compose up` steps), and
+  `docker-smoke`, which now builds first. `compose.yaml` has no `build:` section and
+  `pull_policy: never`, so the same file runs in the repository and in the archive;
+  `TRACELAB_CPUS` / `TRACELAB_MEMORY` shrink the caps for small Docker Desktop VMs; the
+  port stays bound to `127.0.0.1`. The runtime image also carries the profile at
+  `/usr/share/tracelab/seccomp.json` (seccomp is applied by the daemon, so compose still
+  passes it). `.gitattributes` forces LF on every text file.
+- Smoke test (M11.5): also fetches `index.html` and every bundled asset, checks
+  `Seccomp: 2`, that `personality(ADDR_NO_RANDOMIZE)` is allowed (only the TraceLab
+  profile permits it), and that the bundled profile matches `docker/seccomp/tracelab.json`.
+  It caught a BuildKit gotcha: `COPY --chmod=0644` gives the parent directories it creates
+  the same mode, so `/usr/share/tracelab` was untraversable; the directory is now created
+  first.
+- Verified (M11.5): `make ci`; `make docker-test` and `make docker-smoke` on a native
+  amd64 Docker Engine; `make docker-save` loaded into a separate Docker Desktop engine
+  and started from the extracted folder passes the full smoke test; a `linux/arm64`
+  cross-build contains the toolchain, the venv, the static frontend and the profile, and
+  under QEMU its entrypoint refuses to start with the emulation message. Tracing on real
+  arm64 hardware is covered only by the CI arm64 leg.
+- CI (M11.5): pushes to `main` and `rebuild`, pull requests and manual dispatch. The
+  docker job runs `make docker-test`, `make docker-smoke` and `make docker-save` (no more
+  `build-push-action` / GHA layer cache: each run builds from scratch, exactly like a local
+  run). An arm64 leg on `ubuntu-24.04-arm` runs for public repositories only (hosted arm64
+  runners are not offered to every private one).
+- Local Docker Desktop caveat (found in M11.5): its DNS proxy (`192.168.65.7`) can return
+  every record twice when the host lists several nameservers. `files.pythonhosted.org`'s
+  AAAA answer then exceeds 512 bytes, and musl's `getaddrinfo` (the static `uv` binary,
+  Alpine) fails with `Try again` while glibc resolves it, so an uncached `uv sync` step
+  fails. Building with `--add-host files.pythonhosted.org=<a Fastly IPv4>` or on a native
+  Docker Engine avoids it; it is a host network issue, not an image issue.
