@@ -967,7 +967,10 @@ activeCall (callContext.ts) ───────┘
 
 A user symbol hides a library symbol of the same name, in completions, signature help and
 hover. Every `detail` is the C type or signature, and a library `detail` starts with its
-header (`<stdlib.h> void *malloc(size_t size)`). The library catalog (`libcCatalog.ts`) is
+header (`<stdlib.h> void *malloc(size_t size)`). A library entry's documentation is
+Markdown with both the description and the "Requires" note escaped (`markdownText`, as in
+signature help and hover), so `<string.h>`, `*` and `_` show literally in the suggest
+widget. The library catalog (`libcCatalog.ts`) is
 a curated list of about 160 ISO C symbols over the 14 headers, each with a prototype
 (`restrict` omitted) and a one-line description.
 

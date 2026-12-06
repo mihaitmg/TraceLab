@@ -2,6 +2,7 @@ import * as monaco from "monaco-editor/editor/editor.api";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import { withCursor } from "../../test/cursor";
 import type { CandidateKind } from "./intellisense/completions";
+import { libcSymbol } from "./intellisense/libcCatalog";
 import {
   COMPLETION_TRIGGERS,
   completionItemKind,
@@ -102,10 +103,17 @@ describe("C providers", () => {
     });
   });
 
-  it("maps documentation to markdown", async () => {
+  it("hands libc documentation to Monaco as escaped markdown", async () => {
     const { list } = await complete("‸");
-    const documentation = list?.suggestions.find((i) => i.label === "memcpy")?.documentation as monaco.IMarkdownString | undefined;
-    expect(documentation?.value).toContain("Requires #include <string.h>.");
+    const documentation = (label: string) => (list?.suggestions.find((i) => i.label === label)?.documentation as monaco.IMarkdownString | undefined)?.value;
+    const time = documentation("time");
+    expect(time).toBe(`${markdownText(libcSymbol("time")!.doc)}\n\n${markdownText("Requires #include <time.h>.")}`);
+    expect(time).toContain("\\*timer");
+    expect(time).toContain("Requires \\#include \\<time\\.h\\>\\.");
+    expect(time).not.toMatch(/(^|[^\\])[<>*]/);
+    const rand = documentation("rand");
+    expect(rand).toBe(markdownText(libcSymbol("rand")!.doc));
+    expect(rand).toContain("\\[0, RAND\\_MAX\\]");
   });
 
   it("returns nothing for read-only or foreign models", async () => {

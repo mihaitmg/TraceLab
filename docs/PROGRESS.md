@@ -487,6 +487,13 @@ data are still keyed by `(source_file, line)` so multi-file support stays possib
   parameter in `void f(int (*p)[4])` keep their dimensions, base type and stars, so hovers
   show the real declaration and `(*rows)[i].field` offers the members. A function pointer
   returning a pointer now reads `char *(*)(int)` instead of `char * (*)(int)`.
+- Completion documentation (M13.2 follow-up): libc descriptions and the "Requires
+  #include <h>." note reached the suggest widget as raw Markdown, unlike signature help and
+  hover. The completion engine now escapes both with `markdownText`. This is a guard, not a
+  visible fix: Monaco already escapes raw HTML (`<strings.h>` rendered literally with and
+  without the change, checked in Chromium), and no current description holds paired
+  emphasis markers, links or backticks. A future description with Markdown syntax now
+  renders literally too.
 - libc catalog (M13.2): 158 ISO C symbols over the 14 standard headers, each with a
   prototype (`restrict` omitted) and a one-line description; `errno`, `stdin`, `stdout`
   and `stderr` are prototype-less macros. A user symbol of the same name hides the libc

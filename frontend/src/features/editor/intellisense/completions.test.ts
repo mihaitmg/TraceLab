@@ -103,7 +103,7 @@ describe("completionsAt", () => {
       expect((find("for", "snippet")?.sortText ?? "") < (find("for", "keyword")?.sortText ?? "")).toBe(true);
       expect(tier("memcpy")).toBe("5");
       expect(find("memcpy")?.detail.startsWith("<string.h> ")).toBe(true);
-      expect(find("memcpy")?.documentation).toMatch(/\n\nRequires #include <string\.h>\.$/);
+      expect(find("memcpy")?.documentation).toMatch(/\n\nRequires \\#include \\<string\\\.h\\>\\\.$/);
       expect(find("malloc")?.documentation).not.toMatch(/Requires/);
     });
 

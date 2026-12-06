@@ -5,6 +5,7 @@
  */
 
 import { cursorContext } from "../../../lib/cCursor";
+import { markdownText } from "../markdown";
 import { C_KEYWORDS } from "./cLanguage";
 import { C_DIRECTIVES, C_SNIPPETS } from "./cSnippets";
 import { formatDeclaration, formatSignature } from "./declarations";
@@ -47,6 +48,7 @@ export interface Candidate {
   label: string;
   kind: CandidateKind;
   detail: string;
+  /** Markdown: libc prose and the missing-header note are escaped so they render literally. */
   documentation: string | null;
   insertText: string;
   snippet: boolean;
@@ -166,7 +168,8 @@ function libcDraft(symbol: LibcSymbol, header: string, included: boolean): Draft
   const signature = libcSignature(symbol);
   const kind = signature ? "libcFunction" : symbol.kind === "type" ? "libcType" : "libcConstant";
   const what = signature ? formatSignature(signature).label : symbol.kind;
-  const documentation = included ? symbol.doc : `${symbol.doc}\n\nRequires #include <${header}>.`;
+  const doc = markdownText(symbol.doc);
+  const documentation = included ? doc : `${doc}\n\n${markdownText(`Requires #include <${header}>.`)}`;
   return { label: symbol.name, kind, detail: `<${header}> ${what}`, documentation };
 }
 
