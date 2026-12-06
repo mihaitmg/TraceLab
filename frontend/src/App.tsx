@@ -18,6 +18,8 @@ import { Splitter } from "./features/shell/Splitter";
 import { StatusPill } from "./features/shell/StatusPill";
 import { VisualizerPanel } from "./features/visualizer/VisualizerPanel";
 import { isStale, useAudit } from "./session/auditStore";
+import { linesInFile } from "./session/breakpoints";
+import { editorStore } from "./session/editorStore";
 import { selectCurrentFrame, selectIsLive, selectPreviousFrame, traceStore, useTrace } from "./session/traceStore";
 import { useWorkspace, workspaceStore } from "./session/workspaceStore";
 
@@ -56,6 +58,8 @@ export function App() {
   const code = useWorkspace((s) => s.code);
   const presetId = useWorkspace((s) => s.presetId);
   const stdin = useWorkspace((s) => s.stdin);
+  const sourceName = useWorkspace((s) => s.sourceName);
+  const breakpoints = useWorkspace((s) => s.breakpoints);
   const auditResult = useAudit((s) => s.result);
   const auditSource = useAudit((s) => s.source);
   const frame = useTrace(selectCurrentFrame);
@@ -75,6 +79,20 @@ export function App() {
   // Live memory-safety warnings belong to the step shown: the line that just executed.
   const warnings = memoryWarnings(frame);
   const liveMarkers = useMemo(() => safetyMarkers(warnings), [warnings]);
+
+  const bufferBreakpoints = useMemo(() => linesInFile(breakpoints, sourceName), [breakpoints, sourceName]);
+  const onBreakpointsChange = useCallback(
+    (lines: number[]) => {
+      workspaceStore.getState().setBreakpointLines(sourceName, lines);
+    },
+    [sourceName],
+  );
+  const onCursorLine = useCallback(
+    (line: number) => {
+      editorStore.getState().setCursor({ file: sourceName, line });
+    },
+    [sourceName],
+  );
 
   const onResize = useCallback((fraction: number) => {
     setSplit(Math.min(0.7, Math.max(0.25, fraction)));
@@ -116,6 +134,9 @@ export function App() {
               readOnly={hasTrace}
               readOnlyMessage={LOCKED_MESSAGE}
               onShortcut={dispatchShortcut}
+              breakpoints={bufferBreakpoints}
+              onBreakpointsChange={onBreakpointsChange}
+              onCursorLine={onCursorLine}
               auditMarkers={auditMarkers}
               safetyMarkers={liveMarkers}
             />

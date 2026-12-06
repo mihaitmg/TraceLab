@@ -12,6 +12,13 @@ describe("editor requests", () => {
     expect(second?.nonce).toBe((first?.nonce ?? 0) + 1);
   });
 
+  it("remembers the editor cursor as a source location", () => {
+    editorStore.getState().setCursor({ file: "main.c", line: 9 });
+    expect(editorStore.getState().cursor).toEqual({ file: "main.c", line: 9 });
+    editorStore.getState().setCursor(null);
+    expect(editorStore.getState().cursor).toBeNull();
+  });
+
   it("ignores lines that cannot exist", () => {
     const before = editorStore.getState().reveal;
     editorStore.getState().revealLine(0);

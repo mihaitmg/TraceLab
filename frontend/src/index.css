@@ -76,7 +76,7 @@
   }
 }
 
-/* Monaco execution-line decorations (class names set in CodeEditor.tsx). */
+/* Monaco execution-line decorations (class names set in decorations.ts). */
 .tl-active-line {
   background: rgb(56 189 248 / 0.16);
   box-shadow: inset 3px 0 0 #38bdf8;
@@ -89,31 +89,39 @@
     url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='%2338bdf8'><polygon points='3,2 14,8 3,14'/></svg>");
 }
 
-/* Valgrind diagnostics (CodeEditor.tsx audit markers). */
+/* Valgrind diagnostics (decorations.ts audit layer). */
 .tl-audit-error-line {
   background: rgb(244 63 94 / 0.1);
 }
 .tl-audit-warn-line {
   background: rgb(245 158 11 / 0.08);
 }
-.tl-audit-error-glyph,
-.tl-audit-warn-glyph {
+/* Monaco sizes glyph elements inline, so dots are drawn by a centred pseudo-element. */
+.tl-audit-error-glyph::before,
+.tl-audit-warn-glyph::before,
+.tl-bp-glyph::before,
+.tl-bp-hint::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  margin: auto;
   border-radius: 999px;
-  margin-left: 4px;
-  width: 8px !important;
-  height: 8px !important;
-  margin-top: 6px;
 }
-.tl-audit-error-glyph {
+.tl-audit-error-glyph::before,
+.tl-audit-warn-glyph::before {
+  width: 8px;
+  height: 8px;
+}
+.tl-audit-error-glyph::before {
   background: #f43f5e;
   box-shadow: 0 0 6px rgb(244 63 94 / 0.7);
 }
-.tl-audit-warn-glyph {
+.tl-audit-warn-glyph::before {
   background: #f59e0b;
   box-shadow: 0 0 6px rgb(245 158 11 / 0.6);
 }
 
-/* Live memory-safety warnings of the current step (CodeEditor.tsx safety markers). */
+/* Live memory-safety warnings of the current step (decorations.ts safety layer). */
 .tl-safety-uaf-line {
   background: rgb(244 63 94 / 0.14);
   box-shadow: inset -3px 0 0 #fb7185;
@@ -131,6 +139,24 @@
 }
 .tl-safety-oob-glyph {
   --tl-safety-icon: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><path d='M8 1.5 15 14.5H1z' fill='%23fbbf24'/><path d='M8 6v4.2' stroke='%23451a03' stroke-width='1.8' stroke-linecap='round'/><circle cx='8' cy='12.4' r='1' fill='%23451a03'/></svg>");
+}
+
+/* Breakpoints (glyph lane Left, useBreakpointGutter.ts); .tl-lane-reserve stays unstyled. */
+.tl-bp-glyph,
+.tl-bp-hint {
+  cursor: pointer;
+}
+.tl-bp-glyph::before,
+.tl-bp-hint::before {
+  width: 9px;
+  height: 9px;
+  background: #ef4444;
+}
+.tl-bp-glyph-current::before {
+  box-shadow: 0 0 0 2px #fca5a5;
+}
+.tl-bp-hint::before {
+  opacity: 0.35;
 }
 
 /* Click-to-jump: the revealed line flashes once. */
