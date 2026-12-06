@@ -4,7 +4,7 @@ import { Dropdown } from "../../components/Dropdown";
 import type { DropdownOption } from "../../components/dropdownOptions";
 import { PRESETS, type PresetCategory } from "../../presets";
 
-const CATEGORIES: readonly PresetCategory[] = ["Trees & graphs", "Arrays & matrices", "Lists & memory"];
+const CATEGORIES: readonly PresetCategory[] = ["Showcase", "Trees & graphs", "Arrays & matrices", "Lists & memory"];
 
 const OPTIONS: readonly DropdownOption<string>[] = CATEGORIES.flatMap((category) =>
   PRESETS.filter((p) => p.category === category).map((p) => ({ value: p.id, label: p.title, group: category, hint: p.summary })),

@@ -13,8 +13,9 @@ import leakAndUaf from "./c/leak_and_uaf.c?raw";
 import matrixMinPath from "./c/matrix_min_path.c?raw";
 import pointerMatrix from "./c/pointer_matrix.c?raw";
 import quicksort from "./c/quicksort.c?raw";
+import showcaseDemo from "./c/showcase_demo.c?raw";
 
-export type PresetCategory = "Trees & graphs" | "Arrays & matrices" | "Lists & memory";
+export type PresetCategory = "Showcase" | "Trees & graphs" | "Arrays & matrices" | "Lists & memory";
 
 export interface Preset {
   id: string;
@@ -26,6 +27,13 @@ export interface Preset {
 }
 
 export const PRESETS: readonly Preset[] = [
+  {
+    id: "showcase-demo",
+    title: "Full showcase (graph, heap, DP)",
+    category: "Showcase",
+    summary: "Heap adjacency lists, a BFS over freed queue nodes, a DP matrix, recursion and full cleanup.",
+    code: showcaseDemo,
+  },
   {
     id: "avl-rotations",
     title: "AVL tree rotations",

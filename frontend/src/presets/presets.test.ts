@@ -1,3 +1,6 @@
+// @vitest-environment node
+/// <reference types="node" />
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { defaultPreset, findPreset, PRESETS } from ".";
 
@@ -15,8 +18,18 @@ describe("presets", () => {
   });
 
   it("covers the required algorithm families", () => {
-    for (const id of ["avl-rotations", "dijkstra", "dsu-parent-array", "matrix-min-path", "quicksort", "leak-and-uaf"]) {
+    for (const id of ["showcase-demo", "avl-rotations", "dijkstra", "dsu-parent-array", "matrix-min-path", "quicksort", "leak-and-uaf"]) {
       expect(findPreset(id), id).toBeDefined();
     }
+  });
+
+  it("lists the showcase first", () => {
+    expect(PRESETS[0]?.id).toBe("showcase-demo");
+    expect(PRESETS[0]?.category).toBe("Showcase");
+  });
+
+  it("keeps the backend showcase fixture identical", () => {
+    const fixture = readFileSync(new URL("../../../backend/tests/fixtures/c/showcase_demo.c", import.meta.url), "utf8");
+    expect(findPreset("showcase-demo")?.code).toBe(fixture);
   });
 });
