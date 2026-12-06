@@ -977,7 +977,9 @@ The callee is looked up as a user function (its definition when there is one, el
 prototype), then a function-like macro, then a library function; past the last named
 parameter of a variadic function the `...` stays active. Outside function bodies only
 macros are looked up, because a `(` there opens the parameter list of a function being
-declared (`void insert(int key, ‸`), never a call.
+declared (`void insert(int key, ‸`), never a call. The documentation is Markdown built as in
+the hover: a macro's `#define` line goes in a C code block, so `((x)*(x)*(x))` keeps its
+stars, and a library description is escaped.
 
 **Monaco wiring.**
 

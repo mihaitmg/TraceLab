@@ -6,6 +6,7 @@
 
 import { cursorContext } from "../../../lib/cCursor";
 import type { MacroDefinition } from "../../../lib/cDirectives";
+import { markdownC, markdownText } from "../markdown";
 import { activeCall } from "./callContext";
 import { formatSignature } from "./declarations";
 import { libcSignature, libcSymbol } from "./libcCatalog";
@@ -25,6 +26,7 @@ export interface SignatureCandidate {
   /** `[start, end)` offsets of each parameter inside `label`. */
   parameters: [number, number][];
   activeParameter: number;
+  /** Markdown: macro definitions as a C code block, libc prose escaped. */
   documentation: string | null;
 }
 
@@ -60,7 +62,7 @@ export function signatureHelpAt(request: SignatureRequest): SignatureCandidate |
     const { label, parameters } = macroSignature(macro);
     const variadic = macro.params.at(-1) === "...";
     const activeParameter = variadic ? Math.min(argIndex, macro.params.length - 1) : argIndex;
-    return { label, parameters, activeParameter, documentation: macro.body === "" ? null : `#define ${label} ${macro.body}` };
+    return { label, parameters, activeParameter, documentation: macro.body === "" ? null : markdownC(`#define ${label} ${macro.body}`) };
   }
   if (!inBody) return null;
   const symbol = libcSymbol(callee);
@@ -71,6 +73,6 @@ export function signatureHelpAt(request: SignatureRequest): SignatureCandidate |
     label,
     parameters,
     activeParameter: signature.variadic ? Math.min(argIndex, signature.params.length) : argIndex,
-    documentation: symbol.doc,
+    documentation: markdownText(symbol.doc),
   };
 }

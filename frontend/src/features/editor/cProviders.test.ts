@@ -11,6 +11,7 @@ import {
   SIGNATURE_TRIGGERS,
   type ProviderBinding,
 } from "./cProviders";
+import { markdownText } from "./markdown";
 
 vi.hoisted(() => {
   // jsdom has no matchMedia; cProviders defines the editor theme through setupMonaco() as soon
@@ -120,9 +121,15 @@ describe("C providers", () => {
     const label = sig?.label ?? "";
     const start = label.indexOf("const void *src");
     expect(sig?.parameters[1]?.label).toEqual([start, start + "const void *src".length]);
-    expect((sig?.documentation as monaco.IMarkdownString | undefined)?.value).toBe("Copies n bytes; the regions must not overlap.");
+    expect((sig?.documentation as monaco.IMarkdownString | undefined)?.value).toBe(markdownText("Copies n bytes; the regions must not overlap."));
     expect(() => result?.dispose()).not.toThrow();
     expect(await signature("memcpy(a, ‸", true)).toBeNull();
+  });
+
+  it("hands macro documentation to Monaco as a C code block", async () => {
+    const result = await signature(FIXTURE.replace("#define CAP 8", "#define CUBE(x) ((x)*(x)*(x))").replace("@@", "CUBE(‸"));
+    const documentation = result?.value.signatures[0]?.documentation as monaco.IMarkdownString | undefined;
+    expect(documentation?.value).toBe("```c\n#define CUBE(x) ((x)*(x)*(x))\n```");
   });
 
   it("declares the D4 trigger characters", () => {

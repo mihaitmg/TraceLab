@@ -477,6 +477,10 @@ data are still keyed by `(source_file, line)` so multi-file support stays possib
   in comments. It also popped up for the function being declared (`void insert(int key, ‸`
   showed `insert`'s own half-typed prototype), so outside function bodies only
   function-like macros are looked up (`int grid[MAX(4, ‸` still gets help).
+- Signature help documentation (M13.2 follow-up): a macro's `#define` line reached Monaco
+  as raw Markdown, so `#define CUBE(x) ((x)*(x)*(x))` lost its stars to emphasis. It is now
+  a C code block whose fence outlasts any backtick run (`markdownC`, shared with the
+  hover), and libc descriptions are escaped like the hover's prose.
 - libc catalog (M13.2): 158 ISO C symbols over the 14 standard headers, each with a
   prototype (`restrict` omitted) and a one-line description; `errno`, `stdin`, `stdout`
   and `stderr` are prototype-less macros. A user symbol of the same name hides the libc

@@ -6,7 +6,7 @@
 
 import { cursorContext } from "../../../lib/cCursor";
 import type { MacroDefinition } from "../../../lib/cDirectives";
-import { markdownText } from "../markdown";
+import { markdownC, markdownText } from "../markdown";
 import { C_KEYWORD_SET, TAG_KEYWORDS } from "./cLanguage";
 import { formatDeclaration, formatSignature } from "./declarations";
 import { libcSignature, libcSymbol, type LibcSymbol } from "./libcCatalog";
@@ -27,14 +27,7 @@ export interface HoverRequest {
 
 const IDENTIFIER = /^[A-Za-z_]\w*$/;
 
-/** A C code fence longer than any backtick run inside `code`. */
-function fence(code: string): string {
-  const longest = Math.max(0, ...Array.from(code.matchAll(/`+/g), (m) => m[0].length));
-  const ticks = "`".repeat(Math.max(3, longest + 1));
-  return `${ticks}c\n${code}\n${ticks}`;
-}
-
-const section = (code: string, prose: string | null = null): string => (prose === null ? fence(code) : `${fence(code)}\n\n${markdownText(prose)}`);
+const section = (code: string, prose: string | null = null): string => (prose === null ? markdownC(code) : `${markdownC(code)}\n\n${markdownText(prose)}`);
 
 function aggregateName(decl: AggregateDecl, index: SymbolIndex): string {
   if (decl.tag !== null) return decl.key;

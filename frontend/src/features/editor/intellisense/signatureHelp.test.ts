@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { lexC } from "../../../lib/cLexer";
 import doublySource from "../../../presets/c/doubly_list.c?raw";
 import { withCursor } from "../../../test/cursor";
+import { markdownText } from "../markdown";
 import { activeCall } from "./callContext";
 import { signatureHelpAt, type SignatureRequest } from "./signatureHelp";
 
@@ -82,6 +83,17 @@ describe("signatureHelpAt", () => {
   it("shows function-like macros", () => {
     expect(help("MAX(x, ‸")).toMatchObject({ label: "MAX(a, b)", activeParameter: 1 });
     expect(slices("MAX(x, ‸")).toEqual(["a", "b"]);
+  });
+
+  it("documents macros as a C code block, so * and _ are not read as emphasis", () => {
+    const withMacro = (definition: string) => SOURCE.replace("#include <stdlib.h>\n", `#include <stdlib.h>\n${definition}\n`);
+    expect(help("CUBE(‸", {}, withMacro("#define CUBE(x) ((x)*(x)*(x))"))?.documentation).toBe("```c\n#define CUBE(x) ((x)*(x)*(x))\n```");
+    expect(help("ID(‸", {}, withMacro("#define ID(a_b) (a_b * __LINE__)"))?.documentation).toBe("```c\n#define ID(a_b) (a_b * __LINE__)\n```");
+    expect(help("Q(‸", {}, withMacro('#define Q(x) "```" #x'))?.documentation).toBe('````c\n#define Q(x) "```" #x\n````');
+  });
+
+  it("escapes libc documentation prose", () => {
+    expect(help("rand(‸")?.documentation).toBe(markdownText("Returns a pseudo-random int in [0, RAND_MAX]."));
   });
 
   it("shows unnamed prototype parameters", () => {
