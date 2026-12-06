@@ -1,7 +1,8 @@
 /**
- * Function bodies and statement blocks of a C source, found from the token stream alone.
- * Braces that do not open code (initializers, compound literals, struct / enum / union
- * bodies, anything at file scope that is not a function body) never produce a block.
+ * Brace spans of a C source, found from the token stream alone. `braceSpans` reports every
+ * pair, classified as a function body, a statement block or an aggregate (initializers,
+ * compound literals, struct / enum / union bodies, anything at file scope that is not a
+ * function body); `codeBlocks` keeps only the closed function bodies and statement blocks.
  */
 import { BLOCK_HEAD_KEYWORDS, BLOCK_PREFIX_KEYWORDS, type CToken } from "../../lib/cLexer";
 
@@ -15,12 +16,15 @@ export interface CodeBlock {
   closeLine: number;
 }
 
-interface OpenBrace {
+export interface BraceSpan {
   kind: CodeBlock["kind"] | "aggregate";
   name: string | null;
   headerLine: number;
-  openLine: number;
-  order: number;
+  open: Pick<CToken, "line" | "column">;
+  /** `null` while the brace is still open at the end of input. */
+  close: Pick<CToken, "line" | "column"> | null;
+  openIndex: number;
+  closeIndex: number | null;
 }
 
 /** For every `)` token index, the index of the `(` it closes. */
@@ -37,10 +41,11 @@ function matchingParens(tokens: readonly CToken[]): Map<number, number> {
   return matches;
 }
 
-function classify(tokens: readonly CToken[], index: number, parens: Map<number, number>, enclosing: OpenBrace | undefined): OpenBrace {
-  const brace = tokens[index];
-  const line = brace?.line ?? 0;
-  const aggregate: OpenBrace = { kind: "aggregate", name: null, headerLine: line, openLine: line, order: index };
+type Classification = Pick<BraceSpan, "kind" | "name" | "headerLine">;
+
+function classify(tokens: readonly CToken[], index: number, parens: Map<number, number>, enclosing: BraceSpan | undefined): Classification {
+  const line = tokens[index]?.line ?? 0;
+  const aggregate: Classification = { kind: "aggregate", name: null, headerLine: line };
   if (enclosing?.kind === "aggregate") return aggregate;
   const previous = tokens[index - 1];
   const open = parens.get(index - 1);
@@ -48,36 +53,55 @@ function classify(tokens: readonly CToken[], index: number, parens: Map<number, 
   if (enclosing === undefined) {
     if (previous?.text !== ")" || open === undefined) return aggregate;
     const named = head?.kind === "identifier" ? head : undefined;
-    return { kind: "function", name: named?.text ?? null, headerLine: named?.line ?? tokens[open]?.line ?? line, openLine: line, order: index };
+    return { kind: "function", name: named?.text ?? null, headerLine: named?.line ?? tokens[open]?.line ?? line };
   }
   if (previous?.text === ")") {
     if (head === undefined || !BLOCK_HEAD_KEYWORDS.has(head.text)) return aggregate;
-    return { kind: "block", name: null, headerLine: head.line, openLine: line, order: index };
+    return { kind: "block", name: null, headerLine: head.line };
   }
   if (previous !== undefined && BLOCK_PREFIX_KEYWORDS.has(previous.text)) {
-    return { kind: "block", name: null, headerLine: previous.line, openLine: line, order: index };
+    return { kind: "block", name: null, headerLine: previous.line };
   }
   if (previous !== undefined && [";", "{", "}", ":"].includes(previous.text)) {
-    return { kind: "block", name: null, headerLine: line, openLine: line, order: index };
+    return { kind: "block", name: null, headerLine: line };
   }
   return aggregate;
 }
 
-/** Closed function bodies and statement blocks, by opening position (outer before inner). */
-export function codeBlocks(tokens: readonly CToken[]): CodeBlock[] {
+/** Every brace pair by opening position (outer before inner); braces still open at end of input have no close. */
+export function braceSpans(tokens: readonly CToken[]): BraceSpan[] {
   const parens = matchingParens(tokens);
-  const stack: OpenBrace[] = [];
-  const closed: (CodeBlock & { order: number })[] = [];
+  const stack: BraceSpan[] = [];
+  const spans: BraceSpan[] = [];
   tokens.forEach((token, index) => {
     if (token.text === "{") {
-      stack.push(classify(tokens, index, parens, stack.at(-1)));
+      const span: BraceSpan = {
+        ...classify(tokens, index, parens, stack.at(-1)),
+        open: { line: token.line, column: token.column },
+        close: null,
+        openIndex: index,
+        closeIndex: null,
+      };
+      stack.push(span);
+      spans.push(span);
     } else if (token.text === "}") {
-      const open = stack.pop();
-      if (open === undefined || open.kind === "aggregate") return;
-      closed.push({ kind: open.kind, name: open.name, headerLine: open.headerLine, openLine: open.openLine, closeLine: token.line, order: open.order });
+      const span = stack.pop();
+      if (span === undefined) return;
+      span.close = { line: token.line, column: token.column };
+      span.closeIndex = index;
     }
   });
-  return closed.sort((a, b) => a.order - b.order).map(({ order: _order, ...block }) => block);
+  return spans;
+}
+
+/** Closed function bodies and statement blocks, by opening position (outer before inner). */
+export function codeBlocks(tokens: readonly CToken[]): CodeBlock[] {
+  const blocks: CodeBlock[] = [];
+  for (const span of braceSpans(tokens)) {
+    if (span.kind === "aggregate" || span.close === null) continue;
+    blocks.push({ kind: span.kind, name: span.name, headerLine: span.headerLine, openLine: span.open.line, closeLine: span.close.line });
+  }
+  return blocks;
 }
 
 /** The innermost function whose header-to-closing-brace span contains `line`. */

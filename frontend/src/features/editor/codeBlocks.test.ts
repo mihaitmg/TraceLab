@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { lexC } from "../../lib/cLexer";
-import { codeBlocks, functionAt, unreachedRanges } from "./codeBlocks";
+import { braceSpans, codeBlocks, functionAt, unreachedRanges } from "./codeBlocks";
 
 const SRC = [
   "struct Node { int key; };", // 1
@@ -78,5 +78,35 @@ describe("codeBlocks", () => {
 
   it("survives stray closing braces", () => {
     expect(codeBlocks(lexC("}\nint g(void) {\n    return 1;\n}"))).toEqual([{ kind: "function", name: "g", headerLine: 2, openLine: 2, closeLine: 4 }]);
+  });
+});
+
+describe("braceSpans", () => {
+  it("lists every brace pair, aggregates included, by opening position", () => {
+    const spans = braceSpans(lexC(SRC));
+    expect(spans.map((s) => [s.kind, s.name, s.headerLine, s.open.line, s.close?.line])).toEqual([
+      ["aggregate", null, 1, 1, 1],
+      ["function", "twice", 2, 2, 4],
+      ["function", "main", 5, 6, 18],
+      ["aggregate", null, 7, 7, 8],
+      ["block", null, 10, 10, 16],
+      ["block", null, 11, 11, 13],
+      ["block", null, 13, 13, 15],
+    ]);
+    expect(spans[0]).toMatchObject({ open: { line: 1, column: 13 }, close: { line: 1, column: 24 } });
+    const tokens = lexC(SRC);
+    for (const span of spans) {
+      expect(tokens[span.openIndex]?.text).toBe("{");
+      expect(span.closeIndex === null ? undefined : tokens[span.closeIndex]?.text).toBe("}");
+    }
+  });
+
+  it("keeps braces still open at the end of input", () => {
+    const tokens = lexC("int f() {\n if (x) {\n");
+    expect(braceSpans(tokens).map((s) => [s.kind, s.close, s.closeIndex])).toEqual([
+      ["function", null, null],
+      ["block", null, null],
+    ]);
+    expect(codeBlocks(tokens)).toEqual([]);
   });
 });
