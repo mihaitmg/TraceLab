@@ -86,3 +86,49 @@ describe("CodeEditor read-only switch", () => {
     expect(trigger).toHaveBeenCalledWith(...DISMISS_HINTS);
   });
 });
+
+describe("CodeEditor active line", () => {
+  beforeAll(() => {
+    const context = new Proxy({}, { get: () => () => undefined }) as unknown as CanvasRenderingContext2D;
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(context);
+    vi.stubGlobal("matchMedia", (media: string): Partial<MediaQueryList> => ({ matches: false, media, addEventListener: () => undefined, removeEventListener: () => undefined }));
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe = () => undefined;
+        unobserve = () => undefined;
+        disconnect = () => undefined;
+      },
+    );
+  });
+
+  afterAll(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  // A trace loaded before the editor mounts (the static demo opens on one) is revealed
+  // against the first, provisional layout; the settled layout must show the line again.
+  it("keeps the active line in view when the editor is laid out again", async () => {
+    const create = monaco.editor.create;
+    let editor: monaco.editor.IStandaloneCodeEditor | null = null;
+    const creation = vi.spyOn(monaco.editor, "create").mockImplementation((element, options, override) => {
+      editor = create(element, options, override);
+      return editor;
+    });
+    const code = Array.from({ length: 40 }, (_, i) => `int line${String(i + 1)};`).join("\n");
+    render(<CodeEditor {...props(true)} code={code} activeLine={30} />);
+    // The active-line decoration exists once CodeEditor's effects hold the editor.
+    await waitFor(() => {
+      const decorations = editor?.getModel()?.getAllDecorations() ?? [];
+      expect(decorations.some((d) => d.options.className === "tl-active-line")).toBe(true);
+    });
+    creation.mockRestore();
+    const instance = editor as unknown as monaco.editor.IStandaloneCodeEditor;
+    const reveal = vi.spyOn(instance, "revealLineInCenterIfOutsideViewport");
+
+    instance.layout({ width: 400, height: 120 });
+
+    expect(reveal).toHaveBeenCalledWith(30);
+  });
+});

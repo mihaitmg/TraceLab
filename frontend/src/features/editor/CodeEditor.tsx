@@ -191,6 +191,14 @@ export function CodeEditor({
   useEffect(() => {
     if (!editor || activeLine === null || activeLine < 1 || activeLine > countLines(code)) return;
     editor.revealLineInCenterIfOutsideViewport(activeLine);
+    // A trace loaded before the editor mounts (the static demo opens on one) is revealed
+    // against a provisional layout; reveal it again once the editor is laid out for real.
+    const subscription = editor.onDidLayoutChange(() => {
+      editor.revealLineInCenterIfOutsideViewport(activeLine);
+    });
+    return () => {
+      subscription.dispose();
+    };
   }, [editor, activeLine, code]);
 
   useEffect(() => {
