@@ -2,7 +2,9 @@ import { describe, expect, it, vi } from "vitest";
 import type { TraceStartRequest } from "../api/contracts";
 import type { TraceCallbacks, TraceConnection } from "../api/traceClient";
 import { completed, framesWithDepths, snapshot, trail } from "../test/builders";
+import { buildRecording, type TraceRecording } from "../api/recording";
 import type { FrameMatcher } from "./navigation";
+import { importFailure } from "./runFailure";
 import { createTraceStore, failureFromEvent, FLUSH_INTERVAL_MS, selectCurrentFrame, selectInspectedDepth, type TraceStoreDeps } from "./traceStore";
 
 function setup() {
@@ -288,6 +290,87 @@ describe("trace store", () => {
       expect(store.getState().frames).toHaveLength(0);
       expect(store.getState().runTo(onLines(26))).toBe(true);
       expect(store.getState().cursor).toBe(6);
+    });
+  });
+
+  describe("recordings", () => {
+    const recording = (overrides: Partial<TraceRecording> = {}): TraceRecording => ({
+      ...buildRecording({
+        sources: [{ name: "main.c", code: "int main(){}" }],
+        stdin: "7\n",
+        presetId: null,
+        traceMode: "over",
+        status: "completed",
+        frames: [snapshot(0), snapshot(1), snapshot(2)],
+        terminal: completed(3, { signal: "SIGSEGV" }),
+        now: new Date("2026-12-06T09:05:03Z"),
+      }),
+      ...overrides,
+    });
+
+    it("loads a recording as the current trace, replayable and re-runnable", () => {
+      const { store, current } = setup();
+      store.getState().run("old", "");
+      current().callbacks.onEvent(snapshot(0));
+      store.getState().play();
+      const runId = store.getState().runId;
+      const rec = recording();
+      store.getState().load(rec);
+      expect(current().cancel).toHaveBeenCalledOnce();
+      expect(store.getState()).toMatchObject({
+        frames: rec.frames,
+        cursor: 0,
+        status: "completed",
+        completion: rec.terminal,
+        terminal: rec.terminal,
+        failure: null,
+        origin: "import",
+        traceMode: "over",
+        lastRequest: { action: "start", code: "int main(){}", stdin: "7\n", trace_mode: "over" },
+        playing: false,
+        runId: runId + 1,
+      });
+    });
+
+    it("ignores late events of the run it replaced", () => {
+      const { store, current, flushTimers } = setup();
+      store.getState().run("old", "");
+      const stale = current().callbacks;
+      store.getState().load(recording());
+      stale.onEvent(snapshot(9));
+      stale.onEvent(completed(10));
+      flushTimers();
+      expect(store.getState()).toMatchObject({ status: "completed", origin: "import" });
+      expect(store.getState().frames).toHaveLength(3);
+    });
+
+    it("shows the recorded failure of a run that stopped", () => {
+      const { store } = setup();
+      const terminal = { event: "error" as const, error_type: "StepLimitExceeded", detail: "too many" };
+      store.getState().load(recording({ status: "failed", terminal }));
+      expect(store.getState()).toMatchObject({ status: "failed", completion: null, terminal });
+      expect(store.getState().failure?.kind).toBe("runtime");
+    });
+
+    it("reports an import failure without touching the loaded trace", () => {
+      const { store, current, flushTimers } = setup();
+      store.getState().run("x", "");
+      current().callbacks.onEvent(snapshot(0));
+      flushTimers();
+      current().callbacks.onEvent(completed(1));
+      store.getState().reportImportFailure("bad");
+      expect(store.getState()).toMatchObject({ status: "completed", failure: importFailure("bad") });
+      expect(store.getState().frames).toHaveLength(1);
+    });
+
+    it("stores the terminal event of a live run, and a new run is live again", () => {
+      const { store, current } = setup();
+      store.getState().load(recording());
+      store.getState().run("x", "");
+      expect(store.getState()).toMatchObject({ origin: "live", terminal: null });
+      current().callbacks.onEvent(snapshot(0));
+      current().callbacks.onEvent(completed(1));
+      expect(store.getState().terminal).toEqual(completed(1));
     });
   });
 });

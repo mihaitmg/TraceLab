@@ -119,6 +119,20 @@ export function CodeEditor({
     };
   }, [editor]);
 
+  // Monaco can leave the line-number margin one row out of step with the text after a value
+  // flush that lands in the same frame as an option change (importing a recording swaps the
+  // code and turns the editor read-only at once): gutter labels and clicks then disagree by a
+  // line. A layout pass during the flush makes every view part render from fresh state.
+  useEffect(() => {
+    if (!editor) return;
+    const subscription = editor.onDidChangeModelContent((event) => {
+      if (event.isFlush) editor.layout();
+    });
+    return () => {
+      subscription.dispose();
+    };
+  }, [editor]);
+
   const execution = useMemo(() => executionLayer(activeLine, previousLine, countLines(code)), [activeLine, previousLine, code]);
   const audit = useMemo(() => auditLayer(auditMarkers, countLines(code)), [auditMarkers, code]);
   const safety = useMemo(() => safetyLayer(safetyMarkers, countLines(code)), [safetyMarkers, code]);

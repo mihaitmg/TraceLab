@@ -52,6 +52,18 @@ describe("FailureBanner", () => {
     expect(screen.getByRole("alert")).toHaveTextContent(MISMATCH);
   });
 
+  it("shows an import failure as a warning that cannot be retried", () => {
+    act(() => {
+      traceStore.getState().reportImportFailure("This file is not valid JSON.");
+    });
+    render(<FailureBanner />);
+    const banner = screen.getByRole("alert");
+    expect(banner).toHaveAttribute("data-tone", "warning");
+    expect(banner).toHaveTextContent("Could not import the recording");
+    expect(banner).toHaveTextContent("This file is not valid JSON.");
+    expect(screen.queryByRole("button", { name: /retry/i })).not.toBeInTheDocument();
+  });
+
   it("keeps runtime failures in the error tone", () => {
     act(() => {
       traceStore.setState({ status: "failed", failure: failureFromEvent({ event: "error", error_type: "StepTimeout", detail: "stuck" }) });

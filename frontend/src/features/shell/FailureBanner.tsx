@@ -3,16 +3,17 @@ import { cn } from "../../lib/cn";
 import { traceStore, useTrace } from "../../session/traceStore";
 
 /**
- * Why the last run stopped. Compile errors and a backend on another wire schema are
- * warnings (amber): the program or the setup needs a change. Everything else is an
- * error (rose). Connection problems and a schema mismatch can be retried in place.
+ * Why the last run stopped, or why a recording file was refused. Compile errors, a backend
+ * on another wire schema and refused imports are warnings (amber): the program, the setup
+ * or the file needs a change. Everything else is an error (rose). Connection problems and
+ * a schema mismatch can be retried in place.
  */
 export function FailureBanner() {
   const failure = useTrace((s) => s.failure);
   const frames = useTrace((s) => s.frames.length);
   if (!failure) return null;
   const { rerun, dismissFailure } = traceStore.getState();
-  const warning = failure.kind === "compile" || failure.kind === "schema";
+  const warning = failure.kind === "compile" || failure.kind === "schema" || failure.kind === "import";
   const retryable = failure.kind === "connection" || failure.kind === "schema";
 
   return (

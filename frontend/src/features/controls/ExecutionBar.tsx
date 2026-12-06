@@ -1,6 +1,6 @@
 /**
- * Run/stop, debugger stepping and breakpoint navigation over the recorded trace, auto-play
- * speed and the timeline scrubber with a call-depth strip.
+ * Run/stop, debugger stepping and breakpoint navigation over the recorded trace, recording
+ * export / import, auto-play speed and the timeline scrubber with a call-depth strip.
  */
 import {
   ArrowDownToLine,
@@ -28,6 +28,7 @@ import { cn } from "../../lib/cn";
 import { useEditorRequests } from "../../session/editorStore";
 import { MAX_SPEED_MS, MIN_SPEED_MS, selectIsLive, traceStore, useTrace } from "../../session/traceStore";
 import { useWorkspace, workspaceStore } from "../../session/workspaceStore";
+import { RecordingMenu } from "../recording/RecordingMenu";
 import { continueToNextBreakpoint, reverseContinueToBreakpoint, runToCursor, runToCursorState, useBreakpointHits } from "./breakpointActions";
 import { shortcutLabel } from "./shortcuts";
 import { Timeline } from "./Timeline";
@@ -175,6 +176,7 @@ export function ExecutionBar({ onRun }: ExecutionBarProps) {
         )}
 
         <div className="ml-auto flex items-center gap-3">
+          <RecordingMenu />
           <label className="flex h-8 items-center gap-2 rounded-md border border-line bg-canvas/60 px-2.5" title={`Auto-play interval (${MIN_SPEED_MS}–${MAX_SPEED_MS} ms per step)`}>
             <Gauge className="size-3.5 text-slate-400" />
             <input

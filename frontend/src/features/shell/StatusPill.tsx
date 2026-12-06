@@ -1,4 +1,4 @@
-import { AlertTriangle, CheckCircle2, CircleDashed, Loader2, Radio, XCircle } from "lucide-react";
+import { AlertTriangle, CheckCircle2, CircleDashed, FileInput, Loader2, Radio, XCircle } from "lucide-react";
 import { cn } from "../../lib/cn";
 import { useTrace } from "../../session/traceStore";
 
@@ -7,8 +7,13 @@ export function StatusPill() {
   const frames = useTrace((s) => s.frames.length);
   const retry = useTrace((s) => s.retry);
   const completion = useTrace((s) => s.completion);
+  const origin = useTrace((s) => s.origin);
 
   const view = (() => {
+    if (origin === "import") {
+      const signal = completion?.signal ? ` · ${completion.signal}` : "";
+      return { icon: <FileInput className="size-3.5" />, text: `Imported · ${String(frames)} steps${signal}`, tone: "border-sky-600/70 text-sky-200" };
+    }
     switch (status) {
       case "idle":
         return { icon: <CircleDashed className="size-3.5" />, text: "Ready", tone: "border-slate-700 text-slate-400" };

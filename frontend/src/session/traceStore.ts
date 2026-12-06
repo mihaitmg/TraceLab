@@ -2,25 +2,14 @@
  * Trace session state: one run at a time, its recorded frames, the replay cursor and
  * auto-play. The WebSocket connection lives in the store closure, never in React state,
  * so starting a run, cancelling it, or unmounting a view can never leak a socket.
+ *
+ * A trace is either recorded live or loaded from a recording file (`origin`); both replay
+ * the same way, and loading one supersedes a live run exactly like starting a new run.
  */
 import { createStore, useStore } from "zustand";
-import {
-  type CompletedEvent,
-  type ExecutionSnapshot,
-  SCHEMA_MISMATCH,
-  type TraceEventMessage,
-  type TraceMode,
-  type TraceStartRequest,
-} from "../api/contracts";
-import {
-  CONNECTION_LOST,
-  openTrace,
-  type RetryNotice,
-  SERVER_BUSY,
-  SERVER_UNREACHABLE,
-  type TraceCallbacks,
-  type TraceConnection,
-} from "../api/traceClient";
+import { type CompletedEvent, type ExecutionSnapshot, type TerminalEvent, type TraceMode, type TraceStartRequest } from "../api/contracts";
+import type { TraceRecording } from "../api/recording";
+import { openTrace, type RetryNotice, type TraceCallbacks, type TraceConnection } from "../api/traceClient";
 import { type FrameRef, inspectedDepth, retainSelection } from "./frames";
 import {
   clampIndex,
@@ -33,16 +22,11 @@ import {
   stepOutIndex,
   stepOverIndex,
 } from "./navigation";
+import { failureFromEvent, importFailure, type RunFailure } from "./runFailure";
+
+export { failureFromEvent, type RunFailure } from "./runFailure";
 
 export type RunStatus = "idle" | "connecting" | "streaming" | "completed" | "failed" | "cancelled";
-
-export interface RunFailure {
-  /** `schema`: the backend speaks another wire version; nothing of the run was rendered. */
-  kind: "compile" | "runtime" | "connection" | "schema";
-  errorType: string;
-  title: string;
-  detail: string;
-}
 
 export interface TraceState {
   status: RunStatus;
@@ -50,6 +34,8 @@ export interface TraceState {
   frames: ExecutionSnapshot[];
   cursor: number;
   completion: CompletedEvent | null;
+  /** The event that ended the run (kept so the recording can be exported verbatim). */
+  terminal: TerminalEvent | null;
   failure: RunFailure | null;
   retry: RetryNotice | null;
   lastRequest: TraceStartRequest | null;
@@ -58,6 +44,8 @@ export interface TraceState {
   speedMs: number;
   /** A caller frame picked in the call stack panel; `null` follows the leaf frame. */
   selectedFrame: FrameRef | null;
+  /** Recorded by a run of this tab, or loaded from a recording file. */
+  origin: "live" | "import";
 }
 
 export interface TraceActions {
@@ -84,6 +72,10 @@ export interface TraceActions {
   dismissFailure: () => void;
   /** Inspect the frame at `depth` of the current stop (`null` or the leaf: follow the leaf). */
   selectFrame: (depth: number | null) => void;
+  /** Replace the trace with a parsed recording; any live run is dropped. */
+  load: (recording: TraceRecording) => void;
+  /** Show why a recording file was refused; the loaded trace stays as it is. */
+  reportImportFailure: (detail: string) => void;
 }
 
 export type TraceStore = TraceState & TraceActions;
@@ -93,11 +85,6 @@ export const MAX_SPEED_MS = 1500;
 export const DEFAULT_SPEED_MS = 350;
 /** Incoming snapshots are appended in batches so a 2,000-step trace renders smoothly. */
 export const FLUSH_INTERVAL_MS = 40;
-
-const CONNECTION_ERRORS = new Set([SERVER_UNREACHABLE, CONNECTION_LOST, SERVER_BUSY, "ProtocolError"]);
-const SCHEMA_MISMATCH_DETAIL =
-  "Nothing from this run was rendered: snapshots of another wire version would be misread. " +
-  "After the restart (or reload), press Retry.";
 
 export interface TraceStoreDeps {
   open: (request: TraceStartRequest, callbacks: TraceCallbacks) => TraceConnection;
@@ -115,42 +102,13 @@ const browserDeps: TraceStoreDeps = {
   clearRepeating: (handle) => { window.clearInterval(handle as number); },
 };
 
-function humanize(errorType: string): string {
-  return errorType
-    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
-    .replace(/_/g, " ")
-    .replace(/^./, (c) => c.toUpperCase());
-}
-
-export function failureFromEvent(event: TraceEventMessage): RunFailure | null {
-  if (event.event === "compile_error") {
-    return {
-      kind: "compile",
-      errorType: "CompileError",
-      title: "Compilation failed",
-      detail: event.stderr.trim() || "The compiler reported an error without output.",
-    };
-  }
-  if (event.event === "error" && event.error_type === SCHEMA_MISMATCH) {
-    return { kind: "schema", errorType: event.error_type, title: event.detail, detail: SCHEMA_MISMATCH_DETAIL };
-  }
-  if (event.event === "error") {
-    return {
-      kind: CONNECTION_ERRORS.has(event.error_type) ? "connection" : "runtime",
-      errorType: event.error_type,
-      title: humanize(event.error_type),
-      detail: event.detail,
-    };
-  }
-  return null;
-}
-
 const initialState = (): TraceState => ({
   status: "idle",
   runId: 0,
   frames: [],
   cursor: 0,
   completion: null,
+  terminal: null,
   failure: null,
   retry: null,
   lastRequest: null,
@@ -158,6 +116,7 @@ const initialState = (): TraceState => ({
   playing: false,
   speedMs: DEFAULT_SPEED_MS,
   selectedFrame: null,
+  origin: "live",
 });
 
 export function createTraceStore(deps: TraceStoreDeps = browserDeps) {
@@ -254,9 +213,9 @@ export function createTraceStore(deps: TraceStoreDeps = browserDeps) {
           flush();
           connection = null;
           if (event.event === "completed") {
-            set({ status: "completed", completion: event, retry: null });
+            set({ status: "completed", completion: event, terminal: event, retry: null });
           } else {
-            set({ status: "failed", failure: failureFromEvent(event), retry: null });
+            set({ status: "failed", failure: failureFromEvent(event), terminal: event, retry: null });
           }
         },
       });
@@ -364,6 +323,31 @@ export function createTraceStore(deps: TraceStoreDeps = browserDeps) {
         const func = depth === null || !frame ? undefined : frame.call_stack[depth];
         const selection = depth !== null && func !== undefined ? { depth, func } : null;
         set({ selectedFrame: retainSelection(selection, frame) });
+      },
+
+      load: (recording) => {
+        dropConnection();
+        stopPlayTimer();
+        const { terminal } = recording;
+        const source = recording.sources[0];
+        // Bumping runId makes any event of the superseded run stale.
+        set({
+          ...initialState(),
+          runId: get().runId + 1,
+          status: recording.status,
+          frames: recording.frames,
+          completion: terminal?.event === "completed" ? terminal : null,
+          terminal,
+          failure: terminal ? failureFromEvent(terminal) : null,
+          lastRequest: source ? { action: "start", code: source.code, stdin: recording.stdin, trace_mode: recording.trace_mode } : null,
+          traceMode: recording.trace_mode,
+          speedMs: get().speedMs,
+          origin: "import",
+        });
+      },
+
+      reportImportFailure: (detail) => {
+        set({ failure: importFailure(detail) });
       },
     };
   });
