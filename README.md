@@ -74,12 +74,13 @@ one that calls it `AVLNode`.
   frame that runs that function, including a caller picked in the call stack.
 - **C IntelliSense, offline.** While you edit, the editor completes struct members after
   `.` and `->` (through typedefs and forward declarations), the locals and parameters in
-  scope, your functions, types, macros and enum constants, about 450 C library symbols
-  (ISO C99/C11 plus common POSIX string and I/O functions; those whose header is not
-  included rank last and name it), keywords, snippets,
-  preprocessor directives and standard headers. Inside a call it shows the signature with
-  the current parameter highlighted, and hovering a name that has no runtime value shows
-  its declaration. Everything is computed in the browser from your source.
+  scope, your functions, types, macros and enum constants, 447 C library symbols across 16
+  headers (ISO C99/C11, POSIX `<strings.h>` and common POSIX string and I/O extensions
+  such as `strdup` and `getline`; those whose header is not included rank last and name
+  it), keywords, snippets, preprocessor directives and standard headers. Inside a call it
+  shows the signature with the current parameter highlighted, and hovering a name that has
+  no runtime value shows its declaration. Everything is computed in the browser from your
+  source.
 - **Bit inspector.** Click a numeric local to see its two's complement bits at 8, 16, 32
   or 64 bits, or its IEEE 754 sign, exponent and fraction as a float or double, with the
   exact decimal value stored.
@@ -383,12 +384,12 @@ Docker and `make` variables: `TRACELAB_PORT` (host port, default `8080`),
 - Recordings open single-file programs only, made with the same wire schema (v4).
 - Editor IntelliSense is static analysis of the one buffer being edited. Macros are not
   expanded, so types or declarations produced by a macro are not followed. A cast in a
-  member receiver (`((Node *)p)->`) does not resolve. The C library catalog covers 15 ISO
-  C headers plus POSIX `<strings.h>` and the common POSIX string and I/O extensions (about
-  450 symbols). It leaves out the `float` / `long double` math variants, wide and
-  multibyte characters, and process, signal and network calls the sandbox blocks. Its
-  signatures omit `restrict`, and type-generic math macros are shown taking `double`.
-  Suggestions and signatures are off while a trace is loaded.
+  member receiver (`((Node *)p)->`) does not resolve. The C library catalog has 447
+  symbols across 16 headers: 15 ISO C99/C11 headers, POSIX `<strings.h>`, and the common
+  POSIX string and I/O extensions. It leaves out the `float` / `long double` math
+  variants, wide and multibyte characters, and process, signal and network calls the
+  sandbox blocks. Its signatures omit `restrict`, and type-generic math macros are shown
+  taking `double`. Suggestions and signatures are off while a trace is loaded.
 
 ## Further reading
 

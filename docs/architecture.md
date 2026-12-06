@@ -541,7 +541,7 @@ Testing Library. Monaco and Cytoscape are split into their own chunks.
 | `lib/` | `cn.ts`, `format.ts` (value classification), `cLexer.ts` (comment-, literal- and directive-aware C tokens with positions), `cCursor.ts` (lexical and directive context at a caret), `cDirectives.ts` (`#include` and `#define` scan) |
 | `session/` | `traceStore.ts`, `runFailure.ts` (terminal event or refused import → banner model), `navigation.ts`, `frames.ts`, `auditStore.ts`, `workspaceStore.ts`, `editorStore.ts`, `breakpoints.ts` (`(file, line)` lists, edit remapping), `sourceFiles.ts` (recorded file → editor buffer seam) |
 | `features/editor/` | `CodeEditor` (Monaco, read-only while a trace is loaded), `monacoSetup.ts`, `theme.ts`, `decorations.ts` (one builder per layer), `useDecorationLayer`, `useBreakpointGutter`, `codeBlocks.ts`, `coverage.ts` (heat, unreached blocks), `inlineValues.ts`, `hoverValues.ts`, `useValueHover` (runtime value, else static declaration), `useEditorOverlays`, `editorOptions.ts`, `cProviders.ts` (completion and signature-help adapters), `useCIntellisense` |
-| `features/editor/intellisense/` | The Monaco-free C IntelliSense engine ([§5.9](#59-c-intellisense)): `types.ts`, `cLanguage.ts` (keywords), `tokenScan.ts`, `declarations.ts`, `symbolIndex.ts`, `scope.ts`, `memberAccess.ts`, `callContext.ts`, `libcCatalog.ts` (lookups over the `libcEntry.ts` / `libcData*.ts` entries), `cSnippets.ts`, `completions.ts`, `signatureHelp.ts`, `staticHover.ts` |
+| `features/editor/intellisense/` | The Monaco-free C IntelliSense engine ([§5.9](#59-c-intellisense)): `types.ts`, `cLanguage.ts` (keywords), `tokenScan.ts`, `declarations.ts`, `symbolIndex.ts`, `scope.ts`, `memberAccess.ts`, `callContext.ts`, `libcCatalog.ts` (header list, symbol lookup, memoized signatures), `libcEntry.ts` (entry type and constructors), `libcDataIo.ts`, `libcDataString.ts`, `libcDataMath.ts`, `libcDataCore.ts`, `libcDataNumeric.ts` (the catalog entries by header group), `cSnippets.ts`, `completions.ts`, `signatureHelp.ts`, `staticHover.ts` |
 | `features/controls/` | `ExecutionBar`, `Timeline` with a call-depth profile and breakpoint hit ticks, `shortcuts.ts`, `breakpointActions.ts` (continue, reverse continue, run to cursor, toggle at caret), `timelineMarks.ts` |
 | `features/inspector/` | Call stack (clickable caller frames), Locals (diffs, hazard tags) and the bit inspector (`bitView.ts`, `BitInspector`) |
 | `features/recording/` | `recordingIo.ts` (export, read, import), `RecordingMenu` (export / import buttons) |
@@ -923,8 +923,9 @@ activeCall (callContext.ts) ───────┘
 
 - Storage classes are dropped from a type's text; qualifiers stay in the text but not in
   its base type. Each declarator owns its stars (`int *a, b` gives `int *` and `int`), a
-  function pointer reads as `R (*)(P…)`, and a pointer to an array as `T (*)[N]`, with
-  base type `T`, so `(*rows)[i].field` resolves.
+  function pointer reads as `R (*)(P…)` (an explicit `(void)` list is kept, because it
+  differs from `()` before C23), and a pointer to an array as `T (*)[N]`, with base type
+  `T`, so `(*rows)[i].field` resolves.
 - Inside a function body a declaration is tried at a statement start (the body's first
   token, or after `;`, `{` or `}`) and right after `for (`; at file scope, at every token.
   It starts with a type, qualifier or storage keyword, `struct` / `union` / `enum`, or an

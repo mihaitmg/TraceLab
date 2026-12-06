@@ -30,7 +30,7 @@ and [security.md](security.md); this log keeps the engineering notes behind each
 | M12 | Documentation (README overview, quickstart for `make dev` / `make docker-run` / `make docker-save`, hazard diagnostics, shortcuts and security highlights; `docs/architecture.md`; `docs/security.md`), prototype exports deleted, full verification | ✅ |
 | M12.1 | CI fixes: environment-aware AVL wall-clock budget, memoised DWARF field shapes, Docker job decoupled from the native jobs (no more unexpanded `Docker ${{ matrix.arch }}`), `rebuild` branch retired | ✅ |
 | M13 | Debugger-grade editor & navigation (frontend only, wire schema unchanged): complete C theme, gutter breakpoints with continue / reverse continue / run to cursor over the recording, scrub-synced heatmap and dimmed unreached blocks, inline and hover values, bitwise / IEEE 754 inspector in Locals, versioned export / import of recordings | ✅ |
-| M13.2 | C IntelliSense (frontend only, wire schema unchanged): offline scope-aware completions for members, locals, user symbols, a curated libc catalog, keywords, snippets, directives and headers; signature help; static declaration hovers behind runtime values | ✅ |
+| M13.2 | C IntelliSense (frontend only, wire schema unchanged): offline scope-aware completions for members, locals, user symbols, a 447-symbol libc catalog (ISO C99/C11, POSIX `<strings.h>` and string/I/O extensions), keywords, snippets, directives and headers; signature help; static declaration hovers behind runtime values | ✅ |
 | M13.5 | Static demo: read-only preset replay for GitHub Pages on the M13 recording format | ⏳ |
 | M14 | Live leak detection & heap accounting (wire schema v5) | ⏳ |
 | M15 | In-GDB Python extension & recording windows (wire schema v6) | ⏳ |
@@ -67,7 +67,8 @@ change; added after M13)
    brace spans: directives, aggregates, enums, typedefs, functions and scoped variables,
    tolerant of half-typed code and memoized per `(file, code)`.
 2. Ranked completions: members after `.` / `->`, locals and parameters in scope, user
-   symbols, a curated libc catalog, keywords, snippets, directives and standard headers.
+   symbols, a libc catalog of 447 symbols over 16 headers, keywords, snippets, directives
+   and standard headers.
 3. Signature help for user functions, function-like macros and libc.
 4. A static declaration hover behind the runtime hover value.
 
@@ -525,8 +526,9 @@ data are still keyed by `(source_file, line)` so multi-file support stays possib
   12 checks passed with no console error or warning: literal `<strings.h>`, `*timer` and
   `[0, RAND_MAX]` in the suggest widget's details, `strings.h` and `stdarg.h` after
   `#include <`, and signature help for `atexit`, `getline`, `va_start` and `strtoull`.
-- libc catalog (M13.2): 158 ISO C symbols over the 14 standard headers, each with a
-  prototype (`restrict` omitted) and a one-line description; `errno`, `stdin`, `stdout`
+- libc catalog (M13.2): first shipped with 158 ISO C symbols over 14 headers, grown to 447
+  over 16 by the follow-up above. Each entry has a prototype (`restrict` omitted) and a
+  one-line description; `errno`, `stdin`, `stdout`
   and `stderr` are prototype-less macros. A user symbol of the same name hides the libc
   entry in completions, signature help and hover.
 - Hover behaviour change (M13.2): `useValueHover` keeps one provider and returns
@@ -559,3 +561,13 @@ data are still keyed by `(source_file, line)` so multi-file support stays possib
   `docker/` need no change: Vitest finds the new test files itself and no tool was added.
   `docs/security.md` reviewed, unchanged: no native tool, sandbox or container change. The
   container gate does not apply.
+- Final state (M13.2, after the review fixes): 447 libc symbols over 16 headers.
+  `index-*.js` is 490,498 B (gzip 153.56 kB), +61,167 B (+14.2 %) against M13's 429,331 B
+  (gzip 134.77 kB); `monaco-*.js` stays 3,529,580 B. 650 Vitest tests in 63 files and 488
+  backend tests pass. The post-review fixes, each with unit tests, kept signature help open
+  in literals, skipped it in declarations and made it prefer definitions; rendered macro
+  bodies as C code blocks; parsed pointer-to-array declarators (`int (*p)[4]`) and kept
+  `(void)` in function pointer declarators (`void (*)(void)`); escaped completion
+  Markdown; and added unit tests for hover precedence (a runtime value over the static
+  declaration) and for closing the suggest widget and parameter hints when the editor
+  turns read-only.
