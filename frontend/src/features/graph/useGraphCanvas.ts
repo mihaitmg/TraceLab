@@ -1,10 +1,10 @@
 /**
  * Owns the Cytoscape instance for one visualizer: creates it once, reconciles every
- * new `ViewGraph` in place, re-runs the layout only when the drawn structure, the
- * strategy or the layout mode changes, remembers dragged nodes, frames the camera
- * after every layout, container resize and (until the user moves the camera) step,
- * and publishes screen anchors for the HTML
- * badge overlay (throttled to one update per frame).
+ * new `ViewGraph` in place, re-runs the layout (positions and skip-edge bends) only when
+ * the drawn structure, the strategy or the layout mode changes, remembers dragged nodes,
+ * frames the camera after every layout, container resize and (until the user moves the
+ * camera) step, and publishes screen anchors for the HTML badge overlay (throttled to
+ * one update per frame).
  *
  * The visualizer is mounted only while its tab is active, so activating the tab
  * creates a fresh canvas that is laid out and framed like a first render.
@@ -13,6 +13,7 @@ import cytoscape, { type Core } from "cytoscape";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { GRAPH_STYLESHEET } from "./cyStyles";
 import { MAX_ZOOM, MIN_ZOOM, NO_INSETS, ZOOM_STEP, badgeAnchors, fitCamera, reconcile, runLayout, zoomBy, type Insets } from "./cyRenderer";
+import { computeBends, NO_BENDS, type Bends } from "./edgeBends";
 import { layoutInput, type ViewGraph, type ViewMode } from "./graphModel";
 import { computePositions, type LayoutMode, type Point, type Strategy } from "./layouts";
 import type { Topology } from "./topology";
@@ -35,6 +36,8 @@ export function useGraphCanvas({ graph, topology, strategy, layoutMode, layoutKe
   const containerRef = useRef<HTMLDivElement | null>(null);
   const cyRef = useRef<Core | null>(null);
   const pinned = useRef(new Map<string, Point>());
+  /** Edge bends of the last layout, re-applied to every step's edges until the next one. */
+  const bends = useRef<Bends>(NO_BENDS);
   const applied = useRef<{ key: string; view: ViewMode | null; mode: LayoutMode | null }>({ key: "", view: null, mode: null });
   const scheduleSync = useRef<() => void>(() => undefined);
   const scheduleFrame = useRef<() => void>(() => undefined);
@@ -159,8 +162,9 @@ export function useGraphCanvas({ graph, topology, strategy, layoutMode, layoutKe
     const structural = layoutKey !== state.key;
     const { nodes, edges } = layoutInput(graph);
     const positions = structural ? computePositions(strategy, nodes, edges, topology) : null;
+    if (positions) bends.current = computeBends(strategy, nodes, edges, topology, positions);
     const hadNodes = cy.nodes().nonempty();
-    reconcile(cy, graph, (id) => positions?.get(id));
+    reconcile(cy, graph, (id) => positions?.get(id), bends.current);
     if (positions) {
       state.key = layoutKey;
       runLayout(cy, { strategy, positions, pinned: pinned.current, animate: hadNodes, onDone: () => { scheduleFrame.current(); } });
@@ -188,9 +192,12 @@ export function useGraphCanvas({ graph, topology, strategy, layoutMode, layoutKe
     if (!cy) return;
     pinned.current.clear();
     const { nodes, edges } = layoutInput(graph);
+    const positions = computePositions(strategy, nodes, edges, topology);
+    bends.current = computeBends(strategy, nodes, edges, topology, positions);
+    reconcile(cy, graph, (id) => positions.get(id), bends.current);
     runLayout(cy, {
       strategy,
-      positions: computePositions(strategy, nodes, edges, topology),
+      positions,
       pinned: pinned.current,
       animate: true,
       onDone: () => { scheduleFrame.current(); },

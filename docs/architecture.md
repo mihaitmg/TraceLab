@@ -736,9 +736,19 @@ topology chip uses the same vote, so the drawing changes only on real structural
   `self_ref_order`.
 - `layeredLayout`: Sugiyama-style. Back edges found by a depth-first search are ignored
   for ranking, nodes are ranked by longest path over the remaining edges and spread with
-  `NODE_SEP = 48` / `RANK_SEP = 90`. Isolated 0-degree nodes go to
-  a grid on the right (`gridLayout`), so convergent edges such as `2 -> 1` in Dijkstra
-  never collapse nodes into a ball.
+  `NODE_SEP = 48` / `RANK_SEP = 90`, plus `LABEL_RANK_PAD = 40` between ranks when edges
+  carry labels (a label along an edge must clear both nodes and the pointer badges above
+  the lower one). Isolated 0-degree nodes go to a grid on the right (`gridLayout`), so
+  convergent edges such as `2 -> 1` in Dijkstra never collapse nodes into a ball.
+- Skip edges (`edgeBends.ts`): longest-path ranking can stack a DAG in one column (one
+  node per rank, as Dijkstra's graph is), so an edge that skips ranks would run straight
+  through the nodes between them. `computeBends` gives each such edge one
+  `unbundled-bezier` control point, pushed just far enough aside for the arc to clear
+  every node of the skipped ranks by 28 px: a quadratic arc reaches 2t(1 − t) of the push
+  at the chord fraction t, so the push grows with the number of ranks skipped. Each edge
+  takes the side that needs the smaller push, and the sides alternate on a tie (the
+  column), so overlapping skip edges arc on opposite sides. A skip edge that already
+  passes between the nodes stays straight, and every other strategy draws edges straight.
 - `laneLayout`: each list chain on its own horizontal lane, ordered by the container
   slot (`adj[2]`) that heads it.
 - `ringLayout`: circular lists on an ordered perimeter (`cycleOrder`).
@@ -761,7 +771,13 @@ topology chip uses the same vote, so the drawing changes only on real structural
   sits them above root self-loops; updates are throttled to one per animation frame.
 - Edge styles: `target-arrow-shape: triangle`, `target-distance-from-node: 3` so
   arrowheads stay proud of node borders, plus distinct styles for the active traversal
-  edge, dangling references (live → freed) and links stored in freed blocks.
+  edge, dangling references (live → freed) and links stored in freed blocks. A bent skip
+  edge (`edge[?bend]`) is an `unbundled-bezier` with its label centred on the arc (no
+  stagger). The active edge's label with its bound local stays upright, because it is
+  too long to run along an edge between two ranks.
+- Bends belong to the layout: they are computed with the positions, kept until the next
+  layout, and re-applied by `reconcile()` on every step through `bendKeys` (direction plus
+  ordinal), so an edge whose label changes keeps its arc.
 - The toolbar holds the logical/physical toggle, the topology chip, zoom buttons and the
   split *Re-Layout / Center* button whose dropdown selects Auto (Default), Hierarchical
   (Tree), Organic (Scattered) or Circular (Ring); the choice persists across steps.

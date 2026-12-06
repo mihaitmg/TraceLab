@@ -42,6 +42,11 @@ export const LAYOUT_MODES: readonly { mode: LayoutMode; label: string; tag: stri
 export const MIN_RADIAL = 155;
 const NODE_SEP = 48;
 const RANK_SEP = 90;
+/**
+ * Extra gap between layered ranks when edges carry labels: a label drawn along an edge
+ * between two ranks must clear both nodes and the pointer badges above the lower one.
+ */
+const LABEL_RANK_PAD = 40;
 const ORIGIN: Point = { x: 160, y: 120 };
 
 export function chooseStrategy(view: ViewKind, topology: Topology, mode: LayoutMode): Strategy {
@@ -313,21 +318,35 @@ export function longestPathRanks(ids: readonly string[], edges: readonly LayoutE
 }
 
 /**
- * Layered top-down layout for DAGs and logical graphs: cycle breaking, longest-path
- * ranks, barycentre ordering within a layer, and a right-hand grid for 0-degree
- * vertices, so a convergent edge (`2 → 1`) never collapses nodes into one spot.
+ * The backbone of a layered layout: links oriented from the roots (reversed for
+ * parent-pointer forests), the linked nodes with their longest-path ranks, and the
+ * 0-degree nodes, which get no rank.
  */
-export function layeredLayout(nodes: readonly LayoutNode[], edges: readonly LayoutEdge[], topology: Pick<Topology, "containers" | "reversed">): Positions {
-  const positions: Positions = new Map();
+function layering(nodes: readonly LayoutNode[], edges: readonly LayoutEdge[], topology: Pick<Topology, "containers" | "reversed">) {
   const { containers, backbone } = split(nodes, topology);
-  const byId = new Map(nodes.map((n) => [n.id, n]));
   const ids = new Set(backbone.map((n) => n.id));
   const links = simpleEdges(ids, edges).map((e) => (topology.reversed ? { ...e, source: e.target, target: e.source } : e));
   const touched = new Set(links.flatMap((e) => [e.source, e.target]));
   const connected = backbone.filter((n) => touched.has(n.id));
   const isolated = backbone.filter((n) => !touched.has(n.id));
+  return { containers, links, connected, isolated, ranks: longestPathRanks(connected.map((n) => n.id), links) };
+}
 
-  const ranks = longestPathRanks(connected.map((n) => n.id), links);
+/** Rank (layer index) of every linked backbone node in `layeredLayout`. */
+export function layeredRanks(nodes: readonly LayoutNode[], edges: readonly LayoutEdge[], topology: Pick<Topology, "containers" | "reversed">): Map<string, number> {
+  return layering(nodes, edges, topology).ranks;
+}
+
+/**
+ * Layered top-down layout for DAGs and logical graphs: cycle breaking, longest-path
+ * ranks, barycentre ordering within a layer, and a right-hand grid for 0-degree
+ * vertices, so a convergent edge (`2 → 1`) never collapses nodes into one spot.
+ * Edges that skip layers are bent around the ranks between them (`edgeBends.ts`).
+ */
+export function layeredLayout(nodes: readonly LayoutNode[], edges: readonly LayoutEdge[], topology: Pick<Topology, "containers" | "reversed">): Positions {
+  const positions: Positions = new Map();
+  const byId = new Map(nodes.map((n) => [n.id, n]));
+  const { containers, links, connected, isolated, ranks } = layering(nodes, edges, topology);
   const layers: string[][] = [];
   for (const n of connected) (layers[ranks.get(n.id) ?? 0] ??= []).push(n.id);
 
@@ -345,6 +364,7 @@ export function layeredLayout(nodes: readonly LayoutNode[], edges: readonly Layo
     layer.forEach((id, i) => order.set(id, i));
   });
 
+  const rankSep = links.some((e) => e.label.trim() !== "") ? RANK_SEP + LABEL_RANK_PAD : RANK_SEP;
   let y = ORIGIN.y;
   const widths = layers.map((layer) => layer.reduce((s, id) => s + (byId.get(id)?.width ?? 0), 0) + NODE_SEP * 2 * Math.max(0, layer.length - 1));
   const center = ORIGIN.x + Math.max(0, ...widths) / 2;
@@ -357,7 +377,7 @@ export function layeredLayout(nodes: readonly LayoutNode[], edges: readonly Layo
       positions.set(id, round({ x: left + w / 2, y: y + tallest / 2 + stagger }));
       left += w + NODE_SEP * 2;
     });
-    y += tallest + RANK_SEP;
+    y += tallest + rankSep;
   });
 
   gridLayout(isolated, positions, connected.length > 0 ? rightEdgeOf(positions, byId) : null);

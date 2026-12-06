@@ -1,8 +1,8 @@
 /**
  * Cytoscape stylesheet. Node visuals are SVG images (`nodeSvg.ts`); this sheet sizes
- * them, adds state overlays, and styles edges by role: field links, root self-loops, the
- * active traversal edge, dangling references (live → freed) and links stored in freed
- * blocks.
+ * them, adds state overlays, and styles edges by role: field links, layered skip edges,
+ * root self-loops, the active traversal edge, dangling references (live → freed) and
+ * links stored in freed blocks.
  */
 import type cytoscape from "cytoscape";
 import { VERTEX_SIZE } from "./nodeSvg";
@@ -68,6 +68,19 @@ export const GRAPH_STYLESHEET = [
   },
   { selector: 'edge[?logical][label != ""]', style: { color: "#fde047" } },
   {
+    // A layered skip edge (`edgeBends.ts`): one control point pushed aside so the arc clears
+    // the nodes of the ranks it skips. Its label rides the arc, away from other chords, so
+    // it drops the crossing stagger.
+    selector: "edge[?bend]",
+    style: {
+      "curve-style": "unbundled-bezier",
+      "control-point-distances": "data(bend)",
+      "control-point-weights": 0.5,
+      "text-margin-x": 0,
+      "text-margin-y": 0,
+    },
+  },
+  {
     // A root's self-parent edge (`n->parent = n`, `parent[i] == i`): a loop above the node
     // with its field label upright at the apex instead of a staggered chord label.
     selector: "edge[?loop]",
@@ -86,8 +99,11 @@ export const GRAPH_STYLESHEET = [
   { selector: "edge[?retained]", style: { "line-style": "dashed", opacity: 0.4 } },
   { selector: "edge[?active]", style: { width: 3.6, "line-color": "#f59e0b", "target-arrow-color": "#f59e0b", "z-index": 99 } },
   {
+    // The active edge's label with its bound local (`weight: 3 (weight = 3)`): too long to
+    // run along an edge between two ranks, so it stays upright.
     selector: "edge[?metric]",
     style: {
+      "edge-text-rotation": "none",
       color: "#fef3c7",
       "text-background-color": "#b45309",
       "text-background-padding": "4px",

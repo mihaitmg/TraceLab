@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { layoutInput, topologyOf, viewOf } from "../../test/graphFixtures";
+import { bendKeys, computeBends, type Bends } from "./edgeBends";
 import {
   MIN_RADIAL,
   backEdges,
@@ -14,7 +15,9 @@ import {
   treeChildren,
   type LayoutEdge,
   type LayoutNode,
+  type Point,
   type Positions,
+  type Strategy,
 } from "./layouts";
 import type { Topology } from "./topology";
 
@@ -166,6 +169,137 @@ describe("layeredLayout", () => {
     expect(at(positions, "3").x).toBeGreaterThan(right);
     expect(at(positions, "4").x).toBeGreaterThan(right);
     expect(overlapping(positions, nodes)).toEqual([]);
+  });
+});
+
+describe("layered skip-layer edges", () => {
+  const weighted = (source: string, target: string, weight: number) => edge(source, target, `weight: ${String(weight)}`);
+  /** The showcase graph at step 88: every longest-path layer holds one vertex (0, 2, 1, 3, 4). */
+  const showcase = {
+    nodes: ["vertex-0", "vertex-1", "vertex-2", "vertex-3", "vertex-4"].map((id) => box(id)),
+    edges: [weighted("vertex-0", "vertex-2", 1), weighted("vertex-0", "vertex-1", 4), weighted("vertex-1", "vertex-3", 5), weighted("vertex-2", "vertex-3", 8), weighted("vertex-2", "vertex-1", 2), weighted("vertex-3", "vertex-4", 3)],
+  };
+  const column = (ids: string[]) => ids.map((id) => box(id));
+  const chain = (ids: string[]) => ids.slice(1).map((id, i) => edge(ids[i]!, id));
+
+  function bendOf(bends: Bends, edges: readonly LayoutEdge[], index: number): number {
+    return bends.get(bendKeys(edges)[index] ?? "") ?? 0;
+  }
+
+  /**
+   * The edge as Cytoscape draws a single-point `unbundled-bezier`: a quadratic from the
+   * source boundary to the target boundary whose control point sits `bend` along the
+   * normal (-uy, ux) through the chord's midpoint.
+   */
+  function curve(positions: Positions, nodes: readonly LayoutNode[], e: LayoutEdge, bend: number): Point[] {
+    const size = (id: string) => nodes.find((n) => n.id === id)!;
+    const from = at(positions, e.source);
+    const to = at(positions, e.target);
+    const length = Math.hypot(to.x - from.x, to.y - from.y);
+    const u = { x: (to.x - from.x) / length, y: (to.y - from.y) / length };
+    const extent = (id: string) => (Math.abs(u.x) * size(id).width + Math.abs(u.y) * size(id).height) / 2;
+    const p0 = { x: from.x + u.x * extent(e.source), y: from.y + u.y * extent(e.source) };
+    const p2 = { x: to.x - u.x * extent(e.target), y: to.y - u.y * extent(e.target) };
+    const control = { x: (p0.x + p2.x) / 2 - u.y * bend, y: (p0.y + p2.y) / 2 + u.x * bend };
+    return Array.from({ length: 41 }, (_, k) => {
+      const t = k / 40;
+      return { x: (1 - t) ** 2 * p0.x + 2 * t * (1 - t) * control.x + t ** 2 * p2.x, y: (1 - t) ** 2 * p0.y + 2 * t * (1 - t) * control.y + t ** 2 * p2.y };
+    });
+  }
+
+  /** Closest approach of the drawn edge to the box of any node other than its endpoints. */
+  function clearance(positions: Positions, nodes: readonly LayoutNode[], e: LayoutEdge, bend: number): number {
+    let closest = Number.POSITIVE_INFINITY;
+    for (const p of curve(positions, nodes, e, bend)) {
+      for (const n of nodes) {
+        if (n.id === e.source || n.id === e.target) continue;
+        const c = at(positions, n.id);
+        const dx = Math.max(0, Math.abs(p.x - c.x) - n.width / 2);
+        const dy = Math.max(0, Math.abs(p.y - c.y) - n.height / 2);
+        closest = Math.min(closest, Math.hypot(dx, dy));
+      }
+    }
+    return closest;
+  }
+
+  /** Screen side (-1 left, 1 right) of the curve's apex relative to its chord. */
+  function side(positions: Positions, nodes: readonly LayoutNode[], e: LayoutEdge, bend: number): number {
+    const points = curve(positions, nodes, e, bend);
+    const apex = points[20]!;
+    const chordX = (points[0]!.x + points[40]!.x) / 2;
+    return Math.sign(apex.x - chordX);
+  }
+
+  it("stacks a one-vertex-per-layer DAG in one column and arcs its skip edges around it on alternating sides", () => {
+    const { nodes, edges } = showcase;
+    const positions = layeredLayout(nodes, edges, topo("dag"));
+    expect(new Set(nodes.map((n) => at(positions, n.id).x)).size).toBe(1);
+    // Straight, every skip edge would run through the vertex between its layers.
+    expect(clearance(positions, nodes, edges[1]!, 0)).toBe(0);
+    expect(clearance(positions, nodes, edges[3]!, 0)).toBe(0);
+
+    const bends = computeBends("layered", nodes, edges, topo("dag"), positions);
+    for (const adjacent of [0, 2, 4, 5]) expect(bendOf(bends, edges, adjacent)).toBe(0);
+    for (const skip of [1, 3]) expect(clearance(positions, nodes, edges[skip]!, bendOf(bends, edges, skip))).toBeGreaterThanOrEqual(20);
+    const sides = [1, 3].map((skip) => side(positions, nodes, edges[skip]!, bendOf(bends, edges, skip)));
+    expect(sides.map(Math.abs)).toEqual([1, 1]);
+    expect(sides[0]).toBe(-sides[1]!);
+  });
+
+  it("widens the arc with the number of layers an edge skips", () => {
+    const ids = ["a", "b", "c", "d", "e"];
+    const nodes = column(ids);
+    const edges = [...chain(ids), edge("a", "c"), edge("a", "e")];
+    const positions = layeredLayout(nodes, edges, topo("dag"));
+    const bends = computeBends("layered", nodes, edges, topo("dag"), positions);
+    const short = bendOf(bends, edges, 4);
+    const long = bendOf(bends, edges, 5);
+    expect(Math.abs(long)).toBeGreaterThan(Math.abs(short));
+    expect(clearance(positions, nodes, edges[4]!, short)).toBeGreaterThanOrEqual(20);
+    expect(clearance(positions, nodes, edges[5]!, long)).toBeGreaterThanOrEqual(20);
+  });
+
+  it("alternates screen sides for upward back edges too", () => {
+    const ids = ["a", "b", "c", "d"];
+    const nodes = column(ids);
+    // `d → b` closes a cycle: it is drawn upwards, against the ranking.
+    const edges = [...chain(ids), edge("a", "c"), edge("d", "b")];
+    const positions = layeredLayout(nodes, edges, topo("graph"));
+    const bends = computeBends("layered", nodes, edges, topo("graph"), positions);
+    expect(clearance(positions, nodes, edges[3]!, bendOf(bends, edges, 3))).toBeGreaterThanOrEqual(20);
+    expect(clearance(positions, nodes, edges[4]!, bendOf(bends, edges, 4))).toBeGreaterThanOrEqual(20);
+    expect(side(positions, nodes, edges[3]!, bendOf(bends, edges, 3))).toBe(-side(positions, nodes, edges[4]!, bendOf(bends, edges, 4)));
+  });
+
+  it("keeps parallel skip edges on separate arcs", () => {
+    const nodes = column(["a", "b", "c"]);
+    const edges = [edge("a", "b"), edge("b", "c"), edge("a", "c", "first"), edge("a", "c", "second")];
+    const positions = layeredLayout(nodes, edges, topo("dag"));
+    const bends = computeBends("layered", nodes, edges, topo("dag"), positions);
+    expect(bendKeys(edges)[2]).not.toBe(bendKeys(edges)[3]);
+    expect(bendOf(bends, edges, 2)).not.toBe(0);
+    expect(bendOf(bends, edges, 3)).not.toBe(0);
+    expect(bendOf(bends, edges, 2)).not.toBe(bendOf(bends, edges, 3));
+  });
+
+  it("leaves adjacent-layer edges and every other strategy straight", () => {
+    const ids = ["a", "b", "c"];
+    const nodes = column(ids);
+    expect(computeBends("layered", nodes, chain(ids), topo("dag"), layeredLayout(nodes, chain(ids), topo("dag"))).size).toBe(0);
+    const { nodes: vertices, edges } = showcase;
+    for (const strategy of ["tree", "lanes", "ring", "organic"] satisfies Strategy[]) {
+      expect(computeBends(strategy, vertices, edges, topo("dag"), computePositions(strategy, vertices, edges, topo("dag"))).size).toBe(0);
+    }
+  });
+
+  it("leaves extra room between layers for edge labels", () => {
+    const ids = ["0", "1", "2"];
+    const nodes = column(ids);
+    const plain = layeredLayout(nodes, ids.slice(1).map((id, i) => edge(ids[i]!, id, "")), topo("dag"));
+    const labelled = layeredLayout(nodes, ids.slice(1).map((id, i) => weighted(ids[i]!, id, i)), topo("dag"));
+    const gap = (positions: Positions) => at(positions, "1").y - at(positions, "0").y;
+    expect(gap(labelled)).toBeGreaterThan(gap(plain));
+    expect(overlapping(labelled, nodes)).toEqual([]);
   });
 });
 

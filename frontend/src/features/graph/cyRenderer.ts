@@ -4,6 +4,7 @@
  * inside one `cy.batch`, so stepping never wipes the canvas or moves untouched nodes.
  */
 import type { Core, LayoutOptions, NodeSingular } from "cytoscape";
+import { bendKeys, NO_BENDS, type Bends } from "./edgeBends";
 import type { ViewEdge, ViewGraph, ViewNode } from "./graphModel";
 import { separate, type Point, type Positions, type Strategy } from "./layouts";
 
@@ -41,6 +42,8 @@ export interface EdgeData {
   fromReleased: boolean;
   retained: boolean;
   loop: boolean;
+  /** Control-point distance of a bent skip edge; 0 draws the edge straight. */
+  bend: number;
 }
 
 export function nodeData(node: ViewNode): NodeData {
@@ -55,7 +58,7 @@ export function nodeData(node: ViewNode): NodeData {
   };
 }
 
-export function edgeData(edge: ViewEdge, logical: boolean): EdgeData {
+export function edgeData(edge: ViewEdge, logical: boolean, bend = 0): EdgeData {
   return {
     id: edge.id,
     source: edge.source,
@@ -70,6 +73,7 @@ export function edgeData(edge: ViewEdge, logical: boolean): EdgeData {
     fromReleased: edge.fromReleased,
     retained: edge.retained,
     loop: edge.loop,
+    bend,
   };
 }
 
@@ -80,14 +84,16 @@ export interface ReconcileResult {
 
 /**
  * Bring the canvas in line with `graph`: drop vanished elements, update the data of
- * surviving ones without touching their positions, and add new nodes at `place(id)`.
+ * surviving ones without touching their positions, add new nodes at `place(id)`, and
+ * bend every edge as the current layout routes it (`bends`, keyed by `bendKeys`).
  */
-export function reconcile(cy: Core, graph: ViewGraph, place: (id: string) => Point | undefined): ReconcileResult {
+export function reconcile(cy: Core, graph: ViewGraph, place: (id: string) => Point | undefined, bends: Bends = NO_BENDS): ReconcileResult {
   const nodeIds = new Set(graph.nodes.map((n) => n.id));
   const edgeIds = new Set(graph.edges.map((e) => e.id));
   const added: string[] = [];
   const removed: string[] = [];
   const logical = graph.view === "logical";
+  const keys = bendKeys(graph.edges);
   cy.batch(() => {
     cy.edges().forEach((edge) => {
       if (!edgeIds.has(edge.id())) edge.remove();
@@ -108,12 +114,12 @@ export function reconcile(cy: Core, graph: ViewGraph, place: (id: string) => Poi
       added.push(node.id);
       cy.add({ group: "nodes", data, position: place(node.id) ?? { x: 160 + (i % 4) * 280, y: 120 + Math.floor(i / 4) * 180 } });
     });
-    for (const edge of graph.edges) {
-      const data = edgeData(edge, logical);
+    graph.edges.forEach((edge, i) => {
+      const data = edgeData(edge, logical, bends.get(keys[i] ?? "") ?? 0);
       const existing = cy.getElementById(edge.id);
       if (existing.nonempty()) existing.data(data);
       else cy.add({ group: "edges", data });
-    }
+    });
   });
   return { added, removed };
 }

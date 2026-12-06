@@ -643,6 +643,18 @@ data are still keyed by `(source_file, line)` so multi-file support stays possib
   pointer, key or touch input in the editor, or a click-to-jump), and again from the next
   stop. Comparing scroll positions does not work: Monaco moves the scroll position itself
   during a layout (seen in jsdom as 0 → 3 before the handler ran).
+- Skip-layer edges (M13.5): in the showcase at step 88 the logical graph is ranked
+  `0 → 2 → 1 → 3 → 4`, one vertex per rank, so the Auto (layered) layout stacks it on one
+  vertical line. The skip edges `0 → 1` and `2 → 3` ran straight through vertices 2 and
+  1, and their labels piled up on the column. `edgeBends.ts` now bends each skip edge
+  around the skipped ranks (an `unbundled-bezier` with a computed control-point distance,
+  sides alternating on the column), and labelled layered layouts get 40 px more between
+  ranks. The active edge's label (`weight: 3 (weight = 3)`, about 140 px) still ran under
+  vertex 3 and the `e→` badge when drawn along the edge, so it now stays upright. The
+  bends are keyed by direction plus ordinal rather than by edge id: ids include the
+  label, so a label change on a non-structural step would otherwise drop the arc. Trees,
+  lanes, rings and Organic draw edges straight as before; switching to Organic or
+  Circular and back restores the arcs.
 - Pages workflow (M13.5): `pages.yml` builds on pushes to `main` that touch `frontend/`,
   the `Makefile` or the workflow, and on `workflow_dispatch`. Action majors were checked
   against each repository's latest release on 2026-12-06 (`checkout@v7`,

@@ -5,6 +5,7 @@ import { heapNode, link, viewOf } from "../../test/graphFixtures";
 import { GRAPH_STYLESHEET } from "./cyStyles";
 import { FIT_PADDING, MAX_FIT_ZOOM, MAX_ZOOM, MIN_ZOOM, badgeAnchors, edgeData, fitCamera, fitViewport, nodeData, reconcile, runLayout, zoomBy } from "./cyRenderer";
 import { buildViewGraph, layoutInput } from "./graphModel";
+import { bendKeys } from "./edgeBends";
 import { pointerText, releaseTag, statusText } from "./graphText";
 import { computePositions } from "./layouts";
 import { detectTopology } from "./topology";
@@ -39,6 +40,9 @@ describe("stylesheet", () => {
     expect(active.style("target-distance-from-node")).toBe("3px");
     expect(active.style("target-arrow-shape")).toBe("triangle");
     expect(core.nodes("[?vertex]").first().style("shape")).toBe("ellipse");
+    // The bound local (`weight = 3`) makes the active label long: upright, it fits between ranks.
+    expect(core.edges("[?metric]").first().style("edge-text-rotation")).toBe("none");
+    expect(core.edges("[!metric]").first().style("edge-text-rotation")).toBe("autorotate");
     warn.mockRestore();
   });
 
@@ -48,6 +52,44 @@ describe("stylesheet", () => {
     const colours = [...text.matchAll(/"(?:line-color|target-arrow-color|color|text-background-color|text-border-color|overlay-color)":"([^"]+)"/g)].map((m) => m[1]);
     expect(colours.length).toBeGreaterThan(5);
     for (const colour of colours) expect(colour).toMatch(/^#[0-9a-f]{6}$/i);
+  });
+});
+
+describe("skip-edge bends", () => {
+  it("curves bent edges as unbundled Béziers with centred labels and straightens them again", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const core = cytoscape({ headless: true, styleEnabled: true, style: GRAPH_STYLESHEET });
+    cy = core;
+    const graph = physical([heapNode("0x1"), heapNode("0x2"), heapNode("0x3")], [link("0x1", "0x2"), link("0x2", "0x3"), link("0x1", "0x3", "skip")]);
+    const keys = bendKeys(graph.edges);
+    reconcile(core, graph, () => ({ x: 0, y: 0 }), new Map([[keys[2]!, -126]]));
+    const skip = core.getElementById(graph.edges[2]!.id);
+    const adjacent = core.getElementById(graph.edges[0]!.id);
+    expect(skip.style("curve-style")).toBe("unbundled-bezier");
+    expect(skip.style("control-point-distances")).toBe("-126px");
+    expect(skip.style("control-point-weights")).toBe("0.5");
+    expect(skip.style("text-margin-x")).toBe("0px");
+    expect(adjacent.style("curve-style")).toBe("bezier");
+    expect(adjacent.style("text-margin-x")).toBe(`${String(graph.edges[0]!.labelOffset.x)}px`);
+
+    // A later layout without bends (another strategy) draws the edge straight again.
+    reconcile(core, graph, () => ({ x: 0, y: 0 }));
+    expect(skip.style("curve-style")).toBe("bezier");
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it("keeps the arc of a skip edge whose label changes between layouts", () => {
+    const core = cytoscape({ headless: true, styleEnabled: true, style: GRAPH_STYLESHEET });
+    cy = core;
+    const nodes = [heapNode("0x1"), heapNode("0x2"), heapNode("0x3")];
+    const before = physical(nodes, [link("0x1", "0x2"), link("0x2", "0x3"), link("0x1", "0x3", "skip")]);
+    const bends = new Map([[bendKeys(before.edges)[2]!, 90]]);
+    reconcile(core, before, () => ({ x: 0, y: 0 }), bends);
+    // Edge ids include the label: a renamed field is a new edge on a non-structural step.
+    const after = physical(nodes, [link("0x1", "0x2"), link("0x2", "0x3"), link("0x1", "0x3", "renamed")]);
+    reconcile(core, after, () => ({ x: 0, y: 0 }), bends);
+    expect(after.edges[2]!.id).not.toBe(before.edges[2]!.id);
+    expect(core.getElementById(after.edges[2]!.id).style("control-point-distances")).toBe("90px");
   });
 });
 
