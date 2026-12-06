@@ -28,5 +28,7 @@ coverage.xml
 htmlcov/
 *.egg-info/
 
-# Local agent settings
-.claude/settings.local.json
+# Local agent settings and plan artifacts
+.claude/
+.superpowers/
+docs/superpowers/
