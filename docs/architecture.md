@@ -922,8 +922,9 @@ activeCall (callContext.ts) ───────┘
 **Declarations.** The rules are heuristic and tolerate half-typed code:
 
 - Storage classes are dropped from a type's text; qualifiers stay in the text but not in
-  its base type. Each declarator owns its stars (`int *a, b` gives `int *` and `int`), and
-  a function pointer reads as `R (*)(P…)`.
+  its base type. Each declarator owns its stars (`int *a, b` gives `int *` and `int`), a
+  function pointer reads as `R (*)(P…)`, and a pointer to an array as `T (*)[N]`, with
+  base type `T`, so `(*rows)[i].field` resolves.
 - Inside a function body a declaration is tried at a statement start (the body's first
   token, or after `;`, `{` or `}`) and right after `for (`; at file scope, at every token.
   It starts with a type, qualifier or storage keyword, `struct` / `union` / `enum`, or an

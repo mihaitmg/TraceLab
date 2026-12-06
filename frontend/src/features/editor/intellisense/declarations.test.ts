@@ -120,8 +120,40 @@ describe("parseDeclaration", () => {
 
   it("reads function pointers", () => {
     const type = decl("int (*cmp)(const void *, const void *);")!.declarators[0]!.type;
-    expect(type).toMatchObject({ text: "int (*)(const void *, const void *)", pointers: 1 });
+    expect(type).toEqual({ text: "int (*)(const void *, const void *)", base: "int (*)(const void *, const void *)", pointers: 1, arrays: [] });
     expect(formatDeclaration(type, "cmp")).toBe("int (*cmp)(const void *, const void *)");
+    const ops = decl("int (*ops[2])(int);")!.declarators[0]!;
+    expect(ops).toMatchObject({ name: "ops", function: null, type: { text: "int (*[2])(int)", base: "int (*)(int)", pointers: 1, arrays: ["2"] } });
+    expect(formatDeclaration(ops.type, "ops")).toBe("int (*ops[2])(int)");
+    expect(formatDeclaration(decl("char *(*name)(int);")!.declarators[0]!.type, "name")).toBe("char *(*name)(int)");
+  });
+
+  it("reads pointers to arrays, not function pointers", () => {
+    const src = "int (*p)[4], (*mat)[3][4], n;";
+    const d = decl(src)!;
+    expect(d.declarators.map((x) => [x.name, x.type, x.function])).toEqual([
+      ["p", { text: "int (*)[4]", base: "int", pointers: 1, arrays: ["4"] }, null],
+      ["mat", { text: "int (*)[3][4]", base: "int", pointers: 1, arrays: ["3", "4"] }, null],
+      ["n", { text: "int", base: "int", pointers: 0, arrays: [] }, null],
+    ]);
+    expect(d.end).toBe(lexC(src).length);
+    expect(formatDeclaration(d.declarators[0]!.type, "p")).toBe("int (*p)[4]");
+    expect(formatDeclaration(d.declarators[1]!.type, "mat")).toBe("int (*mat)[3][4]");
+  });
+
+  it("counts the element's stars in a pointer to an array", () => {
+    const type = decl("struct Node *(*rows)[8];")!.declarators[0]!.type;
+    expect(type).toEqual({ text: "struct Node *(*)[8]", base: "struct Node", pointers: 2, arrays: ["8"] });
+    expect(formatDeclaration(type, "rows")).toBe("struct Node *(*rows)[8]");
+  });
+
+  it("reads pointer-to-array parameters", () => {
+    const f = parsePrototype("void f(int (*p)[4], size_t n)")!;
+    expect(f.params).toEqual([
+      { name: "p", type: { text: "int (*)[4]", base: "int", pointers: 1, arrays: ["4"] } },
+      { name: "n", type: { text: "size_t", base: "size_t", pointers: 0, arrays: [] } },
+    ]);
+    expect(formatSignature(f).label).toBe("void f(int (*p)[4], size_t n)");
   });
 
   it("rejects statements that are not declarations", () => {

@@ -481,6 +481,12 @@ data are still keyed by `(source_file, line)` so multi-file support stays possib
   as raw Markdown, so `#define CUBE(x) ((x)*(x)*(x))` lost its stars to emphasis. It is now
   a C code block whose fence outlasts any backtick run (`markdownC`, shared with the
   hover), and libc descriptions are escaped like the hover's prose.
+- Pointer-to-array declarators (M13.2 follow-up): `int (*p)[4]` was read as the function
+  pointer `int (*)()`, and the declaration ended at the `[`. A parenthesized declarator
+  followed by `[` is now a pointer to an array: `int (*)[4]`, `int (*)[3][4]` and the
+  parameter in `void f(int (*p)[4])` keep their dimensions, base type and stars, so hovers
+  show the real declaration and `(*rows)[i].field` offers the members. A function pointer
+  returning a pointer now reads `char *(*)(int)` instead of `char * (*)(int)`.
 - libc catalog (M13.2): 158 ISO C symbols over the 14 standard headers, each with a
   prototype (`restrict` omitted) and a one-line description; `errno`, `stdin`, `stdout`
   and `stderr` are prototype-less macros. A user symbol of the same name hides the libc

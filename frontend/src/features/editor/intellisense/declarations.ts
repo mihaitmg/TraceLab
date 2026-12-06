@@ -1,7 +1,8 @@
 /**
  * A tolerant, heuristic C declaration parser over the `lexC` token stream. It reads specifiers,
- * declarators (pointers, arrays, functions, function pointers), aggregate and enum bodies, and
- * never throws: an unterminated declaration keeps the declarators parsed so far.
+ * declarators (pointers, arrays, functions, function pointers, pointers to arrays), aggregate
+ * and enum bodies, and never throws: an unterminated declaration keeps the declarators parsed
+ * so far.
  *
  * Bracket matching is iterative. Recursion is limited to nested aggregate bodies and nested
  * parameter lists, both capped at MAX_DEPTH.
@@ -72,9 +73,11 @@ function isDeclarationStart(tokens: Tokens, i: number): boolean {
   return isName(tokens[k]) && DECLARATOR_FOLLOW.has(tokens[k + 1]?.text ?? "");
 }
 
+const dimsText = (arrays: readonly string[]): string => arrays.map((d) => `[${d}]`).join("");
+
 function typeText(spec: string, pointers: number, arrays: readonly string[]): string {
   const stars = pointers > 0 ? ` ${"*".repeat(pointers)}` : "";
-  const dims = arrays.map((d) => `[${d}]`).join("");
+  const dims = dimsText(arrays);
   return `${spec}${stars}${dims && !stars ? " " : ""}${dims}`;
 }
 
@@ -249,7 +252,6 @@ function parseDeclarator(tokens: Tokens, from: number, spec: Specifiers, ctx: Pa
     if (tokens[i]?.text === "*") pointers += 1;
     i += 1;
   }
-  const outer = typeText(spec.text, pointers, []);
   if (tokens[i]?.text === "(" && tokens[i + 1]?.text === "*") {
     let k = i + 1;
     let inner = 0;
@@ -264,16 +266,25 @@ function parseDeclarator(tokens: Tokens, from: number, spec: Specifiers, ctx: Pa
     k = readDims(tokens, k, dims);
     if (tokens[k]?.text !== ")") return null;
     k += 1;
+    const name = named ? nameToken.text : null;
+    const at = named ? pos(nameToken) : null;
+    const outer = typeText(spec.text, pointers, []);
+    const lead = `${outer}${pointers > 0 ? "" : " "}(${"*".repeat(inner)}`;
+    if (tokens[k]?.text === "[") {
+      // Pointer to array, `T (*p)[N]`: elements of `T` with its outer stars, so `(*p)[i]` types as `T`.
+      const elementDims: string[] = [];
+      k = readDims(tokens, k, elementDims);
+      const text = `${lead}${dimsText(dims)})${dimsText(elementDims)}`;
+      return { name, at, type: { text, base: spec.base, pointers: pointers + inner, arrays: [...dims, ...elementDims] }, function: null, end: k };
+    }
     let sig = "";
     if (tokens[k]?.text === "(") {
       const params = parseParams(tokens, k, ctx, depth);
       sig = signatureText(params.params, params.variadic);
       k = params.end;
     }
-    const stars = "*".repeat(inner);
-    const dimText = dims.map((d) => `[${d}]`).join("");
-    const type: TypeRef = { text: `${outer} (${stars}${dimText})(${sig})`, base: `${outer} (${stars})(${sig})`, pointers: inner, arrays: dims };
-    return { name: named ? nameToken.text : null, at: named ? pos(nameToken) : null, type, function: null, end: k };
+    const type: TypeRef = { text: `${lead}${dimsText(dims)})(${sig})`, base: `${lead})(${sig})`, pointers: inner, arrays: dims };
+    return { name, at, type, function: null, end: k };
   }
   const nameToken = tokens[i];
   const named = isName(nameToken);
@@ -344,7 +355,7 @@ export function formatDeclaration(type: TypeRef, name: string | null): string {
     while (type.text[k] === "*") k += 1;
     return type.text.slice(0, k) + name + type.text.slice(k);
   }
-  const dims = type.arrays.map((d) => `[${d}]`).join("");
+  const dims = dimsText(type.arrays);
   const hasDims = dims !== "" && type.text.endsWith(dims);
   const core = hasDims ? type.text.slice(0, -dims.length).trimEnd() : type.text;
   return `${core}${core.endsWith("*") ? "" : " "}${name}${hasDims ? dims : ""}`;

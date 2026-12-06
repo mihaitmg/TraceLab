@@ -76,6 +76,19 @@ describe("staticHoverAt", () => {
     expect(hover(at("‸NULL;"))).toContain("<stdio.h>");
   });
 
+  it("pointers to arrays", () => {
+    expect(hover(at("int (*grid)[4] = 0;\n    (*‸grid)[1] = 0;"))).toContain("```c\nint (*grid)[4]\n```");
+    expect(hover(at("int (*mat)[3][4] = 0;\n    ‸mat[0][1][2] = 0;"))).toContain("```c\nint (*mat)[3][4]\n```");
+    const withF = FIXTURE.replace("int counter = 0;", "void f(int (*p)[4]) { (*p)[0] = 1; }");
+    expect(hover(withF.replace("@@", "‸f(0);"))).toContain("```c\nvoid f(int (*p)[4])\n```");
+    const param = hover(withF.replace("{ (*p)[0]", "{ (*‸p)[0]").replace("@@", ""));
+    expect(param).toContain("```c\nint (*p)[4]\n```");
+    expect(param).toContain(markdownText("parameter of f()"));
+    const member = hover(at("struct DNode (*rows)[4] = 0;\n    (*rows)[1].‸data = 0;"));
+    expect(member).toContain("```c\nint data\n```");
+    expect(member).toContain("member of struct DNode");
+  });
+
   it("user symbols win over libc", () => {
     const src = FIXTURE.replace("int counter = 0;", "int abs(int v) { return v; }").replace("@@", "‸abs(1);");
     expect(hover(src)).toContain("```c\nint abs(int v)\n```");
