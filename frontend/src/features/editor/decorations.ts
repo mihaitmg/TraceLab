@@ -5,12 +5,16 @@
  * - whole-line backgrounds: execution < audit < safety < flash, stacked by `zIndex`;
  * - glyph lanes: Left = breakpoints, Center = diagnostics, Right = the execution arrow,
  *   all three reserved for the editor's lifetime so the gutter never changes width;
- * - the overview ruler: Full = execution, Right = audit, Left = safety, Center = breakpoints.
+ * - the overview ruler: Full = execution, Right = audit, Left = safety, Center = breakpoints;
+ * - the line-decoration strip: execution heat;
+ * - text opacity (inline class): blocks with no recorded stop.
  */
 import * as monaco from "monaco-editor/editor/editor.api";
 import type { EditorMarker } from "../audit/auditModel";
 import type { SafetyMarker } from "../safety/memorySafety";
 import type { LineReveal } from "../../session/editorStore";
+import type { LineRange } from "./codeBlocks";
+import { heatTooltip, type LineHeat } from "./coverage";
 import { markdownText } from "./markdown";
 
 export type Decorations = monaco.editor.IModelDeltaDecoration[];
@@ -128,5 +132,22 @@ export function laneReservationLayer(): Decorations {
   return [Left, Center, Right].map((position) => ({
     range: lineRange(1),
     options: { glyphMarginClassName: "tl-lane-reserve", glyphMargin: { position, persistLane: true } },
+  }));
+}
+
+/** Execution heat as bars in the line-decoration strip, one per line stopped on so far. */
+export function heatLayer(heat: readonly LineHeat[], lineCount: number): Decorations {
+  return heat
+    .filter((h) => inRange(h.line, lineCount))
+    .map((h) => ({ range: lineRange(h.line), options: { linesDecorationsClassName: `tl-heat-${h.level}`, linesDecorationsTooltip: heatTooltip(h) } }));
+}
+
+const UNREACHED_MESSAGE = "No recorded stop in this block. Calls made from library code, and every call in “over” mode, are not recorded.";
+
+/** Dimmed text over each block with no recorded stop. */
+export function unreachedLayer(ranges: readonly LineRange[], lineMaxColumn: (line: number) => number): Decorations {
+  return ranges.map((range) => ({
+    range: { startLineNumber: range.startLine, startColumn: 1, endLineNumber: range.endLine, endColumn: lineMaxColumn(range.endLine) },
+    options: { inlineClassName: "tl-unreached", hoverMessage: { value: UNREACHED_MESSAGE } },
   }));
 }

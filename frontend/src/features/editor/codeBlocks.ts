@@ -89,3 +89,31 @@ export function functionAt(blocks: readonly CodeBlock[], line: number): CodeBloc
   }
   return found;
 }
+
+export interface LineRange {
+  startLine: number;
+  endLine: number;
+}
+
+/**
+ * Interior line ranges of the blocks with no recorded stop strictly between their braces.
+ * A block needs at least one interior line; a range nested in another reported range is
+ * merged into the outermost one.
+ */
+export function unreachedRanges(blocks: readonly CodeBlock[], stopLines: ReadonlySet<number>): LineRange[] {
+  const ranges: LineRange[] = [];
+  for (const block of blocks) {
+    if (block.closeLine - block.openLine < 2) continue;
+    const range = { startLine: block.openLine + 1, endLine: block.closeLine - 1 };
+    if (ranges.some((outer) => outer.startLine <= range.startLine && range.endLine <= outer.endLine)) continue;
+    let reached = false;
+    for (const line of stopLines) {
+      if (line >= range.startLine && line <= range.endLine) {
+        reached = true;
+        break;
+      }
+    }
+    if (!reached) ranges.push(range);
+  }
+  return ranges.sort((a, b) => a.startLine - b.startLine);
+}

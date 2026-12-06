@@ -2,7 +2,8 @@
  * Monaco C editor. Every overlay is one decoration layer with its own Monaco channels
  * (see decorations.ts): the execution line (whole-line tint, right-lane arrow, ruler
  * mark), Valgrind diagnostics and live memory-safety warnings (centre lane), click-to-jump
- * flashes, and breakpoints (left lane, toggled in the gutter). Debugger shortcuts are bound
+ * flashes, breakpoints (left lane, toggled in the gutter), execution heat (line-decoration
+ * strip) and dimmed blocks with no recorded stop. Debugger shortcuts are bound
  * while the editor has focus, and the caret line is reported for run-to-cursor.
  */
 import Editor, { type OnMount } from "@monaco-editor/react";
@@ -13,7 +14,9 @@ import type { EditorMarker } from "../audit/auditModel";
 import type { SafetyMarker } from "../safety/memorySafety";
 import type { ShortcutAction } from "../controls/shortcuts";
 import { EDITOR_KEYBINDINGS } from "../controls/shortcuts";
-import { auditLayer, executionLayer, flashLayer, laneReservationLayer, safetyLayer } from "./decorations";
+import type { LineRange } from "./codeBlocks";
+import type { LineHeat } from "./coverage";
+import { auditLayer, executionLayer, flashLayer, heatLayer, laneReservationLayer, safetyLayer, unreachedLayer } from "./decorations";
 import { useBreakpointGutter } from "./useBreakpointGutter";
 import { useDecorationLayer } from "./useDecorationLayer";
 
@@ -39,6 +42,10 @@ export interface CodeEditorProps {
   onBreakpointsChange: (lines: number[]) => void;
   /** The caret moved to `line`. */
   onCursorLine: (line: number) => void;
+  /** Stops per line up to the current step. */
+  heat: readonly LineHeat[];
+  /** Blocks with no recorded stop (empty unless a finished recording of this code is loaded). */
+  unreached: readonly LineRange[];
   /** Lines with Valgrind diagnostics for the code shown (empty when the report is outdated). */
   auditMarkers?: readonly EditorMarker[];
   /** Lines whose last execution, just before the current step, read or wrote unsafe memory. */
@@ -48,8 +55,9 @@ export interface CodeEditorProps {
 const NO_MARKERS: readonly EditorMarker[] = [];
 const NO_SAFETY_MARKERS: readonly SafetyMarker[] = [];
 
-/** Lines of `code` as Monaco counts them. */
-const countLines = (code: string): number => code.split(/\r\n|\r|\n/).length;
+/** Lines of `code` as Monaco splits them. */
+const splitLines = (code: string): string[] => code.split(/\r\n|\r|\n/);
+const countLines = (code: string): number => splitLines(code).length;
 
 export function CodeEditor({
   code,
@@ -62,6 +70,8 @@ export function CodeEditor({
   breakpoints,
   onBreakpointsChange,
   onCursorLine,
+  heat,
+  unreached,
   auditMarkers = NO_MARKERS,
   safetyMarkers = NO_SAFETY_MARKERS,
 }: CodeEditorProps) {
@@ -104,11 +114,24 @@ export function CodeEditor({
   const safety = useMemo(() => safetyLayer(safetyMarkers, countLines(code)), [safetyMarkers, code]);
   const flash = useMemo(() => flashLayer(reveal !== null && reveal.nonce !== expiredFlash ? reveal : null, countLines(code)), [reveal, expiredFlash, code]);
 
+  const heatBars = useMemo(() => heatLayer(heat, countLines(code)), [heat, code]);
+  const dimmed = useMemo(() => {
+    // Line widths come from the code itself: during render the model may still hold the
+    // previous code (the editor wrapper syncs it in an effect).
+    const lines = splitLines(code);
+    return unreachedLayer(
+      unreached.filter((range) => range.endLine <= lines.length),
+      (line) => (lines[line - 1]?.length ?? 0) + 1,
+    );
+  }, [unreached, code]);
+
   useDecorationLayer(editor, LANE_RESERVATION);
   useDecorationLayer(editor, execution);
   useDecorationLayer(editor, audit);
   useDecorationLayer(editor, safety);
   useDecorationLayer(editor, flash);
+  useDecorationLayer(editor, heatBars);
+  useDecorationLayer(editor, dimmed);
   useBreakpointGutter(editor, { lines: breakpoints, activeLine, onChange: onBreakpointsChange });
 
   useEffect(() => {

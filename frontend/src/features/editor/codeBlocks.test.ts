@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { lexC } from "../../lib/cLexer";
-import { codeBlocks, functionAt } from "./codeBlocks";
+import { codeBlocks, functionAt, unreachedRanges } from "./codeBlocks";
 
 const SRC = [
   "struct Node { int key; };", // 1
@@ -53,6 +53,23 @@ describe("codeBlocks", () => {
     expect(functionAt(blocks, 5)?.name).toBe("main");
     expect(functionAt(blocks, 14)?.name).toBe("main");
     expect(functionAt(blocks, 1)).toBeNull();
+  });
+
+  it("reports blocks without a stop strictly inside them, merged outermost", () => {
+    const blocks = codeBlocks(lexC(SRC));
+    expect(unreachedRanges(blocks, new Set([7, 9, 10, 11, 12, 17, 18]))).toEqual([
+      { startLine: 3, endLine: 3 },
+      { startLine: 14, endLine: 14 },
+    ]);
+    expect(unreachedRanges(blocks, new Set())).toEqual([
+      { startLine: 3, endLine: 3 },
+      { startLine: 7, endLine: 17 },
+    ]);
+    expect(unreachedRanges(codeBlocks(lexC("int f() {\n if (x) {\n }\n g();\n}")), new Set([4]))).toEqual([]);
+  });
+
+  it("still dims a block whose only stops are on its brace lines", () => {
+    expect(unreachedRanges(codeBlocks(lexC("int f() {\n  a;\n}")), new Set([1, 3]))).toEqual([{ startLine: 2, endLine: 2 }]);
   });
 
   it("drops unclosed blocks while the user is typing", () => {

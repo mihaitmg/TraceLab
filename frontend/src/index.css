@@ -159,6 +159,42 @@
   opacity: 0.35;
 }
 
+/* Execution heat (line-decoration strip, coverage.ts): Monaco sizes the element inline, so
+   the bar is a pseudo-element. Violet stays clear of sky (active), rose (UAF), amber (OOB). */
+.tl-heat-1::before,
+.tl-heat-2::before,
+.tl-heat-3::before,
+.tl-heat-4::before,
+.tl-heat-5::before {
+  content: "";
+  position: absolute;
+  left: 4px;
+  top: 0;
+  bottom: 0;
+  width: 3px;
+  background: rgb(167 139 250 / var(--tl-heat));
+}
+.tl-heat-1 {
+  --tl-heat: 0.25;
+}
+.tl-heat-2 {
+  --tl-heat: 0.4;
+}
+.tl-heat-3 {
+  --tl-heat: 0.55;
+}
+.tl-heat-4 {
+  --tl-heat: 0.75;
+}
+.tl-heat-5 {
+  --tl-heat: 0.95;
+}
+
+/* Blocks with no recorded stop: dimmed text only, colours and backgrounds untouched. */
+.tl-unreached {
+  opacity: 0.4;
+}
+
 /* Click-to-jump: the revealed line flashes once. */
 .tl-flash-error,
 .tl-flash-warning,

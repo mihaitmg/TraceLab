@@ -1,6 +1,6 @@
 import * as monaco from "monaco-editor/editor/editor.api";
 import { describe, expect, it } from "vitest";
-import { auditLayer, breakpointHintLayer, breakpointLayer, executionLayer, flashLayer, laneReservationLayer, safetyLayer } from "./decorations";
+import { auditLayer, breakpointHintLayer, breakpointLayer, executionLayer, flashLayer, heatLayer, laneReservationLayer, safetyLayer, unreachedLayer } from "./decorations";
 
 /** The Monaco visual channels one decoration paints (the ownership contract of Design D1). */
 function channels(d: monaco.editor.IModelDeltaDecoration): string[] {
@@ -69,5 +69,20 @@ describe("decoration layers", () => {
     const [safety] = safetyLayer([{ line: 2, tone: "error", messages: ["freed"] }], 10);
     expect(safety!.options).toMatchObject({ className: "tl-safety-uaf-line", glyphMarginClassName: "tl-safety-uaf-glyph" });
     expect(flashLayer({ line: 2, tone: "error", nonce: 1 }, 10)[0]!.options.className).toBe("tl-flash-error");
+  });
+
+  it("draws heat only in the line-decoration strip", () => {
+    const [heat] = heatLayer([{ line: 2, soFar: 1, total: 1, level: 3 }], 10);
+    expect(channels(heat!)).toEqual(["lineBar"]);
+    expect(heat!.options).toMatchObject({ linesDecorationsClassName: "tl-heat-3", linesDecorationsTooltip: "Line 2 · 1 stop so far · 1 in the recording" });
+    expect(heatLayer([{ line: 11, soFar: 1, total: 1, level: 3 }], 10)).toEqual([]);
+  });
+
+  it("dims unreached blocks through text opacity only", () => {
+    const [dim] = unreachedLayer([{ startLine: 2, endLine: 4 }], () => 20);
+    expect(channels(dim!)).toEqual(["text"]);
+    expect(dim!.range).toEqual({ startLineNumber: 2, startColumn: 1, endLineNumber: 4, endColumn: 20 });
+    expect(dim!.options.inlineClassName).toBe("tl-unreached");
+    expect(JSON.stringify(dim!.options.hoverMessage)).toContain("No recorded stop in this block");
   });
 });

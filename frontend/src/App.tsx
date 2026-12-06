@@ -9,6 +9,7 @@ import { continueToNextBreakpoint, reverseContinueToBreakpoint, runToCursor, tog
 import { ExecutionBar } from "./features/controls/ExecutionBar";
 import { type ShortcutAction, useGlobalShortcuts } from "./features/controls/shortcuts";
 import { CodeEditor } from "./features/editor/CodeEditor";
+import { useEditorOverlays } from "./features/editor/useEditorOverlays";
 import { Inspector } from "./features/inspector/Inspector";
 import { IoDrawer } from "./features/io/IoDrawer";
 import { memoryWarnings, safetyMarkers } from "./features/safety/memorySafety";
@@ -93,6 +94,7 @@ export function App() {
   const warnings = memoryWarnings(frame);
   const liveMarkers = useMemo(() => safetyMarkers(warnings), [warnings]);
 
+  const overlays = useEditorOverlays(code, sourceName);
   const bufferBreakpoints = useMemo(() => linesInFile(breakpoints, sourceName), [breakpoints, sourceName]);
   const onBreakpointsChange = useCallback(
     (lines: number[]) => {
@@ -150,6 +152,8 @@ export function App() {
               breakpoints={bufferBreakpoints}
               onBreakpointsChange={onBreakpointsChange}
               onCursorLine={onCursorLine}
+              heat={overlays.heat}
+              unreached={overlays.unreached}
               auditMarkers={auditMarkers}
               safetyMarkers={liveMarkers}
             />
