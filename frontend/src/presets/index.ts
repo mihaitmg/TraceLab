@@ -1,7 +1,12 @@
 /**
  * Curated C programs. Each one is traced end to end by the real backend engine before
  * it ships (see docs/PROGRESS.md), so every preset completes and exercises a visualizer.
+ *
+ * Every `c/<stem>.c` is also recorded for the static demo (`make demo-recordings`) as
+ * `public/recordings/<id>.tracelab.json`, where the id is the stem with `-` for `_`. A
+ * preset with `stdin` keeps it in a sibling `c/<stem>.stdin` file for the generator.
  */
+import { IS_DEMO_MODE } from "../lib/demoMode";
 import avlRotations from "./c/avl_rotations.c?raw";
 import binarySearch from "./c/binary_search.c?raw";
 import circularList from "./c/circular_list.c?raw";
@@ -114,13 +119,19 @@ export const PRESETS: readonly Preset[] = [
 ];
 
 export const DEFAULT_PRESET_ID = "quicksort";
+/** The static demo opens on the program that exercises every visualizer. */
+export const DEMO_DEFAULT_PRESET_ID = "showcase-demo";
+
+export function defaultPresetId(demo: boolean = IS_DEMO_MODE): string {
+  return demo ? DEMO_DEFAULT_PRESET_ID : DEFAULT_PRESET_ID;
+}
 
 export function findPreset(id: string): Preset | undefined {
   return PRESETS.find((p) => p.id === id);
 }
 
 export function defaultPreset(): Preset {
-  const preset = findPreset(DEFAULT_PRESET_ID) ?? PRESETS[0];
+  const preset = findPreset(defaultPresetId()) ?? PRESETS[0];
   if (!preset) throw new Error("No presets are bundled.");
   return preset;
 }

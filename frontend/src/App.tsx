@@ -7,6 +7,7 @@ import { useCallback, useMemo, useState } from "react";
 import { editorMarkers } from "./features/audit/auditModel";
 import { continueToNextBreakpoint, reverseContinueToBreakpoint, runToCursor, toggleBreakpointAtCursor } from "./features/controls/breakpointActions";
 import { ExecutionBar } from "./features/controls/ExecutionBar";
+import { loadDemoPreset } from "./features/demo/demoLoader";
 import { type ShortcutAction, useGlobalShortcuts } from "./features/controls/shortcuts";
 import { CodeEditor } from "./features/editor/CodeEditor";
 import { useEditorOverlays } from "./features/editor/useEditorOverlays";
@@ -19,6 +20,7 @@ import { PresetPicker } from "./features/shell/PresetPicker";
 import { Splitter } from "./features/shell/Splitter";
 import { StatusPill } from "./features/shell/StatusPill";
 import { VisualizerPanel } from "./features/visualizer/VisualizerPanel";
+import { IS_DEMO_MODE } from "./lib/demoMode";
 import { isStale, useAudit } from "./session/auditStore";
 import { linesInFile } from "./session/breakpoints";
 import { editorStore } from "./session/editorStore";
@@ -114,6 +116,10 @@ export function App() {
   }, []);
 
   const loadPreset = (id: string) => {
+    if (IS_DEMO_MODE) {
+      void loadDemoPreset(id);
+      return;
+    }
     traceStore.getState().reset();
     workspaceStore.getState().loadPreset(id);
   };
