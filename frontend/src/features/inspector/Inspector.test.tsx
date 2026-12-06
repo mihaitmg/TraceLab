@@ -167,4 +167,63 @@ describe("Inspector call stack", () => {
     expect(screen.getByText("Not running.")).toBeInTheDocument();
     expect(screen.getByText("Run a program to inspect its frame.")).toBeInTheDocument();
   });
+
+  describe("bit inspector", () => {
+    const numeric = () => snapshot(0, { stack_frames: { locals: { big: -2, inf: "∞" }, hazards: {}, callers: [] } });
+
+    it("opens the bits of a numeric local inline, with the type caveat", () => {
+      act(() => {
+        load(numeric());
+      });
+      render(<Inspector />);
+      expect(screen.queryByRole("button", { name: "Inspect bits of inf" })).not.toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "Inspect bits of big" }));
+      const panel = screen.getByRole("region", { name: "Bits of big" });
+      expect(panel).toHaveTextContent("0xFFFFFFFE");
+      expect(panel).toHaveTextContent("C types are not part of the recording");
+      expect(within(panel).getByRole("button", { name: "int32" })).toHaveAttribute("aria-pressed", "true");
+    });
+
+    it("switches the width and closes on Escape", () => {
+      act(() => {
+        load(numeric());
+      });
+      render(<Inspector />);
+      fireEvent.click(screen.getByRole("button", { name: "Inspect bits of big" }));
+      const panel = screen.getByRole("region", { name: "Bits of big" });
+      fireEvent.click(within(panel).getByRole("button", { name: "int64" }));
+      expect(panel).toHaveTextContent("0xFFFFFFFFFFFFFFFE");
+      fireEvent.keyDown(document, { key: "Escape" });
+      expect(screen.queryByRole("region", { name: "Bits of big" })).not.toBeInTheDocument();
+    });
+
+    it("stays open on presses elsewhere, so stepping by mouse keeps it, and closes from its button", () => {
+      act(() => {
+        load(numeric());
+      });
+      render(<Inspector />);
+      fireEvent.click(screen.getByRole("button", { name: "Inspect bits of big" }));
+      fireEvent.mouseDown(document.body);
+      const panel = screen.getByRole("region", { name: "Bits of big" });
+      fireEvent.click(within(panel).getByRole("button", { name: "Close bits of big" }));
+      expect(screen.queryByRole("region", { name: "Bits of big" })).not.toBeInTheDocument();
+    });
+
+    it("toggles closed when the same value is clicked again, and stays open across steps", () => {
+      const next = snapshot(1, { stack_frames: { locals: { big: -3, inf: "∞" }, hazards: {}, callers: [] } });
+      act(() => {
+        traceStore.setState({ frames: [numeric(), next], cursor: 0, status: "completed", selectedFrame: null });
+      });
+      render(<Inspector />);
+      fireEvent.click(screen.getByRole("button", { name: "Inspect bits of big" }));
+      act(() => {
+        traceStore.getState().seek(1);
+      });
+      expect(screen.getByRole("region", { name: "Bits of big" })).toHaveTextContent("0xFFFFFFFD");
+      const toggle = screen.getByRole("button", { name: "Inspect bits of big" });
+      fireEvent.mouseDown(toggle);
+      fireEvent.click(toggle);
+      expect(screen.queryByRole("region", { name: "Bits of big" })).not.toBeInTheDocument();
+    });
+  });
 });

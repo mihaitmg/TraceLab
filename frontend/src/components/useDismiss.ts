@@ -7,19 +7,40 @@ export function useDismiss(rootRef: RefObject<HTMLElement | null>, open: boolean
     dismissRef.current = onDismiss;
   }, [onDismiss]);
 
+  useEscapeKey(open, () => {
+    dismissRef.current("escape");
+  });
+
   useEffect(() => {
     if (!open) return;
     const onPointer = (event: PointerEvent | MouseEvent) => {
       if (rootRef.current && !rootRef.current.contains(event.target as Node)) dismissRef.current("outside");
     };
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") dismissRef.current("escape");
-    };
     document.addEventListener("mousedown", onPointer);
-    document.addEventListener("keydown", onKey);
     return () => {
       document.removeEventListener("mousedown", onPointer);
-      document.removeEventListener("keydown", onKey);
     };
   }, [open, rootRef]);
+}
+
+/**
+ * Call `onEscape` on Escape anywhere in the document, while `open`. The Escape half of
+ * `useDismiss`, for inline panels that must survive presses elsewhere (stepping by mouse).
+ */
+export function useEscapeKey(open: boolean, onEscape: () => void): void {
+  const escapeRef = useRef(onEscape);
+  useEffect(() => {
+    escapeRef.current = onEscape;
+  }, [onEscape]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") escapeRef.current();
+    };
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
 }

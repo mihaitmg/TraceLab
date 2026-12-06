@@ -10,14 +10,20 @@
  * Unsafe locals are flagged as the backend proves them: a dangling pointer reads
  * `→ 0x405030 [FREED]` in rose, a value read from freed memory carries `⚠ UAF read` (rose)
  * and one read out of bounds `⚠ OOB read` (amber), in place of the usual value colours.
+ *
+ * A numeric value is a button that opens its bits inline under the row (two's complement
+ * or IEEE 754, see `BitInspector`); the panel stays open across steps while the local exists.
  */
 import { Layers, Variable } from "lucide-react";
+import { Fragment, useState } from "react";
 import type { ExecutionSnapshot, LocalHazard, Scalar } from "../../api/contracts";
 import { ValueText } from "../../components/ValueText";
 import { cn } from "../../lib/cn";
 import { hazardBadge, type SafetyTone } from "../safety/memorySafety";
 import { type FrameScope, frameScopes, previousLocals, scopeAt } from "../../session/frames";
 import { selectCurrentFrame, selectInspectedDepth, selectPreviousFrame, useTrace } from "../../session/traceStore";
+import { BitInspector } from "./BitInspector";
+import { canInspect } from "./bitView";
 
 export function Inspector() {
   const frame = useTrace(selectCurrentFrame);
@@ -85,6 +91,7 @@ function Locals({ frame, previous, scope }: { frame: ExecutionSnapshot | null; p
   const tracked = before !== null;
   // Value origins are proven in the leaf function's body only.
   const origins = frame && scope?.isLeaf ? frame.value_origins : {};
+  const [openName, setOpenName] = useState<string | null>(null);
   const meta = scope ? (
     <>
       <span>{scope.func}()</span>
@@ -112,27 +119,62 @@ function Locals({ frame, previous, scope }: { frame: ExecutionSnapshot | null; p
                 const changed = tracked && prior !== undefined && prior !== value;
                 const origin = origins[name];
                 const hazard = scope?.hazards[name];
+                const tone = hazard ? HAZARD_VALUE[hazardTone(hazard)] : undefined;
+                const open = openName === name && canInspect(value);
                 return (
-                  <tr
-                    // Re-keying on the step replays the pulse animation on every change.
-                    key={changed || isNew ? `${name}@${String(frame.step)}` : name}
-                    data-hazard={hazard?.kind}
-                    className={cn("border-b border-line/40", (changed || isNew) && "animate-change-pulse", hazard && HAZARD_ROW[hazardTone(hazard)])}
-                  >
-                    <td className="w-[40%] max-w-0 truncate py-1 pl-3 pr-2 text-sky-300" title={name}>
-                      {name}
-                      {isNew && <span className="ml-1 text-[9px] uppercase text-emerald-400">new</span>}
-                    </td>
-                    <td className="max-w-0 truncate py-1 pr-3">
-                      <ValueText value={value} tone={hazard ? HAZARD_VALUE[hazardTone(hazard)] : undefined} />
-                      {hazard && <HazardTag name={name} hazard={hazard} />}
-                      {origin && (
-                        <span className="ml-1.5 rounded border border-amber-500/40 bg-amber-950/50 px-1 text-[10px] text-amber-300" title={`${name} was loaded from ${origin.array}[${String(origin.index)}]`}>
-                          ← {origin.array}[{origin.index}]
-                        </span>
-                      )}
-                    </td>
-                  </tr>
+                  <Fragment key={name}>
+                    <tr
+                      // Re-keying on the step replays the pulse animation on every change.
+                      key={changed || isNew ? `${name}@${String(frame.step)}` : name}
+                      data-hazard={hazard?.kind}
+                      className={cn("border-b border-line/40", (changed || isNew) && "animate-change-pulse", hazard && HAZARD_ROW[hazardTone(hazard)])}
+                    >
+                      <td className="w-[40%] max-w-0 truncate py-1 pl-3 pr-2 text-sky-300" title={name}>
+                        {name}
+                        {isNew && <span className="ml-1 text-[9px] uppercase text-emerald-400">new</span>}
+                      </td>
+                      <td className="max-w-0 truncate py-1 pr-3">
+                        {canInspect(value) ? (
+                          <button
+                            type="button"
+                            aria-label={`Inspect bits of ${name}`}
+                            aria-expanded={open}
+                            title={`Inspect the bits of ${name}`}
+                            onClick={() => {
+                              setOpenName(open ? null : name);
+                            }}
+                            className={cn(
+                              "cursor-pointer rounded underline decoration-slate-600 decoration-dotted underline-offset-2 transition-colors hover:bg-slate-800 hover:decoration-slate-300",
+                              open && "bg-slate-800",
+                            )}
+                          >
+                            <ValueText value={value} tone={tone} />
+                          </button>
+                        ) : (
+                          <ValueText value={value} tone={tone} />
+                        )}
+                        {hazard && <HazardTag name={name} hazard={hazard} />}
+                        {origin && (
+                          <span className="ml-1.5 rounded border border-amber-500/40 bg-amber-950/50 px-1 text-[10px] text-amber-300" title={`${name} was loaded from ${origin.array}[${String(origin.index)}]`}>
+                            ← {origin.array}[{origin.index}]
+                          </span>
+                        )}
+                      </td>
+                    </tr>
+                    {open && (
+                      <tr key="bits" className="border-b border-line/40">
+                        <td colSpan={2} className="px-2 py-1.5">
+                          <BitInspector
+                            name={name}
+                            value={value}
+                            onClose={() => {
+                              setOpenName(null);
+                            }}
+                          />
+                        </td>
+                      </tr>
+                    )}
+                  </Fragment>
                 );
               })}
           </tbody>
