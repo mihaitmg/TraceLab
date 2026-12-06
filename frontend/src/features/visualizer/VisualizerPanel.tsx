@@ -6,11 +6,13 @@
 import { BarChart3, ShieldAlert, Share2 } from "lucide-react";
 import { useState } from "react";
 import { cn } from "../../lib/cn";
+import { IS_DEMO_MODE } from "../../lib/demoMode";
 import { selectCurrentFrame, useTrace } from "../../session/traceStore";
 import { useAudit } from "../../session/auditStore";
 import { ArrayVisualizer } from "../arrays/ArrayVisualizer";
 import { AuditPanel } from "../audit/AuditPanel";
 import { errorCount, leakRecordCount } from "../audit/auditModel";
+import { DemoAuditNotice } from "../demo/DemoAuditNotice";
 import { GraphVisualizer } from "../graph/GraphVisualizer";
 import { suggestTab, type VisualizerTab } from "./suggestTab";
 
@@ -44,7 +46,8 @@ export function VisualizerPanel() {
       <div className="relative flex min-h-0 flex-1 flex-col" role="tabpanel">
         {tab === "arrays" && <ArrayVisualizer key={`arrays-${String(runId)}`} />}
         {tab === "graph" && <GraphVisualizer key={`graph-${String(runId)}`} />}
-        {tab === "audit" && <AuditPanel />}
+        {/* The static demo has no backend: the tab explains, and no audit request exists. */}
+        {tab === "audit" && (IS_DEMO_MODE ? <DemoAuditNotice /> : <AuditPanel />)}
       </div>
     </section>
   );

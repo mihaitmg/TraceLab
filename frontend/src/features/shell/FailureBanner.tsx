@@ -1,12 +1,14 @@
 import { AlertCircle, RotateCcw, X } from "lucide-react";
 import { cn } from "../../lib/cn";
+import { IS_DEMO_MODE } from "../../lib/demoMode";
 import { traceStore, useTrace } from "../../session/traceStore";
 
 /**
  * Why the last run stopped, or why a recording file was refused. Compile errors, a backend
  * on another wire schema and refused imports are warnings (amber): the program, the setup
  * or the file needs a change. Everything else is an error (rose). Connection problems and
- * a schema mismatch can be retried in place.
+ * a schema mismatch can be retried in place, except in the static demo, which has no
+ * backend to retry against.
  */
 export function FailureBanner() {
   const failure = useTrace((s) => s.failure);
@@ -14,7 +16,7 @@ export function FailureBanner() {
   if (!failure) return null;
   const { rerun, dismissFailure } = traceStore.getState();
   const warning = failure.kind === "compile" || failure.kind === "schema" || failure.kind === "import";
-  const retryable = failure.kind === "connection" || failure.kind === "schema";
+  const retryable = !IS_DEMO_MODE && (failure.kind === "connection" || failure.kind === "schema");
 
   return (
     <div

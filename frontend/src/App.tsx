@@ -2,14 +2,17 @@
  * TraceLab shell: editor and program I/O on the left, visualizers and the frame
  * inspector on the right, debugger controls across the top.
  */
-import { Lock, PencilLine } from "lucide-react";
 import { useCallback, useMemo, useState } from "react";
 import { editorMarkers } from "./features/audit/auditModel";
 import { continueToNextBreakpoint, reverseContinueToBreakpoint, runToCursor, toggleBreakpointAtCursor } from "./features/controls/breakpointActions";
 import { ExecutionBar } from "./features/controls/ExecutionBar";
+import { runCurrentProgram } from "./features/controls/runProgram";
+import { DEMO_READ_ONLY_MESSAGE } from "./features/demo/demoCopy";
+import { DemoBadge } from "./features/demo/DemoBadge";
 import { loadDemoPreset } from "./features/demo/demoLoader";
 import { type ShortcutAction, useGlobalShortcuts } from "./features/controls/shortcuts";
 import { CodeEditor } from "./features/editor/CodeEditor";
+import { ReplayLock } from "./features/editor/ReplayLock";
 import { useEditorOverlays } from "./features/editor/useEditorOverlays";
 import { Inspector } from "./features/inspector/Inspector";
 import { IoDrawer } from "./features/io/IoDrawer";
@@ -28,11 +31,6 @@ import { selectCurrentFrame, selectIsLive, selectPreviousFrame, traceStore, useT
 import { useWorkspace, workspaceStore } from "./session/workspaceStore";
 
 const LOCKED_MESSAGE = "A trace is loaded for this source. Click “Edit source” to change the code (this clears the trace).";
-
-function runCurrentProgram() {
-  const { code, stdin } = workspaceStore.getState();
-  traceStore.getState().run(code, stdin);
-}
 
 function dispatchShortcut(action: ShortcutAction) {
   const trace = traceStore.getState();
@@ -136,7 +134,8 @@ export function App() {
         </div>
         <div className="mx-2 h-5 w-px bg-line" />
         <PresetPicker value={presetId} onSelect={loadPreset} disabled={live} />
-        <div className="ml-auto">
+        <div className="ml-auto flex items-center gap-2">
+          {IS_DEMO_MODE && <DemoBadge />}
           <StatusPill />
         </div>
       </header>
@@ -153,8 +152,8 @@ export function App() {
               onChange={(next) => { workspaceStore.getState().setCode(next); }}
               activeLine={frame?.line ?? null}
               previousLine={previous?.line ?? null}
-              readOnly={hasTrace}
-              readOnlyMessage={LOCKED_MESSAGE}
+              readOnly={hasTrace || IS_DEMO_MODE}
+              readOnlyMessage={IS_DEMO_MODE ? DEMO_READ_ONLY_MESSAGE : LOCKED_MESSAGE}
               onShortcut={dispatchShortcut}
               breakpoints={bufferBreakpoints}
               onBreakpointsChange={onBreakpointsChange}
@@ -167,22 +166,7 @@ export function App() {
               safetyMarkers={liveMarkers}
             />
             <MemoryWarningBanner />
-            {hasTrace && (
-              <div className="pointer-events-none absolute right-3 top-2 z-10 flex items-center gap-2">
-                <span className="flex items-center gap-1 rounded-md border border-slate-700 bg-slate-900/90 px-2 py-1 text-[11px] text-slate-400">
-                  <Lock className="size-3" /> Replay
-                </span>
-                <button
-                  type="button"
-                  disabled={live}
-                  onClick={() => { traceStore.getState().reset(); }}
-                  className="pointer-events-auto flex cursor-pointer items-center gap-1 rounded-md border border-sky-600/60 bg-sky-950/90 px-2 py-1 text-[11px] font-semibold text-sky-200 hover:bg-sky-900 disabled:pointer-events-none disabled:opacity-40"
-                  title="Unlock the editor (clears the recorded trace)"
-                >
-                  <PencilLine className="size-3" /> Edit source
-                </button>
-              </div>
-            )}
+            {hasTrace && <ReplayLock live={live} onEdit={() => { traceStore.getState().reset(); }} />}
           </div>
           <IoDrawer />
         </section>

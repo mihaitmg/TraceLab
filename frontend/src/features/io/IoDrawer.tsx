@@ -5,9 +5,11 @@
 import { ChevronDown, ChevronUp, Keyboard, TerminalSquare } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { cn } from "../../lib/cn";
+import { IS_DEMO_MODE } from "../../lib/demoMode";
 import { stdoutUpTo } from "../../session/navigation";
 import { useTrace } from "../../session/traceStore";
 import { useWorkspace, workspaceStore } from "../../session/workspaceStore";
+import { DEMO_STDIN_HINT, DEMO_STDIN_PLACEHOLDER } from "../demo/demoCopy";
 
 type IoTab = "stdout" | "stdin";
 
@@ -73,7 +75,10 @@ export function IoDrawer() {
         <textarea
           className="min-h-0 flex-1 resize-none bg-transparent px-3 py-2 font-mono text-xs text-slate-200 outline-none placeholder:text-slate-600"
           spellCheck={false}
-          placeholder="Text piped to the program's stdin on the next run (scanf, getchar, fgets)…"
+          // The static demo replays recorded traces: their stdin is part of the recording.
+          readOnly={IS_DEMO_MODE}
+          title={IS_DEMO_MODE ? DEMO_STDIN_HINT : undefined}
+          placeholder={IS_DEMO_MODE ? DEMO_STDIN_PLACEHOLDER : "Text piped to the program's stdin on the next run (scanf, getchar, fgets)…"}
           value={stdin}
           onChange={(e) => { workspaceStore.getState().setStdin(e.target.value); }}
         />

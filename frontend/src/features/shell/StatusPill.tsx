@@ -1,6 +1,9 @@
 import { AlertTriangle, CheckCircle2, CircleDashed, FileInput, Loader2, Radio, XCircle } from "lucide-react";
 import { cn } from "../../lib/cn";
+import { IS_DEMO_MODE } from "../../lib/demoMode";
 import { useTrace } from "../../session/traceStore";
+import { DEMO_LOADING_LABEL, DEMO_REPLAY_LABEL } from "../demo/demoCopy";
+import { useDemo } from "../demo/demoLoader";
 
 export function StatusPill() {
   const status = useTrace((s) => s.status);
@@ -8,11 +11,16 @@ export function StatusPill() {
   const retry = useTrace((s) => s.retry);
   const completion = useTrace((s) => s.completion);
   const origin = useTrace((s) => s.origin);
+  const demoLoading = useDemo((s) => IS_DEMO_MODE && s.status === "loading");
 
   const view = (() => {
+    if (demoLoading) {
+      return { icon: <Loader2 className="size-3.5 animate-spin" />, text: DEMO_LOADING_LABEL, tone: "border-sky-700/70 text-sky-300" };
+    }
     if (origin === "import") {
       const signal = completion?.signal ? ` · ${completion.signal}` : "";
-      return { icon: <FileInput className="size-3.5" />, text: `Imported · ${String(frames)} steps${signal}`, tone: "border-sky-600/70 text-sky-200" };
+      const label = IS_DEMO_MODE ? DEMO_REPLAY_LABEL : "Imported";
+      return { icon: <FileInput className="size-3.5" />, text: `${label} · ${String(frames)} steps${signal}`, tone: "border-sky-600/70 text-sky-200" };
     }
     switch (status) {
       case "idle":

@@ -25,9 +25,12 @@ import { Dropdown } from "../../components/Dropdown";
 import type { DropdownOption } from "../../components/dropdownOptions";
 import { IconButton } from "../../components/IconButton";
 import { cn } from "../../lib/cn";
+import { IS_DEMO_MODE } from "../../lib/demoMode";
 import { useEditorRequests } from "../../session/editorStore";
 import { MAX_SPEED_MS, MIN_SPEED_MS, selectIsLive, traceStore, useTrace } from "../../session/traceStore";
 import { useWorkspace, workspaceStore } from "../../session/workspaceStore";
+import { DEMO_TRACE_MODE_HINT } from "../demo/demoCopy";
+import { DemoRunSlot } from "../demo/DemoRunSlot";
 import { RecordingMenu } from "../recording/RecordingMenu";
 import { continueToNextBreakpoint, reverseContinueToBreakpoint, runToCursor, runToCursorState, useBreakpointHits } from "./breakpointActions";
 import { shortcutLabel } from "./shortcuts";
@@ -62,10 +65,26 @@ export function ExecutionBar({ onRun }: ExecutionBarProps) {
   const atStart = cursor <= 0;
   const atEnd = cursor >= frameCount - 1;
 
+  const traceModeControl = (
+    <Dropdown
+      className="w-40"
+      label="Trace granularity"
+      caption="Trace"
+      title={IS_DEMO_MODE ? DEMO_TRACE_MODE_HINT : "Granularity the backend records: step into user functions, or treat each call as one step"}
+      value={traceMode}
+      options={TRACE_MODES}
+      disabled={live || IS_DEMO_MODE}
+      valueClassName="font-mono"
+      onChange={actions.setTraceMode}
+    />
+  );
+
   return (
     <div className="shrink-0 border-b border-line bg-panel">
       <div className="flex flex-wrap items-center gap-2 px-3 py-2">
-        {live ? (
+        {IS_DEMO_MODE ? (
+          <DemoRunSlot />
+        ) : live ? (
           <IconButton
             tone="danger"
             showLabel
@@ -84,17 +103,13 @@ export function ExecutionBar({ onRun }: ExecutionBarProps) {
           />
         )}
 
-        <Dropdown
-          className="w-40"
-          label="Trace granularity"
-          caption="Trace"
-          title="Granularity the backend records: step into user functions, or treat each call as one step"
-          value={traceMode}
-          options={TRACE_MODES}
-          disabled={live}
-          valueClassName="font-mono"
-          onChange={actions.setTraceMode}
-        />
+        {IS_DEMO_MODE ? (
+          <span className="inline-flex" title={DEMO_TRACE_MODE_HINT}>
+            {traceModeControl}
+          </span>
+        ) : (
+          traceModeControl
+        )}
 
         <div className="mx-1 h-5 w-px bg-line" />
 
