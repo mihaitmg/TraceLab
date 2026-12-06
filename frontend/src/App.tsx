@@ -143,6 +143,7 @@ export function App() {
           <div className="relative min-h-0 flex-1">
             <CodeEditor
               code={code}
+              sourceName={sourceName}
               onChange={(next) => { workspaceStore.getState().setCode(next); }}
               activeLine={frame?.line ?? null}
               previousLine={previous?.line ?? null}

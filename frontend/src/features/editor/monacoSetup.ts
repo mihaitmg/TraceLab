@@ -1,6 +1,9 @@
 /**
  * Bundle Monaco locally (no CDN loader): only the editor core, the C tokenizer and the
- * editing features a C source view needs, plus the base editor worker.
+ * editing features a C source view needs, plus the base editor worker. C IntelliSense needs
+ * three contributions: the suggest widget (`suggestController`; `features/suggest/register`
+ * would only bring inline completions), parameter hints for signature help, and the snippet
+ * controller that inserts snippet completions.
  */
 import { loader } from "@monaco-editor/react";
 import * as monaco from "monaco-editor/editor/editor.api";
@@ -22,6 +25,9 @@ import "monaco-editor/features/readOnlyMessage/register";
 import "monaco-editor/features/smartSelect/register";
 import "monaco-editor/features/wordHighlighter/register";
 import "monaco-editor/features/wordOperations/register";
+import "monaco-editor/editor/contrib/suggest/browser/suggestController";
+import "monaco-editor/features/parameterHints/register";
+import "monaco-editor/features/snippet/register";
 
 import { EDITOR_THEME, EDITOR_THEME_COLORS, EDITOR_THEME_RULES } from "./theme";
 

@@ -5,7 +5,9 @@
  * flashes, breakpoints (left lane, toggled in the gutter), execution heat (line-decoration
  * strip), dimmed blocks with no recorded stop, the active line's inline values and hover
  * values of the current stop. Debugger shortcuts are bound
- * while the editor has focus, and the caret line is reported for run-to-cursor.
+ * while the editor has focus, and the caret line is reported for run-to-cursor. C
+ * IntelliSense (completions and signature help, see useCIntellisense.ts) works while the
+ * buffer is editable; turning read-only closes any open suggest or parameter-hints widget.
  */
 import Editor, { type OnMount } from "@monaco-editor/react";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -18,9 +20,11 @@ import { EDITOR_KEYBINDINGS } from "../controls/shortcuts";
 import type { LineRange } from "./codeBlocks";
 import type { LineHeat } from "./coverage";
 import { auditLayer, executionLayer, flashLayer, heatLayer, inlineValuesLayer, laneReservationLayer, safetyLayer, unreachedLayer } from "./decorations";
+import { editorOptions } from "./editorOptions";
 import type { HoverResolver } from "./hoverValues";
 import type { InlineValue } from "./inlineValues";
 import { useBreakpointGutter } from "./useBreakpointGutter";
+import { useCIntellisense } from "./useCIntellisense";
 import { useDecorationLayer } from "./useDecorationLayer";
 import { useValueHover } from "./useValueHover";
 
@@ -34,6 +38,8 @@ const LANE_RESERVATION = laneReservationLayer();
 
 export interface CodeEditorProps {
   code: string;
+  /** The buffer's source file name; symbol indexes are kept per file. */
+  sourceName: string;
   onChange: (code: string) => void;
   activeLine: number | null;
   /** The previous stop's line, drawn faintly so jumps between lines are easy to follow. */
@@ -69,6 +75,7 @@ const countLines = (code: string): number => splitLines(code).length;
 
 export function CodeEditor({
   code,
+  sourceName,
   onChange,
   activeLine,
   previousLine,
@@ -170,7 +177,16 @@ export function CodeEditor({
   useDecorationLayer(editor, dimmed);
   useDecorationLayer(editor, values);
   useValueHover(editor, resolveHover);
+  useCIntellisense(editor, sourceName);
   useBreakpointGutter(editor, { lines: breakpoints, activeLine, onChange: onBreakpointsChange });
+
+  // A widget open when the buffer locks (Ctrl+Enter starts a trace) closes with it: Monaco
+  // stops new suggestions on a read-only editor but leaves open ones on screen.
+  useEffect(() => {
+    if (!editor || !readOnly) return;
+    editor.trigger("tracelab", "hideSuggestWidget", null);
+    editor.trigger("tracelab", "closeParameterHints", null);
+  }, [editor, readOnly]);
 
   useEffect(() => {
     if (!editor || activeLine === null || activeLine < 1 || activeLine > countLines(code)) return;
@@ -201,25 +217,7 @@ export function CodeEditor({
       }}
       onMount={handleMount}
       loading={<div className="p-4 font-mono text-xs text-slate-500">Loading editor…</div>}
-      options={{
-        readOnly,
-        readOnlyMessage: { value: readOnlyMessage },
-        fontSize: 13.5,
-        fontFamily: "var(--font-mono)",
-        fontLigatures: true,
-        glyphMargin: true,
-        lineDecorationsWidth: 14,
-        lineNumbersMinChars: 3,
-        minimap: { enabled: false },
-        scrollBeyondLastLine: false,
-        smoothScrolling: true,
-        cursorBlinking: "smooth",
-        renderLineHighlight: readOnly ? "none" : "line",
-        padding: { top: 12, bottom: 12 },
-        automaticLayout: true,
-        tabSize: 4,
-        fixedOverflowWidgets: true,
-      }}
+      options={editorOptions(readOnly, readOnlyMessage)}
     />
   );
 }

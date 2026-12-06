@@ -29,4 +29,19 @@ describe("Monaco setup", () => {
   it("is idempotent", () => {
     expect(setupMonaco()).toBe(setupMonaco());
   });
+
+  it("registers the suggest, parameter-hints and snippet contributions", () => {
+    const monaco = setupMonaco();
+    const host = document.createElement("div");
+    document.body.append(host);
+    const editor = monaco.editor.create(host, { value: "int x;", language: "c" });
+    try {
+      for (const id of ["editor.contrib.suggestController", "editor.controller.parameterHints", "snippetController2"]) {
+        expect(editor.getContribution(id), id).not.toBeNull();
+      }
+    } finally {
+      editor.dispose();
+      host.remove();
+    }
+  });
 });

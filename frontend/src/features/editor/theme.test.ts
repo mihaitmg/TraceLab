@@ -1,7 +1,7 @@
 import * as monaco from "monaco-editor/editor/editor.api";
 import { language } from "monaco-editor/languages/definitions/cpp/cpp.js";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { EDITOR_THEME_RULES, themeForegroundFor } from "./theme";
+import { EDITOR_THEME_COLORS, EDITOR_THEME_RULES, themeForegroundFor } from "./theme";
 
 const SAMPLE = `#include <stdio.h>
 #define CAP 8
@@ -57,5 +57,29 @@ describe("editor theme", () => {
     expect(themeForegroundFor("keywordish.cpp")).toBeNull();
     expect(themeForegroundFor("comment.doc.cpp")).toBe("7c8aa5");
     expect(themeForegroundFor("comment.cpp")).toBe("64748b");
+  });
+
+  it("styles the suggest and hover widgets", () => {
+    const widgetColors = [
+      "editorWidget.background",
+      "editorWidget.border",
+      "editorWidget.foreground",
+      "editorSuggestWidget.background",
+      "editorSuggestWidget.border",
+      "editorSuggestWidget.foreground",
+      "editorSuggestWidget.selectedBackground",
+      "editorSuggestWidget.selectedForeground",
+      "editorSuggestWidget.selectedIconForeground",
+      "editorSuggestWidget.highlightForeground",
+      "editorSuggestWidget.focusHighlightForeground",
+      "editorSuggestWidgetStatus.foreground",
+      "editorHoverWidget.background",
+      "editorHoverWidget.border",
+      "editorHoverWidget.foreground",
+      "editorHoverWidget.highlightForeground",
+      "editorHoverWidget.statusBarBackground",
+    ];
+    for (const id of widgetColors) expect(EDITOR_THEME_COLORS[id], id).toMatch(/^#[0-9a-f]{6}$/);
+    expect(EDITOR_THEME_COLORS["editorSuggestWidget.selectedBackground"]).toBe(EDITOR_THEME_COLORS["editor.selectionBackground"]);
   });
 });

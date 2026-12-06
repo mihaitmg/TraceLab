@@ -61,6 +61,24 @@ export const EDITOR_THEME_COLORS: Monaco.editor.IColors = {
   "editorGutter.background": "#0b1220",
   "editor.selectionBackground": "#1e3a5f",
   "editorIndentGuide.background1": "#1e293b",
+  // Suggest, parameter-hints and hover widgets (parameter hints use the hover-widget colours).
+  "editorWidget.background": "#0f172a",
+  "editorWidget.border": "#1e293b",
+  "editorWidget.foreground": "#e2e8f0",
+  "editorSuggestWidget.background": "#0f172a",
+  "editorSuggestWidget.border": "#1e293b",
+  "editorSuggestWidget.foreground": "#cbd5e1",
+  "editorSuggestWidget.selectedBackground": "#1e3a5f",
+  "editorSuggestWidget.selectedForeground": "#f8fafc",
+  "editorSuggestWidget.selectedIconForeground": "#f8fafc",
+  "editorSuggestWidget.highlightForeground": "#7dd3fc",
+  "editorSuggestWidget.focusHighlightForeground": "#7dd3fc",
+  "editorSuggestWidgetStatus.foreground": "#64748b",
+  "editorHoverWidget.background": "#0f172a",
+  "editorHoverWidget.border": "#1e293b",
+  "editorHoverWidget.foreground": "#e2e8f0",
+  "editorHoverWidget.highlightForeground": "#7dd3fc",
+  "editorHoverWidget.statusBarBackground": "#111a2e",
 };
 
 /**
