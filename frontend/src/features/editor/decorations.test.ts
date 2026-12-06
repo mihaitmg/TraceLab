@@ -1,6 +1,6 @@
 import * as monaco from "monaco-editor/editor/editor.api";
 import { describe, expect, it } from "vitest";
-import { auditLayer, breakpointHintLayer, breakpointLayer, executionLayer, flashLayer, heatLayer, laneReservationLayer, safetyLayer, unreachedLayer } from "./decorations";
+import { auditLayer, breakpointHintLayer, breakpointLayer, executionLayer, flashLayer, heatLayer, inlineValuesLayer, laneReservationLayer, safetyLayer, unreachedLayer } from "./decorations";
 
 /** The Monaco visual channels one decoration paints (the ownership contract of Design D1). */
 function channels(d: monaco.editor.IModelDeltaDecoration): string[] {
@@ -84,5 +84,14 @@ describe("decoration layers", () => {
     expect(dim!.range).toEqual({ startLineNumber: 2, startColumn: 1, endLineNumber: 4, endColumn: 20 });
     expect(dim!.options.inlineClassName).toBe("tl-unreached");
     expect(JSON.stringify(dim!.options.hoverMessage)).toContain("No recorded stop in this block");
+  });
+
+  it("writes inline values as injected text after the line, nothing else", () => {
+    const [value] = inlineValuesLayer({ line: 3, text: "i = 1" }, () => 12);
+    expect(channels(value!)).toEqual(["injected"]);
+    expect(value!.range).toEqual({ startLineNumber: 3, startColumn: 12, endLineNumber: 3, endColumn: 12 });
+    expect(value!.options.after).toMatchObject({ content: "  i = 1", inlineClassName: "tl-inline-values" });
+    expect(value!.options.showIfCollapsed).toBe(true);
+    expect(inlineValuesLayer(null, () => 12)).toEqual([]);
   });
 });

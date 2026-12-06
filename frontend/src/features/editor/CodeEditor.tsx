@@ -3,7 +3,8 @@
  * (see decorations.ts): the execution line (whole-line tint, right-lane arrow, ruler
  * mark), Valgrind diagnostics and live memory-safety warnings (centre lane), click-to-jump
  * flashes, breakpoints (left lane, toggled in the gutter), execution heat (line-decoration
- * strip) and dimmed blocks with no recorded stop. Debugger shortcuts are bound
+ * strip), dimmed blocks with no recorded stop, the active line's inline values and hover
+ * values of the current stop. Debugger shortcuts are bound
  * while the editor has focus, and the caret line is reported for run-to-cursor.
  */
 import Editor, { type OnMount } from "@monaco-editor/react";
@@ -16,9 +17,12 @@ import type { ShortcutAction } from "../controls/shortcuts";
 import { EDITOR_KEYBINDINGS } from "../controls/shortcuts";
 import type { LineRange } from "./codeBlocks";
 import type { LineHeat } from "./coverage";
-import { auditLayer, executionLayer, flashLayer, heatLayer, laneReservationLayer, safetyLayer, unreachedLayer } from "./decorations";
+import { auditLayer, executionLayer, flashLayer, heatLayer, inlineValuesLayer, laneReservationLayer, safetyLayer, unreachedLayer } from "./decorations";
+import type { HoverResolver } from "./hoverValues";
+import type { InlineValue } from "./inlineValues";
 import { useBreakpointGutter } from "./useBreakpointGutter";
 import { useDecorationLayer } from "./useDecorationLayer";
+import { useValueHover } from "./useValueHover";
 
 const monacoApi = setupMonaco();
 
@@ -46,6 +50,10 @@ export interface CodeEditorProps {
   heat: readonly LineHeat[];
   /** Blocks with no recorded stop (empty unless a finished recording of this code is loaded). */
   unreached: readonly LineRange[];
+  /** Values of the variables the active line mentions, at the current stop. */
+  inlineValue: InlineValue | null;
+  /** Hover values of the current stop; `null` without a recording. */
+  resolveHover: HoverResolver | null;
   /** Lines with Valgrind diagnostics for the code shown (empty when the report is outdated). */
   auditMarkers?: readonly EditorMarker[];
   /** Lines whose last execution, just before the current step, read or wrote unsafe memory. */
@@ -72,6 +80,8 @@ export function CodeEditor({
   onCursorLine,
   heat,
   unreached,
+  inlineValue,
+  resolveHover,
   auditMarkers = NO_MARKERS,
   safetyMarkers = NO_SAFETY_MARKERS,
 }: CodeEditorProps) {
@@ -124,6 +134,11 @@ export function CodeEditor({
       (line) => (lines[line - 1]?.length ?? 0) + 1,
     );
   }, [unreached, code]);
+  const values = useMemo(() => {
+    const lines = splitLines(code);
+    if (inlineValue === null || inlineValue.line > lines.length) return [];
+    return inlineValuesLayer(inlineValue, (line) => (lines[line - 1]?.length ?? 0) + 1);
+  }, [inlineValue, code]);
 
   useDecorationLayer(editor, LANE_RESERVATION);
   useDecorationLayer(editor, execution);
@@ -132,6 +147,8 @@ export function CodeEditor({
   useDecorationLayer(editor, flash);
   useDecorationLayer(editor, heatBars);
   useDecorationLayer(editor, dimmed);
+  useDecorationLayer(editor, values);
+  useValueHover(editor, resolveHover);
   useBreakpointGutter(editor, { lines: breakpoints, activeLine, onChange: onBreakpointsChange });
 
   useEffect(() => {

@@ -7,7 +7,8 @@
  *   all three reserved for the editor's lifetime so the gutter never changes width;
  * - the overview ruler: Full = execution, Right = audit, Left = safety, Center = breakpoints;
  * - the line-decoration strip: execution heat;
- * - text opacity (inline class): blocks with no recorded stop.
+ * - text opacity (inline class): blocks with no recorded stop;
+ * - injected text after the active line: its inline values.
  */
 import * as monaco from "monaco-editor/editor/editor.api";
 import type { EditorMarker } from "../audit/auditModel";
@@ -15,6 +16,7 @@ import type { SafetyMarker } from "../safety/memorySafety";
 import type { LineReveal } from "../../session/editorStore";
 import type { LineRange } from "./codeBlocks";
 import { heatTooltip, type LineHeat } from "./coverage";
+import type { InlineValue } from "./inlineValues";
 import { markdownText } from "./markdown";
 
 export type Decorations = monaco.editor.IModelDeltaDecoration[];
@@ -150,4 +152,19 @@ export function unreachedLayer(ranges: readonly LineRange[], lineMaxColumn: (lin
     range: { startLineNumber: range.startLine, startColumn: 1, endLineNumber: range.endLine, endColumn: lineMaxColumn(range.endLine) },
     options: { inlineClassName: "tl-unreached", hoverMessage: { value: UNREACHED_MESSAGE } },
   }));
+}
+
+/** The active line's values, written after its last character. */
+export function inlineValuesLayer(value: InlineValue | null, lineMaxColumn: (line: number) => number): Decorations {
+  if (value === null) return [];
+  const column = lineMaxColumn(value.line);
+  return [
+    {
+      range: { startLineNumber: value.line, startColumn: column, endLineNumber: value.line, endColumn: column },
+      options: {
+        after: { content: `  ${value.text}`, inlineClassName: "tl-inline-values", cursorStops: monaco.editor.InjectedTextCursorStops.None },
+        showIfCollapsed: true,
+      },
+    },
+  ];
 }

@@ -1,4 +1,4 @@
-import type { CompletedEvent, ExecutionSnapshot } from "../api/contracts";
+import type { ArraySnapshot, CompletedEvent, ExecutionSnapshot } from "../api/contracts";
 
 export function snapshot(step: number, overrides: Partial<ExecutionSnapshot> = {}): ExecutionSnapshot {
   return {
@@ -45,4 +45,23 @@ export function framesWithDepths(depths: number[]): ExecutionSnapshot[] {
  */
 export function trail(stops: readonly (readonly [path: string, line: number])[], file = "main.c"): ExecutionSnapshot[] {
   return stops.map(([path, line], i) => snapshot(i, { call_stack: path.split(">"), line, source_file: file }));
+}
+
+/** A 1D array snapshot owned by the outermost frame; pass `overrides` for matrices. */
+export function arraySnapshot(name: string, elements: (number | string)[], overrides: Partial<ArraySnapshot> = {}): ArraySnapshot {
+  return {
+    name,
+    type: `int[${String(elements.length)}]`,
+    kind: "array",
+    element_type: "int",
+    is_compound: false,
+    capacity: null,
+    elements,
+    dimensions: null,
+    rows: null,
+    access: null,
+    active_indices: {},
+    frame_depth: 0,
+    ...overrides,
+  };
 }

@@ -154,6 +154,8 @@ export function App() {
               onCursorLine={onCursorLine}
               heat={overlays.heat}
               unreached={overlays.unreached}
+              inlineValue={overlays.inlineValue}
+              resolveHover={overlays.resolveHover}
               auditMarkers={auditMarkers}
               safetyMarkers={liveMarkers}
             />
