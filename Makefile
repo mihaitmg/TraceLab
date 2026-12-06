@@ -10,7 +10,7 @@ UV       := uv --directory $(BACKEND)
 .PHONY: help setup be-setup fe-setup \
         be-lint be-format be-type be-test-unit be-test-int be-test \
         fe-lint fe-type fe-test fe-build \
-        demo-recordings \
+        demo-recordings fe-build-demo fe-preview-demo \
         contracts contracts-check docker-test docker-test-int docker-build docker-run \
         docker-stop docker-save docker-smoke dev-check dev-setup dev ci
 
@@ -76,6 +76,12 @@ demo-recordings: ## Re-trace every preset into frontend/public/recordings (needs
 	SOURCE_DATE_EPOCH=$$(git log -1 --format=%ct -- $(FRONTEND)/src/presets/c) \
 		$(UV) run python scripts/generate_demo_recordings.py \
 		$(CURDIR)/$(FRONTEND)/src/presets/c $(CURDIR)/$(FRONTEND)/public/recordings
+
+fe-build-demo: ## Static demo bundle in frontend/dist-demo (VITE_BASE_PATH, default /TraceLab/)
+	npm --prefix $(FRONTEND) run build:demo
+
+fe-preview-demo: ## Serve the static demo bundle on :4173
+	npm --prefix $(FRONTEND) run preview:demo
 
 # ---------------------------------------------------------------- docker
 # Images are built for this machine's CPU (linux/amd64 or linux/arm64) unless
@@ -159,4 +165,4 @@ dev: dev-setup ## Run backend (reload) and Vite dev servers; Ctrl+C stops both
 	$(UV) run --no-sync python scripts/dev.py --port $(DEV_BACKEND_PORT)
 
 # ---------------------------------------------------------------- aggregate
-ci:be-lint be-type be-test fe-lint fe-type fe-test fe-build contracts-check ## Every gate
+ci:be-lint be-type be-test fe-lint fe-type fe-test fe-build fe-build-demo contracts-check ## Every gate

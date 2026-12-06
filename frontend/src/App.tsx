@@ -122,7 +122,7 @@ export function App() {
     <div className="flex h-full w-full flex-col overflow-hidden bg-canvas text-slate-100">
       <header className="flex h-12 shrink-0 items-center gap-3 border-b border-line bg-panel px-4">
         <div className="flex items-center gap-2">
-          <img src="/favicon.svg" alt="" className="size-6" />
+          <img src={`${import.meta.env.BASE_URL}favicon.svg`} alt="" className="size-6" />
           <h1 className="font-mono text-sm font-bold tracking-tight text-white">TraceLab</h1>
           <span className="hidden rounded border border-slate-700 bg-slate-800/80 px-1.5 py-0.5 font-mono text-[10px] text-sky-300 md:inline">
             gcc -g3 -O0 · GDB/MI · DWARF

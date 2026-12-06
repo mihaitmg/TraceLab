@@ -19,4 +19,7 @@ dist
 
 **/node_modules
 frontend/dist
+frontend/dist-demo
+# Static demo recordings: the image serves the normal bundle, which never ships them.
+frontend/public/recordings
 frontend/.vite
