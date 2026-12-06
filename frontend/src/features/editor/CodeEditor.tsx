@@ -4,8 +4,8 @@
  * mark), Valgrind diagnostics and live memory-safety warnings (centre lane), click-to-jump
  * flashes, breakpoints (left lane, toggled in the gutter), execution heat (line-decoration
  * strip), dimmed blocks with no recorded stop, the active line's inline values and hover
- * values of the current stop. Debugger shortcuts are bound
- * while the editor has focus, and the caret line is reported for run-to-cursor. C
+ * values of the current stop (else the word's static declaration). Debugger shortcuts are
+ * bound while the editor has focus, and the caret line is reported for run-to-cursor. C
  * IntelliSense (completions and signature help, see useCIntellisense.ts) works while the
  * buffer is editable; turning read-only closes any open suggest or parameter-hints widget.
  */
@@ -176,7 +176,7 @@ export function CodeEditor({
   useDecorationLayer(editor, heatBars);
   useDecorationLayer(editor, dimmed);
   useDecorationLayer(editor, values);
-  useValueHover(editor, resolveHover);
+  useValueHover(editor, resolveHover, sourceName);
   useCIntellisense(editor, sourceName);
   useBreakpointGutter(editor, { lines: breakpoints, activeLine, onChange: onBreakpointsChange });
 
