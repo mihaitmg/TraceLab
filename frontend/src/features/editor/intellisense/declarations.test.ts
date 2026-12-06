@@ -156,6 +156,12 @@ describe("parseDeclaration", () => {
     expect(formatSignature(f).label).toBe("void f(int (*p)[4], size_t n)");
   });
 
+  it("keeps an explicit (void) parameter list in function pointer types", () => {
+    expect(decl("void (*cb)(void);")!.declarators[0]!.type.text).toBe("void (*)(void)");
+    expect(decl("int (*legacy)();")!.declarators[0]!.type.text).toBe("int (*)()");
+    expect(formatSignature(parsePrototype("int atexit(void (*func)(void))")!).label).toBe("int atexit(void (*func)(void))");
+  });
+
   it("rejects statements that are not declarations", () => {
     for (const s of ["return x;", "x = 1;", "curr->next = n;", 'printf("%d", x);', "x++;", "sizeof(int);", "goto end;"]) {
       expect(decl(s)).toBeNull();

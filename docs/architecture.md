@@ -541,7 +541,7 @@ Testing Library. Monaco and Cytoscape are split into their own chunks.
 | `lib/` | `cn.ts`, `format.ts` (value classification), `cLexer.ts` (comment-, literal- and directive-aware C tokens with positions), `cCursor.ts` (lexical and directive context at a caret), `cDirectives.ts` (`#include` and `#define` scan) |
 | `session/` | `traceStore.ts`, `runFailure.ts` (terminal event or refused import → banner model), `navigation.ts`, `frames.ts`, `auditStore.ts`, `workspaceStore.ts`, `editorStore.ts`, `breakpoints.ts` (`(file, line)` lists, edit remapping), `sourceFiles.ts` (recorded file → editor buffer seam) |
 | `features/editor/` | `CodeEditor` (Monaco, read-only while a trace is loaded), `monacoSetup.ts`, `theme.ts`, `decorations.ts` (one builder per layer), `useDecorationLayer`, `useBreakpointGutter`, `codeBlocks.ts`, `coverage.ts` (heat, unreached blocks), `inlineValues.ts`, `hoverValues.ts`, `useValueHover` (runtime value, else static declaration), `useEditorOverlays`, `editorOptions.ts`, `cProviders.ts` (completion and signature-help adapters), `useCIntellisense` |
-| `features/editor/intellisense/` | The Monaco-free C IntelliSense engine ([§5.9](#59-c-intellisense)): `types.ts`, `cLanguage.ts` (keywords), `tokenScan.ts`, `declarations.ts`, `symbolIndex.ts`, `scope.ts`, `memberAccess.ts`, `callContext.ts`, `libcCatalog.ts`, `cSnippets.ts`, `completions.ts`, `signatureHelp.ts`, `staticHover.ts` |
+| `features/editor/intellisense/` | The Monaco-free C IntelliSense engine ([§5.9](#59-c-intellisense)): `types.ts`, `cLanguage.ts` (keywords), `tokenScan.ts`, `declarations.ts`, `symbolIndex.ts`, `scope.ts`, `memberAccess.ts`, `callContext.ts`, `libcCatalog.ts` (lookups over the `libcEntry.ts` / `libcData*.ts` entries), `cSnippets.ts`, `completions.ts`, `signatureHelp.ts`, `staticHover.ts` |
 | `features/controls/` | `ExecutionBar`, `Timeline` with a call-depth profile and breakpoint hit ticks, `shortcuts.ts`, `breakpointActions.ts` (continue, reverse continue, run to cursor, toggle at caret), `timelineMarks.ts` |
 | `features/inspector/` | Call stack (clickable caller frames), Locals (diffs, hazard tags) and the bit inspector (`bitView.ts`, `BitInspector`) |
 | `features/recording/` | `recordingIo.ts` (export, read, import), `RecordingMenu` (export / import buttons) |
@@ -949,8 +949,8 @@ activeCall (callContext.ts) ───────┘
 
 1. A read-only editor, or a caret in a comment, string or char literal: nothing.
 2. A directive. After `#`, the ten directives (`#include` inserts `include <>` and reopens
-   the list); inside `#include <`, the 14 standard headers, each adding the `>` unless one
-   follows.
+   the list); inside `#include <`, the 16 catalog headers (15 ISO C headers and POSIX
+   `<strings.h>`), each adding the `>` unless one follows.
 3. After `.` or `->`: the fields of the receiver's type, in declaration order and never
    mixed with other symbols. `memberContextAt` types the receiver by recursive descent
    over names, members, subscripts, `*`, `&` and calls of known functions; a cast resolves
@@ -970,9 +970,21 @@ hover. Every `detail` is the C type or signature, and a library `detail` starts 
 header (`<stdlib.h> void *malloc(size_t size)`). A library entry's documentation is
 Markdown with both the description and the "Requires" note escaped (`markdownText`, as in
 signature help and hover), so `<string.h>`, `*` and `_` show literally in the suggest
-widget. The library catalog (`libcCatalog.ts`) is
-a curated list of about 160 ISO C symbols over the 14 headers, each with a prototype
-(`restrict` omitted) and a one-line description.
+widget. The library catalog (`libcCatalog.ts`) holds 447 symbols: the ISO C99/C11 contents of
+`<stdio.h>`, `<stdlib.h>`, `<string.h>`, `<math.h>`, `<ctype.h>`, `<stdint.h>`,
+`<inttypes.h>`, `<limits.h>`, `<float.h>`, `<time.h>`, `<errno.h>`, `<assert.h>`,
+`<stdbool.h>`, `<stddef.h>` and `<stdarg.h>`, plus POSIX `<strings.h>` and the POSIX string
+and I/O extensions glibc declares by default (`strdup`, `strndup`, `strnlen`, `strtok_r`,
+`getline`, `getdelim`, `dprintf`, `asprintf`). Each entry has a prototype (`restrict`
+omitted; type-generic math macros take `double`) and a one-line description. Names with a
+leading underscore, `gets`, `tmpnam`, `system`, the `float` / `long double` math variants
+and wide or multibyte characters are left out. A symbol lists every header that provides
+it: `NULL` and `size_t` name five, and every `<stdint.h>` name also lists `<inttypes.h>`,
+which includes it, so either include ranks it in tier 3. The entries live in data modules
+by header group (`libcDataIo.ts`, `libcDataString.ts`, `libcDataMath.ts`,
+`libcDataCore.ts`, `libcDataNumeric.ts`, built with the constructors in `libcEntry.ts`);
+the regular families (fixed-width integers, `PRI*` / `SCN*`, `FLT_*` / `DBL_*` / `LDBL_*`)
+are generated from tables.
 
 **Signature help.** `activeCall` scans backwards over balanced brackets to the innermost
 unclosed call and counts the commas at its top level; literals are not tokens, so the help

@@ -74,8 +74,9 @@ one that calls it `AVLNode`.
   frame that runs that function, including a caller picked in the call stack.
 - **C IntelliSense, offline.** While you edit, the editor completes struct members after
   `.` and `->` (through typedefs and forward declarations), the locals and parameters in
-  scope, your functions, types, macros and enum constants, about 160 C library symbols
-  (those whose header is not included rank last and name it), keywords, snippets,
+  scope, your functions, types, macros and enum constants, about 450 C library symbols
+  (ISO C99/C11 plus common POSIX string and I/O functions; those whose header is not
+  included rank last and name it), keywords, snippets,
   preprocessor directives and standard headers. Inside a call it shows the signature with
   the current parameter highlighted, and hovering a name that has no runtime value shows
   its declaration. Everything is computed in the browser from your source.
@@ -382,9 +383,12 @@ Docker and `make` variables: `TRACELAB_PORT` (host port, default `8080`),
 - Recordings open single-file programs only, made with the same wire schema (v4).
 - Editor IntelliSense is static analysis of the one buffer being edited. Macros are not
   expanded, so types or declarations produced by a macro are not followed. A cast in a
-  member receiver (`((Node *)p)->`) does not resolve. The C library catalog is a curated
-  subset of about 160 symbols, and its signatures omit `restrict`. Suggestions and
-  signatures are off while a trace is loaded.
+  member receiver (`((Node *)p)->`) does not resolve. The C library catalog covers 15 ISO
+  C headers plus POSIX `<strings.h>` and the common POSIX string and I/O extensions (about
+  450 symbols). It leaves out the `float` / `long double` math variants, wide and
+  multibyte characters, and process, signal and network calls the sandbox blocks. Its
+  signatures omit `restrict`, and type-generic math macros are shown taking `double`.
+  Suggestions and signatures are off while a trace is loaded.
 
 ## Further reading
 

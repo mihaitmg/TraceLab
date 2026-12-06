@@ -494,6 +494,37 @@ data are still keyed by `(source_file, line)` so multi-file support stays possib
   without the change, checked in Chromium), and no current description holds paired
   emphasis markers, links or backticks. A future description with Markdown syntax now
   renders literally too.
+- libc catalog expansion (M13.2 follow-up): 158 → 447 symbols (194 functions, 177
+  constants, 43 types, 33 macros) over 16 headers. That is the practical ISO C99/C11
+  content of the 15 standard headers TraceLab lists, `<stdarg.h>` new among them. Also new:
+  POSIX `<strings.h>` (`strcasecmp`, `strncasecmp`, `ffs`, also offered after
+  `#include <`), and the POSIX extensions `strdup`, `strndup`, `strnlen`, `strtok_r`,
+  `getline`, `getdelim`, `dprintf` and `asprintf`. Every `<stdint.h>` name also lists
+  `<inttypes.h>`, so `#include <inttypes.h>` ranks `uint32_t` in tier 3. Left out: names
+  with a leading underscore (so also `_Exit` and `_IOFBF` / `_IOLBF` / `_IONBF`), `gets`,
+  `tmpnam`, `system`, the `f` / `l` math variants, and wide and multibyte characters. The
+  entries moved into five data modules by header group, so `libcCatalog.ts` went from 245
+  to 47 lines. Prototypes were checked against the headers by compiling: one translation
+  unit per header includes only that header, takes the address of each function before
+  redeclaring it with the catalog prototype (gcc rejects any incompatible type), and
+  `sizeof`s each constant. All 16 units pass under `-std=gnu17` and `-std=gnu23` with gcc
+  16.2.1 / glibc 2.44, and under `-std=gnu17` (TraceLab's effective default there) in the
+  `tracelab` image (gcc 13.3, glibc 2.39). Under strict `-std=c17` only the names marked
+  POSIX or GNU are rejected. Three injected mistakes (a wrong return type, a wrong header,
+  a wrong parameter type) were each caught. Descriptions follow the local `man 3` pages.
+- Function pointer parameter lists (M13.2 follow-up): the new round-trip test (every
+  prototype must format back unchanged) found `void (*func)(void)` printed as
+  `void (*func)()`, which declares unspecified parameters before C23. The declarator
+  parser now keeps an explicit `(void)`, so `atexit` and user declarations like
+  `void (*cb)(void)` show it. `int (*f)()` stays as written.
+- Bundle (catalog follow-up), against the M13.2 escaping fix: `index-*.js` 472,753 →
+  490,498 B (+17,745 B, +3.8 %; gzip 148.67 → 153.56 kB); `monaco-*.js` unchanged. No
+  dependency was added.
+- Verified (catalog follow-up): `make fe-lint fe-type fe-test` (650 Vitest tests in 63
+  files) and `make fe-build`. In Chromium (`playwright-core` against `make dev`, 1440×900),
+  12 checks passed with no console error or warning: literal `<strings.h>`, `*timer` and
+  `[0, RAND_MAX]` in the suggest widget's details, `strings.h` and `stdarg.h` after
+  `#include <`, and signature help for `atexit`, `getline`, `va_start` and `strtoull`.
 - libc catalog (M13.2): 158 ISO C symbols over the 14 standard headers, each with a
   prototype (`restrict` omitted) and a one-line description; `errno`, `stdin`, `stdout`
   and `stderr` are prototype-less macros. A user symbol of the same name hides the libc

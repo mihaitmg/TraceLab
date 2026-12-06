@@ -205,11 +205,20 @@ function parseSpecifiers(tokens: Tokens, from: number, ctx: ParseContext, depth:
   return { isTypedef, text: words.join(" ") || "int", base: baseWords.join(" ") || "int", aggregate, end: i };
 }
 
-function parseParams(tokens: Tokens, open: number, ctx: ParseContext, depth: number): { params: ParamDecl[]; variadic: boolean; end: number } {
+interface ParsedParams {
+  params: ParamDecl[];
+  variadic: boolean;
+  /** The list was `(void)`, not `()`: they differ before C23. */
+  explicitVoid: boolean;
+  end: number;
+}
+
+function parseParams(tokens: Tokens, open: number, ctx: ParseContext, depth: number): ParsedParams {
   const { close, end } = scanGroup(tokens, open);
   const params: ParamDecl[] = [];
   let variadic = false;
-  if (depth >= MAX_DEPTH) return { params, variadic, end };
+  let explicitVoid = false;
+  if (depth >= MAX_DEPTH) return { params, variadic, explicitVoid, end };
   const stop = close ?? end;
   const slices: [number, number][] = [];
   let level = 0;
@@ -227,7 +236,11 @@ function parseParams(tokens: Tokens, open: number, ctx: ParseContext, depth: num
   for (const [a, b] of slices) {
     const slice = tokens.slice(a, b);
     const texts = slice.map((t) => t.text).join("");
-    if (slice.length === 0 || (texts === "void" && slices.length === 1)) continue;
+    if (slice.length === 0) continue;
+    if (texts === "void" && slices.length === 1) {
+      explicitVoid = true;
+      continue;
+    }
     if (texts === "...") {
       variadic = true;
       continue;
@@ -236,13 +249,13 @@ function parseParams(tokens: Tokens, open: number, ctx: ParseContext, depth: num
     const declarator = parseDeclarator(slice, spec.end, spec, ctx, depth + 1);
     params.push({ name: declarator?.name ?? null, type: declarator?.type ?? { text: spec.text, base: spec.base, pointers: 0, arrays: [] } });
   }
-  return { params, variadic, end };
+  return { params, variadic, explicitVoid, end };
 }
 
-function signatureText(params: readonly ParamDecl[], variadic: boolean): string {
+function signatureText({ params, variadic, explicitVoid }: ParsedParams): string {
   const parts = params.map((p) => formatDeclaration(p.type, p.name));
   if (variadic) parts.push("...");
-  return parts.join(", ");
+  return parts.length === 0 && explicitVoid ? "void" : parts.join(", ");
 }
 
 function parseDeclarator(tokens: Tokens, from: number, spec: Specifiers, ctx: ParseContext, depth: number): Declarator | null {
@@ -280,7 +293,7 @@ function parseDeclarator(tokens: Tokens, from: number, spec: Specifiers, ctx: Pa
     let sig = "";
     if (tokens[k]?.text === "(") {
       const params = parseParams(tokens, k, ctx, depth);
-      sig = signatureText(params.params, params.variadic);
+      sig = signatureText(params);
       k = params.end;
     }
     const type: TypeRef = { text: `${lead}${dimsText(dims)})(${sig})`, base: `${lead})(${sig})`, pointers: inner, arrays: dims };
