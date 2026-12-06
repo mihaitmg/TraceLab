@@ -22,7 +22,17 @@ import {
   type TraceConnection,
 } from "../api/traceClient";
 import { type FrameRef, inspectedDepth, retainSelection } from "./frames";
-import { clampIndex, stepBackIndex, stepIntoIndex, stepOutIndex, stepOverIndex } from "./navigation";
+import {
+  clampIndex,
+  continueIndex,
+  type FrameMatcher,
+  reverseContinueIndex,
+  runToIndex,
+  stepBackIndex,
+  stepIntoIndex,
+  stepOutIndex,
+  stepOverIndex,
+} from "./navigation";
 
 export type RunStatus = "idle" | "connecting" | "streaming" | "completed" | "failed" | "cancelled";
 
@@ -60,6 +70,12 @@ export interface TraceActions {
   stepOver: () => void;
   stepOut: () => void;
   stepBack: () => void;
+  /** Jump to the next stop that arrives at a breakpoint, or to the end of the recording. */
+  continueToBreakpoint: (matches: FrameMatcher) => void;
+  /** Jump to the previous stop that arrived at a breakpoint, or to the first stop. */
+  reverseContinue: (matches: FrameMatcher) => void;
+  /** Jump to the next arrival at a location; `false` (and no move) when there is none. */
+  runTo: (matches: FrameMatcher) => boolean;
   play: () => void;
   pause: () => void;
   togglePlay: () => void;
@@ -292,6 +308,21 @@ export function createTraceStore(deps: TraceStoreDeps = browserDeps) {
       },
       stepBack: () => {
         navigate(stepBackIndex);
+      },
+      continueToBreakpoint: (matches) => {
+        navigate((frames, cursor) => continueIndex(frames, cursor, matches));
+      },
+      reverseContinue: (matches) => {
+        navigate((frames, cursor) => reverseContinueIndex(frames, cursor, matches));
+      },
+      runTo: (matches) => {
+        flush();
+        const { frames, cursor } = get();
+        const target = runToIndex(frames, cursor, matches);
+        if (target === null) return false;
+        stopPlayTimer();
+        moveTo(target, { playing: false });
+        return true;
       },
 
       play: () => {

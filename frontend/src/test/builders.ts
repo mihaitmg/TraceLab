@@ -39,3 +39,10 @@ export function completed(totalSteps: number, overrides: Partial<CompletedEvent>
 export function framesWithDepths(depths: number[]): ExecutionSnapshot[] {
   return depths.map((depth, i) => snapshot(i, { call_stack: ["main", ...Array.from({ length: depth - 1 }, (_, k) => `f${String(k + 1)}`)] }));
 }
+
+/**
+ * Frames that walk the given `[call path, line]` stops; the path is `"main>f>g"`, leaf last.
+ */
+export function trail(stops: readonly (readonly [path: string, line: number])[], file = "main.c"): ExecutionSnapshot[] {
+  return stops.map(([path, line], i) => snapshot(i, { call_stack: path.split(">"), line, source_file: file }));
+}

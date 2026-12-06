@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import type { TraceStartRequest } from "../api/contracts";
 import type { TraceCallbacks, TraceConnection } from "../api/traceClient";
-import { completed, framesWithDepths, snapshot } from "../test/builders";
+import { completed, framesWithDepths, snapshot, trail } from "../test/builders";
+import type { FrameMatcher } from "./navigation";
 import { createTraceStore, failureFromEvent, FLUSH_INTERVAL_MS, selectCurrentFrame, selectInspectedDepth, type TraceStoreDeps } from "./traceStore";
 
 function setup() {
@@ -230,5 +231,63 @@ describe("trace store", () => {
     store.getState().reset();
     expect(current().cancel).toHaveBeenCalled();
     expect(store.getState()).toMatchObject({ status: "idle", frames: [], lastRequest: null });
+  });
+
+  describe("breakpoint navigation", () => {
+    const onLines =
+      (...lines: number[]): FrameMatcher =>
+      (f) =>
+        lines.includes(f.line);
+    const REC = trail([
+      ["main", 33],
+      ["main>qs", 24],
+      ["main>qs", 25],
+      ["main>qs>part", 11],
+      ["main>qs>part", 20],
+      ["main>qs", 25],
+      ["main>qs", 26],
+      ["main>qs>qs", 24],
+      ["main>qs", 27],
+    ]);
+    const recorded = () => {
+      const harness = setup();
+      harness.store.getState().run("x", "");
+      for (const frame of REC) harness.current().callbacks.onEvent(frame);
+      harness.current().callbacks.onEvent(completed(REC.length));
+      return harness;
+    };
+
+    it("continues to the next breakpoint hit and stops auto-play", () => {
+      const { store } = recorded();
+      store.getState().play();
+      expect(store.getState().playing).toBe(true);
+      store.getState().continueToBreakpoint(onLines(24));
+      expect(store.getState().cursor).toBe(1);
+      expect(store.getState().playing).toBe(false);
+    });
+
+    it("reverse-continues to the previous hit", () => {
+      const { store } = recorded();
+      store.getState().seek(7);
+      store.getState().reverseContinue(onLines(24));
+      expect(store.getState().cursor).toBe(1);
+    });
+
+    it("runs to a location only when it is reached later", () => {
+      const { store } = recorded();
+      expect(store.getState().runTo(onLines(99))).toBe(false);
+      expect(store.getState().cursor).toBe(0);
+      expect(store.getState().runTo(onLines(26))).toBe(true);
+      expect(store.getState().cursor).toBe(6);
+    });
+
+    it("includes frames that are still waiting to be flushed", () => {
+      const { store, current } = setup();
+      store.getState().run("x", "");
+      for (const frame of REC) current().callbacks.onEvent(frame);
+      expect(store.getState().frames).toHaveLength(0);
+      expect(store.getState().runTo(onLines(26))).toBe(true);
+      expect(store.getState().cursor).toBe(6);
+    });
   });
 });
