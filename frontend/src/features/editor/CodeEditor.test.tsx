@@ -110,6 +110,10 @@ describe("CodeEditor active line", () => {
 
   const CODE = Array.from({ length: 40 }, (_, i) => `int line${String(i + 1)};`).join("\n");
 
+  /** Lines in view at the editor's current scroll position. */
+  const visibleLines = (instance: monaco.editor.IStandaloneCodeEditor): number[] =>
+    instance.getVisibleRanges().flatMap((range) => Array.from({ length: range.endLineNumber - range.startLineNumber + 1 }, (_, i) => range.startLineNumber + i));
+
   /** Mounts a read-only editor paused on `activeLine` and returns its Monaco instance. */
   async function mountPausedAt(activeLine: number) {
     const create = monaco.editor.create;
@@ -147,7 +151,10 @@ describe("CodeEditor active line", () => {
   it("leaves a view the user scrolled away from when the editor is laid out again", async () => {
     const { instance, node } = await mountPausedAt(30);
     instance.layout({ width: 400, height: 120 });
-    expect(instance.getScrollTop()).toBeGreaterThan(0);
+    // The editor scrolls smoothly, so the reveal moves the view over the next animation frames.
+    await waitFor(() => {
+      expect(visibleLines(instance)).toContain(30);
+    });
 
     node.dispatchEvent(new WheelEvent("wheel", { deltaY: -400 }));
     instance.setScrollTop(0);
