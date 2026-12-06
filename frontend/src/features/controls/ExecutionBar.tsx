@@ -1,25 +1,34 @@
 /**
- * Run/stop, debugger stepping over the recorded trace, auto-play speed and the
- * timeline scrubber with a call-depth strip.
+ * Run/stop, debugger stepping and breakpoint navigation over the recorded trace, auto-play
+ * speed and the timeline scrubber with a call-depth strip.
  */
 import {
   ArrowDownToLine,
   ArrowUpFromLine,
+  CircleDot,
   CornerDownRight,
+  FastForward,
   Gauge,
   Loader2,
   Pause,
   Play,
+  Rewind,
   RotateCcw,
   SkipBack,
   Square,
+  TextCursorInput,
+  X,
 } from "lucide-react";
+import { useMemo } from "react";
 import type { TraceMode } from "../../api/contracts";
 import { Dropdown } from "../../components/Dropdown";
 import type { DropdownOption } from "../../components/dropdownOptions";
 import { IconButton } from "../../components/IconButton";
 import { cn } from "../../lib/cn";
+import { useEditorRequests } from "../../session/editorStore";
 import { MAX_SPEED_MS, MIN_SPEED_MS, selectIsLive, traceStore, useTrace } from "../../session/traceStore";
+import { useWorkspace, workspaceStore } from "../../session/workspaceStore";
+import { continueToNextBreakpoint, reverseContinueToBreakpoint, runToCursor, runToCursorState, useBreakpointHits } from "./breakpointActions";
 import { shortcutLabel } from "./shortcuts";
 import { Timeline } from "./Timeline";
 
@@ -40,6 +49,12 @@ export function ExecutionBar({ onRun }: ExecutionBarProps) {
   const playing = useTrace((s) => s.playing);
   const speedMs = useTrace((s) => s.speedMs);
   const traceMode = useTrace((s) => s.traceMode);
+  const frames = useTrace((s) => s.frames);
+  const breakpointCount = useWorkspace((s) => s.breakpoints.length);
+  const sourceName = useWorkspace((s) => s.sourceName);
+  const caret = useEditorRequests((s) => s.cursor);
+  const hits = useBreakpointHits();
+  const runToState = useMemo(() => runToCursorState(frames, cursor, caret, sourceName), [frames, cursor, caret, sourceName]);
   const actions = traceStore.getState();
 
   const hasFrames = frameCount > 0;
@@ -112,7 +127,52 @@ export function ExecutionBar({ onRun }: ExecutionBarProps) {
             disabled={!hasFrames || (atEnd && !live)}
             onClick={actions.stepOut}
           />
+          <div className="mx-1 h-5 w-px bg-line" />
+          <IconButton
+            label="Reverse continue"
+            shortcut={shortcutLabel("reverseContinue")}
+            icon={<Rewind className="size-4" />}
+            disabled={!hasFrames || breakpointCount === 0 || atStart}
+            onClick={reverseContinueToBreakpoint}
+          />
+          <IconButton
+            showLabel
+            label="Continue"
+            shortcut={shortcutLabel("continue")}
+            icon={<FastForward className="size-4" />}
+            disabled={!hasFrames || breakpointCount === 0 || (atEnd && !live)}
+            onClick={continueToNextBreakpoint}
+          />
+          <IconButton
+            label="Run to cursor"
+            shortcut={shortcutLabel("runToCursor")}
+            icon={<TextCursorInput className="size-4" />}
+            title={runToState.title}
+            disabled={!runToState.enabled}
+            onClick={() => {
+              runToCursor();
+            }}
+          />
         </div>
+
+        {breakpointCount > 0 && (
+          <span className="flex h-8 items-center gap-1.5 rounded-md border border-red-500/40 bg-red-950/40 pl-2 pr-1 font-mono text-[11px] text-red-200">
+            <CircleDot className="size-3.5 text-red-400" />
+            {breakpointCount} {breakpointCount === 1 ? "breakpoint" : "breakpoints"}
+            {hasFrames && ` · ${String(hits.length)} ${hits.length === 1 ? "hit" : "hits"}`}
+            <button
+              type="button"
+              aria-label="Clear all breakpoints"
+              title="Clear all breakpoints"
+              className="ml-0.5 inline-flex size-5 cursor-pointer items-center justify-center rounded text-red-300 hover:bg-red-900/60"
+              onClick={() => {
+                workspaceStore.getState().clearBreakpoints();
+              }}
+            >
+              <X className="size-3" />
+            </button>
+          </span>
+        )}
 
         <div className="ml-auto flex items-center gap-3">
           <label className="flex h-8 items-center gap-2 rounded-md border border-line bg-canvas/60 px-2.5" title={`Auto-play interval (${MIN_SPEED_MS}–${MAX_SPEED_MS} ms per step)`}>

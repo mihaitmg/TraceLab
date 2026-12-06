@@ -5,6 +5,7 @@
 import { Lock, PencilLine } from "lucide-react";
 import { useCallback, useMemo, useState } from "react";
 import { editorMarkers } from "./features/audit/auditModel";
+import { continueToNextBreakpoint, reverseContinueToBreakpoint, runToCursor, toggleBreakpointAtCursor } from "./features/controls/breakpointActions";
 import { ExecutionBar } from "./features/controls/ExecutionBar";
 import { type ShortcutAction, useGlobalShortcuts } from "./features/controls/shortcuts";
 import { CodeEditor } from "./features/editor/CodeEditor";
@@ -50,6 +51,18 @@ function dispatchShortcut(action: ShortcutAction) {
       return;
     case "togglePlay":
       trace.togglePlay();
+      return;
+    case "continue":
+      continueToNextBreakpoint();
+      return;
+    case "reverseContinue":
+      reverseContinueToBreakpoint();
+      return;
+    case "runToCursor":
+      runToCursor();
+      return;
+    case "toggleBreakpoint":
+      toggleBreakpointAtCursor();
       return;
   }
 }
