@@ -7,7 +7,7 @@
 import type { CToken } from "../../../lib/cLexer";
 import { C_KEYWORD_SET, TAG_KEYWORDS, TYPE_QUALIFIERS, TYPE_SPECIFIERS } from "./cLanguage";
 import { libcSignature, libcSymbol } from "./libcCatalog";
-import { aggregateFor, resolveTypedefs, visibleVariables } from "./scope";
+import { aggregateFor, functionNamed, resolveTypedefs, visibleVariables } from "./scope";
 import { tokensBefore } from "./tokenScan";
 import type { MemberDecl, Pos, SymbolIndex, TypeRef } from "./types";
 
@@ -153,7 +153,7 @@ class ReceiverParser {
 
   /** Return type of a user function, else of a libc function. */
   private callType(name: string): TypeRef | null {
-    const user = this.index.functions.find((f) => f.name === name);
+    const user = functionNamed(name, this.index);
     if (user) return user.returnType;
     const libc = libcSymbol(name);
     return libc ? (libcSignature(libc)?.returnType ?? null) : null;

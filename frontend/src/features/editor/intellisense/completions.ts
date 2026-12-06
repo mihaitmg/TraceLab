@@ -10,7 +10,7 @@ import { C_DIRECTIVES, C_SNIPPETS } from "./cSnippets";
 import { formatDeclaration, formatSignature } from "./declarations";
 import { LIBC_HEADERS, LIBC_SYMBOLS, libcSignature, type LibcSymbol } from "./libcCatalog";
 import { memberContextAt } from "./memberAccess";
-import { comparePos, visibleVariables } from "./scope";
+import { comparePos, functionNamed, visibleVariables } from "./scope";
 import { indexFor } from "./symbolIndex";
 import type { MemberDecl, Pos, SymbolIndex } from "./types";
 
@@ -136,7 +136,10 @@ function userCandidates(index: SymbolIndex, at: Pos, names: Set<string>): Candid
   }
   const globals = visible.filter((v) => v.kind === "global").sort((a, b) => comparePos(a.at, b.at));
   for (const v of globals) addName(2, { label: v.name, kind: "global", detail: v.type.text });
-  for (const fn of index.functions) addName(2, { label: fn.name, kind: "function", detail: formatSignature(fn).label });
+  for (const { name } of index.functions) {
+    const fn = functionNamed(name, index);
+    if (fn) addName(2, { label: name, kind: "function", detail: formatSignature(fn).label });
+  }
   const tags = new Set<string>();
   const tagged = [
     ...index.aggregates.flatMap((a) => (a.tag === null ? [] : [{ tag: a.tag, kind: a.kind, line: a.line }])),

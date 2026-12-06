@@ -930,8 +930,8 @@ activeCall (callContext.ts) ───────┘
   identifier followed by stars or qualifiers, a name and one of `; , = [ ( :`. `a * b;`
   therefore reads as a declaration, which is harmless.
 - `;` always ends a declaration, an unmatched `}` ends it without consuming the brace, and
-  the end of the input keeps the declarators parsed so far: `Node *n = malloc(` typed above
-  `int z;` loses only the rest of its own statement.
+  the end of the input keeps the declarators parsed so far. `Node *n = malloc(` typed above
+  `int z;` keeps `n` and loses `z`, because the unfinished statement runs to that `;`.
 - Aggregates are keyed `struct Tag`, or `struct @L:C` (the position of the `{`) when
   anonymous, displayed `struct {…}`. An anonymous member with no declarator is flattened
   into its parent (C11), and nested tagged bodies are registered at file level.
@@ -971,9 +971,13 @@ a curated list of about 160 ISO C symbols over the 14 headers, each with a proto
 (`restrict` omitted) and a one-line description.
 
 **Signature help.** `activeCall` scans backwards over balanced brackets to the innermost
-unclosed call and counts the commas at its top level. The callee is looked up as a user
-function, then a function-like macro, then a library function; past the last named
-parameter of a variadic function the `...` stays active.
+unclosed call and counts the commas at its top level; literals are not tokens, so the help
+stays open inside a string or char argument (`printf("‸")`) and only a comment hides it.
+The callee is looked up as a user function (its definition when there is one, else its
+prototype), then a function-like macro, then a library function; past the last named
+parameter of a variadic function the `...` stays active. Outside function bodies only
+macros are looked up, because a `(` there opens the parameter list of a function being
+declared (`void insert(int key, ‸`), never a call.
 
 **Monaco wiring.**
 

@@ -1,6 +1,6 @@
 /** Lexical visibility, typedef resolution and aggregate lookup over a `SymbolIndex`. */
 
-import type { AggregateDecl, Pos, SymbolIndex, TypeRef, VariableDecl } from "./types";
+import type { AggregateDecl, FunctionDecl, Pos, SymbolIndex, TypeRef, VariableDecl } from "./types";
 
 const MAX_TYPEDEF_HOPS = 16;
 
@@ -60,4 +60,14 @@ export function aggregateFor(base: string, index: SymbolIndex): AggregateDecl | 
     if (found === null || (found.members.length === 0 && decl.members.length > 0)) found = decl;
   }
   return found;
+}
+
+/** The definition of function `name` when the file has one, else its first prototype. */
+export function functionNamed(name: string, index: SymbolIndex): FunctionDecl | null {
+  return index.functions.find((f) => f.name === name && f.body !== null) ?? index.functions.find((f) => f.name === name) ?? null;
+}
+
+/** Whether `at` lies inside the body of a function the index knows (an unclosed body runs to the end of the file). */
+export function inFunctionBody(at: Pos, index: SymbolIndex): boolean {
+  return index.functions.some(({ body }) => body !== null && comparePos(body.start, at) < 0 && (body.end === null || comparePos(at, body.end) < 0));
 }

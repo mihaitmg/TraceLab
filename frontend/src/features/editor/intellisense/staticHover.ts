@@ -11,7 +11,7 @@ import { C_KEYWORD_SET, TAG_KEYWORDS } from "./cLanguage";
 import { formatDeclaration, formatSignature } from "./declarations";
 import { libcSignature, libcSymbol, type LibcSymbol } from "./libcCatalog";
 import { memberContextAt } from "./memberAccess";
-import { visibleVariables } from "./scope";
+import { functionNamed, visibleVariables } from "./scope";
 import { indexFor } from "./symbolIndex";
 import { tokensBefore } from "./tokenScan";
 import type { AggregateDecl, EnumDecl, SymbolIndex, VariableDecl } from "./types";
@@ -107,7 +107,7 @@ export function staticHoverAt(request: HoverRequest): string | null {
     visibleVariables(index, { line, column: wordStart }).find((v) => v.name === word);
   if (variable) return section(formatDeclaration(variable.type, variable.name), variableProse(variable));
 
-  const fn = index.functions.find((f) => f.name === word && f.body !== null) ?? index.functions.find((f) => f.name === word);
+  const fn = functionNamed(word, index);
   if (fn) return section(formatSignature(fn).label, `${fn.body === null ? "declared" : "defined"} at line ${String(fn.line)}`);
 
   const macro = index.macros.find((m) => m.name === word);

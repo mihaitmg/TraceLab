@@ -467,9 +467,16 @@ data are still keyed by `(source_file, line)` so multi-file support stays possib
   `:` (typedef-typed bit-fields). A function pointer's base type is its pointer text, so
   `fp->` never offers the return type's members. File scope tries a declaration at every
   token, function bodies only at statement starts. Prototypes and definitions are both
-  indexed; consumers prefer the definition. A local becomes visible after the end of its
+  indexed; completions, signature help, hover and receiver typing all take the definition
+  through `functionNamed`, so a textbook layout (unnamed prototypes above `main`, definitions
+  below) still shows parameter names. A local becomes visible after the end of its
   name, so `int cu` never suggests `cu` itself. Tags are a separate namespace from
   ordinary names, so `DNode` can be offered both as a struct tag and as a typedef.
+- Signature help scope (M13.2): the final review found the help hidden inside string
+  arguments (`printf("‸")`), because it was suppressed outside code; it is now hidden only
+  in comments. It also popped up for the function being declared (`void insert(int key, ‸`
+  showed `insert`'s own half-typed prototype), so outside function bodies only
+  function-like macros are looked up (`int grid[MAX(4, ‸` still gets help).
 - libc catalog (M13.2): 158 ISO C symbols over the 14 standard headers, each with a
   prototype (`restrict` omitted) and a one-line description; `errno`, `stdin`, `stdout`
   and `stderr` are prototype-less macros. A user symbol of the same name hides the libc
@@ -494,12 +501,12 @@ data are still keyed by `(source_file, line)` so multi-file support stays possib
   with `Ctrl+Z` (undoing past the edits also undid the preset load), and carets were placed
   with `Ctrl+Home` and arrow keys rather than clicks.
 - Bundle (M13.2), against M13: `monaco-*.js` 3,399,599 → 3,529,580 B (+129,981 B; gzip
-  865.36 → 899.52 kB) for the three contributions; `index-*.js` 429,331 → 472,440 B
-  (+43,109 B, +10.0 %; gzip 134.77 → 148.49 kB) for the engine and the libc catalog;
+  865.36 → 899.52 kB) for the three contributions; `index-*.js` 429,331 → 472,594 B
+  (+43,263 B, +10.1 %; gzip 134.77 → 148.60 kB) for the engine and the libc catalog;
   `monaco-*.css` 152,111 → 167,592 B (+15,481 B); `index-*.css` +36 B. No dependency was
   added.
 - Verified (M13.2): `make ci` (ruff, `mypy --strict` over 100 files, 488 backend tests at
-  90% coverage; ESLint, `tsc`, 631 Vitest tests in 61 files, Vite build, no contract
+  90% coverage; ESLint, `tsc`, 635 Vitest tests in 61 files, Vite build, no contract
   drift, wire schema still v4) and the Playwright checklist above. `Makefile`, `ci.yml` and
   `docker/` need no change: Vitest finds the new test files itself and no tool was added.
   `docs/security.md` reviewed, unchanged: no native tool, sandbox or container change. The

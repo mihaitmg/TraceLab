@@ -91,4 +91,26 @@ describe("signatureHelpAt", () => {
   it("is null for unknown callees", () => {
     expect(help("mystery(‸")).toBeNull();
   });
+
+  it("stays open inside string and char arguments", () => {
+    expect(help('printf("a, b ‸")')).toMatchObject({ label: "int printf(const char *format, ...)", activeParameter: 0 });
+    expect(help('printf("%d", x, "‸")')?.activeParameter).toBe(1);
+    expect(help("putchar('‸')")).toMatchObject({ label: "int putchar(int c)", activeParameter: 0 });
+  });
+
+  it("ignores the parameter list of a function being declared", () => {
+    const fileScope = (probe: string) => help(probe, {}, SOURCE.replace("int main(void)", "@@\nint main(void)").replace("    @@\n", ""));
+    expect(fileScope("void insert(int key, ‸")).toBeNull();
+    expect(fileScope("void insert(‸")).toBeNull();
+    expect(fileScope("int abs(‸")).toBeNull();
+    expect(fileScope("int cmp(const void *a, ‸")).toBeNull();
+    expect(fileScope("int grid[MAX(4, ‸")).toMatchObject({ label: "MAX(a, b)", activeParameter: 1 });
+    expect(signatureHelpAt({ file: "t.c", ...withCursor("void insert(int key, ‸"), readOnly: false })).toBeNull();
+  });
+
+  it("prefers a definition over an earlier prototype", () => {
+    const defined = `${SOURCE}\nint cmp(const void *left, const void *right) { return 0; }\n`;
+    expect(slices("cmp(‸")).toEqual(["const void *", "const void *"]);
+    expect(help("cmp(a, ‸", {}, defined)).toMatchObject({ label: "int cmp(const void *left, const void *right)", activeParameter: 1 });
+  });
 });

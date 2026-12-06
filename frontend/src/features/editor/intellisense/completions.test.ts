@@ -79,6 +79,12 @@ describe("completionsAt", () => {
     expect(run(at("head.‸"), { triggerCharacter: "." })).toEqual({ candidates: [], replaceFrom: 10 });
   });
 
+  it("details a function by its definition, not an earlier prototype", () => {
+    const src = at("cm‸").replace("int main(void) {", "int cmp(const void *, const void *);\nint main(void) {") + "\nint cmp(const void *left, const void *right) { return 0; }\n";
+    const found = run(src)?.candidates.filter((c) => c.label === "cmp");
+    expect(found?.map((c) => [c.kind, c.detail])).toEqual([["function", "int cmp(const void *left, const void *right)"]]);
+  });
+
   describe("identifier list", () => {
     const result = run(at("‸"));
     const find = (label: string, kind?: CandidateKind) => result?.candidates.find((c) => c.label === label && (kind === undefined || c.kind === kind));
