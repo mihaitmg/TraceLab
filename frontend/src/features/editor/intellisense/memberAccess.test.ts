@@ -80,6 +80,11 @@ describe("memberContextAt", () => {
     expect(contextAt(src)?.members.map((m) => m.name)).toEqual(["key", "next"]);
   });
 
+  it("calls of libc functions resolve", () => {
+    const src = ["struct tm { int tm_sec; int tm_min; };", "int main(void) {", "    time_t t;", "    localtime(&t)->‸", "}"].join("\n");
+    expect(contextAt(src)?.members.map((m) => m.name)).toEqual(["tm_sec", "tm_min"]);
+  });
+
   it("survives pathological receivers", () => {
     expect(() => probe(`${"(".repeat(500)}curr${")".repeat(500)}->`)).not.toThrow();
     expect(() => probe(`curr${")".repeat(50)}->`)).not.toThrow();

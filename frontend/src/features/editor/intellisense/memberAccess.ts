@@ -6,6 +6,7 @@
 
 import type { CToken } from "../../../lib/cLexer";
 import { C_KEYWORD_SET, TAG_KEYWORDS, TYPE_QUALIFIERS, TYPE_SPECIFIERS } from "./cLanguage";
+import { libcSignature, libcSymbol } from "./libcCatalog";
 import { aggregateFor, comparePos, resolveTypedefs, visibleVariables } from "./scope";
 import type { MemberDecl, Pos, SymbolIndex, TypeRef } from "./types";
 
@@ -162,8 +163,12 @@ class ReceiverParser {
     return visibleVariables(this.index, this.at).find((v) => v.name === t.text)?.type ?? null;
   }
 
+  /** Return type of a user function, else of a libc function. */
   private callType(name: string): TypeRef | null {
-    return this.index.functions.find((f) => f.name === name)?.returnType ?? null;
+    const user = this.index.functions.find((f) => f.name === name);
+    if (user) return user.returnType;
+    const libc = libcSymbol(name);
+    return libc ? (libcSignature(libc)?.returnType ?? null) : null;
   }
 
   /** `(` followed by a type name: a cast, which this evaluator does not type. */
