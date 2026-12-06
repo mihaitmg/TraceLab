@@ -1,0 +1,63 @@
+name: Pages
+
+# The static demo: a pure Node/Vite build that replays the committed preset recordings
+# (frontend/public/recordings, regenerated with `make demo-recordings`). No backend, no
+# compiler. One-time setup per repository or fork: Settings → Pages → Source: GitHub Actions.
+on:
+  push:
+    branches: [main]
+    paths: ["frontend/**", "Makefile", ".github/workflows/pages.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: false # never abort a deployment midway
+
+jobs:
+  build:
+    name: Build the static demo
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - id: pages
+        uses: actions/configure-pages@v6
+
+      - name: Install dependencies
+        run: make fe-setup
+
+      - name: Static demo bundle
+        run: make fe-build-demo
+        env:
+          # "/<repo>" for project sites, "" for user sites and custom domains: forks work as is.
+          VITE_BASE_PATH: ${{ steps.pages.outputs.base_path }}/
+          VITE_REPOSITORY_URL: ${{ github.server_url }}/${{ github.repository }}
+
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: frontend/dist-demo
+
+  deploy:
+    name: Deploy to GitHub Pages
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5

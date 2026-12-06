@@ -78,6 +78,9 @@ jobs:
       - name: Production bundle
         run: make fe-build
 
+      - name: Static demo bundle
+        run: make fe-build-demo
+
       - name: Generated wire contracts are up to date
         run: make contracts-check
 
