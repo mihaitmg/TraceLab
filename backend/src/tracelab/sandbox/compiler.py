@@ -23,15 +23,25 @@ class CompileResult:
     """gcc stderr with the workspace directory stripped from file paths."""
 
 
+def gcc_command(source_path: Path, binary_path: Path, settings: Settings) -> list[str]:
+    return [
+        "gcc",
+        *settings.gcc_flags,
+        "-o",
+        str(binary_path),
+        str(source_path),
+        *settings.gcc_link_flags,
+    ]
+
+
 def compile_c(source_code: str, workdir: Path, settings: Settings) -> CompileResult:
     source_path = workdir / SOURCE_NAME
     binary_path = workdir / BINARY_NAME
     binary_path.unlink(missing_ok=True)
     source_path.write_text(source_code, encoding="utf-8")
 
-    argv = ["gcc", *settings.gcc_flags, "-o", str(binary_path), str(source_path)]
     proc = subprocess.Popen(
-        argv,
+        gcc_command(source_path, binary_path, settings),
         cwd=workdir,
         stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,

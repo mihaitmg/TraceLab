@@ -117,7 +117,7 @@ flowchart LR
 
 | Layer | Technology | Responsibility |
 | --- | --- | --- |
-| Sandbox | gcc, `prlimit`, per-session tmpfs directories | Compile with `-g3 -O0 -no-pie`, cap every child process, clean up deterministically |
+| Sandbox | gcc, `prlimit`, per-session tmpfs directories | Compile with `-g3 -O0 -no-pie` and link libm (`-lm`), cap every child process, clean up deterministically |
 | Debugger | GDB/MI 3 over a custom non-blocking transport | Tokenized, batched commands; never changes the selected frame away from frame 0 |
 | Analysis | Pure-Python C lexical analyzers | Declarations, block scopes, subscript cursors, matrix accesses, buffer bounds, memory accesses |
 | Inspection | DWARF type resolver and heap ledger | Classify variables, read arrays, crawl the pointer graph, project the logical graph |

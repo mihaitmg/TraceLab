@@ -110,6 +110,15 @@ def test_clean_program(settings: Settings) -> None:
     assert "no leaks are possible" in result.log
 
 
+def test_math_library_calls_link_under_memcheck(settings: Settings) -> None:
+    result = audit("libm_calls.c", settings)
+    assert result.status == "completed"
+    assert result.exit_code == 0
+    assert result.stdout == "total=12.3881\n"
+    assert result.is_clean
+    assert result.errors == []
+
+
 def test_stdin_is_forwarded(settings: Settings) -> None:
     result = audit("stdin_scanf.c", settings, stdin="5 7\n")
     assert result.status == "completed"

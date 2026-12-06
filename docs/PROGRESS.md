@@ -124,6 +124,10 @@ data are still keyed by `(source_file, line)` so multi-file support stays possib
 - Integration fixtures live in `backend/tests/fixtures/c/` (AVL, Dijkstra, DSU array and
   node table, DP matrix, `int**` matrix, circular/doubly lists, quicksort, leak + UAF).
   `leak_and_uaf.c` is reusable for the M5 Memcheck tests.
+- `compile_c()` appends `Settings.gcc_link_flags` (default `-lm`) after `target.c`, for
+  traces and Memcheck audits alike. Without it, `<math.h>` calls on runtime values
+  (`sqrt(i)`, `atan2(y, x)`) failed to link (`undefined reference to 'sqrt'`); only calls
+  gcc folded to constants had worked. `libm_calls.c` covers both paths.
 - `run_memcheck(code, stdin, settings)` is synchronous and self-contained (own workspace,
   `audit-` prefix). Valgrind's text log is empty in `--xml=yes` mode, so heap totals come from
   `--xtree-memory-file` and `AuditResponse.log` is rendered by `valgrind/report.py`.

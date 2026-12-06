@@ -47,6 +47,8 @@ class Settings(BaseSettings):
         "-no-pie",
         "-Wall",
     )
+    gcc_link_flags: tuple[str, ...] = ("-lm",)
+    """Libraries passed after the source file, since the linker resolves them left to right."""
 
     # ---------------------------------------------------------- tracing budgets
     max_steps: int = 5000

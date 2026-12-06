@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 import threading
 import time
 from pathlib import Path
@@ -182,6 +183,26 @@ def test_compile_errors_are_reported_without_paths(settings: Settings) -> None:
     assert "target.c:1:" in result.diagnostics
     assert str(workdir) not in result.diagnostics
     assert not workdir.exists()
+
+
+def test_math_library_calls_link_and_trace(settings: Settings) -> None:
+    run = run_trace(fixture_source("libm_calls.c"), settings)
+    assert run.error is None
+    assert run.output == "total=12.3881\n"
+    # sqrt/atan2/pow run as single steps: the trace never stops inside libm.
+    assert {func for func, _ in run.steps} == {"main", "polar_angle"}
+
+    frame = run.frames[run.steps.index(("polar_angle", 6))]
+    by_name = {v.name: v for v in frame.variables}
+    assert by_name["x"].value is not None
+    assert by_name["angle"].value is not None
+    assert math.isclose(float(by_name["x"].value), 1.0)
+    assert math.isclose(float(by_name["angle"].value), math.atan2(1.0, 1.0))
+
+    assert run.termination is not None
+    assert run.termination.exited
+    assert run.termination.exit_code == 0
+    assert_no_leftover_processes(run)
 
 
 def test_long_recursive_trace_is_fast(settings: Settings) -> None:

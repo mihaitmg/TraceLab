@@ -73,7 +73,7 @@ sequenceDiagram
   WS->>REG: claim("trace")
   REG-->>WS: SessionHandle (or ServerBusy, close 1013)
   WS->>ENG: stream_trace (one next() per event)
-  ENG->>ENG: compile_c (gcc -g3 -O0 -no-pie)
+  ENG->>ENG: compile_c (gcc -g3 -O0 -no-pie target.c -lm)
   ENG->>GDB: setup, -break-insert -t main, -exec-run
   GDB->>INF: exec via prlimit wrapper
   loop every user-visible stop
@@ -159,8 +159,11 @@ event and its processes; nothing ever reaches into another session.
 1. **Workspace.** `session_workspace()` creates `<workspace_root>/trace-XXXX` with mode
    0700 and removes it however the block exits.
 2. **Compile.** `compile_c()` writes `target.c` and runs
-   `gcc -g3 -O0 -fno-inline -fno-omit-frame-pointer -no-pie -Wall` in its own process
-   group with rlimits and a 5 s timeout. Failure yields a `CompileErrorEvent` whose
+   `gcc -g3 -O0 -fno-inline -fno-omit-frame-pointer -no-pie -Wall -o target target.c -lm`
+   in its own process group with rlimits and a 5 s timeout. Libraries
+   (`Settings.gcc_link_flags`, default `-lm`) come after the source file because the
+   linker resolves them left to right; that is what lets `<math.h>` calls on runtime
+   values (`sqrt`, `pow`, `atan2`) link. Failure yields a `CompileErrorEvent` whose
    diagnostics have the workspace path stripped.
 3. **Session.** `GdbSession` starts `gdb --nx --quiet --interpreter=mi3 target` through
    `MiTransport`, gives the inferior a private pty, and configures GDB in one batch:
@@ -1034,7 +1037,7 @@ declaration (`int *a`, "parameter of swap()"), never a value.
 | Layer | Tooling | What it covers |
 | --- | --- | --- |
 | Backend unit | `pytest -m "not integration"` | Parsers (MI values, `ptype`, declarations, scopes, memory accesses, Valgrind XML and text), heap ledger, address windows, frame inspector and graph semantics with fakes |
-| Backend integration | `pytest -m integration`, real gcc, gdb and valgrind | C fixtures traced end to end: AVL rotations (speed, NULL guards), Dijkstra, DSU array and node table, DP and `int **` matrices, lists, quicksort, out-parameters, out-of-bounds, leaks, use-after-free, segfault, infinite loop, stdin |
+| Backend integration | `pytest -m integration`, real gcc, gdb and valgrind | C fixtures traced end to end: AVL rotations (speed, NULL guards), Dijkstra, DSU array and node table, DP and `int **` matrices, lists, quicksort, `<math.h>` calls linked against libm, out-parameters, out-of-bounds, leaks, use-after-free, segfault, infinite loop, stdin |
 | API | FastAPI `TestClient`, fake engines and auditors, plus real-toolchain API tests | Protocol, close codes, origin policy, body limits, registry, schema export |
 | Frontend | Vitest, jsdom, Testing Library | Every pure model, including the C IntelliSense engine over inline C sources; Monaco adapters against a real jsdom editor; stores with fake sockets and timers; components; fixtures recorded from real preset traces (`src/test/fixtures/*.json`) |
 | Contracts | `make contracts-check` | Generated TypeScript matches the Pydantic models |
