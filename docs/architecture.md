@@ -1062,8 +1062,10 @@ runs the real `TraceEngine` in `into` mode over every `frontend/src/presets/c/*.
 `_`. Frames and the terminal event are the events' wire JSON, exactly what `/ws/trace`
 sends, inside the format-v1 envelope of [§5.8](#58-recording-format). A preset that does
 not complete keeps its previous file and fails the run; a file without a preset is
-deleted. `SOURCE_DATE_EPOCH` (the last commit touching the presets) fixes `created_at`,
-and the traces run under a fixed environment (`PATH` and `LC_ALL=C` only), because GDB
+deleted. `SOURCE_DATE_EPOCH` (the last commit touching the presets) stamps `created_at`
+on a new or changed recording; a recording equal to the previous file apart from
+`created_at` keeps that file and its stamp, since the epoch moves with every preset
+commit. The traces run under a fixed environment (`PATH` and `LC_ALL=C` only), because GDB
 passes its environment to the program and, with ASLR off, the environment's size moves
 every stack address. An unchanged preset therefore reproduces byte for byte on the same
 machine and checkout; addresses can still differ under another glibc, kernel or `PATH`.

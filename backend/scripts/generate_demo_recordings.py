@@ -9,7 +9,8 @@ the program's input. Frames and the terminal event are the events' wire JSON, ex
 ``/ws/trace`` sends, inside the envelope the frontend's ``buildRecording`` writes (recording
 format v1), so the static demo replays them through the same strict ``parseRecording``.
 
-``SOURCE_DATE_EPOCH`` fixes ``created_at``. An unchanged preset then reproduces byte for
+``SOURCE_DATE_EPOCH`` fixes ``created_at``, and a recording whose trace did not change
+keeps its file and its earlier ``created_at``. An unchanged preset then reproduces byte for
 byte on the same machine and checkout: GDB disables ASLR, gcc links ``-no-pie`` and the
 traces run under a fixed environment (the program inherits it, and its size moves every
 stack address). Addresses can differ under another glibc, kernel or ``PATH``. A preset that
@@ -165,8 +166,11 @@ def _generate_one(source: Path, out_dir: Path, trace: Tracer, created_at: str) -
         )
     except RecordingRefused as refused:
         return Summary(preset, 0, 0, 0, str(refused))
-    data = serialize(recording).encode("utf-8")
-    (out_dir / f"{preset}{RECORDING_SUFFIX}").write_bytes(data)
+    target = out_dir / f"{preset}{RECORDING_SUFFIX}"
+    previous = target.read_bytes() if target.is_file() else None
+    data = _keeping_previous_stamp(recording, previous)
+    if data != previous:
+        target.write_bytes(data)
     return Summary(
         preset=preset,
         steps=len(recording["frames"]),
@@ -174,6 +178,30 @@ def _generate_one(source: Path, out_dir: Path, trace: Tracer, created_at: str) -
         gzip_bytes=len(gzip.compress(data, mtime=0)),
         error=None,
     )
+
+
+def _keeping_previous_stamp(recording: Mapping[str, Any], previous: bytes | None) -> bytes:
+    """The recording's bytes, under the previous file's ``created_at`` when nothing else
+    changed. The epoch moves with every preset commit, so without this a re-run would
+    restamp every unchanged recording."""
+    data = serialize(recording).encode("utf-8")
+    if previous is None or previous == data:
+        return data
+    stamp = _created_at_of(previous)
+    if stamp is None:
+        return data
+    kept = serialize({**recording, "created_at": stamp}).encode("utf-8")
+    return kept if kept == previous else data
+
+
+def _created_at_of(previous: bytes) -> str | None:
+    try:
+        parsed = json.loads(previous)
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        # Not a recording: there is no stamp to keep, and the new recording replaces it.
+        return None
+    stamp = parsed.get("created_at") if isinstance(parsed, dict) else None
+    return stamp if isinstance(stamp, str) else None
 
 
 def _kib(size: int) -> str:

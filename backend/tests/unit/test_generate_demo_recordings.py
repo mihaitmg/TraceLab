@@ -227,6 +227,64 @@ def test_generate_keeps_previous_file_when_a_preset_fails(tmp_path: Path) -> Non
     assert next(s for s in summaries if s.preset == "quicksort").error is None
 
 
+LATER = "2026-12-07T08:30:00.000Z"
+
+
+def _presets_with(tmp_path: Path, code: str) -> Path:
+    presets = tmp_path / "presets"
+    presets.mkdir(exist_ok=True)
+    (presets / "quicksort.c").write_text(code)
+    return presets
+
+
+def test_generate_leaves_an_unchanged_recording_and_its_stamp_alone(tmp_path: Path) -> None:
+    # The epoch moves whenever any preset is committed; an unchanged trace must not churn.
+    presets = _presets_with(tmp_path, "q\nr\n")
+    out = tmp_path / "recordings"
+    gen.generate(presets, out, FakeTracer(), CREATED_AT)
+    first = (out / "quicksort.tracelab.json").read_bytes()
+
+    summaries = gen.generate(presets, out, FakeTracer(), LATER)
+
+    assert (out / "quicksort.tracelab.json").read_bytes() == first
+    assert json.loads(first)["created_at"] == CREATED_AT
+    quicksort = summaries[0]
+    assert (quicksort.steps, quicksort.raw_bytes, quicksort.error) == (2, len(first), None)
+
+
+def test_generate_restamps_a_recording_whose_trace_changed(tmp_path: Path) -> None:
+    out = tmp_path / "recordings"
+    gen.generate(_presets_with(tmp_path, "q\nr\n"), out, FakeTracer(), CREATED_AT)
+
+    gen.generate(_presets_with(tmp_path, "q\nr\ns\n"), out, FakeTracer(), LATER)
+
+    recording = json.loads((out / "quicksort.tracelab.json").read_text())
+    assert recording["created_at"] == LATER
+    assert recording["sources"][0]["code"] == "q\nr\ns\n"
+    assert len(recording["frames"]) == 3
+
+
+@pytest.mark.parametrize(
+    "previous",
+    [
+        pytest.param(b"not json", id="not-json"),
+        pytest.param(b"\xff\xfe{", id="not-utf8"),
+        pytest.param(b"[]\n", id="not-an-object"),
+        pytest.param(b'{"created_at":42}\n', id="stamp-not-a-string"),
+    ],
+)
+def test_generate_replaces_a_previous_file_that_is_not_a_recording(
+    tmp_path: Path, previous: bytes
+) -> None:
+    out = tmp_path / "recordings"
+    out.mkdir()
+    (out / "quicksort.tracelab.json").write_bytes(previous)
+
+    gen.generate(_presets_with(tmp_path, "q\n"), out, FakeTracer(), LATER)
+
+    assert json.loads((out / "quicksort.tracelab.json").read_text())["created_at"] == LATER
+
+
 def test_tracing_environment_keeps_only_the_tool_path() -> None:
     shell = {"PATH": "/usr/local/bin:/usr/bin", "HOME": "/home/dev", "OLDPWD": "/somewhere"}
 

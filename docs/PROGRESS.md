@@ -619,7 +619,12 @@ data are still keyed by `(source_file, line)` so multi-file support stays possib
   | **12 files** | **2,038** | **9,384.3** | **115.2** |
 
   The Vitest budget is 6 MiB per file, 16 MiB raw and 384 KiB gzip in total. The files
-  are marked `-diff linguist-generated` in `.gitattributes`.
+  are marked `-diff linguist-generated` in `.gitattributes`. The pre-merge review found
+  that `SOURCE_DATE_EPOCH`, the last commit touching the presets, moves with every preset
+  commit: after the usual edit, regenerate, commit cycle, the next run restamped all 12
+  recordings. The generator now keeps a file that equals the new recording apart from
+  `created_at`, along with its stamp. A run with the epoch moved to 2033 leaves all 12
+  committed recordings byte-identical.
 - Demo loader and guards (M13.5): the static demo goes through `importRecording` and
   `traceStore.load` unchanged; a newer pick aborts the older download and a late result is
   dropped. Beyond the planned guards (Run and `Ctrl+Enter` through `runCurrentProgram`,
@@ -675,7 +680,7 @@ data are still keyed by `(source_file, line)` so multi-file support stays possib
   `dist-demo/` is 14.82 MB, of which 9.61 MB are the recordings (about 115 KiB over the
   wire with gzip). No dependency was added; `package-lock.json` and `uv.lock` are
   unchanged.
-- Verified (M13.5): `make ci` (ruff, `mypy --strict`, 510 backend tests at 91% coverage;
+- Verified (M13.5): `make ci` (ruff, `mypy --strict`, 516 backend tests at 91% coverage;
   ESLint, `tsc`, 695 Vitest tests in 77 files, the normal and demo Vite builds, no contract
   drift, wire schema still v4); `make docker-test` (446 unit tests in the image build, 64
   integration tests in the hardened sandbox, including the showcase);

@@ -70,8 +70,9 @@ contracts-check: contracts ## Fail if generated contracts drifted
 	git diff --exit-code -- $(FRONTEND)/src/api/contracts.gen.ts
 
 # ---------------------------------------------------------------- static demo
-# SOURCE_DATE_EPOCH (the last commit touching the presets) fixes created_at, so an
-# unchanged preset re-traces byte-identically on the same toolchain.
+# SOURCE_DATE_EPOCH (the last commit touching the presets) stamps created_at on a new or
+# changed recording; an unchanged one keeps its file and stamp, so a re-run leaves an
+# unchanged preset byte-identical on the same toolchain.
 demo-recordings: ## Re-trace every preset into frontend/public/recordings (needs gcc + gdb)
 	SOURCE_DATE_EPOCH=$$(git log -1 --format=%ct -- $(FRONTEND)/src/presets/c) \
 		$(UV) run python scripts/generate_demo_recordings.py \
