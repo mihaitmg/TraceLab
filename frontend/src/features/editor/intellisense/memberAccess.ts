@@ -7,7 +7,8 @@
 import type { CToken } from "../../../lib/cLexer";
 import { C_KEYWORD_SET, TAG_KEYWORDS, TYPE_QUALIFIERS, TYPE_SPECIFIERS } from "./cLanguage";
 import { libcSignature, libcSymbol } from "./libcCatalog";
-import { aggregateFor, comparePos, resolveTypedefs, visibleVariables } from "./scope";
+import { aggregateFor, resolveTypedefs, visibleVariables } from "./scope";
+import { tokensBefore } from "./tokenScan";
 import type { MemberDecl, Pos, SymbolIndex, TypeRef } from "./types";
 
 export interface MemberContext {
@@ -23,19 +24,6 @@ const MAX_DEPTH = 64;
 const OPENERS: Record<string, string> = { ")": "(", "]": "[", "}": "{" };
 
 const isName = (t: CToken | undefined): t is CToken => t?.kind === "identifier" && !C_KEYWORD_SET.has(t.text);
-
-/** Index after the last token that starts before `at` (tokens are in source order). */
-function tokensBefore(tokens: Tokens, at: Pos): number {
-  let lo = 0;
-  let hi = tokens.length;
-  while (lo < hi) {
-    const mid = (lo + hi) >> 1;
-    const t = tokens[mid];
-    if (t && comparePos(t, at) < 0) lo = mid + 1;
-    else hi = mid;
-  }
-  return lo;
-}
 
 /** Index of the opener matching the closer at `close`, scanning backwards; -1 when unmatched. */
 function matchBackward(tokens: Tokens, close: number): number {

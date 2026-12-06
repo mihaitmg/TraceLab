@@ -78,3 +78,16 @@ export function skipBraces(tokens: Tokens, open: number): number {
   }
   return tokens.length;
 }
+
+/** Index after the last token that starts before `at` (tokens are in source order). */
+export function tokensBefore(tokens: Tokens, at: Pick<CToken, "line" | "column">): number {
+  let lo = 0;
+  let hi = tokens.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    const t = tokens[mid];
+    if (t && (t.line < at.line || (t.line === at.line && t.column < at.column))) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
