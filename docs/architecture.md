@@ -3,7 +3,7 @@
 This document describes how a C program travels from the editor to the screen: the
 backend execution, inspection and Valgrind pipelines, the v4 wire contract between them,
 the real-time memory-safety analyzer, the frontend state, array and graph models, the
-editor overlays, and the recording file format.
+editor overlays, the recording file format, and the static demo build.
 Security controls are covered in [security.md](security.md); the reasoning behind
 individual decisions is recorded milestone by milestone in [PROGRESS.md](PROGRESS.md).
 
@@ -33,6 +33,7 @@ individual decisions is recorded milestone by milestone in [PROGRESS.md](PROGRES
    - [5.7 Editor overlays](#57-editor-overlays)
    - [5.8 Recording format](#58-recording-format)
    - [5.9 C IntelliSense](#59-c-intellisense)
+   - [5.10 Static demo mode](#510-static-demo-mode)
 6. [Testing strategy](#6-testing-strategy)
 
 ---
@@ -87,7 +88,9 @@ sequenceDiagram
 ```
 
 The audit path is simpler: `POST /api/audit` claims a slot, runs one Valgrind process in
-a worker thread and returns an `AuditResponse`.
+a worker thread and returns an `AuditResponse`. The static demo build
+([§5.10](#510-static-demo-mode)) has neither path: it fetches recordings of these streams,
+made ahead of time by the same engine, as static files.
 
 ## 3. Backend
 
@@ -540,21 +543,22 @@ Testing Library. Monaco and Cytoscape are split into their own chunks.
 
 | Path | Contents |
 | --- | --- |
-| `api/` | `contracts.gen.ts` (generated), `contracts.ts` (friendly names, runtime guards), `traceClient.ts`, `auditClient.ts`, `endpoints.ts`, `recording.ts` (recording format v1: build, serialize, strict parse) |
-| `lib/` | `cn.ts`, `format.ts` (value classification), `cLexer.ts` (comment-, literal- and directive-aware C tokens with positions), `cCursor.ts` (lexical and directive context at a caret), `cDirectives.ts` (`#include` and `#define` scan) |
+| `api/` | `contracts.gen.ts` (generated), `contracts.ts` (friendly names, runtime guards), `traceClient.ts`, `auditClient.ts`, `endpoints.ts`, `recording.ts` (recording format v1: build, serialize, strict parse), `demoRecordings.ts` (static demo: recording URL and fetch) |
+| `lib/` | `cn.ts`, `demoMode.ts` (`IS_DEMO_MODE`, `REPOSITORY_URL`), `format.ts` (value classification), `cLexer.ts` (comment-, literal- and directive-aware C tokens with positions), `cCursor.ts` (lexical and directive context at a caret), `cDirectives.ts` (`#include` and `#define` scan) |
 | `session/` | `traceStore.ts`, `runFailure.ts` (terminal event or refused import → banner model), `navigation.ts`, `frames.ts`, `auditStore.ts`, `workspaceStore.ts`, `editorStore.ts`, `breakpoints.ts` (`(file, line)` lists, edit remapping), `sourceFiles.ts` (recorded file → editor buffer seam) |
-| `features/editor/` | `CodeEditor` (Monaco, read-only while a trace is loaded), `monacoSetup.ts`, `theme.ts`, `decorations.ts` (one builder per layer), `useDecorationLayer`, `useBreakpointGutter`, `codeBlocks.ts`, `coverage.ts` (heat, unreached blocks), `inlineValues.ts`, `hoverValues.ts`, `useValueHover` (runtime value, else static declaration), `useEditorOverlays`, `editorOptions.ts`, `cProviders.ts` (completion and signature-help adapters), `useCIntellisense` |
+| `features/editor/` | `CodeEditor` (Monaco, read-only while a trace is loaded), `ReplayLock` (the *Replay* lock and *Edit source*), `monacoSetup.ts`, `theme.ts`, `decorations.ts` (one builder per layer), `useDecorationLayer`, `useBreakpointGutter`, `codeBlocks.ts`, `coverage.ts` (heat, unreached blocks), `inlineValues.ts`, `hoverValues.ts`, `useValueHover` (runtime value, else static declaration), `useEditorOverlays`, `editorOptions.ts`, `cProviders.ts` (completion and signature-help adapters), `useCIntellisense` |
 | `features/editor/intellisense/` | The Monaco-free C IntelliSense engine ([§5.9](#59-c-intellisense)): `types.ts`, `cLanguage.ts` (keywords), `tokenScan.ts`, `declarations.ts`, `symbolIndex.ts`, `scope.ts`, `memberAccess.ts`, `callContext.ts`, `libcCatalog.ts` (header list, symbol lookup, memoized signatures), `libcEntry.ts` (entry type and constructors), `libcDataIo.ts`, `libcDataString.ts`, `libcDataMath.ts`, `libcDataCore.ts`, `libcDataNumeric.ts` (the catalog entries by header group), `cSnippets.ts`, `completions.ts`, `signatureHelp.ts`, `staticHover.ts` |
-| `features/controls/` | `ExecutionBar`, `Timeline` with a call-depth profile and breakpoint hit ticks, `shortcuts.ts`, `breakpointActions.ts` (continue, reverse continue, run to cursor, toggle at caret), `timelineMarks.ts` |
+| `features/controls/` | `ExecutionBar`, `runProgram.ts` (the one Run entry point), `Timeline` with a call-depth profile and breakpoint hit ticks, `shortcuts.ts`, `breakpointActions.ts` (continue, reverse continue, run to cursor, toggle at caret), `timelineMarks.ts` |
 | `features/inspector/` | Call stack (clickable caller frames), Locals (diffs, hazard tags) and the bit inspector (`bitView.ts`, `BitInspector`) |
 | `features/recording/` | `recordingIo.ts` (export, read, import), `RecordingMenu` (export / import buttons) |
+| `features/demo/` | Static demo ([§5.10](#510-static-demo-mode)): `demoLoader.ts` (load state, stale guard, import), `demoCopy.ts`, `DemoBadge`, `DemoRunSlot`, `DemoAuditNotice` |
 | `features/arrays/` | `arrayModel.ts`, `ArrayVisualizer`, `ArrayCard`, `MatrixCard` |
 | `features/graph/` | `graphModel.ts`, `topology.ts`, `layouts.ts`, `nodeSvg.ts`, `fieldRows.ts`, `cyStyles.ts`, `cyRenderer.ts`, `useGraphCanvas.ts`, toolbar, legend, pointer badges, node inspector |
 | `features/safety/` | `memorySafety.ts`, `MemoryWarningBanner` |
 | `features/audit/` | `auditModel.ts`, `AuditPanel` |
 | `features/visualizer/`, `features/shell/`, `features/io/` | Tabbed visualizer panel (`suggestTab`), splitter, preset picker, status pill, failure banner, stdin and program output drawer |
 | `components/` | `Dropdown` (dark listbox), `ErrorBoundary`, `IconButton`, `useDismiss` / `useEscapeKey` |
-| `presets/` | Bundled C programs, each traced to completion by the backend before shipping |
+| `presets/` | Bundled C programs, each traced to completion by the backend before shipping, led by the showcase; `defaultPresetId()`; `recordings.test.ts` checks the static demo's recording of each |
 
 ### 5.2 Trace client
 
@@ -889,9 +893,9 @@ Unknown envelope keys are dropped, so additive fields need no version bump. Impo
 replaces code the user wrote (not an untouched preset, not the same source), restores
 the preset only when the recorded source is still that preset's code, clears the
 breakpoints and calls `traceStore.load`. A refused file is reported in the failure
-banner (amber, not retryable) and the loaded trace stays as it was. The M13.5 static demo
-reuses `parseRecording` and `traceStore.load` unchanged, fetching a bundled
-`.tracelab.json` instead of reading a file.
+banner (amber, not retryable) and the loaded trace stays as it was. The static demo
+([§5.10](#510-static-demo-mode)) reuses `parseRecording`, `importRecording` and
+`traceStore.load` unchanged, fetching a bundled `.tracelab.json` instead of reading a file.
 
 ### 5.9 C IntelliSense
 
@@ -1032,14 +1036,89 @@ than any backtick run they contain, and prose is Markdown-escaped. A variable th
 runtime value, such as `a` in `swap` while execution is stopped in `partition`, shows its
 declaration (`int *a`, "parameter of swap()"), never a value.
 
+### 5.10 Static demo mode
+
+A build-time flag turns the frontend into a read-only page that GitHub Pages can serve:
+no backend, no compiler, and no request beyond its own static files. It replays one
+committed recording per preset through the same import path as a user's file.
+
+**Flag and base path.** `vite build --mode demo` (`npm run build:demo`,
+`make fe-build-demo`) loads `frontend/.env.demo`: `VITE_DEMO_MODE=true` and
+`VITE_BASE_PATH=/TraceLab/`. A shell variable overrides the file, which is how the Pages
+workflow passes `configure-pages`' `base_path` (`/<repo>` for a project site, empty for a
+user site or custom domain) and `VITE_REPOSITORY_URL`, so a fork deploys under its own
+path and links its own Quickstart. `lib/demoMode.ts` exposes `IS_DEMO_MODE` (only the
+exact string `"true"`) and `REPOSITORY_URL`. `vite.config.ts` sets Vite's `base` from
+`VITE_BASE_PATH` (always ending in `/`, empty meaning `/`) and writes the demo to
+`dist-demo/`. Vite then prefixes every emitted URL with the base: the entry script, the
+favicon link, Monaco's `new Worker(...)` URL, the codicon font in Monaco's CSS, and
+`import.meta.env.BASE_URL`, which the header logo and the recording URLs use. Without it
+those requests would go to the domain root and fail under `/TraceLab/`.
+
+**Recordings.** `backend/scripts/generate_demo_recordings.py` (`make demo-recordings`)
+runs the real `TraceEngine` in `into` mode over every `frontend/src/presets/c/*.c`
+(with a sibling `<stem>.stdin` as input when one exists) and writes
+`frontend/public/recordings/<id>.tracelab.json`, where the id is the stem with `-` for
+`_`. Frames and the terminal event are the events' wire JSON, exactly what `/ws/trace`
+sends, inside the format-v1 envelope of [§5.8](#58-recording-format). A preset that does
+not complete keeps its previous file and fails the run; a file without a preset is
+deleted. `SOURCE_DATE_EPOCH` (the last commit touching the presets) fixes `created_at`,
+and the traces run under a fixed environment (`PATH` and `LC_ALL=C` only), because GDB
+passes its environment to the program and, with ASLR off, the environment's size moves
+every stack address. An unchanged preset therefore reproduces byte for byte on the same
+machine and checkout; addresses can still differ under another glibc, kernel or `PATH`.
+`presets/recordings.test.ts` parses every file with the strict parser and requires its
+`sources` to equal the preset's current code, so a preset edited without regenerating
+fails CI instead of shipping a replay of other code. It also holds the size budget
+(6 MiB per file, 16 MiB raw and 384 KiB gzip in total). The `tracelab:demo-recordings-only`
+Vite plugin deletes `recordings/` from every non-demo build after Vite copies `public/`,
+and `.dockerignore` keeps the directory out of the image's build context, so the normal
+bundle and the runtime image never carry it.
+
+**Loading.** `api/demoRecordings.ts` builds `<base>recordings/<id>.tracelab.json`
+(`encodeURIComponent` on the id) and fetches it: a non-OK status, a network `TypeError`
+or a `Content-Length` above 64 MiB becomes a `RecordingError`, an abort passes through,
+and the body goes through `parseRecording`. `features/demo/demoLoader.ts` owns a small
+store (`idle | loading | ready | failed`, plus the preset id) and one sequence per pick:
+
+1. abort the previous download;
+2. `traceStore.reset()` and `workspaceStore.loadPreset(id)`, so the source shows at once;
+3. `loading`;
+4. on success, unless a newer pick superseded this one, `importRecording(recording, () =>
+   true)` (the demo editor only ever holds an example, so nothing needs confirming) and
+   `ready`;
+5. a `RecordingError` that is still current goes to `traceStore.reportImportFailure`
+   (the amber banner) and `failed`. An abort, or a refusal that arrives after a newer
+   pick, is dropped; any other error is rethrown.
+
+`main.tsx` starts the showcase (`defaultPresetId()` is `showcase-demo` in the demo and
+`quicksort` otherwise) before React mounts, outside StrictMode's doubled effects and
+regardless of the persisted workspace. Because the trace can then load before Monaco has
+its final size, `CodeEditor` reveals the active line again on every layout change.
+
+**Guarded entry points.** Every action that would reach the backend has one choke point:
+
+| Action | Demo behaviour |
+| --- | --- |
+| Run button, `Ctrl+Enter` on the page and in the editor | `features/controls/runProgram.ts` returns early; the Run slot (`features/demo/DemoRunSlot`) shows a disabled *Run* with a tooltip, or *Load replay* when an example is selected but has no trace (after a failed download), because re-picking the selected example in the dropdown does nothing |
+| *Retry* in the failure banner | Hidden: it would reopen a trace socket |
+| *Edit source*, typing in the editor | Disabled with a tooltip (`features/editor/ReplayLock`); the editor is read-only with its own message |
+| stdin, trace granularity | Read-only textarea and disabled dropdown, each with a tooltip |
+| *Memory audit* tab | `DemoAuditNotice` replaces `AuditPanel`, so no audit request can be made |
+
+The header shows a *Static demo* badge linking to the Quickstart, and the status pill
+reads `Loading recording…`, then `Replay · N steps`. Stepping, breakpoints, the
+visualizers, the inspector, Export and Import are unchanged. All demo copy lives in
+`features/demo/demoCopy.ts`.
+
 ## 6. Testing strategy
 
 | Layer | Tooling | What it covers |
 | --- | --- | --- |
 | Backend unit | `pytest -m "not integration"` | Parsers (MI values, `ptype`, declarations, scopes, memory accesses, Valgrind XML and text), heap ledger, address windows, frame inspector and graph semantics with fakes |
-| Backend integration | `pytest -m integration`, real gcc, gdb and valgrind | C fixtures traced end to end: AVL rotations (speed, NULL guards), Dijkstra, DSU array and node table, DP and `int **` matrices, lists, quicksort, `<math.h>` calls linked against libm, out-parameters, out-of-bounds, leaks, use-after-free, segfault, infinite loop, stdin |
+| Backend integration | `pytest -m integration`, real gcc, gdb and valgrind | C fixtures traced end to end: the showcase (every visualizer, no warning, clean Memcheck), AVL rotations (speed, NULL guards), Dijkstra, DSU array and node table, DP and `int **` matrices, lists, quicksort, `<math.h>` calls linked against libm, out-parameters, out-of-bounds, leaks, use-after-free, segfault, infinite loop, stdin |
 | API | FastAPI `TestClient`, fake engines and auditors, plus real-toolchain API tests | Protocol, close codes, origin policy, body limits, registry, schema export |
-| Frontend | Vitest, jsdom, Testing Library | Every pure model, including the C IntelliSense engine over inline C sources; Monaco adapters against a real jsdom editor; stores with fake sockets and timers; components; fixtures recorded from real preset traces (`src/test/fixtures/*.json`) |
+| Frontend | Vitest, jsdom, Testing Library | Every pure model, including the C IntelliSense engine over inline C sources; Monaco adapters against a real jsdom editor; stores with fake sockets and timers; components, with demo-mode variants in `*.demo.test.tsx` files that mock `lib/demoMode`; fixtures recorded from real preset traces (`src/test/fixtures/*.json`); the committed demo recordings (strict parse, freshness against each preset, size budget) |
 | Contracts | `make contracts-check` | Generated TypeScript matches the Pydantic models |
 | Container | `make docker-test`, `make docker-smoke` | Integration tests under the runtime sandbox flags; a booted stack checked for UI assets, a full AVL trace, deterministic addresses, an audit, hardening and leftover processes |
 
@@ -1048,4 +1127,9 @@ CI ([`.github/workflows/ci.yml`](../.github/workflows/ci.yml)) runs on every pus
 Docker job (`docker-test`, `docker-smoke`, `docker-save`) runs natively on amd64, plus an
 arm64 leg that the matrix adds for public repositories only. It does not wait for the
 native jobs: the image build repeats their lint and tests, and a job skipped behind a
-failed dependency would hide every matrix leg.
+failed dependency would hide every matrix leg. The frontend job also builds the static
+demo bundle. [`.github/workflows/pages.yml`](../.github/workflows/pages.yml) deploys that
+bundle to GitHub Pages on pushes to `main` that touch the frontend (`configure-pages`,
+`upload-pages-artifact`, `deploy-pages`; `contents: read` for the build, `pages: write`
+and `id-token: write` only for the deploy job; one `pages` concurrency group that never
+cancels a deployment in progress).

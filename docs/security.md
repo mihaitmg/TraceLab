@@ -357,6 +357,21 @@ machine, with the port on loopback.
 needed), replace the profile with `seccomp=unconfined`, mount host directories into it, or
 publish the port on `0.0.0.0` without an authenticating proxy in front.
 
+**The static demo on GitHub Pages** (`.github/workflows/pages.yml`, see
+[architecture §5.10](architecture.md#510-static-demo-mode)) is a separate deployment with
+none of the risks above. It is a plain Vite bundle built with `VITE_DEMO_MODE=true`: no
+backend, no compiler, no debugger, no sandbox and no secrets. Its pages request only
+same-origin static files (the app, its fonts and the committed `recordings/*.tracelab.json`)
+and never open a WebSocket or call `/api/`; the browser checks for M13.5 confirmed both.
+The recordings are produced by `make demo-recordings` from the presets with the real
+engine, reviewed in the commit like any other file, and still parsed as untrusted input by
+the same `parseRecording` that checks user imports (size cap, envelope, wire schema
+version, frame shapes), so a damaged or hand-edited file shows an error banner instead of
+loading. They contain the presets' source and the addresses of the machine that generated
+them, nothing else. The workflow's build job only reads the repository; the deploy job alone
+holds `pages: write` and `id-token: write`. The runtime image never carries the recordings
+(`.dockerignore` and the normal Vite build both leave them out).
+
 ## 11. How the controls are verified
 
 The controls are tested, not only configured:

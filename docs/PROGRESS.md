@@ -1,7 +1,7 @@
 # TraceLab Rebuild — Progress Log
 
-**Status: rebuild complete (M0–M12.1), M13 and M13.2 done; M13.5–M16 planned.** Every
-milestone from M0 to M13.2 is done and verified; the locked roadmap for what follows is
+**Status: rebuild complete (M0–M12.1), M13, M13.2 and M13.5 done; M14–M16 planned.** Every
+milestone from M0 to M13.5 is done and verified; the locked roadmap for what follows is
 [below](#roadmap).
 The user-facing documentation is [README.md](../README.md), [architecture.md](architecture.md)
 and [security.md](security.md); this log keeps the engineering notes behind each decision.
@@ -31,7 +31,7 @@ and [security.md](security.md); this log keeps the engineering notes behind each
 | M12.1 | CI fixes: environment-aware AVL wall-clock budget, memoised DWARF field shapes, Docker job decoupled from the native jobs (no more unexpanded `Docker ${{ matrix.arch }}`), `rebuild` branch retired | ✅ |
 | M13 | Debugger-grade editor & navigation (frontend only, wire schema unchanged): complete C theme, gutter breakpoints with continue / reverse continue / run to cursor over the recording, scrub-synced heatmap and dimmed unreached blocks, inline and hover values, bitwise / IEEE 754 inspector in Locals, versioned export / import of recordings | ✅ |
 | M13.2 | C IntelliSense (frontend only, wire schema unchanged): offline scope-aware completions for members, locals, user symbols, a 447-symbol libc catalog (ISO C99/C11, POSIX `<strings.h>` and string/I/O extensions), keywords, snippets, directives and headers; signature help; static declaration hovers behind runtime values | ✅ |
-| M13.5 | Static demo: read-only preset replay for GitHub Pages on the M13 recording format | ⏳ |
+| M13.5 | Static demo for GitHub Pages (wire schema unchanged): a `VITE_DEMO_MODE` build under a configurable base path that replays committed, engine-generated recordings of every preset through the M13 import path, with every backend action disabled and explained; a multi-structure showcase preset (graph, freed queue nodes, DP matrix, recursion) proven by trace and Memcheck tests; a deterministic recording generator; a Pages workflow | ✅ |
 | M14 | Live leak detection & heap accounting (wire schema v5) | ⏳ |
 | M15 | In-GDB Python extension & recording windows (wire schema v6) | ⏳ |
 | M16 | Callgrind deterministic profiler | ⏳ |
@@ -41,8 +41,9 @@ and [security.md](security.md); this log keeps the engineering notes behind each
 Locked on 2026-12-06 after the post-M12 architecture review. Each milestone ships on its
 own branch off `main` and is verified by `make ci` plus a Playwright MCP pass on
 `make dev`. M13's design is documented in [architecture.md §5.7–5.8](architecture.md#57-editor-overlays),
-M13.2's in [§5.9](architecture.md#59-c-intellisense), and their decisions in the
-engineering notes below.
+M13.2's in [§5.9](architecture.md#59-c-intellisense), M13.5's in
+[§5.10](architecture.md#510-static-demo-mode), and their decisions in the engineering notes
+below.
 
 **M13 — Debugger-grade editor & navigation** (frontend only, no schema change)
 
@@ -72,8 +73,10 @@ change; added after M13)
 3. Signature help for user functions, function-like macros and libc.
 4. A static declaration hover behind the runtime hover value.
 
-**M13.5 — Static demo.** Read-only preset replay for GitHub Pages built on the M13
-recording format and loader; kept out of M13 to keep that milestone small.
+**M13.5 — Static demo** ✅ (done). Read-only preset replay for GitHub Pages built on the
+M13 recording format and loader; kept out of M13 to keep that milestone small. Shipped
+with a showcase preset that exercises every visualizer, a generator that records every
+preset with the real engine, and a Pages workflow that forks can reuse as is.
 
 **M14 — Live leak detection & heap accounting** (wire schema v5)
 
@@ -440,7 +443,7 @@ data are still keyed by `(source_file, line)` so multi-file support stays possib
   locals and hazards) and the terminal event, and names the first faulty field; unknown
   envelope keys are dropped. The live store now keeps the `terminal` event so an export
   carries it, and `origin` tells a loaded recording ("Imported · N steps") from a live run.
-  M13.5 reuses `parseRecording` and `traceStore.load` unchanged.
+  M13.5 reuses `parseRecording` and `traceStore.load` unchanged (it did).
 - M14 candidate, not decided (M13): sending each local's C type on the wire would let the
   bit inspector's default width be proven instead of chosen.
 - Browser verification (M13) ran Playwright directly (`playwright-core` with the
@@ -575,3 +578,98 @@ data are still keyed by `(source_file, line)` so multi-file support stays possib
   Markdown; and added unit tests for hover precedence (a runtime value over the static
   declaration) and for closing the suggest widget and parameter hints when the editor
   turns read-only.
+- Showcase preset (M13.5): `showcase_demo.c` (178 lines, 163 non-blank) is a route
+  planner: a heap adjacency-list graph (`make_graph`, `add_edge`), a BFS over a linked
+  queue whose nodes `dequeue()` frees, a Bellman-Ford DP table `dp[ROUNDS][V]`, a
+  recursive `print_route`, then `free_graph()`. It shows multi-field struct cards with
+  pointer badges, `[FREED]` queue nodes (a dangling local after `free()`, never a
+  warning), 1D arrays reached from a caller frame, a 2D matrix with `[row][col]` access,
+  a call depth of 5, a bitmask (`seen` = 0x1f), a `double` (`mean_hops` = 1.4) and a
+  `float` showing float32 rounding (`mean_weight` = 3.8333…), and dimmed guards not taken
+  on its input (both `return NULL` paths of `make_graph`, the `out of memory` exit, the
+  `unreachable` branch). Traced in `into` mode: 453 steps, no memory warning, exit 0,
+  stdout `route: 0 -> 2 -> 3 -> 4 (3 edges, cost 12)`; Memcheck clean with 14 allocations
+  and 14 frees. `backend/tests/integration/test_showcase.py` proves all of that on the
+  real toolchain (and in the hardened container through `make docker-test`), and a Vitest
+  test keeps the backend fixture byte-identical to the preset.
+- Recording generator (M13.5): `make demo-recordings` re-traces every preset with
+  `TraceEngine` and writes format-v1 recordings whose frames are the events' wire JSON.
+  The first determinism check failed: 5 of 12 files differed between two shells. GDB
+  passes its environment to the program and, with ASLR off, the environment's size moves
+  the stack, so a different `OLDPWD` or session variable shifted every stack address. The
+  script now traces under `{PATH, LC_ALL=C}` only, and two runs from shells with different
+  `OLDPWD` and a 300-byte extra variable produce identical bytes. Addresses still depend on
+  the machine (glibc, kernel, `PATH`), so a regeneration elsewhere shows address churn in
+  an otherwise unchanged preset. Recordings measured on this machine:
+
+  | Preset | Steps | Raw KiB | Gzip KiB |
+  | --- | ---: | ---: | ---: |
+  | showcase-demo | 453 | 3,590.3 | 40.6 |
+  | avl-rotations | 566 | 1,929.5 | 21.7 |
+  | dijkstra | 197 | 1,394.5 | 15.8 |
+  | dsu-parent-array | 111 | 1,032.1 | 11.0 |
+  | dsu-node-table | 121 | 788.4 | 8.8 |
+  | quicksort | 181 | 197.1 | 4.1 |
+  | matrix-min-path | 181 | 189.7 | 4.4 |
+  | circular-list | 59 | 98.6 | 2.2 |
+  | doubly-list | 49 | 81.3 | 2.2 |
+  | pointer-matrix | 52 | 35.3 | 1.7 |
+  | binary-search | 44 | 30.5 | 1.4 |
+  | leak-and-uaf | 24 | 17.2 | 1.4 |
+  | **12 files** | **2,038** | **9,384.3** | **115.2** |
+
+  The Vitest budget is 6 MiB per file, 16 MiB raw and 384 KiB gzip in total. The files
+  are marked `-diff linguist-generated` in `.gitattributes`.
+- Demo loader and guards (M13.5): the static demo goes through `importRecording` and
+  `traceStore.load` unchanged; a newer pick aborts the older download and a late result is
+  dropped. Beyond the planned guards (Run and `Ctrl+Enter` through `runCurrentProgram`,
+  *Edit source*, stdin, trace granularity, the audit tab), the failure banner's *Retry* is
+  hidden in the demo: an imported recording that ended on a connection error would
+  otherwise call `traceStore.rerun` and open a trace socket. After a failed download the
+  Run slot offers *Load replay*, because re-picking the selected example in the dropdown
+  does nothing.
+- Active line at boot (M13.5): the browser pass found the showcase's first line (126)
+  just below the editor viewport on load. The demo loads its trace before Monaco mounts,
+  so the one reveal ran against a provisional layout. `CodeEditor` now reveals the active
+  line again on every layout change (if it is outside the viewport); normal mode never had
+  an active line at mount, so it was not affected.
+- Pages workflow (M13.5): `pages.yml` builds on pushes to `main` that touch `frontend/`,
+  the `Makefile` or the workflow, and on `workflow_dispatch`. Action majors were checked
+  against each repository's latest release on 2026-12-06 (`checkout@v7`,
+  `setup-node@v7`, `configure-pages@v6`, `upload-pages-artifact@v5`, `deploy-pages@v5`)
+  and their `path`, `base_path` and `page_url` names against each `action.yml`.
+  `actionlint` 1.7.12 (the `rhysd/actionlint` image) reports no error in either workflow.
+  `ci.yml` keeps `checkout@v4` and `setup-node@v4` for now. One-time setup per repository
+  or fork: *Settings → Pages → Source: GitHub Actions*.
+- Browser verification (M13.5), `playwright-core` 1.65.2 with the installed Chromium
+  (headless, 1440×900, a fresh context per section). Demo bundle on `vite preview --mode
+  demo` (`:4173/TraceLab/`): 43 checks passed on two consecutive runs. They cover boot
+  (`Replay · 453 steps`, the active line in view, the badge linking `#quickstart`); the
+  graph in `bfs` (8 physical nodes, a 5-vertex logical graph, an Organic override kept
+  across a step, the node inspector); the `dp` matrix with `dp[0][v] -> dp[0][0]`, the 1D
+  arrays and the `main` caller frame; the bit inspector on `seen`, `mean_hops` and
+  `mean_weight`; heat, unreached blocks, inline values, a hover value and a static hover;
+  `F9` in `dequeue`, `F5`, `Shift+F5` and `Ctrl+F10`; Export
+  (`tracelab-showcase-demo-*.tracelab.json`) and re-Import; the use-after-free banner and
+  the AVL tree layout; the disabled Run, *Edit source*, stdin and audit states; and a
+  routed 404 on one recording (amber `HTTP 404` banner, *Load replay* recovers). Over the
+  whole session: no console or page error, no response of 400 or more (apart from the
+  deliberate 404), no `/ws/` or `/api/` request and no WebSocket. Normal mode, on a
+  `make dev` started for the check and stopped afterwards: 11 checks passed. Quicksort is
+  still the default, the showcase is listed first and runs live to `Finished · 453 steps`,
+  the graph, matrix and caller frames render, and its Memory audit is clean (14 of 14
+  allocations freed), with no console error.
+- Bundle (M13.5), against M13.2's final 490,498 B: the normal `index-*.js` is 500,382 B
+  (+9,884 B; gzip 154.55 kB), about half of it the showcase source and the rest the demo
+  modules, which stay in the normal bundle behind the runtime flag. `monaco-*.js` is
+  unchanged at 3,529,580 B. `dist/` is 5.21 MB and carries no recordings;
+  `dist-demo/` is 14.82 MB, of which 9.61 MB are the recordings (about 115 KiB over the
+  wire with gzip). No dependency was added; `package-lock.json` and `uv.lock` are
+  unchanged.
+- Verified (M13.5): `make ci` (ruff, `mypy --strict`, 510 backend tests at 91% coverage;
+  ESLint, `tsc`, 692 Vitest tests in 77 files, the normal and demo Vite builds, no contract
+  drift, wire schema still v4); `make docker-test` (446 unit tests in the image build, 64
+  integration tests in the hardened sandbox, including the showcase);
+  `DOCKER_CONTEXT=default make docker-smoke TRACELAB_PORT=18080` (UI, traces, audit,
+  hardening, no leftover processes); the runtime image has no `/app/static/recordings`;
+  and the Playwright checks above.

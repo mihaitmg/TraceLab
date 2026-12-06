@@ -22,6 +22,7 @@ one that calls it `AVLNode`.
 ## Contents
 
 - [Highlights](#highlights)
+- [Live static demo](#live-static-demo)
 - [Architecture at a glance](#architecture-at-a-glance)
 - [Quickstart](#quickstart)
 - [Using TraceLab](#using-tracelab)
@@ -93,6 +94,32 @@ one that calls it `AVLNode`.
 - **Hardened by default.** Programs run in a non-root, read-only container with no
   capabilities, a custom seccomp profile, `prlimit` resource caps, and a bounded
   session registry. See [docs/security.md](docs/security.md).
+
+## Live static demo
+
+[![Pages](https://github.com/mihaitmg/TraceLab/actions/workflows/pages.yml/badge.svg)](https://github.com/mihaitmg/TraceLab/actions/workflows/pages.yml)
+
+**[mihaitmg.github.io/TraceLab](https://mihaitmg.github.io/TraceLab/)** replays every
+preset in your browser, with no install and no backend. It opens on *Full showcase
+(graph, heap, DP)*, a route planner that builds an adjacency-list graph on the heap,
+runs a BFS over a linked queue whose nodes it frees, fills a Bellman-Ford DP matrix,
+prints the route recursively and frees every block.
+
+Each example is a recording of a real trace, made by the TraceLab engine
+(`make demo-recordings`) and committed with the source, so the demo shows exactly what
+a local run shows:
+
+- **Works in the demo:** stepping, play and pause, the timeline, breakpoints (`F9`,
+  `F5`, `Shift+F5`, `Ctrl+F10`), the call stack and caller frames, *Arrays & matrices*,
+  *Pointers & graph* (both views, layout overrides, the node inspector), locals and the
+  bit inspector, live memory-safety warnings, the heatmap and dimmed unreached blocks,
+  inline and hover values, and *Export* / *Import recording*.
+- **Needs the backend:** editing and running your own C, changing stdin or the trace
+  granularity, and the Valgrind *Memory audit*. In the demo these controls are disabled
+  and explain why; the *Static demo* badge links to the [Quickstart](#quickstart).
+
+The page is a static bundle: it makes no request beyond its own files, and a recording
+goes through the same strict parser as an imported file.
 
 ## Architecture at a glance
 
@@ -203,8 +230,9 @@ date.
 
 ## Using TraceLab
 
-1. **Pick a preset or write C.** The preset menu holds an AVL tree with rotations,
-   Dijkstra on adjacency lists, union-find (parent array and node table), quicksort,
+1. **Pick a preset or write C.** The preset menu opens with *Full showcase (graph, heap,
+   DP)*, which exercises every visualizer in one program, then holds an AVL tree with
+   rotations, Dijkstra on adjacency lists, union-find (parent array and node table), quicksort,
    binary search, a min-path matrix DP, an `int **` matrix, doubly and circular linked
    lists, and a leak with a use-after-free. Your source and stdin are kept in browser
    local storage. While you write, the editor suggests members, the names in scope, C
@@ -322,15 +350,27 @@ make ci             # every gate below, as CI runs it
 | `make contracts` / `contracts-check` | Regenerate `frontend/src/api/contracts.gen.ts` from the Pydantic models, or fail on drift |
 | `make docker-test` | Lint and unit tests inside the image build, then integration tests in the hardened sandbox |
 | `make docker-smoke` | Build, boot the stack, and smoke-test the UI assets, a full AVL trace, deterministic addresses, an audit, the container hardening and process cleanup |
+| `make demo-recordings` | Re-trace every preset with the real engine into `frontend/public/recordings/` (needs gcc and gdb); run it after editing a preset |
+| `make fe-build-demo` / `fe-preview-demo` | Build the static demo into `frontend/dist-demo` (base path from `VITE_BASE_PATH`, default `/TraceLab/`), or serve that exact bundle on `:4173` |
 
 The integration tests compile real C fixtures in
-[backend/tests/fixtures/c/](backend/tests/fixtures/c/): AVL rotations, Dijkstra, DSU
+[backend/tests/fixtures/c/](backend/tests/fixtures/c/): the showcase (traced and audited
+clean), AVL rotations, Dijkstra, DSU
 forests (array and node table), DP matrices, `int **` matrices, circular and doubly
 linked lists, quicksort, out-parameters, out-of-bounds accesses, Memcheck leak
 categories, leaks with use-after-free, a segfault, an infinite loop and `scanf` input.
 GitHub Actions ([.github/workflows/ci.yml](.github/workflows/ci.yml)) runs the backend
-and frontend gates, then `docker-test`, `docker-smoke` and `docker-save` natively on
-amd64, plus an arm64 leg for public repositories.
+and frontend gates (including the static demo build), then `docker-test`,
+`docker-smoke` and `docker-save` natively on amd64, plus an arm64 leg for public
+repositories.
+
+Every push to `main` that touches the frontend deploys the static demo with
+[.github/workflows/pages.yml](.github/workflows/pages.yml), a pure Node build of the
+committed recordings. A fork deploys its own copy under its own path once
+*Settings → Pages → Source* is set to *GitHub Actions*. A Vitest test fails when a
+preset changes without `make demo-recordings`, so a stale replay never ships. The
+recordings reproduce byte for byte on the same machine; heap and stack addresses can
+differ on another glibc or kernel.
 
 ### Repository layout
 
@@ -338,8 +378,9 @@ amd64, plus an arm64 leg for public repositories.
 | --- | --- |
 | [backend/src/tracelab/](backend/src/tracelab/) | `sandbox/`, `gdb/`, `dwarf/`, `analysis/`, `heap/`, `inspect/`, `valgrind/`, `trace/`, `contracts/`, `api/` |
 | [backend/tests/](backend/tests/) | `unit/`, `integration/` (real toolchain), `api/`, and the C fixtures |
-| [backend/scripts/](backend/scripts/) | `dev.py` (the `make dev` supervisor), `export_schema.py`, `smoke.py` |
-| [frontend/src/](frontend/src/) | `api/` (wire client, generated contracts, recording format), `session/` (stores), `features/` (editor, controls, inspector, arrays, graph, safety, audit, recording), `presets/` |
+| [backend/scripts/](backend/scripts/) | `dev.py` (the `make dev` supervisor), `export_schema.py`, `smoke.py`, `generate_demo_recordings.py` (`make demo-recordings`) |
+| [frontend/src/](frontend/src/) | `api/` (wire client, generated contracts, recording format, demo recordings), `session/` (stores), `features/` (editor, controls, inspector, arrays, graph, safety, audit, recording, demo), `presets/`, `lib/demoMode.ts` |
+| [frontend/public/recordings/](frontend/public/recordings/) | One generated `<preset id>.tracelab.json` per preset, replayed by the static demo only |
 | [docker/](docker/) | Multi-stage `Dockerfile`, `compose.yaml`, `entrypoint.sh`, `save-portable.sh`, `seccomp/` |
 | [docs/](docs/) | Architecture, security and the milestone log |
 
