@@ -62,6 +62,22 @@ one that calls it `AVLNode`.
   where the source proves the variable is used as a subscript of that array.
 - **Time travel.** The whole run is recorded, so step back, scrub the timeline, inspect
   a caller frame, or replay at any speed without re-running the program.
+- **Breakpoints over the recording.** Click the gutter (or press `F9`) to set
+  breakpoints, then continue, reverse continue or run to the cursor through the recorded
+  trace. A breakpoint in a recursive function stops once per activation, and breakpoints
+  follow their statements while you edit. Hits are ticked on the timeline.
+- **Execution heatmap and unreached blocks.** A gutter strip shows how often each line
+  has run up to the current step, and blocks with no recorded stop are dimmed once the
+  run has finished.
+- **Inline and hover values.** The active line ends with the values it reads
+  (`arr[j] = 43 · j = 2 · pivot = 19`), and hovering a variable shows its value in the
+  frame that runs that function, including a caller picked in the call stack.
+- **Bit inspector.** Click a numeric local to see its two's complement bits at 8, 16, 32
+  or 64 bits, or its IEEE 754 sign, exponent and fraction as a float or double, with the
+  exact decimal value stored.
+- **Export and import recordings.** Save a trace as a versioned `.tracelab.json` file and
+  replay it later without the backend. Imports are validated strictly, and a refused file
+  leaves the loaded trace untouched.
 - **Valgrind Memcheck audit.** One click gives leak categories (definitely, indirectly
   or possibly lost, still reachable), invalid reads and writes, editor markers and
   click-to-jump stack frames.
@@ -189,8 +205,11 @@ date.
    while a trace is loaded; *Edit source* unlocks it and clears the trace.
 3. **Step through the recording.** Step over, into and out work on the recorded call
    depth, and you can step back, play and pause at 40–1500 ms per step, or drag the
-   timeline. Clicking a frame in the *Call stack* panel shows that caller's locals and
-   arrays.
+   timeline. Breakpoints set in the gutter drive *Continue*, *Reverse continue* and *Run
+   to cursor*. Clicking a frame in the *Call stack* panel shows that caller's locals and
+   arrays, and clicking a numeric local opens its bits. *Export recording* saves the
+   trace and *Import recording* loads one back (it replaces the editor's code after
+   asking).
 4. **Read the visualizers.**
    - *Arrays & matrices*: bars or cells, proven index cursors, the slot a value was
      loaded from (a quicksort pivot, for example), cells changed since the previous
@@ -231,9 +250,13 @@ lengths. Valgrind still catches what the live analysis cannot follow (see
 | `Shift+F11` | Step out (run until the current function returns) |
 | `Shift+F10` | Step back |
 | `F8` | Play / pause auto-play |
+| `F5` | Continue to the next breakpoint (or the end of the recording) |
+| `Shift+F5` | Reverse continue to the previous breakpoint (or the first step) |
+| `Ctrl+F10` | Run to the cursor's line |
+| `F9` | Toggle a breakpoint on the cursor's line (in the editor) |
 
-The shortcuts work everywhere, including inside the editor and the stdin field. None
-of them types text.
+The shortcuts work everywhere, including inside the editor and the stdin field, except
+`F9`, which needs the editor's cursor. None of them types text.
 
 ## Security model
 
@@ -301,7 +324,7 @@ amd64, plus an arm64 leg for public repositories.
 | [backend/src/tracelab/](backend/src/tracelab/) | `sandbox/`, `gdb/`, `dwarf/`, `analysis/`, `heap/`, `inspect/`, `valgrind/`, `trace/`, `contracts/`, `api/` |
 | [backend/tests/](backend/tests/) | `unit/`, `integration/` (real toolchain), `api/`, and the C fixtures |
 | [backend/scripts/](backend/scripts/) | `dev.py` (the `make dev` supervisor), `export_schema.py`, `smoke.py` |
-| [frontend/src/](frontend/src/) | `api/` (wire client and generated contracts), `session/` (stores), `features/` (editor, controls, inspector, arrays, graph, safety, audit), `presets/` |
+| [frontend/src/](frontend/src/) | `api/` (wire client, generated contracts, recording format), `session/` (stores), `features/` (editor, controls, inspector, arrays, graph, safety, audit, recording), `presets/` |
 | [docker/](docker/) | Multi-stage `Dockerfile`, `compose.yaml`, `entrypoint.sh`, `save-portable.sh`, `seccomp/` |
 | [docs/](docs/) | Architecture, security and the milestone log |
 
@@ -338,12 +361,18 @@ Docker and `make` variables: `TRACELAB_PORT` (host port, default `8080`),
   48 graph nodes, 5,000 steps.
 - Valgrind auxiliary stacks (`Block was alloc'd at` / `free'd at`) are not parsed into
   frames yet. The text line is kept.
+- C types are not part of the recording, so the bit inspector's width is your choice.
+  It warns when the value does not fit that width or is an integer beyond 2^53 (already
+  rounded on the wire). Values recorded as `∞` cannot be inspected.
+- Dimmed blocks mean *no recorded stop*, not *unreachable*: calls made from library code
+  (a `qsort` comparator) and every call in `over` mode leave no stops.
+- Recordings open single-file programs only, made with the same wire schema (v4).
 
 ## Further reading
 
 - [docs/architecture.md](docs/architecture.md): the execution, inspection and Valgrind
   pipelines, the v4 wire contract, the memory-safety analyzer, the frontend stores, the
-  array model and the graph layout engine.
+  array model, the graph layout engine, the editor overlays and the recording format.
 - [docs/security.md](docs/security.md): the threat model, seccomp, `prlimit`, container
   hardening and the session registry.
 - [docs/PROGRESS.md](docs/PROGRESS.md): the milestone log, with the engineering notes

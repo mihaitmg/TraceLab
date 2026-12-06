@@ -2,7 +2,8 @@
 
 This document describes how a C program travels from the editor to the screen: the
 backend execution, inspection and Valgrind pipelines, the v4 wire contract between them,
-the real-time memory-safety analyzer, and the frontend state, array and graph models.
+the real-time memory-safety analyzer, the frontend state, array and graph models, the
+editor overlays, and the recording file format.
 Security controls are covered in [security.md](security.md); the reasoning behind
 individual decisions is recorded milestone by milestone in [PROGRESS.md](PROGRESS.md).
 
@@ -29,6 +30,8 @@ individual decisions is recorded milestone by milestone in [PROGRESS.md](PROGRES
    - [5.4 Array and matrix model](#54-array-and-matrix-model)
    - [5.5 Graph model and Cytoscape layout engine](#55-graph-model-and-cytoscape-layout-engine)
    - [5.6 Memory-safety and audit views](#56-memory-safety-and-audit-views)
+   - [5.7 Editor overlays](#57-editor-overlays)
+   - [5.8 Recording format](#58-recording-format)
 6. [Testing strategy](#6-testing-strategy)
 
 ---
@@ -533,17 +536,19 @@ Testing Library. Monaco and Cytoscape are split into their own chunks.
 
 | Path | Contents |
 | --- | --- |
-| `api/` | `contracts.gen.ts` (generated), `contracts.ts` (friendly names, runtime guards), `traceClient.ts`, `auditClient.ts`, `endpoints.ts` |
-| `session/` | `traceStore.ts`, `navigation.ts`, `frames.ts`, `auditStore.ts`, `workspaceStore.ts`, `editorStore.ts` |
-| `features/editor/` | `CodeEditor` (Monaco, read-only while a trace is loaded, audit and safety markers), `monacoSetup.ts` |
-| `features/controls/` | `ExecutionBar`, `Timeline` with a call-depth profile, `shortcuts.ts` |
-| `features/inspector/` | Call stack (clickable caller frames) and Locals (diffs, hazard tags) |
+| `api/` | `contracts.gen.ts` (generated), `contracts.ts` (friendly names, runtime guards), `traceClient.ts`, `auditClient.ts`, `endpoints.ts`, `recording.ts` (recording format v1: build, serialize, strict parse) |
+| `lib/` | `cn.ts`, `format.ts` (value classification), `cLexer.ts` (comment-, literal- and directive-aware C tokens with positions) |
+| `session/` | `traceStore.ts`, `runFailure.ts` (terminal event or refused import → banner model), `navigation.ts`, `frames.ts`, `auditStore.ts`, `workspaceStore.ts`, `editorStore.ts`, `breakpoints.ts` (`(file, line)` lists, edit remapping), `sourceFiles.ts` (recorded file → editor buffer seam) |
+| `features/editor/` | `CodeEditor` (Monaco, read-only while a trace is loaded), `monacoSetup.ts`, `theme.ts`, `decorations.ts` (one builder per layer), `useDecorationLayer`, `useBreakpointGutter`, `codeBlocks.ts`, `coverage.ts` (heat, unreached blocks), `inlineValues.ts`, `hoverValues.ts`, `useValueHover`, `useEditorOverlays` |
+| `features/controls/` | `ExecutionBar`, `Timeline` with a call-depth profile and breakpoint hit ticks, `shortcuts.ts`, `breakpointActions.ts` (continue, reverse continue, run to cursor, toggle at caret), `timelineMarks.ts` |
+| `features/inspector/` | Call stack (clickable caller frames), Locals (diffs, hazard tags) and the bit inspector (`bitView.ts`, `BitInspector`) |
+| `features/recording/` | `recordingIo.ts` (export, read, import), `RecordingMenu` (export / import buttons) |
 | `features/arrays/` | `arrayModel.ts`, `ArrayVisualizer`, `ArrayCard`, `MatrixCard` |
 | `features/graph/` | `graphModel.ts`, `topology.ts`, `layouts.ts`, `nodeSvg.ts`, `fieldRows.ts`, `cyStyles.ts`, `cyRenderer.ts`, `useGraphCanvas.ts`, toolbar, legend, pointer badges, node inspector |
 | `features/safety/` | `memorySafety.ts`, `MemoryWarningBanner` |
 | `features/audit/` | `auditModel.ts`, `AuditPanel` |
 | `features/visualizer/`, `features/shell/`, `features/io/` | Tabbed visualizer panel (`suggestTab`), splitter, preset picker, status pill, failure banner, stdin and program output drawer |
-| `components/` | `Dropdown` (dark listbox), `ErrorBoundary`, `IconButton`, `useDismiss` |
+| `components/` | `Dropdown` (dark listbox), `ErrorBoundary`, `IconButton`, `useDismiss` / `useEscapeKey` |
 | `presets/` | Bundled C programs, each traced to completion by the backend before shipping |
 
 ### 5.2 Trace client
@@ -571,39 +576,60 @@ All stores are vanilla zustand stores created by factories with injectable depen
 
 ```mermaid
 flowchart LR
-  WSP[workspaceStore<br/>code, stdin, preset<br/>persisted] --> RUN((run))
-  RUN --> TS[traceStore<br/>frames, cursor, status,<br/>completion, failure, playback,<br/>selectedFrame]
-  TS --> NAV[navigation.ts<br/>step over/into/out/back]
+  WSP[workspaceStore<br/>code, stdin, preset,<br/>sourceName, breakpoints<br/>persisted] --> RUN((run))
+  RUN --> TS[traceStore<br/>frames, cursor, status,<br/>completion, terminal, failure,<br/>origin, playback, selectedFrame]
+  FILE[recording file] --> IMP((import)) --> TS
+  IMP --> WSP
+  TS --> NAV[navigation.ts<br/>step over/into/out/back,<br/>continue, run to]
   TS --> FR[frames.ts<br/>scopes, caller pick]
   TS --> VIEWS[Inspector · Arrays · Graph · Safety banner]
   WSP --> AUD[auditStore<br/>one request, last report + source]
   AUD --> AP[AuditPanel]
-  AP --> ED[editorStore<br/>line reveal requests]
-  ED --> CE[CodeEditor]
+  AP --> ED[editorStore<br/>line reveal requests,<br/>caret location]
+  ED <--> CE[CodeEditor]
 ```
 
 - **`traceStore`**: one run at a time. The WebSocket connection lives in the store
   closure, never in React state, so starting or cancelling a run or unmounting a view
   cannot leak a socket. Incoming snapshots are buffered and appended every 40 ms, so a
   2,000-step trace renders smoothly. State: `status` (`idle`, `connecting`, `streaming`,
-  `completed`, `failed`, `cancelled`), `frames`, `cursor`, `completion`, `failure`
-  (`compile`, `runtime`, `connection` or `schema`), retry notice, `traceMode`,
-  auto-play (`playing`, `speedMs` 40–1500, default 350) and `selectedFrame`.
+  `completed`, `failed`, `cancelled`), `frames`, `cursor`, `completion`, `terminal`
+  (the event that ended the run, kept for export), `failure` (`compile`, `runtime`,
+  `connection`, `schema` or `import`, mapped in `runFailure.ts`), retry notice,
+  `traceMode`, auto-play (`playing`, `speedMs` 40–1500, default 350), `selectedFrame`
+  and `origin` (`live`, or `import` for a loaded recording). `load(recording)` drops any
+  live connection and replaces the trace in one update, bumping `runId` so late events
+  of the superseded run are ignored; `reportImportFailure` sets an `import` failure and
+  leaves the loaded trace untouched.
 - **`navigation.ts`**: time travel over the recording. The backend records every
   user-visible stop, so *step over* skips frames deeper than the current call depth,
   *step out* runs until the current function has returned, and positions past the last
-  received frame clamp to it.
+  received frame clamp to it. Breakpoint navigation works on *arrivals*: a stop arrives
+  at its line when it is the first stop, enters a new activation (deeper, or another
+  function at the same depth), or is on a different line than its activation was last
+  seen on. A callee returning to its call site mid-line is therefore not an arrival, and
+  a breakpoint in a recursive function stops once per activation and per loop back-edge.
+  *Continue* jumps to the next arriving stop that matches a breakpoint (or the last
+  frame), *reverse continue* to the previous one (or frame 0), and *run to cursor* to the
+  next arrival at the caret's location; with none it does not move, and the button says
+  why. Matching goes through a `FrameMatcher` built from `SourceLocation`s.
 - **`frames.ts`**: the stack frames of one stop. The leaf is `call_stack.at(-1)` with
   `stack_frames.locals`; suspended callers come from `stack_frames.callers`. A selection
   names a caller by depth and function, survives stepping inside the same callee, and
   lapses once that caller is the leaf again or has returned.
-- **`workspaceStore`**: the source, stdin and selected preset, persisted to local
-  storage (`tracelab.workspace.v1`).
+- **`workspaceStore`**: the source, stdin, selected preset, the buffer name
+  (`sourceName`, default `main.c`) and the breakpoints, persisted to local storage
+  (`tracelab.workspace.v1`; the buffer name and breakpoints are additive fields, so the
+  key did not change). Breakpoints are `SourceLocation { file, line }` values kept sorted
+  and deduplicated; loading a preset or importing a recording clears them, and editing the
+  code remaps them (`remapLines`): lines inserted or deleted above move a breakpoint with
+  its statement, a deleted line drops its breakpoint, and none points past the last line.
 - **`auditStore`**: one Memcheck request at a time; a newer run or a cancel aborts the
   in-flight request. The last report is kept together with the source it was produced
   from, so `isStale` can tell when the editor has moved on.
 - **`editorStore`**: reveal-and-flash requests for the editor from other panels; each
-  carries a fresh nonce, so jumping to the same line twice flashes it twice.
+  carries a fresh nonce, so jumping to the same line twice flashes it twice. The editor
+  also publishes its caret location here, for run to cursor and `F9`.
 
 `ErrorBoundary` wraps the app: a render exception shows the error and the component
 stack, and "Reset view" clears the trace while keeping the code.
@@ -749,6 +775,117 @@ wrapper and never positioned with Tailwind utilities. Node styles keep
   markers from an `AuditResponse`. `AuditPanel` renders summary cards, the categorized
   diagnostics with clickable stack frames, and a drawer with the raw report. The editor
   draws audit markers only while it still holds the audited source.
+
+### 5.7 Editor overlays
+
+Monaco draws whole-line `className` backgrounds under the text, `inlineClassName` on text
+spans and injected text as spans of its own; the glyph margin, line numbers and the
+line-decoration strip are separate margin overlays, and the overview ruler is a canvas
+with lanes. Two concerns collide only when they share one of these channels, so every
+layer owns its own, and a pure builder in `decorations.ts` produces each one
+(`useDecorationLayer` keeps one decoration collection per layer):
+
+| Layer | Channel | Classes | Overview ruler | `zIndex` |
+| --- | --- | --- | --- | --- |
+| execution (active and previous line) | whole-line background; glyph lane Right | `tl-active-line`, `tl-prev-line`, `tl-active-glyph` | Full | 10 |
+| audit (Valgrind) | whole-line background; glyph lane Center | `tl-audit-{error,warn}-{line,glyph}` | Right | 20 |
+| safety (live use-after-free / out-of-bounds) | whole-line background; glyph lane Center | `tl-safety-{uaf,oob}-{line,glyph}` | Left | 30 |
+| flash (click to jump) | whole-line background (animation) | `tl-flash-{tone}` | — | 40 |
+| breakpoints | glyph lane Left | `tl-bp-glyph`, `tl-bp-glyph-current` on the active line | Center | — |
+| breakpoint hint (hover) | glyph lane Left | `tl-bp-hint` | — | — |
+| lane reservation | glyph lanes Left, Center, Right (`persistLane`) | `tl-lane-reserve` (empty) | — | — |
+| heat | line-decoration strip | `tl-heat-1` … `tl-heat-5`, with a tooltip | — | — |
+| unreached | text opacity (multi-line inline class) | `tl-unreached`, with a hover message | — | — |
+| inline values | injected text after the active line | `tl-inline-values` | — | — |
+
+- Only the first four layers paint whole-line backgrounds. Their tints are translucent and
+  `zIndex` stacks them flash > safety > audit > execution, so a hazard stays visible on
+  the active line.
+- The glyph lanes are fixed: Left = breakpoints, Center = diagnostics, Right = the
+  execution arrow. Monaco widens the glyph margin for every lane in use, so the lane
+  reservation keeps all three alive for the editor's lifetime and the gutter never changes
+  width while stepping. `decorations.test.ts` asserts each builder's channel set, so a new
+  layer that takes another's channel fails CI.
+- Heat bars and glyph dots are `::before` pseudo-elements, because Monaco sizes the
+  decoration elements inline.
+- **Breakpoints in the gutter.** A click in the glyph margin toggles a breakpoint (a dot
+  appears on hover), `F9` toggles one at the caret. Monaco's `setValue` destroys
+  decorations, so breakpoint positions are never read back from Monaco: content changes
+  are remapped by the pure `remapLines` and written to `workspaceStore`.
+- **Heat.** For every line of the buffer, the stops on it up to the cursor, levelled 1–5
+  on a logarithmic scale against the hottest line of the whole recording, so scrubbing
+  the timeline grows the heat and the scale never shifts. The tooltip reads
+  `Line 13 · 19 stops so far · 19 in the recording`.
+- **Unreached blocks.** `codeBlocks.ts` finds function bodies and statement blocks from
+  the `cLexer.ts` token stream: braces inside comments, string and char literals and
+  directives never count, and neither do brace initializers, compound literals,
+  struct / enum / union bodies or anything at file scope that is not a function body. A
+  block with at least one interior line is dimmed when no recorded stop falls strictly
+  between its braces. Dimming is computed over the whole recording, only when the run is
+  not live and only while the editor holds the recorded source, and its hover says
+  "No recorded stop in this block": calls made from library code (a `qsort` comparator)
+  and every call in `over` mode leave no stops, so it never claims the code cannot run.
+- **Inline values.** The active line's end shows the values of the variables it mentions
+  at the current stop (`arr[j] = 43 · j = 2 · pivot = 19`): locals, and array cells whose
+  subscripts are plain names or numbers. Nothing else is shown, because nothing else is
+  recorded exactly.
+- **Hover values.** A Monaco hover provider resolves a word in the activation of the
+  function the hovered line belongs to: the caller picked in the call stack when it runs
+  that function, otherwise the innermost activation of it. Functions not on the stack
+  answer nothing.
+- Every overlay is keyed by `(file, line)`. A frame's `source_file` is a sandbox path; it
+  reaches the editor buffer through the `FileMapper` of `sourceFiles.ts`
+  (`singleSourceMapper` today, as every request carries one source), so multi-file
+  workspaces need no change in the overlays.
+
+### 5.8 Recording format
+
+A trace can be exported as a self-contained JSON file (`.tracelab.json`, named
+`tracelab-<preset or "program">-YYYYMMDD-HHMMSS.tracelab.json` in UTC) and replayed
+later without a backend:
+
+```jsonc
+{
+  "format": "tracelab.recording",      // fixed discriminator
+  "version": 1,                        // envelope version, bumped on breaking envelope changes
+  "schema_version": 4,                 // wire schema of every frame
+  "created_at": "2026-12-06T09:05:03.000Z",
+  "sources": [{ "name": "main.c", "code": "…" }],   // exactly one today; an array so multi-file needs no v2
+  "stdin": null,
+  "preset_id": "quicksort",            // null for the user's own program
+  "trace_mode": "into",
+  "status": "completed",               // completed | failed | cancelled
+  "frames": [ /* ExecutionSnapshot, verbatim as received */ ],
+  "terminal": { "event": "completed", "total_steps": 312, "exit_code": 0, "signal": null, "stdout_delta": null }
+}
+```
+
+`parseRecording` (`api/recording.ts`) treats the file as untrusted and checks, in order:
+
+1. the size (at most 64 MiB, measured before parsing, and checked on the `File` before it
+   is read);
+2. valid JSON (a truncated file fails here, never as a shorter trace);
+3. `format`; then `version` (a newer integer version asks to update TraceLab, anything
+   else is "not a TraceLab recording"); then `schema_version` (another wire version asks
+   to re-record from the source);
+4. the envelope: a non-empty `sources` list of `{ name, code }`, `stdin` and `preset_id`
+   strings or null, `trace_mode` and `status` from their enums, `created_at`;
+5. at least one frame, and every frame's top-level shape: `event`, `schema_version`,
+   integer `step` and `line`, `source_file`, a string `call_stack`, `arrays`, `graph`
+   nodes and edges, `stack_frames` with `locals`, `hazards` and every caller's `depth`,
+   `function`, `line`, `locals` and `hazards`, `value_origins`, `memory_warnings` and
+   `stdout_delta`. The first fault names its step and field path, for example
+   "Step 1 of this recording is malformed (stack_frames.callers[0].locals).";
+6. the terminal event: null, or `completed`, `error` or `compile_error`.
+
+Unknown envelope keys are dropped, so additive fields need no version bump. Importing
+(`features/recording/recordingIo.ts`) opens single-source recordings only, asks before it
+replaces code the user wrote (not an untouched preset, not the same source), restores
+the preset only when the recorded source is still that preset's code, clears the
+breakpoints and calls `traceStore.load`. A refused file is reported in the failure
+banner (amber, not retryable) and the loaded trace stays as it was. The M13.5 static demo
+reuses `parseRecording` and `traceStore.load` unchanged, fetching a bundled
+`.tracelab.json` instead of reading a file.
 
 ## 6. Testing strategy
 

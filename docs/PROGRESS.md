@@ -1,8 +1,9 @@
 # TraceLab Rebuild — Progress Log
 
-**Status: complete.** Every milestone from M0 to M12.1 is done and verified. The user-facing
-documentation is [README.md](../README.md), [architecture.md](architecture.md) and
-[security.md](security.md); this log keeps the engineering notes behind each decision.
+**Status: rebuild complete (M0–M12.1), M13 done; M13.5–M16 planned.** Every milestone from
+M0 to M13 is done and verified; the locked roadmap for what follows is [below](#roadmap).
+The user-facing documentation is [README.md](../README.md), [architecture.md](architecture.md)
+and [security.md](security.md); this log keeps the engineering notes behind each decision.
 
 | Milestone | Scope | Status |
 | --- | --- | --- |
@@ -27,6 +28,68 @@ documentation is [README.md](../README.md), [architecture.md](architecture.md) a
 | M11.5 | Cross-platform portability: native linux/amd64 + linux/arm64 image, LF-only checkouts, address-space windows measured from the kernel, entrypoint ptrace/ASLR probes, `docker-run` / `docker-stop` / `docker-save` targets and offline archive, CI on `rebuild` running the make targets with a native arm64 leg | ✅ |
 | M12 | Documentation (README overview, quickstart for `make dev` / `make docker-run` / `make docker-save`, hazard diagnostics, shortcuts and security highlights; `docs/architecture.md`; `docs/security.md`), prototype exports deleted, full verification | ✅ |
 | M12.1 | CI fixes: environment-aware AVL wall-clock budget, memoised DWARF field shapes, Docker job decoupled from the native jobs (no more unexpanded `Docker ${{ matrix.arch }}`), `rebuild` branch retired | ✅ |
+| M13 | Debugger-grade editor & navigation (frontend only, wire schema unchanged): complete C theme, gutter breakpoints with continue / reverse continue / run to cursor over the recording, scrub-synced heatmap and dimmed unreached blocks, inline and hover values, bitwise / IEEE 754 inspector in Locals, versioned export / import of recordings | ✅ |
+| M13.5 | Static demo: read-only preset replay for GitHub Pages on the M13 recording format | ⏳ |
+| M14 | Live leak detection & heap accounting (wire schema v5) | ⏳ |
+| M15 | In-GDB Python extension & recording windows (wire schema v6) | ⏳ |
+| M16 | Callgrind deterministic profiler | ⏳ |
+
+## Roadmap
+
+Locked on 2026-12-06 after the post-M12 architecture review. Each milestone ships on its
+own branch off `main` and is verified by `make ci` plus a Playwright MCP pass on
+`make dev`. M13's design is documented in [architecture.md §5.7–5.8](architecture.md#57-editor-overlays)
+and its decisions in the engineering notes below.
+
+**M13 — Debugger-grade editor & navigation** (frontend only, no schema change)
+
+1. Complete Monaco C theme token rules: preprocessor directives and include paths,
+   operators and punctuation, identifiers, and type keywords.
+2. Gutter breakpoints and navigation over the recorded trace: continue to the next
+   breakpoint, reverse continue, run to cursor (`navigation.ts`, execution bar, shortcuts).
+3. Scrub-synced execution heatmap drawn in the gutter (never a whole-line tint, so it
+   cannot clash with the active-line or hazard decorations), plus dimming of blocks with
+   no recorded stop.
+4. Inline values at the end of the active line and hover values for variables at the
+   current step (Monaco hover provider).
+5. Bitwise / IEEE 754 popover for integers (BigInt for 64-bit) and floats/doubles in
+   Locals.
+6. Export / import of recorded traces as versioned, self-contained JSON whose loader
+   M13.5 reuses unchanged.
+
+**M13.5 — Static demo.** Read-only preset replay for GitHub Pages built on the M13
+recording format and loader; kept out of M13 to keep that milestone small.
+
+**M14 — Live leak detection & heap accounting** (wire schema v5)
+
+- A real-time `leak` memory warning on the line that drops the last reference to a block,
+  reported only when the pointer crawl was complete.
+- Timeline heap track and a per-step heap summary.
+- A Callgrind-format parser and an allocation heatmap from the `xtmemory.kcg` file every
+  audit already writes.
+- Valgrind auxiliary stacks (`allocated at` / `freed at`) parsed into frames.
+- Out-of-bounds verdicts stay strictly on *proven* sizes: glibc chunk-header usable sizes
+  are **not** used. Exact sizes for blocks allocated before a recording window arrive in
+  M15 through silent allocator breakpoints.
+
+**M15 — In-GDB Python extension & recording windows** (wire schema v6)
+
+- A stdlib-only `gdb.MICommand` extension driven through the existing tokenized MI
+  transport: caller-frame variables without `--frame N`, a one-call pointer crawl,
+  typed struct fields.
+- Server-side recording windows: run natively to a breakpoint, then record, with a
+  silent `malloc` / `calloc` / `realloc` / `free` journal keeping the heap ledger exact.
+- `union` and bitfield support, `*(p + i)` accesses in `memory_access.py`.
+- A unified byte view (struct layout, padding, raw bytes) delivered once per type through
+  a session-scoped `session` event.
+
+**M16 — Callgrind deterministic profiler.** Exact `Ir` per line and per function with a
+cost table, reusing the M14 parser; an optional simulated cache with a fixed geometry
+(`--I1` / `--D1` / `--LL`), always labelled as simulated.
+
+**Deferred:** multi-file workspaces, disassembly and registers. **Cut:** the file
+dependency and linkage graph. New source analysis, breakpoints, diagnostics and profiling
+data are still keyed by `(source_file, line)` so multi-file support stays possible.
 
 ## Engineering notes
 
@@ -312,3 +375,65 @@ documentation is [README.md](../README.md), [architecture.md](architecture.md) a
 - Verified (M12.1): `make ci` (488 backend tests at 90%, 317 Vitest tests), actionlint on
   `ci.yml`, and `make docker-test` with `CI=true` on a native amd64 Docker Engine (429
   unit tests in the build, 59 integration tests in the hardened sandbox).
+- Editor layers (M13): each decoration layer owns its Monaco channels (whole-line
+  background, a fixed glyph lane, the line-decoration strip, text opacity, injected text),
+  and `decorations.test.ts` asserts every builder's channel set. Glyph lanes are fixed
+  (Left = breakpoints, Center = diagnostics, Right = execution arrow) and an empty
+  reservation decoration keeps all three alive. Playwright C confirmed the primary design,
+  so the fallback (diagnostics and arrow sharing one lane) was not needed: the glyph
+  margin stays 54 px and the text starts at 108 px at step 1, at a warning stop and while
+  adding or removing a breakpoint, with the breakpoint, the safety triangle and the arrow
+  at x = 0, 18 and 36.
+- Breakpoint semantics (M13): navigation works on *arrivals* (first stop, a new
+  activation, or a different line than the activation was last seen on), so a callee
+  returning mid-line is not a hit and a breakpoint in a recursive function stops once per
+  activation and loop back-edge (quicksort, line 24: 11 stops, depths 2–5). Continue
+  without a further hit goes to the last frame, as VS Code runs to completion; run to
+  cursor with no arrival does not move and the button gives the reason.
+- `(file, line)` seam (M13): breakpoints, heat, unreached ranges and run-to targets are
+  `SourceLocation { file, line }`. The editor buffer is `workspace.sourceName` (default
+  `main.c`, persisted as an additive field of `tracelab.workspace.v1`); a frame's
+  `source_file` is a sandbox path and reaches the buffer only through a `FileMapper`
+  (`singleSourceMapper`, since requests carry one source). Multi-file workspaces need a new
+  mapper, not new overlays.
+- Monaco behaviour found in M13: `setValue` destroys decorations and the React wrapper
+  syncs `value` with a full-range edit (or a flush when read-only), so breakpoint lines are
+  never read back from decorations but remapped by the pure `remapLines`. A flush that
+  lands in the same frame as an option change (importing a recording turns the editor
+  read-only and swaps the code at once) left the line-number margin one row out of step
+  with the text after a run, an edit and a preset switch, so a click on label 15 set a
+  breakpoint on line 14; `CodeEditor` calls `editor.layout()` on every flush. Bracket-pair
+  colorization is a text-model option in standalone Monaco (the editor option never
+  reaches the model) and overrode the theme's punctuation colour, so it is disabled on the
+  model. Injected text renders spaces as U+00A0.
+- Bit inspector (M13): `stack_frames.locals` has no C types, so the inspector opens only
+  for finite numbers, defaults by value shape (integral → int32 if it fits signed or
+  unsigned 32-bit, else int64; otherwise float64), always offers int8–int64 and
+  float32/64, says "C types are not part of the recording", and warns on values that do
+  not fit, fractions shown as integers, integers beyond 2^53 and float32 rounding. Decimal
+  expansions are exact (BigInt). It expands inline under its Locals row, because the
+  288 px column would put a popover over the call stack, and it closes on Escape, its
+  close button or its value, never on a press elsewhere, so stepping by mouse keeps it.
+- Recording format v1 (M13): `format: "tracelab.recording"`, `version: 1`,
+  `schema_version: 4`, one source today in a `sources` array, frames verbatim, the
+  terminal event, at most 64 MiB. `parseRecording` checks size, JSON, format, version,
+  schema version, the envelope, every frame's top-level shape (including every caller's
+  locals and hazards) and the terminal event, and names the first faulty field; unknown
+  envelope keys are dropped. The live store now keeps the `terminal` event so an export
+  carries it, and `origin` tells a loaded recording ("Imported · N steps") from a live run.
+  M13.5 reuses `parseRecording` and `traceStore.load` unchanged.
+- M14 candidate, not decided (M13): sending each local's C type on the wire would let the
+  bit inspector's default width be proven instead of chosen.
+- Browser verification (M13) ran Playwright directly (`playwright-core` with the
+  installed Chromium, headless, 1440×900): the Playwright MCP server on the development
+  machine is configured for the `chrome` channel, which is not installed. The same
+  checklist (theme, breakpoints and navigation, glyph lanes, heatmap, unreached blocks,
+  inline and hover values, bit inspector, export / import, console) passed 70/70 checks.
+- Bundle (M13): `monaco-*.js` 3,399,599 B, unchanged (no Monaco feature added);
+  `index-*.js` 429,331 B, +33,046 B (+8.3 %) over M12's 396,285 B for the lexer, the
+  overlays, the bit inspector and the recording format. No dependency was added.
+- Verified (M13): `make ci` on M13 rebased onto M12.1 (ruff, `mypy --strict` over 100
+  files, 488 backend tests at 90% coverage, unchanged from M12.1; ESLint, `tsc`, 483 Vitest
+  tests in 50 files, Vite build, no contract drift, wire schema still v4) and the
+  Playwright checklist above. The container gate does not apply: M13 changes nothing under
+  `docker/`, `backend/` or the `Makefile`.
