@@ -72,6 +72,13 @@ one that calls it `AVLNode`.
 - **Inline and hover values.** The active line ends with the values it reads
   (`arr[j] = 43 · j = 2 · pivot = 19`), and hovering a variable shows its value in the
   frame that runs that function, including a caller picked in the call stack.
+- **C IntelliSense, offline.** While you edit, the editor completes struct members after
+  `.` and `->` (through typedefs and forward declarations), the locals and parameters in
+  scope, your functions, types, macros and enum constants, about 160 C library symbols
+  (those whose header is not included rank last and name it), keywords, snippets,
+  preprocessor directives and standard headers. Inside a call it shows the signature with
+  the current parameter highlighted, and hovering a name that has no runtime value shows
+  its declaration. Everything is computed in the browser from your source.
 - **Bit inspector.** Click a numeric local to see its two's complement bits at 8, 16, 32
   or 64 bits, or its IEEE 754 sign, exponent and fraction as a float or double, with the
   exact decimal value stored.
@@ -198,7 +205,9 @@ date.
    Dijkstra on adjacency lists, union-find (parent array and node table), quicksort,
    binary search, a min-path matrix DP, an `int **` matrix, doubly and circular linked
    lists, and a leak with a use-after-free. Your source and stdin are kept in browser
-   local storage.
+   local storage. While you write, the editor suggests members, the names in scope, C
+   library functions, snippets and headers, and shows the signature of the call you are
+   typing.
 2. **Run** (`Ctrl+Enter`). Choose the granularity first: *into* records every line of
    every user function, *over* records each call as one step. Program input goes in the
    I/O drawer. Snapshots stream in while the program runs. The editor is read-only
@@ -254,9 +263,13 @@ lengths. Valgrind still catches what the live analysis cannot follow (see
 | `Shift+F5` | Reverse continue to the previous breakpoint (or the first step) |
 | `Ctrl+F10` | Run to the cursor's line |
 | `F9` | Toggle a breakpoint on the cursor's line (in the editor) |
+| `Ctrl+Space` | Show suggestions (in the editor, while editing) |
+| `Ctrl+Shift+Space` (`Cmd+Shift+Space` on macOS) | Show the signature of the call at the cursor (in the editor, while editing) |
+| `Escape` | Close the suggestions, the signature or the hover |
 
 The shortcuts work everywhere, including inside the editor and the stdin field, except
-`F9`, which needs the editor's cursor. None of them types text.
+the last four, which need the editor's cursor. `Ctrl+Space` and `Ctrl+Shift+Space` do
+nothing while a trace is loaded, because the editor is read-only. None of them types text.
 
 ## Security model
 
@@ -367,6 +380,11 @@ Docker and `make` variables: `TRACELAB_PORT` (host port, default `8080`),
 - Dimmed blocks mean *no recorded stop*, not *unreachable*: calls made from library code
   (a `qsort` comparator) and every call in `over` mode leave no stops.
 - Recordings open single-file programs only, made with the same wire schema (v4).
+- Editor IntelliSense is static analysis of the one buffer being edited. Macros are not
+  expanded, so types or declarations produced by a macro are not followed. A cast in a
+  member receiver (`((Node *)p)->`) does not resolve. The C library catalog is a curated
+  subset of about 160 symbols, and its signatures omit `restrict`. Suggestions and
+  signatures are off while a trace is loaded.
 
 ## Further reading
 

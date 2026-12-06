@@ -32,6 +32,7 @@ individual decisions is recorded milestone by milestone in [PROGRESS.md](PROGRES
    - [5.6 Memory-safety and audit views](#56-memory-safety-and-audit-views)
    - [5.7 Editor overlays](#57-editor-overlays)
    - [5.8 Recording format](#58-recording-format)
+   - [5.9 C IntelliSense](#59-c-intellisense)
 6. [Testing strategy](#6-testing-strategy)
 
 ---
@@ -537,9 +538,10 @@ Testing Library. Monaco and Cytoscape are split into their own chunks.
 | Path | Contents |
 | --- | --- |
 | `api/` | `contracts.gen.ts` (generated), `contracts.ts` (friendly names, runtime guards), `traceClient.ts`, `auditClient.ts`, `endpoints.ts`, `recording.ts` (recording format v1: build, serialize, strict parse) |
-| `lib/` | `cn.ts`, `format.ts` (value classification), `cLexer.ts` (comment-, literal- and directive-aware C tokens with positions) |
+| `lib/` | `cn.ts`, `format.ts` (value classification), `cLexer.ts` (comment-, literal- and directive-aware C tokens with positions), `cCursor.ts` (lexical and directive context at a caret), `cDirectives.ts` (`#include` and `#define` scan) |
 | `session/` | `traceStore.ts`, `runFailure.ts` (terminal event or refused import → banner model), `navigation.ts`, `frames.ts`, `auditStore.ts`, `workspaceStore.ts`, `editorStore.ts`, `breakpoints.ts` (`(file, line)` lists, edit remapping), `sourceFiles.ts` (recorded file → editor buffer seam) |
-| `features/editor/` | `CodeEditor` (Monaco, read-only while a trace is loaded), `monacoSetup.ts`, `theme.ts`, `decorations.ts` (one builder per layer), `useDecorationLayer`, `useBreakpointGutter`, `codeBlocks.ts`, `coverage.ts` (heat, unreached blocks), `inlineValues.ts`, `hoverValues.ts`, `useValueHover`, `useEditorOverlays` |
+| `features/editor/` | `CodeEditor` (Monaco, read-only while a trace is loaded), `monacoSetup.ts`, `theme.ts`, `decorations.ts` (one builder per layer), `useDecorationLayer`, `useBreakpointGutter`, `codeBlocks.ts`, `coverage.ts` (heat, unreached blocks), `inlineValues.ts`, `hoverValues.ts`, `useValueHover` (runtime value, else static declaration), `useEditorOverlays`, `editorOptions.ts`, `cProviders.ts` (completion and signature-help adapters), `useCIntellisense` |
+| `features/editor/intellisense/` | The Monaco-free C IntelliSense engine ([§5.9](#59-c-intellisense)): `types.ts`, `cLanguage.ts` (keywords), `tokenScan.ts`, `declarations.ts`, `symbolIndex.ts`, `scope.ts`, `memberAccess.ts`, `callContext.ts`, `libcCatalog.ts`, `cSnippets.ts`, `completions.ts`, `signatureHelp.ts`, `staticHover.ts` |
 | `features/controls/` | `ExecutionBar`, `Timeline` with a call-depth profile and breakpoint hit ticks, `shortcuts.ts`, `breakpointActions.ts` (continue, reverse continue, run to cursor, toggle at caret), `timelineMarks.ts` |
 | `features/inspector/` | Call stack (clickable caller frames), Locals (diffs, hazard tags) and the bit inspector (`bitView.ts`, `BitInspector`) |
 | `features/recording/` | `recordingIo.ts` (export, read, import), `RecordingMenu` (export / import buttons) |
@@ -831,8 +833,9 @@ layer owns its own, and a pure builder in `decorations.ts` produces each one
   recorded exactly.
 - **Hover values.** A Monaco hover provider resolves a word in the activation of the
   function the hovered line belongs to: the caller picked in the call stack when it runs
-  that function, otherwise the innermost activation of it. Functions not on the stack
-  answer nothing.
+  that function, otherwise the innermost activation of it. A function that is not on the
+  stack never shows a value; its words fall back to the static declaration hover of
+  [§5.9](#59-c-intellisense).
 - Every overlay is keyed by `(file, line)`. A frame's `source_file` is a sandbox path; it
   reaches the editor buffer through the `FileMapper` of `sourceFiles.ts`
   (`singleSourceMapper` today, as every request carries one source), so multi-file
@@ -887,6 +890,122 @@ banner (amber, not retryable) and the loaded trace stays as it was. The M13.5 st
 reuses `parseRecording` and `traceStore.load` unchanged, fetching a bundled
 `.tracelab.json` instead of reading a file.
 
+### 5.9 C IntelliSense
+
+Completions, signature help and the static hover are computed in the browser from the
+editor buffer alone: no backend request, no language server and no added dependency. The
+engine under `features/editor/intellisense/` never imports Monaco; `cProviders.ts`,
+`useCIntellisense.ts` and `useValueHover.ts` map its results onto Monaco types.
+
+**Data flow.**
+
+```
+code ──lexC──▶ tokens ──braceSpans (codeBlocks.ts)──▶ function / block / aggregate spans (unclosed → end of file)
+  │                 └──parseDeclaration (declarations.ts)──▶ aggregates, enums, typedefs, functions, variables
+  └──scanDirectives (lib/cDirectives.ts)──▶ includes, macros
+                         ═▶ SymbolIndex (symbolIndex.ts, memoized by indexFor(file, code))
+cursorContext (lib/cCursor.ts) ────┐
+memberContextAt (memberAccess.ts) ─┼─▶ completionsAt / signatureHelpAt / staticHoverAt ─▶ cProviders.ts ─▶ Monaco
+activeCall (callContext.ts) ───────┘
+```
+
+- `indexFor(file, code)` caches one index per file name (`workspace.sourceName`, never a
+  fixed name) and rebuilds it on the first request after an edit. Indexing
+  `avl_rotations.c` (94 lines) takes a median 0.30 ms in Chromium, so nothing is
+  debounced.
+- Positions are 1-based `{ line, column }` in UTF-16 code units, as in Monaco and
+  `CToken`, so CRLF buffers and non-ASCII text need no conversion.
+- The indexer never throws. Unclosed braces, a lone `#define` or `#include <`, 2,000
+  nested `(` and 200 nested struct bodies all index in linear time; recursion into nested
+  aggregate bodies stops at depth 64.
+
+**Declarations.** The rules are heuristic and tolerate half-typed code:
+
+- Storage classes are dropped from a type's text; qualifiers stay in the text but not in
+  its base type. Each declarator owns its stars (`int *a, b` gives `int *` and `int`), and
+  a function pointer reads as `R (*)(P…)`.
+- Inside a function body a declaration is tried at a statement start (the body's first
+  token, or after `;`, `{` or `}`) and right after `for (`; at file scope, at every token.
+  It starts with a type, qualifier or storage keyword, `struct` / `union` / `enum`, or an
+  identifier followed by stars or qualifiers, a name and one of `; , = [ ( :`. `a * b;`
+  therefore reads as a declaration, which is harmless.
+- `;` always ends a declaration, an unmatched `}` ends it without consuming the brace, and
+  the end of the input keeps the declarators parsed so far: `Node *n = malloc(` typed above
+  `int z;` loses only the rest of its own statement.
+- Aggregates are keyed `struct Tag`, or `struct @L:C` (the position of the `{`) when
+  anonymous, displayed `struct {…}`. An anonymous member with no declarator is flattened
+  into its parent (C11), and nested tagged bodies are registered at file level.
+- Scopes come from `braceSpans`, the brace classification that coverage dimming uses. A
+  local is visible from the end of its name to the close of its innermost block, a
+  parameter inside its function body, a global from its declarator to the end of the file,
+  and a `for` header variable until the close of the loop body (or the first `;` at depth 0
+  when the body has no braces).
+- Typedef chains are followed for up to 16 hops, cycle-safe. Aggregates are looked up in
+  the whole file, so a struct used through `typedef struct Node Node;` or a forward
+  `struct Node;` above its body still resolves.
+
+**Completions.** `completionsAt` dispatches in this order:
+
+1. A read-only editor, or a caret in a comment, string or char literal: nothing.
+2. A directive. After `#`, the ten directives (`#include` inserts `include <>` and reopens
+   the list); inside `#include <`, the 14 standard headers, each adding the `>` unless one
+   follows.
+3. After `.` or `->`: the fields of the receiver's type, in declaration order and never
+   mixed with other symbols. `memberContextAt` types the receiver by recursive descent
+   over names, members, subscripts, `*`, `&` and calls of known functions; a cast resolves
+   to nothing.
+4. Otherwise, the ranked identifier list, sorted by `sortText = "<tier>-<rank>"`:
+
+| Tier | Contents | Order |
+| --- | --- | --- |
+| 1 | Visible locals and parameters | Nearest declaration first |
+| 2 | Globals, user functions, struct / union / enum tags, typedefs, enum constants, macros | By kind, then declaration order |
+| 3 | C library symbols whose header is `#include`d | Alphabetical |
+| 4 | C keywords and snippets | Alphabetical, a snippet before its same-named keyword |
+| 5 | The other C library symbols, documented "Requires #include <h>" | Alphabetical |
+
+A user symbol hides a library symbol of the same name, in completions, signature help and
+hover. Every `detail` is the C type or signature, and a library `detail` starts with its
+header (`<stdlib.h> void *malloc(size_t size)`). The library catalog (`libcCatalog.ts`) is
+a curated list of about 160 ISO C symbols over the 14 headers, each with a prototype
+(`restrict` omitted) and a one-line description.
+
+**Signature help.** `activeCall` scans backwards over balanced brackets to the innermost
+unclosed call and counts the commas at its top level. The callee is looked up as a user
+function, then a function-like macro, then a library function; past the last named
+parameter of a variadic function the `...` stays active.
+
+**Monaco wiring.**
+
+- `monacoSetup.ts` imports exactly three contributions:
+  `editor/contrib/suggest/browser/suggestController` (the suggest widget),
+  `features/parameterHints/register` and `features/snippet/register`.
+  `features/suggest/register` is not used: it registers inline completions only.
+- `useCIntellisense` registers one completion provider (triggers `.`, `>`, `#`, `<`) and
+  one signature-help provider (triggers `(` and `,`, retrigger `,`) per editor, answering
+  only for that editor's model, and disposes both with it. Each request reads the model's
+  text and the editor's `readOnly` option.
+- `editorOptions.ts`: quick suggestions in code and strings but never in comments (the
+  provider suppresses strings itself, because the C grammar tokenizes `#include <st` as a
+  string), word-based suggestions off, parameter hints on and cycling, snippets inline.
+- When the editor turns read-only (a run starts), `CodeEditor` closes the suggest widget
+  and the parameter hints. The providers also answer nothing while read-only, because
+  Monaco's parameter-hints trigger does not check it.
+- `Escape` needs no code: Monaco consumes it while a widget is open, and the bit
+  inspector, the other `Escape` consumer, exists only in read-only replay.
+- `theme.ts` colours the widget, suggest and hover surfaces; parameter hints use the hover
+  colours.
+
+**Hover precedence.** `useValueHover` keeps a single hover provider and returns
+`pickHover(runtime, () => staticHoverAt(…))`: a runtime value ([§5.7](#57-editor-overlays))
+always wins and the static index is consulted only without one, so hover contents never
+stack. The static hover resolves members, visible variables, user functions, macros,
+typedefs, tags, enum constants and library symbols, in that order, and nothing for
+keywords, numbers, comments or strings. Declarations are shown in a C code fence longer
+than any backtick run they contain, and prose is Markdown-escaped. A variable that has no
+runtime value, such as `a` in `swap` while execution is stopped in `partition`, shows its
+declaration (`int *a`, "parameter of swap()"), never a value.
+
 ## 6. Testing strategy
 
 | Layer | Tooling | What it covers |
@@ -894,7 +1013,7 @@ reuses `parseRecording` and `traceStore.load` unchanged, fetching a bundled
 | Backend unit | `pytest -m "not integration"` | Parsers (MI values, `ptype`, declarations, scopes, memory accesses, Valgrind XML and text), heap ledger, address windows, frame inspector and graph semantics with fakes |
 | Backend integration | `pytest -m integration`, real gcc, gdb and valgrind | C fixtures traced end to end: AVL rotations (speed, NULL guards), Dijkstra, DSU array and node table, DP and `int **` matrices, lists, quicksort, out-parameters, out-of-bounds, leaks, use-after-free, segfault, infinite loop, stdin |
 | API | FastAPI `TestClient`, fake engines and auditors, plus real-toolchain API tests | Protocol, close codes, origin policy, body limits, registry, schema export |
-| Frontend | Vitest, jsdom, Testing Library | Every pure model; stores with fake sockets and timers; components; fixtures recorded from real preset traces (`src/test/fixtures/*.json`) |
+| Frontend | Vitest, jsdom, Testing Library | Every pure model, including the C IntelliSense engine over inline C sources; Monaco adapters against a real jsdom editor; stores with fake sockets and timers; components; fixtures recorded from real preset traces (`src/test/fixtures/*.json`) |
 | Contracts | `make contracts-check` | Generated TypeScript matches the Pydantic models |
 | Container | `make docker-test`, `make docker-smoke` | Integration tests under the runtime sandbox flags; a booted stack checked for UI assets, a full AVL trace, deterministic addresses, an audit, hardening and leftover processes |
 

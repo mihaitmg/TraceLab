@@ -1,7 +1,8 @@
 # TraceLab Rebuild — Progress Log
 
-**Status: rebuild complete (M0–M12.1), M13 done; M13.5–M16 planned.** Every milestone from
-M0 to M13 is done and verified; the locked roadmap for what follows is [below](#roadmap).
+**Status: rebuild complete (M0–M12.1), M13 and M13.2 done; M13.5–M16 planned.** Every
+milestone from M0 to M13.2 is done and verified; the locked roadmap for what follows is
+[below](#roadmap).
 The user-facing documentation is [README.md](../README.md), [architecture.md](architecture.md)
 and [security.md](security.md); this log keeps the engineering notes behind each decision.
 
@@ -29,6 +30,7 @@ and [security.md](security.md); this log keeps the engineering notes behind each
 | M12 | Documentation (README overview, quickstart for `make dev` / `make docker-run` / `make docker-save`, hazard diagnostics, shortcuts and security highlights; `docs/architecture.md`; `docs/security.md`), prototype exports deleted, full verification | ✅ |
 | M12.1 | CI fixes: environment-aware AVL wall-clock budget, memoised DWARF field shapes, Docker job decoupled from the native jobs (no more unexpanded `Docker ${{ matrix.arch }}`), `rebuild` branch retired | ✅ |
 | M13 | Debugger-grade editor & navigation (frontend only, wire schema unchanged): complete C theme, gutter breakpoints with continue / reverse continue / run to cursor over the recording, scrub-synced heatmap and dimmed unreached blocks, inline and hover values, bitwise / IEEE 754 inspector in Locals, versioned export / import of recordings | ✅ |
+| M13.2 | C IntelliSense (frontend only, wire schema unchanged): offline scope-aware completions for members, locals, user symbols, a curated libc catalog, keywords, snippets, directives and headers; signature help; static declaration hovers behind runtime values | ✅ |
 | M13.5 | Static demo: read-only preset replay for GitHub Pages on the M13 recording format | ⏳ |
 | M14 | Live leak detection & heap accounting (wire schema v5) | ⏳ |
 | M15 | In-GDB Python extension & recording windows (wire schema v6) | ⏳ |
@@ -38,8 +40,9 @@ and [security.md](security.md); this log keeps the engineering notes behind each
 
 Locked on 2026-12-06 after the post-M12 architecture review. Each milestone ships on its
 own branch off `main` and is verified by `make ci` plus a Playwright MCP pass on
-`make dev`. M13's design is documented in [architecture.md §5.7–5.8](architecture.md#57-editor-overlays)
-and its decisions in the engineering notes below.
+`make dev`. M13's design is documented in [architecture.md §5.7–5.8](architecture.md#57-editor-overlays),
+M13.2's in [§5.9](architecture.md#59-c-intellisense), and their decisions in the
+engineering notes below.
 
 **M13 — Debugger-grade editor & navigation** (frontend only, no schema change)
 
@@ -56,6 +59,17 @@ and its decisions in the engineering notes below.
    Locals.
 6. Export / import of recorded traces as versioned, self-contained JSON whose loader
    M13.5 reuses unchanged.
+
+**M13.2 — C IntelliSense, autocomplete & signature help** (frontend only, no schema
+change; added after M13)
+
+1. A Monaco-free C symbol index built from the `cLexer.ts` tokens and the `codeBlocks.ts`
+   brace spans: directives, aggregates, enums, typedefs, functions and scoped variables,
+   tolerant of half-typed code and memoized per `(file, code)`.
+2. Ranked completions: members after `.` / `->`, locals and parameters in scope, user
+   symbols, a curated libc catalog, keywords, snippets, directives and standard headers.
+3. Signature help for user functions, function-like macros and libc.
+4. A static declaration hover behind the runtime hover value.
 
 **M13.5 — Static demo.** Read-only preset replay for GitHub Pages built on the M13
 recording format and loader; kept out of M13 to keep that milestone small.
@@ -437,3 +451,56 @@ data are still keyed by `(source_file, line)` so multi-file support stays possib
   tests in 50 files, Vite build, no contract drift, wire schema still v4) and the
   Playwright checklist above. The container gate does not apply: M13 changes nothing under
   `docker/`, `backend/` or the `Makefile`.
+- Monaco contributions (M13.2): the editor is assembled from selected Monaco features and
+  had no suggest or parameter-hints widget, so `monacoSetup.ts` adds exactly three
+  imports: `editor/contrib/suggest/browser/suggestController` (the suggest widget and its
+  commands), `features/parameterHints/register` and `features/snippet/register` (snippet
+  completions such as `include <$0>`). `features/suggest/register` looks like the obvious
+  module but registers inline completions only, so it is not imported.
+  `monacoSetup.test.ts` builds a real editor in jsdom and asserts the three contributions.
+  Context7 had no API detail for Monaco 0.58.0, so `CompletionItem`,
+  `InsertAsSnippet`, `SignatureHelpResult`, the tuple form of `ParameterInformation.label`
+  and the `hideSuggestWidget` / `closeParameterHints` commands were checked against the
+  installed `editor.api.d.ts` and sources.
+- Declaration heuristics (M13.2): beyond `; , = [`, an identifier type followed by a name
+  also accepts `(` (so `Node *make(int v) {` without a storage class is a function) and
+  `:` (typedef-typed bit-fields). A function pointer's base type is its pointer text, so
+  `fp->` never offers the return type's members. File scope tries a declaration at every
+  token, function bodies only at statement starts. Prototypes and definitions are both
+  indexed; consumers prefer the definition. A local becomes visible after the end of its
+  name, so `int cu` never suggests `cu` itself. Tags are a separate namespace from
+  ordinary names, so `DNode` can be offered both as a struct tag and as a typedef.
+- libc catalog (M13.2): 158 ISO C symbols over the 14 standard headers, each with a
+  prototype (`restrict` omitted) and a one-line description; `errno`, `stdin`, `stdout`
+  and `stderr` are prototype-less macros. A user symbol of the same name hides the libc
+  entry in completions, signature help and hover.
+- Hover behaviour change (M13.2): `useValueHover` keeps one provider and returns
+  `pickHover(runtime, () => staticHoverAt(…))`, so a runtime value always wins and the
+  static index is never consulted while one exists. A variable with no runtime value now
+  shows its static declaration instead of nothing: hovering `a` in `swap` while stopped in
+  `partition` shows `int *a` and "parameter of swap()", never a value. The M13 hover
+  check was updated to expect that.
+- Indexing time (M13.2): in Chromium on `make dev`, the median of 50 runs of
+  `indexSource` over `avl_rotations.c` (94 lines) after one warm-up was 0.30 ms
+  (min 0, max 1.1 ms, at the browser's timer resolution), under the 1 ms budget. Requests
+  reuse the memoized index while the buffer is unchanged.
+- Browser verification (M13.2) ran Playwright directly again (`playwright-core` 1.65.2
+  with the installed Chromium, headless, 1440×900) against the running `make dev`,
+  because the MCP server's `chrome` channel is still missing. 52 checks over member
+  completion, signature help, directives and headers, suppression and ranking, hovers,
+  `Escape` and the read-only switch, the M13 regression (gutter breakpoints, heat, inline
+  values, hover values, bit inspector) and indexing time all passed, with no console error
+  or warning. Each section ran in a fresh browser context instead of restoring the buffer
+  with `Ctrl+Z` (undoing past the edits also undid the preset load), and carets were placed
+  with `Ctrl+Home` and arrow keys rather than clicks.
+- Bundle (M13.2), against M13: `monaco-*.js` 3,399,599 → 3,529,580 B (+129,981 B; gzip
+  865.36 → 899.52 kB) for the three contributions; `index-*.js` 429,331 → 472,440 B
+  (+43,109 B, +10.0 %; gzip 134.77 → 148.49 kB) for the engine and the libc catalog;
+  `monaco-*.css` 152,111 → 167,592 B (+15,481 B); `index-*.css` +36 B. No dependency was
+  added.
+- Verified (M13.2): `make ci` (ruff, `mypy --strict` over 100 files, 488 backend tests at
+  90% coverage; ESLint, `tsc`, 631 Vitest tests in 61 files, Vite build, no contract
+  drift, wire schema still v4) and the Playwright checklist above. `Makefile`, `ci.yml` and
+  `docker/` need no change: Vitest finds the new test files itself and no tool was added.
+  `docs/security.md` reviewed, unchanged: no native tool, sandbox or container change. The
+  container gate does not apply.
