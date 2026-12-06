@@ -106,6 +106,13 @@ export function CodeEditor({
         shortcutRef.current(binding.action);
       });
     }
+    // Rainbow brackets would override the theme's punctuation colour for ( ) [ ] { }. It is a
+    // text-model option in standalone Monaco (the editor-level option never reaches the model).
+    const plainBrackets = () => {
+      instance.getModel()?.updateOptions({ bracketColorizationOptions: { enabled: false, independentColorPoolPerBracketType: false } });
+    };
+    plainBrackets();
+    instance.onDidChangeModel(plainBrackets);
     setEditor(instance);
   };
 
