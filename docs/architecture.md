@@ -1094,7 +1094,11 @@ store (`idle | loading | ready | failed`, plus the preset id) and one sequence p
 `main.tsx` starts the showcase (`defaultPresetId()` is `showcase-demo` in the demo and
 `quicksort` otherwise) before React mounts, outside StrictMode's doubled effects and
 regardless of the persisted workspace. Because the trace can then load before Monaco has
-its final size, `CodeEditor` reveals the active line again on every layout change.
+its final size, `CodeEditor` reveals the active line again when the editor is laid out
+again. It keeps doing so on later layouts (a splitter drag, the I/O drawer) only until the
+user takes the view: a wheel, pointer, key or touch event in the editor, or a click-to-jump
+from another panel, stops it until the next stop. Monaco moves the scroll position itself
+during a layout, so the scroll position cannot tell the two apart.
 
 **Guarded entry points.** Every action that would reach the backend has one choke point:
 

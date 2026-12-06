@@ -1,7 +1,8 @@
-import { render, waitFor } from "@testing-library/react";
+import { act, render, waitFor } from "@testing-library/react";
 import * as monaco from "monaco-editor/editor/editor.api";
 import type { MockInstance } from "vitest";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { editorStore } from "../../session/editorStore";
 import { CodeEditor, type CodeEditorProps } from "./CodeEditor";
 
 vi.hoisted(() => {
@@ -107,17 +108,17 @@ describe("CodeEditor active line", () => {
     vi.unstubAllGlobals();
   });
 
-  // A trace loaded before the editor mounts (the static demo opens on one) is revealed
-  // against the first, provisional layout; the settled layout must show the line again.
-  it("keeps the active line in view when the editor is laid out again", async () => {
+  const CODE = Array.from({ length: 40 }, (_, i) => `int line${String(i + 1)};`).join("\n");
+
+  /** Mounts a read-only editor paused on `activeLine` and returns its Monaco instance. */
+  async function mountPausedAt(activeLine: number) {
     const create = monaco.editor.create;
     let editor: monaco.editor.IStandaloneCodeEditor | null = null;
     const creation = vi.spyOn(monaco.editor, "create").mockImplementation((element, options, override) => {
       editor = create(element, options, override);
       return editor;
     });
-    const code = Array.from({ length: 40 }, (_, i) => `int line${String(i + 1)};`).join("\n");
-    render(<CodeEditor {...props(true)} code={code} activeLine={30} />);
+    const view = render(<CodeEditor {...props(true)} code={CODE} activeLine={activeLine} />);
     // The active-line decoration exists once CodeEditor's effects hold the editor.
     await waitFor(() => {
       const decorations = editor?.getModel()?.getAllDecorations() ?? [];
@@ -125,10 +126,59 @@ describe("CodeEditor active line", () => {
     });
     creation.mockRestore();
     const instance = editor as unknown as monaco.editor.IStandaloneCodeEditor;
+    const node = instance.getDomNode();
+    if (node === null) throw new Error("The editor has no DOM node.");
+    return { instance, node, view };
+  }
+
+  // A trace loaded before the editor mounts (the static demo opens on one) is revealed
+  // against the first, provisional layout; the settled layout must show the line again.
+  it("keeps the active line in view when the editor is laid out again", async () => {
+    const { instance } = await mountPausedAt(30);
     const reveal = vi.spyOn(instance, "revealLineInCenterIfOutsideViewport");
 
     instance.layout({ width: 400, height: 120 });
 
     expect(reveal).toHaveBeenCalledWith(30);
+  });
+
+  // Dragging a splitter or toggling the I/O drawer lays the editor out again; a view the
+  // user scrolled away from the active line must stay where they left it.
+  it("leaves a view the user scrolled away from when the editor is laid out again", async () => {
+    const { instance, node } = await mountPausedAt(30);
+    instance.layout({ width: 400, height: 120 });
+    expect(instance.getScrollTop()).toBeGreaterThan(0);
+
+    node.dispatchEvent(new WheelEvent("wheel", { deltaY: -400 }));
+    instance.setScrollTop(0);
+    const reveal = vi.spyOn(instance, "revealLineInCenterIfOutsideViewport");
+    instance.layout({ width: 400, height: 100 });
+
+    expect(reveal).not.toHaveBeenCalled();
+    expect(instance.getScrollTop()).toBe(0);
+  });
+
+  it("leaves a line another panel revealed when the editor is laid out again", async () => {
+    const { instance } = await mountPausedAt(30);
+    instance.layout({ width: 400, height: 120 });
+
+    act(() => {
+      editorStore.getState().revealLine(2);
+    });
+    const reveal = vi.spyOn(instance, "revealLineInCenterIfOutsideViewport");
+    instance.layout({ width: 400, height: 100 });
+
+    expect(reveal).not.toHaveBeenCalled();
+  });
+
+  it("keeps the next stop in view again after the user scrolled", async () => {
+    const { instance, node, view } = await mountPausedAt(30);
+    node.dispatchEvent(new WheelEvent("wheel", { deltaY: -400 }));
+
+    view.rerender(<CodeEditor {...props(true)} code={CODE} activeLine={35} />);
+    const reveal = vi.spyOn(instance, "revealLineInCenterIfOutsideViewport");
+    instance.layout({ width: 400, height: 120 });
+
+    expect(reveal).toHaveBeenCalledWith(35);
   });
 });

@@ -631,8 +631,13 @@ data are still keyed by `(source_file, line)` so multi-file support stays possib
 - Active line at boot (M13.5): the browser pass found the showcase's first line (126)
   just below the editor viewport on load. The demo loads its trace before Monaco mounts,
   so the one reveal ran against a provisional layout. `CodeEditor` now reveals the active
-  line again on every layout change (if it is outside the viewport); normal mode never had
-  an active line at mount, so it was not affected.
+  line again when the editor is laid out again. The final review caught the first version
+  doing that on every layout, in normal mode too: a user who had scrolled away from the
+  paused line was pulled back by any splitter drag, window resize or I/O drawer toggle. It
+  now follows the active line across layouts only until the user takes the view (wheel,
+  pointer, key or touch input in the editor, or a click-to-jump), and again from the next
+  stop. Comparing scroll positions does not work: Monaco moves the scroll position itself
+  during a layout (seen in jsdom as 0 → 3 before the handler ran).
 - Pages workflow (M13.5): `pages.yml` builds on pushes to `main` that touch `frontend/`,
   the `Makefile` or the workflow, and on `workflow_dispatch`. Action majors were checked
   against each repository's latest release on 2026-12-06 (`checkout@v7`,
@@ -652,22 +657,26 @@ data are still keyed by `(source_file, line)` so multi-file support stays possib
   `F9` in `dequeue`, `F5`, `Shift+F5` and `Ctrl+F10`; Export
   (`tracelab-showcase-demo-*.tracelab.json`) and re-Import; the use-after-free banner and
   the AVL tree layout; the disabled Run, *Edit source*, stdin and audit states; and a
-  routed 404 on one recording (amber `HTTP 404` banner, *Load replay* recovers). Over the
+  routed 404 on one recording (amber `HTTP 404` banner, *Load replay* recovers). A
+  separate 6-check pass covers the active-line follow on a real layout: after scrolling to
+  line 1 with the wheel, a window resize leaves the view on line 1 (a bundle built without
+  the follow fix snapped back to line 113); seeking to a new stop reveals it again, and a
+  resize then keeps it in view. Over the
   whole session: no console or page error, no response of 400 or more (apart from the
   deliberate 404), no `/ws/` or `/api/` request and no WebSocket. Normal mode, on a
   `make dev` started for the check and stopped afterwards: 11 checks passed. Quicksort is
   still the default, the showcase is listed first and runs live to `Finished · 453 steps`,
   the graph, matrix and caller frames render, and its Memory audit is clean (14 of 14
   allocations freed), with no console error.
-- Bundle (M13.5), against M13.2's final 490,498 B: the normal `index-*.js` is 500,382 B
-  (+9,884 B; gzip 154.55 kB), about half of it the showcase source and the rest the demo
+- Bundle (M13.5), against M13.2's final 490,498 B: the normal `index-*.js` is 500,724 B
+  (+10,226 B; 154,658 B with `gzip -9`), about half of it the showcase source and the rest the demo
   modules, which stay in the normal bundle behind the runtime flag. `monaco-*.js` is
-  unchanged at 3,529,580 B. `dist/` is 5.21 MB and carries no recordings;
+  unchanged at 3,529,580 B. `dist/` is 5.21 MB (5,206,718 B) and carries no recordings;
   `dist-demo/` is 14.82 MB, of which 9.61 MB are the recordings (about 115 KiB over the
   wire with gzip). No dependency was added; `package-lock.json` and `uv.lock` are
   unchanged.
 - Verified (M13.5): `make ci` (ruff, `mypy --strict`, 510 backend tests at 91% coverage;
-  ESLint, `tsc`, 692 Vitest tests in 77 files, the normal and demo Vite builds, no contract
+  ESLint, `tsc`, 695 Vitest tests in 77 files, the normal and demo Vite builds, no contract
   drift, wire schema still v4); `make docker-test` (446 unit tests in the image build, 64
   integration tests in the hardened sandbox, including the showcase);
   `DOCKER_CONTEXT=default make docker-smoke TRACELAB_PORT=18080` (UI, traces, audit,

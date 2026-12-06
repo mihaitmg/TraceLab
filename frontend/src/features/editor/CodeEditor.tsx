@@ -36,6 +36,9 @@ const FLASH_MS = 1800;
 /** Keeps all three glyph lanes rendered for the editor's lifetime. */
 const LANE_RESERVATION = laneReservationLayer();
 
+/** Input in the editor that means the user is moving the view themselves. */
+const USER_VIEW_EVENTS = ["wheel", "pointerdown", "keydown", "touchstart"] as const;
+
 export interface CodeEditorProps {
   code: string;
   /** The buffer's source file name; symbol indexes are kept per file. */
@@ -97,6 +100,8 @@ export function CodeEditor({
   const reveal = useEditorRequests((s) => s.reveal);
   const shortcutRef = useRef(onShortcut);
   const cursorRef = useRef(onCursorLine);
+  /** Whether layout changes keep the active line in view (until the user takes the view). */
+  const followActiveLine = useRef(true);
 
   useEffect(() => {
     shortcutRef.current = onShortcut;
@@ -188,13 +193,30 @@ export function CodeEditor({
     editor.trigger("tracelab", "closeParameterHints", null);
   }, [editor, readOnly]);
 
+  // Monaco moves the scroll position itself during a layout, so the user taking over the
+  // view is read from their input in the editor (wheel, pointer, keys, touch).
+  useEffect(() => {
+    if (!editor) return;
+    const node = editor.getDomNode();
+    if (!node) return;
+    const release = () => {
+      followActiveLine.current = false;
+    };
+    for (const type of USER_VIEW_EVENTS) node.addEventListener(type, release, { capture: true, passive: true });
+    return () => {
+      for (const type of USER_VIEW_EVENTS) node.removeEventListener(type, release, { capture: true });
+    };
+  }, [editor]);
+
   useEffect(() => {
     if (!editor || activeLine === null || activeLine < 1 || activeLine > countLines(code)) return;
+    followActiveLine.current = true;
     editor.revealLineInCenterIfOutsideViewport(activeLine);
     // A trace loaded before the editor mounts (the static demo opens on one) is revealed
-    // against a provisional layout; reveal it again once the editor is laid out for real.
+    // against a provisional layout; reveal it again once the editor is laid out for real,
+    // and on later layouts (a splitter drag, the I/O drawer) until the user takes the view.
     const subscription = editor.onDidLayoutChange(() => {
-      editor.revealLineInCenterIfOutsideViewport(activeLine);
+      if (followActiveLine.current) editor.revealLineInCenterIfOutsideViewport(activeLine);
     });
     return () => {
       subscription.dispose();
@@ -204,6 +226,7 @@ export function CodeEditor({
   useEffect(() => {
     if (!editor || !reveal) return;
     if (reveal.line > (editor.getModel()?.getLineCount() ?? 0)) return;
+    followActiveLine.current = false;
     editor.revealLineInCenter(reveal.line, monacoApi.editor.ScrollType.Smooth);
     editor.setPosition({ lineNumber: reveal.line, column: 1 });
     const timer = window.setTimeout(() => {
