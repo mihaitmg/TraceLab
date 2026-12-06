@@ -29,3 +29,6 @@ Dockerfile  text eol=lf
 *.woff2     binary
 *.gz        binary
 *.tar       binary
+
+# Static demo recordings (make demo-recordings): generated, large, never diffed as text.
+frontend/public/recordings/*.tracelab.json -diff linguist-generated=true

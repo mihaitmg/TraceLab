@@ -10,6 +10,7 @@ UV       := uv --directory $(BACKEND)
 .PHONY: help setup be-setup fe-setup \
         be-lint be-format be-type be-test-unit be-test-int be-test \
         fe-lint fe-type fe-test fe-build \
+        demo-recordings \
         contracts contracts-check docker-test docker-test-int docker-build docker-run \
         docker-stop docker-save docker-smoke dev-check dev-setup dev ci
 
@@ -67,6 +68,14 @@ contracts: ## Regenerate frontend TS types from backend Pydantic models
 
 contracts-check: contracts ## Fail if generated contracts drifted
 	git diff --exit-code -- $(FRONTEND)/src/api/contracts.gen.ts
+
+# ---------------------------------------------------------------- static demo
+# SOURCE_DATE_EPOCH (the last commit touching the presets) fixes created_at, so an
+# unchanged preset re-traces byte-identically on the same toolchain.
+demo-recordings: ## Re-trace every preset into frontend/public/recordings (needs gcc + gdb)
+	SOURCE_DATE_EPOCH=$$(git log -1 --format=%ct -- $(FRONTEND)/src/presets/c) \
+		$(UV) run python scripts/generate_demo_recordings.py \
+		$(CURDIR)/$(FRONTEND)/src/presets/c $(CURDIR)/$(FRONTEND)/public/recordings
 
 # ---------------------------------------------------------------- docker
 # Images are built for this machine's CPU (linux/amd64 or linux/arm64) unless
