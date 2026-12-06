@@ -1,0 +1,220 @@
+/**
+ * Recording format v1: a finished (or stopped) trace saved as one JSON file, replayable
+ * without a backend. The envelope names its own format version and the wire schema of
+ * every frame; frames are stored verbatim as the server sent them.
+ *
+ * `parseRecording` treats the file as untrusted. It checks, in order: size, JSON,
+ * `format`, `version`, `schema_version`, the envelope fields, the top-level shape of every
+ * frame (the first fault names its field path) and the terminal event. Unknown envelope
+ * keys are dropped, so additive fields need no version bump; a truncated file is invalid
+ * JSON, never a shorter trace.
+ */
+import { type ExecutionSnapshot, SCHEMA_VERSION, type TerminalEvent, type TraceMode } from "./contracts";
+
+export const RECORDING_FORMAT = "tracelab.recording";
+export const RECORDING_VERSION = 1;
+export const MAX_RECORDING_BYTES = 64 * 1024 * 1024;
+
+export type RecordingStatus = "completed" | "failed" | "cancelled";
+
+export interface RecordingSource {
+  name: string;
+  code: string;
+}
+
+export interface TraceRecording {
+  format: typeof RECORDING_FORMAT;
+  version: typeof RECORDING_VERSION;
+  schema_version: typeof SCHEMA_VERSION;
+  created_at: string;
+  sources: RecordingSource[];
+  stdin: string | null;
+  preset_id: string | null;
+  trace_mode: TraceMode;
+  status: RecordingStatus;
+  frames: ExecutionSnapshot[];
+  terminal: TerminalEvent | null;
+}
+
+export class RecordingError extends Error {
+  override readonly name: string = "RecordingError";
+}
+
+const TRACE_MODES = { into: true, over: true } satisfies Record<TraceMode, true>;
+const STATUSES = { completed: true, failed: true, cancelled: true } satisfies Record<RecordingStatus, true>;
+const TERMINAL_EVENTS = { completed: true, error: true, compile_error: true } satisfies Record<TerminalEvent["event"], true>;
+
+export function buildRecording(input: {
+  sources: RecordingSource[];
+  stdin: string | null;
+  presetId: string | null;
+  traceMode: TraceMode;
+  status: RecordingStatus;
+  frames: readonly ExecutionSnapshot[];
+  terminal: TerminalEvent | null;
+  now: Date;
+}): TraceRecording {
+  return {
+    format: RECORDING_FORMAT,
+    version: RECORDING_VERSION,
+    schema_version: SCHEMA_VERSION,
+    created_at: input.now.toISOString(),
+    sources: input.sources.map(({ name, code }) => ({ name, code })),
+    stdin: input.stdin,
+    preset_id: input.presetId,
+    trace_mode: input.traceMode,
+    status: input.status,
+    frames: [...input.frames],
+    terminal: input.terminal,
+  };
+}
+
+/** Compact JSON: recordings are large and read by machines. */
+export function serializeRecording(recording: TraceRecording): string {
+  return JSON.stringify(recording);
+}
+
+export function parseRecording(text: string): TraceRecording {
+  if (exceedsUtf8Bytes(text, MAX_RECORDING_BYTES)) throw new RecordingError("This recording is larger than 64 MiB.");
+  let payload: unknown;
+  try {
+    payload = JSON.parse(text);
+  } catch {
+    throw new RecordingError("This file is not valid JSON.");
+  }
+  if (!isRecord(payload) || payload.format !== RECORDING_FORMAT) throw new RecordingError("This file is not a TraceLab recording.");
+  const { version } = payload;
+  if (version !== RECORDING_VERSION) {
+    if (typeof version === "number" && Number.isInteger(version) && version > RECORDING_VERSION) {
+      throw new RecordingError(`This recording uses format version ${String(version)}; this TraceLab reads version ${String(RECORDING_VERSION)}. Update TraceLab to open it.`);
+    }
+    throw new RecordingError("This file is not a TraceLab recording.");
+  }
+  const schema = payload.schema_version;
+  if (schema !== SCHEMA_VERSION) {
+    const shown = typeof schema === "number" || typeof schema === "string" ? String(schema) : "?";
+    throw new RecordingError(`This recording was made with wire schema v${shown}; this TraceLab reads v${String(SCHEMA_VERSION)}. Re-record it from its source.`);
+  }
+
+  const { created_at, sources, stdin, preset_id, trace_mode, status, frames, terminal } = payload;
+  if (typeof created_at !== "string") throw malformed("created_at");
+  if (!isSourceList(sources)) throw malformed("sources");
+  if (!isNullableString(stdin)) throw malformed("stdin");
+  if (!isNullableString(preset_id)) throw malformed("preset_id");
+  if (!isKey(TRACE_MODES, trace_mode)) throw malformed("trace_mode");
+  if (!isKey(STATUSES, status)) throw malformed("status");
+  if (!isList(frames)) throw malformed("frames");
+  if (frames.length === 0) throw new RecordingError("This recording has no steps.");
+  for (const [index, frame] of frames.entries()) {
+    const fault = frameFault(frame);
+    if (fault !== null) throw new RecordingError(`Step ${String(index + 1)} of this recording is malformed (${fault}).`);
+  }
+  if (!(terminal === null || (isRecord(terminal) && isKey(TERMINAL_EVENTS, terminal.event)))) throw malformed("terminal");
+
+  return {
+    format: RECORDING_FORMAT,
+    version: RECORDING_VERSION,
+    schema_version: SCHEMA_VERSION,
+    created_at,
+    sources: sources.map(({ name, code }) => ({ name, code })),
+    stdin,
+    preset_id,
+    trace_mode,
+    status,
+    // Shapes checked above; frames stay verbatim, as the live trace would hold them.
+    frames: frames as ExecutionSnapshot[],
+    terminal: terminal as TerminalEvent | null,
+  };
+}
+
+/** `tracelab-<preset or "program">-YYYYMMDD-HHMMSS.tracelab.json`, in UTC. */
+export function recordingFileName(recording: TraceRecording): string {
+  const label = (recording.preset_id ?? "program").replace(/[^A-Za-z0-9_-]+/g, "-");
+  const at = new Date(recording.created_at);
+  const stamp = Number.isNaN(at.getTime()) ? "undated" : at.toISOString().replace(/\.\d+Z$/, "").replace(/-|:/g, "").replace("T", "-");
+  return `tracelab-${label}-${stamp}.tracelab.json`;
+}
+
+function malformed(field: string): RecordingError {
+  return new RecordingError(`This recording is malformed (${field}).`);
+}
+
+/** The first field of a frame that does not have its wire shape, or null. */
+function frameFault(frame: unknown): string | null {
+  if (!isRecord(frame)) return "frame";
+  if (frame.event !== "snapshot") return "event";
+  if (frame.schema_version !== SCHEMA_VERSION) return "schema_version";
+  if (!isInteger(frame.step)) return "step";
+  if (!isInteger(frame.line) || frame.line < 0) return "line";
+  if (typeof frame.source_file !== "string") return "source_file";
+  if (!isList(frame.call_stack) || !frame.call_stack.every((name) => typeof name === "string")) return "call_stack";
+  if (!isList(frame.arrays)) return "arrays";
+  if (!isRecord(frame.graph)) return "graph";
+  if (!isList(frame.graph.nodes)) return "graph.nodes";
+  if (!isList(frame.graph.edges)) return "graph.edges";
+  const stackFault = stackFramesFault(frame.stack_frames);
+  if (stackFault !== null) return stackFault;
+  if (!isRecord(frame.value_origins)) return "value_origins";
+  if (!isList(frame.memory_warnings)) return "memory_warnings";
+  if (!isNullableString(frame.stdout_delta)) return "stdout_delta";
+  return null;
+}
+
+function stackFramesFault(stack: unknown): string | null {
+  if (!isRecord(stack)) return "stack_frames";
+  if (!isRecord(stack.locals)) return "stack_frames.locals";
+  if (!isRecord(stack.hazards)) return "stack_frames.hazards";
+  if (!isList(stack.callers)) return "stack_frames.callers";
+  for (const [index, caller] of stack.callers.entries()) {
+    const path = `stack_frames.callers[${String(index)}]`;
+    if (!isRecord(caller)) return path;
+    if (!isInteger(caller.depth)) return `${path}.depth`;
+    if (typeof caller.function !== "string") return `${path}.function`;
+    if (!(caller.line === null || isInteger(caller.line))) return `${path}.line`;
+    if (!isRecord(caller.locals)) return `${path}.locals`;
+    if (!isRecord(caller.hazards)) return `${path}.hazards`;
+  }
+  return null;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isList(value: unknown): value is readonly unknown[] {
+  return Array.isArray(value);
+}
+
+function isInteger(value: unknown): value is number {
+  return typeof value === "number" && Number.isInteger(value);
+}
+
+function isNullableString(value: unknown): value is string | null {
+  return value === null || typeof value === "string";
+}
+
+function isKey<K extends string>(table: Record<K, true>, value: unknown): value is K {
+  return typeof value === "string" && Object.hasOwn(table, value);
+}
+
+function isSourceList(value: unknown): value is readonly RecordingSource[] {
+  return isList(value) && value.length > 0 && value.every((source) => isRecord(source) && typeof source.name === "string" && source.name !== "" && typeof source.code === "string");
+}
+
+/** UTF-8 size above `limit`, counted without encoding a copy of a possibly huge string. */
+function exceedsUtf8Bytes(text: string, limit: number): boolean {
+  if (text.length > limit) return true; // every UTF-16 unit takes at least one byte
+  if (text.length * 3 <= limit) return false; // and at most three
+  let bytes = 0;
+  for (let i = 0; i < text.length; i++) {
+    const unit = text.charCodeAt(i);
+    if (unit < 0x80) bytes += 1;
+    else if (unit < 0x800) bytes += 2;
+    else if (unit >= 0xd800 && unit <= 0xdbff && i + 1 < text.length) {
+      bytes += 4; // a surrogate pair: one 4-byte code point for two units
+      i++;
+    } else bytes += 3;
+    if (bytes > limit) return true;
+  }
+  return false;
+}
