@@ -34,6 +34,7 @@ from tracelab.gdb.mi_values import (
     parse_scalar,
 )
 from tracelab.heap.address_space import (
+    MIN_DATA_ADDRESS,
     extract_hex_address,
     is_explicit_null,
     is_null_or_invalid_address,
@@ -298,6 +299,8 @@ class PointerCrawler:
         wave.state.word(node.addr, int(target, 16))
         wave.state.refer(node.addr, target, name)
         if not is_valid_heap_or_data_address(target):
+            if int(target, 16) >= MIN_DATA_ADDRESS:  # an mmap-ed block or a deep stack
+                wave.state.incomplete(node.addr)  # whatever it holds stays unread
             return
 
         if shape.kind is TypeKind.STRUCT_PTR_ARRAY or "**" in decl:

@@ -27,7 +27,7 @@ from tracelab.inspect.classifier import ClassifiedFrame
 from tracelab.inspect.context import StepFrame
 from tracelab.inspect.crawl_state import CrawlResult, DecodedBlock
 from tracelab.inspect.inferior_layout import DATA_END_EXPR, DATA_START_EXPR, WORD_SIZE_EXPR
-from tracelab.inspect.leak_detector import BREAK_EXPR, LeakDetector, LeakReport, PreviousStop
+from tracelab.inspect.leak_detector import LeakDetector, LeakReport, PreviousStop
 from tracelab.inspect.leak_evidence import StopEvidence
 from tracelab.inspect.snapshot_builder import build_inspectors
 
@@ -70,7 +70,8 @@ WORD = 8
 DATA_START, DATA_END = 0x404000, 0x404040
 DATA = (DATA_START, DATA_END - DATA_START)
 A, B, C, G, TABLE = 0x4052A0, 0x4052C0, 0x4052E0, 0x405300, 0x405400
-BREAK_SLOT, HEAP_END = 0x404100, 0x406000
+MMAP_TABLE = 0x7FFFF7D7A010
+"""Where glibc ``mmap``-s a big ``calloc`` (128 KiB or more), next to the libraries."""
 SIZEOF_NODE = "sizeof(struct Node)"
 LAYOUT_ANSWERS = {
     WORD_SIZE_EXPR: str(WORD),
@@ -217,6 +218,7 @@ def test_global_root_read_once_on_candidate_step() -> None:
 
     report = h.stop(1)
 
+    assert len(h.evaluator.batches) == 1  # the memoised layout probe
     assert len(h.evaluator.reads) == 1
     assert DATA in h.evaluator.reads[0]
     assert report.warnings == []
@@ -248,7 +250,7 @@ def test_setup_reads_are_lazy_and_batched_once() -> None:
     h.stop(1, variables=holds_a, decoded=decoded)  # B is a candidate until globals are read
     h.stop(2, variables=holds_a, decoded=decoded)
 
-    setup = [WORD_SIZE_EXPR, DATA_START_EXPR, DATA_END_EXPR, BREAK_EXPR, SIZEOF_NODE]
+    setup = [WORD_SIZE_EXPR, DATA_START_EXPR, DATA_END_EXPR, SIZEOF_NODE]
     assert h.evaluator.batches == [setup]
     assert len(h.evaluator.reads) == 2
 
@@ -543,19 +545,6 @@ def test_untracked_block_reached_without_decoded_words_is_inconclusive() -> None
     assert h.block(A).state is BlockState.ALLOCATED
 
 
-def test_untracked_table_held_by_a_local_is_inconclusive() -> None:
-    """``struct Node **table = make_table(n)`` stays untracked: the crawl never reads it."""
-    h = Harness()
-    h.track(A)
-    h.evaluator.memory[TABLE] = A
-
-    report = h.stop(1, variables=[FrameVar("table", "struct Node **", hex(TABLE), 0, "main")])
-
-    assert report.stats.leak_check == "inconclusive"
-    assert report.warnings == []
-    assert h.block(A).state is BlockState.ALLOCATED
-
-
 def test_untracked_table_held_by_a_global_is_inconclusive() -> None:
     h = Harness()
     h.track(A)
@@ -579,23 +568,70 @@ def test_a_primitive_pointer_into_undecoded_heap_does_not_block_a_leak() -> None
     assert [w.address for w in report.warnings] == [hex(A)]
 
 
-def test_untracked_memory_is_bounded_by_the_program_break() -> None:
-    """A raw word past the break is no heap memory; one below it may be a hidden table."""
+@pytest.mark.parametrize("table", [TABLE, MMAP_TABLE], ids=["brk", "mmap"])
+def test_untracked_table_of_any_size_held_by_a_local_is_inconclusive(table: int) -> None:
     h = Harness()
-    h.evaluator.answers[BREAK_EXPR] = str(BREAK_SLOT)
-    h.evaluator.memory[BREAK_SLOT] = HEAP_END
     h.track(A)
-    h.evaluator.memory[DATA_START] = HEAP_END + 0x1000
+    h.evaluator.memory[table] = A
+
+    report = h.stop(1, variables=[FrameVar("table", "struct Node **", hex(table), 0, "main")])
+
+    assert report.stats.leak_check == "inconclusive"
+    assert report.warnings == []
+
+
+def test_mmap_table_held_by_a_global_is_inconclusive_and_has_no_exit_report() -> None:
+    h = Harness()
+    h.track(A)
+    h.evaluator.memory.update({DATA_START: MMAP_TABLE, MMAP_TABLE: A})
 
     report = h.stop(1)
 
-    assert (BREAK_SLOT, WORD) in h.evaluator.reads[0]
+    assert report.stats.leak_check == "inconclusive"
+    assert report.warnings == []
+    assert h.detector.exit_report() is None
+
+
+def test_struct_field_pointing_at_an_mmap_table_is_inconclusive() -> None:
+    """The crawl marks a struct incomplete when a field points past the heap window."""
+    h = Harness()
+    h.track(A)
+    h.track(G)
+    h.evaluator.memory.update({G: 2, G + 8: MMAP_TABLE, MMAP_TABLE: A})
+
+    report = h.stop(
+        1,
+        variables=[ptr("g", G)],
+        decoded={G: DecodedBlock([2, MMAP_TABLE], False)},
+        holders={G: "g"},
+    )
+
+    assert report.stats.leak_check == "inconclusive"
+    assert report.warnings == []
+
+
+def test_pointer_to_an_unresolvable_struct_into_undecoded_memory_is_inconclusive() -> None:
+    h = Harness()
+    h.track(A)
+    opaque = FrameVar("handle", "struct Opaque *", hex(TABLE), 0, "main")
+
+    report = h.stop(1, variables=[opaque])
+
+    assert report.stats.leak_check == "inconclusive"
+
+
+def test_stack_and_image_words_are_no_containers() -> None:
+    """Pointers into the stack, the executable image or the data region hide nothing."""
+    h = Harness()
+    h.track(A)
+    stack_slot = 0x7FFFFFFFE000
+    h.evaluator.memory.update({DATA_START: stack_slot, DATA_START + 8: 0x401136})
+    walker = FrameVar("cursor", "struct Node **", hex(DATA_START + 16), 0, "main")
+
+    report = h.stop(1, variables=[walker])
+
     assert report.stats.leak_check == "complete"
     assert [w.address for w in report.warnings] == [hex(A)]
-
-    h.track(B)
-    h.evaluator.memory[DATA_START] = TABLE
-    assert h.stop(2).stats.leak_check == "inconclusive"
 
 
 def test_stack_array_cut_by_the_array_cap_is_inconclusive() -> None:

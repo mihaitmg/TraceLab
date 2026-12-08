@@ -25,7 +25,7 @@ from tracelab.dwarf.ptype_parser import array_base_type, strip_qualifiers
 from tracelab.dwarf.type_resolver import TypeKind, TypeResolver
 from tracelab.gdb.frames import FrameSnapshot, FrameVar
 from tracelab.gdb.mi_values import parse_scalar
-from tracelab.heap.address_space import extract_hex_address
+from tracelab.heap.address_space import BUFFER_STACK_SPAN, extract_hex_address, host_layout
 from tracelab.heap.lifecycle import BlockState, HeapBlock, HeapLedger
 from tracelab.heap.reachability import BlockIndex, Extent
 from tracelab.inspect.classifier import ClassifiedFrame, display_name
@@ -199,7 +199,17 @@ def _points_at_pointers(decl: str, types: TypeResolver) -> bool:
     if "(" in clean or "[" in clean or not clean.endswith("*"):
         return False
     target = clean[:-1].strip()
-    return target == "void" or types.pointer_nesting(target) is not None
+    return (
+        target == "void"
+        or types.pointer_nesting(target) is not None
+        or _unresolved_struct(target, types)
+    )
+
+
+def _unresolved_struct(decl: str, types: TypeResolver) -> bool:
+    """A struct type whose layout ``ptype`` could not give: it may hold anything."""
+    info = types.resolve(decl)
+    return info.kind is TypeKind.STRUCT_VAL and not types.struct_fields(info.target)
 
 
 def _hides_pointer(
@@ -216,8 +226,7 @@ def _hides_pointer(
     base = array_base_type(decl)
     nesting = types.pointer_nesting(decl)
     if nesting is None:  # no pointer inside, unless the type could not be resolved at all
-        info = types.resolve(base)
-        return info.kind is TypeKind.STRUCT_VAL and not types.struct_fields(info.target)
+        return _unresolved_struct(base, types)
     if nesting >= HIDDEN_POINTER_NESTING:
         return True
     if base == decl:  # a struct value: only a crawled root of the leaf frame shows its members
@@ -249,11 +258,22 @@ def untracked_containers(
     return containers
 
 
+def may_be_container(word: int, data_end: int) -> bool:
+    """``word`` may address memory that holds pointers nobody decoded.
+
+    Everything below ``data_end`` is excluded: small integers, the executable image
+    and the data region (which E4 reads whole). So is the topmost stack and anything
+    past the user address space. Heap memory is not bounded from above: big blocks are
+    ``mmap``-ed next to the shared libraries, and no symbol gives a reliable break.
+    """
+    return data_end <= word < host_layout().user_top - BUFFER_STACK_SPAN
+
+
 def unreadable_container_reached(
     decoded: Mapping[int, DecodedBlock],
     heap: HeapLedger,
     index: BlockIndex,
-    heap_window: range,
+    data_end: int,
     *,
     seen: Collection[int],
     suspects: Iterable[int],
@@ -267,9 +287,9 @@ def unreadable_container_reached(
     * an untracked block, seen without a complete decoded entry;
     * a seen container outside the tracked blocks (a stack struct, an untracked
       block) whose decoded entry is incomplete;
-    * a suspect word inside the brk heap (``heap_window``), outside every tracked
+    * a suspect word that :func:`may_be_container` addresses, outside every tracked
       block, not released and not a completely decoded container: an untracked pointer
-      table, for instance.
+      table (brk or ``mmap``-ed), for instance.
 
     A lost verdict would then depend on words nobody could read.
     """
@@ -287,7 +307,7 @@ def unreadable_container_reached(
         if not entry.complete and index.owner(address) is None and address in seen:
             return True
     return any(
-        word in heap_window
+        may_be_container(word, data_end)
         and index.owner(word) is None
         and not known(word)
         and not heap.is_released(hex(word))

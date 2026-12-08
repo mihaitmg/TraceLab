@@ -252,6 +252,23 @@ def test_table_without_an_inferable_length_makes_the_owner_incomplete() -> None:
     assert result.decoded[A].complete is False
 
 
+MMAP_TABLE = "0x7ffff7d7a010"
+"""A ``calloc`` of 128 KiB or more lives next to the libraries, outside the heap window."""
+
+
+def test_field_pointing_outside_the_heap_window_makes_the_owner_incomplete() -> None:
+    ins, _ = make({deref("struct Table", A): f"{{heads = {MMAP_TABLE}}}"})
+    result = crawl(ins, {"t": (A, "struct Table")})
+    assert result.decoded[A].words == [int(MMAP_TABLE, 16)]
+    assert result.decoded[A].complete is False
+
+
+def test_function_or_image_pointers_keep_the_owner_complete() -> None:
+    ins, _ = make({deref("struct Pair", A): "{a = 1, s = 0x401136 <banner>}"})
+    result = crawl(ins, {"p": (A, "struct Pair")})
+    assert result.decoded[A].complete is True
+
+
 CLEAN = {deref("struct Link", A): "{tag = 1, next = 0x0}"}
 # glibc's tcache writes ``addr >> 12`` into the first word of a chunk it frees.
 POISONED = {deref("struct Link", A): f"{{tag = {int(A, 16) >> 12}, next = 0x0}}"}

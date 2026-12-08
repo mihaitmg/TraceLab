@@ -23,13 +23,11 @@ import re
 import sys
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass
-from itertools import chain, repeat
+from itertools import chain
 
 from tracelab.analysis.context import StopContext
 from tracelab.analysis.heap_effects import may_mutate_heap
 from tracelab.contracts.snapshot import (
-    ExitBlock,
-    ExitBlockState,
     GraphEdge,
     GraphNode,
     HeapExitReport,
@@ -41,7 +39,7 @@ from tracelab.contracts.snapshot import (
 from tracelab.gdb.errors import TraceAbort
 from tracelab.gdb.frames import FrameSnapshot
 from tracelab.heap.lifecycle import UNKNOWN_BLOCK_TYPE, BlockState, HeapBlock
-from tracelab.heap.reachability import BlockIndex, Extent, leak_kinds, reach, words_of
+from tracelab.heap.reachability import BlockIndex, leak_kinds, reach, words_of
 from tracelab.inspect.classifier import path_root
 from tracelab.inspect.context import Inspectors, StepFrame
 from tracelab.inspect.crawl_state import CrawlResult
@@ -62,14 +60,12 @@ from tracelab.inspect.leak_evidence import (
     decoded_by_start,
     live_blocks,
     unreadable_container_reached,
-    untracked_containers,
 )
+from tracelab.inspect.leak_exit import categorise_exit, leaked_cards
 
 logger = logging.getLogger(__name__)
 
 _RETURN_RE = re.compile(r"\breturn\b")
-BREAK_EXPR = "(unsigned long)&__curbrk"
-"""Where glibc keeps the current program break: the end of the brk heap."""
 
 Verdict = tuple[LeakCheck, list[MemoryWarning], list[str]]
 
@@ -86,19 +82,6 @@ class LeakReport:
     stats: HeapStats
     newly_leaked: list[str]
     """Addresses of the blocks this step proved lost."""
-
-
-@dataclass(frozen=True, slots=True)
-class RawRead:
-    """What the one memory batch of a candidate step returned."""
-
-    globals: list[int]
-    """Words of ``[&__data_start, &_end)``."""
-    blocks: dict[int, list[int]]
-    """Block start -> its raw words."""
-    heap: range
-    """The brk heap ``[&_end, break)``; capped by the inferior's address-space limit
-    when the break cannot be read."""
 
 
 def _sizeof_expr(type_name: str) -> str:
@@ -139,7 +122,6 @@ class LeakDetector:
         self._user_functions = ins.source.defined_functions
         self._probed = False
         self._layout: InferiorLayout | None = None
-        self._break_slot: int | None = None
         self._type_sizes: dict[str, int] = {}
         self._measured: set[str] = set()
         self._last: StopEvidence | None = None
@@ -194,11 +176,12 @@ class LeakDetector:
         raw = self._read_raw(layout, stale)
         if raw is None:
             return "inconclusive", [], []
-        for start, words in raw.blocks.items():
+        globals_words, fresh = raw
+        for start, words in fresh.items():
             self._cache.put(start, words)
 
         contents = self._contents(evidence, live)
-        roots = [*evidence.roots, *raw.globals]
+        roots = [*evidence.roots, *globals_words]
         second = reach(index, roots, contents)
         lost = sorted(live.keys() - second.reached)
         if lost:
@@ -208,9 +191,9 @@ class LeakDetector:
                 decoded_by_start(crawl),
                 heap,
                 index,
-                raw.heap,
+                layout.data_end,
                 seen=set(roots).union(crawl_holders(crawl), *reached_words),
-                suspects=chain(evidence.suspects, raw.globals, *opaque_words),
+                suspects=chain(evidence.suspects, globals_words, *opaque_words),
             ):
                 return "inconclusive", [], []
         verdicts = self._verdicts(lost, index, contents, live=live, step=step, previous=previous)
@@ -274,14 +257,12 @@ class LeakDetector:
                 and entry.complete
             }
         )
-        setup = () if self._probed else (*LAYOUT_EXPRS, BREAK_EXPR)
-        exprs = [*setup, *map(_sizeof_expr, pending)]
+        exprs = [*([] if self._probed else LAYOUT_EXPRS), *map(_sizeof_expr, pending)]
         if not exprs:
             return self._layout, False
         values = self.ins.evaluator.evaluate_many(exprs)
         if not self._probed:
             self._layout = layout_from(values)
-            self._break_slot = scalar_int(values.get(BREAK_EXPR))
             self._probed = True
         for type_name in pending:
             self._measured.add(type_name)
@@ -290,32 +271,25 @@ class LeakDetector:
                 self._type_sizes[type_name] = size
         return self._layout, bool(pending)
 
-    def _read_raw(self, layout: InferiorLayout, blocks: Mapping[int, int]) -> RawRead | None:
-        """One batch: the data region, the program break and each ``start -> size`` block.
+    def _read_raw(
+        self, layout: InferiorLayout, blocks: Mapping[int, int]
+    ) -> tuple[list[int], dict[int, list[int]]] | None:
+        """One batch: the data region's words and each ``start -> size`` block's words.
 
-        ``None`` (nothing read) over ``leak_scan_max_bytes``, and when the data region or
-        a block cannot be read.
+        ``None`` (nothing read) over ``leak_scan_max_bytes``, and when any range fails.
         """
         data = (layout.data_start, layout.data_end - layout.data_start)
-        brk = (self._break_slot, layout.word_size) if self._break_slot else None
-        ranges = [data, *([brk] if brk else []), *sorted(blocks.items())]
+        ranges = [data, *sorted(blocks.items())]
         if sum(size for _, size in ranges) > self.ins.settings.leak_scan_max_bytes:
             return None
         replies = self.ins.evaluator.read_memory_many(ranges)
-        words: dict[tuple[int, int], list[int]] = {}
+        words: dict[int, list[int]] = {}
         for start, size in ranges:
             chunk = replies.get((start, size))
-            if chunk is None and (start, size) != brk:
+            if chunk is None:
                 return None
-            words[(start, size)] = words_of(chunk or b"", start, layout.word_size, sys.byteorder)
-        heap_end = layout.data_end + self.ins.settings.inferior_address_space_bytes
-        if brk and words[brk]:
-            heap_end = words[brk][0]
-        return RawRead(
-            globals=words[data],
-            blocks={start: words[(start, size)] for start, size in blocks.items()},
-            heap=range(layout.data_end, max(heap_end, layout.data_end)),
-        )
+            words[start] = words_of(chunk, start, layout.word_size, sys.byteorder)
+        return words.pop(data[0]), words
 
     def _prove(
         self,
@@ -380,9 +354,9 @@ class LeakDetector:
         """Categorise the tracked blocks alive when ``main`` returned (``None``: inexact).
 
         Roots are the globals and statics only; contents are the last stop's decoded
-        words, those of completely decoded untracked blocks included, plus fresh raw
-        words of every tracked block they do not cover. ``None`` too when a verdict
-        would depend on a container nobody could read.
+        words plus fresh raw words of every tracked block they do not cover (see
+        :func:`~tracelab.inspect.leak_exit.categorise_exit`). ``None`` too when the
+        scan fails or exceeds its budget.
         """
         heap = self.ins.heap
         if not heap.exact:
@@ -401,82 +375,19 @@ class LeakDetector:
         raw = self._read_raw(layout, {s: live[s].size or 0 for s in opaque if live[s].size})
         if raw is None:
             return None
-        decoded = decoded_by_start(crawl)
-        containers = untracked_containers(heap, index, decoded)
-        merged = {s: [*contents.get(s, ()), *raw.blocks.get(s, ())] for s in live}
-        merged.update(containers)
-        through = BlockIndex(
-            [
-                *(Extent(s, b.size or 0) for s, b in live.items()),
-                *map(Extent, containers, repeat(0)),
-            ]
-        )
-        result = reach(through, raw.globals, merged)
-        if not live.keys() <= result.start_reached:
-            reached_words = [merged[start] for start in result.reached]
-            opaque_words = [merged[start] for start in result.reached if start in opaque]
-            if unreadable_container_reached(
-                decoded,
-                heap,
-                index,
-                raw.heap,
-                seen=set(raw.globals).union(*reached_words),
-                suspects=chain(raw.globals, *opaque_words),
-            ):
-                return None
-
-        def state_of(start: int) -> ExitBlockState:
-            if start in result.start_reached:
-                return "still_reachable"
-            return "possibly_lost" if start in result.reached else "lost"
-
-        states = [(block, state_of(start)) for start, block in live.items()]
-        states += [(block, "lost") for block in heap.leaked_blocks()]
-        blocks = [
-            ExitBlock(address=b.address, size=b.size, allocation=b.allocation, state=state)
-            for b, state in sorted(states, key=lambda item: address_of(item[0].address) or 0)
-            if b.size is not None and b.allocation is not None
-        ]
-
-        def total(state: ExitBlockState) -> tuple[int, int]:
-            sizes = [b.size for b in blocks if b.state == state]
-            return sum(sizes), len(sizes)
-
-        (kept, kept_n), (maybe, maybe_n) = total("still_reachable"), total("possibly_lost")
-        lost, lost_n = total("lost")
-        return HeapExitReport(
-            still_reachable_bytes=kept,
-            still_reachable_blocks=kept_n,
-            possibly_lost_bytes=maybe,
-            possibly_lost_blocks=maybe_n,
-            lost_bytes=lost,
-            lost_blocks=lost_n,
-            blocks=blocks,
+        globals_words, fresh = raw
+        return categorise_exit(
+            heap,
+            live,
+            index,
+            data_end=layout.data_end,
+            globals_words=globals_words,
+            contents={s: [*contents.get(s, ()), *fresh.get(s, ())] for s in live},
+            opaque=opaque,
+            decoded=decoded_by_start(crawl),
         )
 
     def leaked_graph(self) -> tuple[list[GraphNode], list[GraphEdge]]:
         """Cards of the newest ``max_leaked_cards`` typed leaked blocks, replayed from the
         ledger without reading memory, and the edges among them."""
-        typed = [
-            b for b in self.ins.heap.leaked_blocks() if b.type and b.type != UNKNOWN_BLOCK_TYPE
-        ]
-        typed.sort(key=lambda b: b.leak.step if b.leak is not None else 0, reverse=True)
-        shown = typed[: self.ins.settings.max_leaked_cards]
-        ids = {b.address for b in shown}
-        nodes = [
-            GraphNode(
-                id=b.address,
-                type=b.type,
-                c_type=b.type,
-                label=b.label or b.type.removeprefix("struct "),
-                status="leaked",
-                fields=dict(b.fields),
-                is_active=False,
-                self_ref_order=list(b.self_ref_order),
-                allocation=b.allocation,
-                leak=b.leak,
-            )
-            for b in shown
-        ]
-        edges = [e.model_copy() for b in shown for e in b.edges if e.target in ids]
-        return nodes, edges
+        return leaked_cards(self.ins.heap, self.ins.settings.max_leaked_cards)
