@@ -63,6 +63,12 @@ class Settings(BaseSettings):
     max_graph_nodes: int = 48
     orphan_retention_steps: int = 3
 
+    # ---------------------------------------------------------- leak detection
+    leak_scan_max_bytes: int = 256 * 1024
+    """Raw bytes one step may read to confirm a leak (globals plus opaque blocks)."""
+    max_leaked_cards: int = 8
+    """Leaked blocks drawn on the canvas (the newest ones)."""
+
     # ---------------------------------------------------------- inferior rlimits
     inferior_address_space_bytes: int = 512 * 1024 * 1024
     inferior_cpu_sec: int = 30

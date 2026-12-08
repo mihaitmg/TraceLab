@@ -1,0 +1,601 @@
+"""Live leak verdicts from synthetic stops: fake evaluator, frames and crawl results (no gdb)."""
+
+from __future__ import annotations
+
+import sys
+from collections.abc import Iterable, Mapping, Sequence
+from pathlib import Path
+
+import pytest
+
+from tracelab.analysis.c_source import CSourceIndex
+from tracelab.analysis.context import StopContext
+from tracelab.analysis.scope_filter import ScopeFilter
+from tracelab.config import Settings
+from tracelab.contracts.snapshot import (
+    AllocationSite,
+    ArraySnapshot,
+    GraphEdge,
+    GraphSnapshot,
+    LeakSite,
+)
+from tracelab.dwarf.type_resolver import TypeResolver
+from tracelab.gdb.errors import TraceCancelled
+from tracelab.gdb.frames import CallerScope, FrameSnapshot, FrameVar
+from tracelab.heap.lifecycle import BlockState, HeapBlock
+from tracelab.inspect.classifier import ClassifiedFrame
+from tracelab.inspect.context import StepFrame
+from tracelab.inspect.crawl_state import CrawlResult, DecodedBlock
+from tracelab.inspect.inferior_layout import DATA_END_EXPR, DATA_START_EXPR, WORD_SIZE_EXPR
+from tracelab.inspect.leak_detector import LeakDetector, LeakReport, PreviousStop
+from tracelab.inspect.leak_evidence import StopEvidence
+from tracelab.inspect.snapshot_builder import build_inspectors
+
+SOURCE = """\
+struct Node { int value; struct Node *next; };
+struct Node *make_node(int value) {
+    struct Node *node = 0;
+    return node;
+}
+int main(void) {
+    struct Node *chain = 0;
+    int i = 0;
+    i++;
+    chain->next = 0;
+    chain = 0;
+    return 0;
+}
+"""
+
+
+def line_of(text: str) -> int:
+    return next(n for n, line in enumerate(SOURCE.splitlines(), 1) if text in line)
+
+
+QUIET = line_of("i++;")
+WRITE = line_of("chain->next = 0;")
+DROP = line_of("chain = 0;")
+RETURN = line_of("return node;")
+DECLARE = line_of("struct Node *node = 0;")
+CLOSE = RETURN + 1
+
+PTYPES = {
+    "struct Node": "type = struct Node {\n    int value;\n    struct Node *next;\n}",
+    "struct Inner": "type = struct Inner {\n    struct Node *p;\n}",
+    "struct Wrap": "type = struct Wrap {\n    int n;\n    struct Inner in;\n}",
+}
+
+WORD = 8
+DATA_START, DATA_END = 0x404000, 0x404040
+DATA = (DATA_START, DATA_END - DATA_START)
+A, B, C, G, TABLE = 0x4052A0, 0x4052C0, 0x4052E0, 0x405300, 0x405400
+SIZEOF_NODE = "sizeof(struct Node)"
+LAYOUT_ANSWERS = {
+    WORD_SIZE_EXPR: str(WORD),
+    DATA_START_EXPR: str(DATA_START),
+    DATA_END_EXPR: str(DATA_END),
+    SIZEOF_NODE: "16",
+}
+WORKSPACE = Path("/nonexistent")
+
+
+class FakeEvaluator:
+    """Answers expressions from a table and raw reads from a word-addressed memory."""
+
+    def __init__(self, answers: Mapping[str, str]) -> None:
+        self.answers = dict(answers)
+        self.memory: dict[int, int] = {}
+        self.batches: list[list[str]] = []
+        self.reads: list[list[tuple[int, int]]] = []
+        self.read_error: Exception | None = None
+
+    def evaluate(self, expr: str) -> str | None:
+        return self.evaluate_many([expr])[expr]
+
+    def evaluate_many(self, exprs: Iterable[str]) -> dict[str, str | None]:
+        ordered = list(exprs)
+        self.batches.append(ordered)
+        return {e: self.answers.get(e) for e in ordered}
+
+    def evaluate_int(self, expr: str) -> int | None:
+        raise AssertionError("the leak detector batches its expressions")
+
+    def read_memory_many(
+        self, ranges: Sequence[tuple[int, int]]
+    ) -> dict[tuple[int, int], bytes | None]:
+        self.reads.append(list(ranges))
+        if self.read_error is not None:
+            raise self.read_error
+        return {
+            (start, n): b"".join(
+                self.memory.get(start + offset, 0).to_bytes(WORD, sys.byteorder)
+                for offset in range(0, n, WORD)
+            )
+            for start, n in ranges
+        }
+
+
+def ptr(name: str, addr: int | None, level: int = 0, func: str = "main") -> FrameVar:
+    value = f"(struct Node *) {hex(addr)}" if addr else "0x0"
+    return FrameVar(name, "struct Node *", value, level, func)
+
+
+class Harness:
+    def __init__(self, settings: Settings | None = None) -> None:
+        self.evaluator = FakeEvaluator(LAYOUT_ANSWERS)
+        source = CSourceIndex(SOURCE)
+        self.ins = build_inspectors(
+            settings or Settings(workspace_root=WORKSPACE),
+            source,
+            ScopeFilter(source),
+            self.evaluator,
+            TypeResolver(lambda name: PTYPES.get(name.strip(), "")),
+        )
+        self.detector = LeakDetector(self.ins)
+        self.previous: PreviousStop | None = None
+
+    def track(self, addr: int, size: int = 16, type_name: str = "struct Node") -> HeapBlock:
+        site = AllocationSite(line=13, function="make_node", size=size, step=0)
+        self.ins.heap.record_allocation(hex(addr), size, site)
+        return self.ins.heap.ensure(hex(addr), type_name, 0)
+
+    def block(self, addr: int) -> HeapBlock:
+        block = self.ins.heap.get(hex(addr))
+        assert block is not None
+        return block
+
+    def stop(
+        self,
+        step: int,
+        *,
+        line: int = QUIET,
+        func: str = "main",
+        stack: tuple[str, ...] = ("main",),
+        variables: Sequence[FrameVar] = (),
+        callers: Sequence[CallerScope] = (),
+        decoded: Mapping[int, DecodedBlock] | None = None,
+        holders: Mapping[int, str] | None = None,
+        arrays: Sequence[ArraySnapshot] = (),
+        truncated: bool = False,
+        crawled: bool = True,
+    ) -> LeakReport:
+        frame = FrameSnapshot(call_stack=stack, variables=tuple(variables), callers=tuple(callers))
+        ctx = StopContext(func=func, line=line, call_stack=stack)
+        crawl = (
+            CrawlResult(
+                graph=GraphSnapshot(),
+                embedded_arrays=[],
+                references={},
+                decoded={hex(a): d for a, d in (decoded or {}).items()},
+                holders={hex(a): h for a, h in (holders or {}).items()},
+                truncated=truncated,
+            )
+            if crawled
+            else None
+        )
+        stop = StopEvidence(frame=frame, classified=ClassifiedFrame(), arrays=arrays, crawl=crawl)
+        report = self.detector.judge(stop, StepFrame(ctx=ctx, step=step), self.previous)
+        self.previous = PreviousStop(frame=frame, ctx=ctx)
+        return report
+
+
+def chain_stop(h: Harness, step: int, *, line: int = QUIET) -> LeakReport:
+    """``chain`` holds A, whose words the crawl decoded completely."""
+    return h.stop(
+        step,
+        line=line,
+        variables=[ptr("chain", A)],
+        decoded={A: DecodedBlock([1], True)},
+        holders={A: "chain"},
+    )
+
+
+# ---------------------------------------------------------------------- fast path
+def test_no_reads_when_typed_evidence_reaches_every_block() -> None:
+    h = Harness()
+    h.track(A)
+
+    report = chain_stop(h, 1)
+
+    assert h.evaluator.reads == []
+    assert h.evaluator.batches == []  # zero GDB commands of any kind
+    assert report.stats.leak_check == "complete"
+    assert report.warnings == []
+    assert h.block(A).last_reachable_step == 1
+    assert h.block(A).holder == "chain"
+
+
+# ---------------------------------------------------------------------- raw confirmation
+def test_global_root_read_once_on_candidate_step() -> None:
+    h = Harness()
+    h.track(A)
+    h.evaluator.memory[DATA_START + 8] = A
+
+    report = h.stop(1)
+
+    assert len(h.evaluator.reads) == 1
+    assert DATA in h.evaluator.reads[0]
+    assert report.warnings == []
+    assert report.stats.leak_check == "complete"
+    assert h.block(A).state is BlockState.ALLOCATED
+    assert h.block(A).last_reachable_step == 1
+
+
+def test_interior_pointer_from_global_keeps_block() -> None:
+    h = Harness()
+    h.track(A)
+    h.evaluator.memory[DATA_START] = A + 8
+
+    report = h.stop(1)
+
+    assert report.warnings == []
+    assert report.stats.leak_check == "complete"
+    assert h.block(A).state is BlockState.ALLOCATED
+
+
+def test_setup_reads_are_lazy_and_batched_once() -> None:
+    h = Harness()
+    h.track(A)
+    h.track(B)
+    h.evaluator.memory[DATA_START] = B
+    decoded = {A: DecodedBlock([1], True)}
+
+    holds_a = [ptr("chain", A)]
+    h.stop(1, variables=holds_a, decoded=decoded)  # B is a candidate until globals are read
+    h.stop(2, variables=holds_a, decoded=decoded)
+
+    assert h.evaluator.batches == [[WORD_SIZE_EXPR, DATA_START_EXPR, DATA_END_EXPR, SIZEOF_NODE]]
+    assert len(h.evaluator.reads) == 2
+
+
+def test_failed_layout_probe_is_inconclusive() -> None:
+    h = Harness()
+    h.track(A)
+    del h.evaluator.answers[DATA_END_EXPR]
+
+    report = h.stop(1)
+
+    assert report.stats.leak_check == "inconclusive"
+    assert report.warnings == []
+    assert h.evaluator.reads == []
+    assert h.block(A).state is BlockState.ALLOCATED
+
+
+# ---------------------------------------------------------------------- verdicts
+def test_leak_reported_once_with_allocation_and_holder() -> None:
+    h = Harness()
+    h.track(A)
+    chain_stop(h, 30, line=DROP)
+
+    report = h.stop(31, line=DROP + 1, variables=[ptr("chain", None)])
+
+    assert len(report.warnings) == 1
+    warning = report.warnings[0]
+    assert warning.kind == "leak"
+    assert warning.line == DROP
+    assert warning.function == "main"
+    assert warning.expression == "chain"
+    assert warning.pointer == "chain"
+    assert warning.address == hex(A)
+    assert warning.allocation is not None
+    assert warning.allocation.line == 13
+    assert warning.leak_kind == "definite"
+    assert warning.last_reachable_step == 30
+    assert report.newly_leaked == [hex(A)]
+    assert report.stats.leaked_blocks == 1
+    assert report.stats.leak_check == "complete"
+    assert h.block(A).state is BlockState.LEAKED
+
+    later = h.stop(32, line=DROP + 1)
+    assert later.warnings == []
+    assert later.newly_leaked == []
+
+
+def test_leak_after_return_is_attributed_to_caller_call_site() -> None:
+    h = Harness()
+    h.track(A)
+    main_at_call = CallerScope(depth=0, func="main", line=41, variables=())
+    h.stop(
+        40,
+        line=RETURN,
+        func="make_node",
+        stack=("main", "make_node"),
+        variables=[ptr("node", A, func="make_node")],
+        callers=[main_at_call],
+        decoded={A: DecodedBlock([1], True)},
+        holders={A: "node"},
+    )
+
+    report = h.stop(41, line=42)
+
+    assert len(report.warnings) == 1
+    warning = report.warnings[0]
+    assert (warning.line, warning.function, warning.expression) == (41, "main", "node")
+
+
+def test_descending_into_a_call_keeps_the_previous_line() -> None:
+    h = Harness()
+    h.track(A)
+    chain_stop(h, 1, line=DROP)
+
+    report = h.stop(2, line=RETURN, func="make_node", stack=("main", "make_node"))
+
+    assert [(w.line, w.function) for w in report.warnings] == [(DROP, "main")]
+
+
+def test_definite_and_indirect_kinds() -> None:
+    h = Harness()
+    h.track(A)
+    h.track(B)
+    h.stop(
+        1,
+        line=DROP,
+        variables=[ptr("chain", A)],
+        decoded={A: DecodedBlock([1, B], True), B: DecodedBlock([2], True)},
+        holders={A: "chain", B: "chain->next"},
+    )
+    h.evaluator.memory.update({A: 1, A + 8: B, B: 2})
+
+    report = h.stop(2, line=DROP + 1)
+
+    found = {(w.address, w.leak_kind, w.expression) for w in report.warnings}
+    assert found == {(hex(A), "definite", "chain"), (hex(B), "indirect", "chain->next")}
+    assert h.block(B).leak == LeakSite(
+        line=DROP, function="main", step=2, kind="indirect", holder="chain->next"
+    )
+
+
+# ---------------------------------------------------------------------- gates
+def test_truncated_crawl_pauses_verdict() -> None:
+    h = Harness()
+    h.track(A)
+    chain_stop(h, 1)
+
+    report = h.stop(2, truncated=True)
+
+    assert report.stats.leak_check == "truncated"
+    assert report.warnings == []
+    assert h.block(A).last_reachable_step == 1
+    assert h.evaluator.reads == []
+    assert h.stop(3, crawled=False).stats.leak_check == "truncated"
+
+
+def test_budget_exceeded_is_inconclusive() -> None:
+    h = Harness(Settings(workspace_root=WORKSPACE, leak_scan_max_bytes=8))
+    h.track(A)
+
+    report = h.stop(1)
+
+    assert h.evaluator.reads == []
+    assert report.warnings == []
+    assert report.stats.leak_check == "inconclusive"
+    assert h.block(A).state is BlockState.ALLOCATED
+
+
+def test_inexact_ledger_reports_untracked() -> None:
+    h = Harness()
+    h.track(A)
+    h.ins.heap.mark_inexact("over mode stepped over a user call at line 9")
+
+    report = h.stop(1)
+
+    assert report.stats.leak_check == "untracked"
+    assert report.warnings == []
+    assert h.evaluator.batches == []
+    assert h.evaluator.reads == []
+    assert h.block(A).state is BlockState.ALLOCATED
+
+
+def test_hidden_stack_pointer_is_inconclusive() -> None:
+    h = Harness()
+    h.track(A)
+    wrapper = FrameVar("w", "struct Wrap", None, 0, "main")
+
+    report = h.stop(1, variables=[wrapper])
+
+    assert report.stats.leak_check == "inconclusive"
+    assert report.warnings == []
+    assert h.evaluator.reads == []
+    assert h.block(A).state is BlockState.ALLOCATED
+
+
+# ---------------------------------------------------------------------- E5 cache
+def global_holds_opaque_a(h: Harness) -> None:
+    """A is reached only through a global and its words were never decoded."""
+    h.track(A)
+    h.evaluator.memory[DATA_START] = A
+
+
+def test_raw_cache_reused_until_heap_mutating_line() -> None:
+    h = Harness()
+    global_holds_opaque_a(h)
+
+    h.stop(1, line=QUIET)
+    assert h.evaluator.reads[-1] == [DATA, (A, 16)]
+    h.stop(2, line=WRITE)  # the previous line, i++;, writes no heap memory
+    assert h.evaluator.reads[-1] == [DATA]
+    report = h.stop(3, line=DROP)  # the previous line, chain->next = 0;, does
+    assert h.evaluator.reads[-1] == [DATA, (A, 16)]
+    assert report.warnings == []
+
+
+def test_raw_cache_dropped_when_a_frame_returns_or_the_stack_changes() -> None:
+    """Names alone cannot tell a returned leaf from a fresh call of the same function."""
+    h = Harness()
+    global_holds_opaque_a(h)
+    main_at_call = CallerScope(depth=0, func="main", line=QUIET, variables=())
+    full, globals_only = [DATA, (A, 16)], [DATA]
+
+    def in_make_node(step: int, line: int) -> None:
+        h.stop(
+            step,
+            line=line,
+            func="make_node",
+            stack=("main", "make_node"),
+            callers=[main_at_call],
+        )
+
+    h.stop(1, line=QUIET)
+    in_make_node(2, RETURN)
+    assert h.evaluator.reads[-1] == full  # the call stack changed
+    in_make_node(3, DECLARE)
+    assert h.evaluator.reads[-1] == full  # return node; ran: the same names, a new call
+    in_make_node(4, CLOSE)
+    assert h.evaluator.reads[-1] == globals_only
+    in_make_node(5, DECLARE)
+    assert h.evaluator.reads[-1] == full  # the leaf's closing brace ran
+    h.stop(6, line=QUIET)
+    assert h.evaluator.reads[-1] == full  # the leaf returned
+    h.stop(7, line=QUIET)
+    assert h.evaluator.reads[-1] == globals_only
+
+
+def test_unjudged_window_sets_last_reachable_step() -> None:
+    h = Harness()
+    h.track(A)
+    chain_stop(h, 30)
+    h.stop(31, truncated=True)
+
+    report = h.stop(32)
+
+    assert [w.last_reachable_step for w in report.warnings] == [30]
+
+
+def test_failed_pass_reports_inconclusive() -> None:
+    h = Harness()
+    h.track(A)
+    h.evaluator.read_error = RuntimeError("pipe closed")
+
+    report = h.stop(1)
+
+    assert report.stats.leak_check == "inconclusive"
+    assert report.warnings == []
+    assert h.block(A).state is BlockState.ALLOCATED
+    assert h.block(A).last_reachable_step is None
+
+    h.evaluator.read_error = TraceCancelled("cancelled")
+    with pytest.raises(TraceCancelled):
+        h.stop(2)
+
+
+# ---------------------------------------------------------------------- evidence sources
+def test_words_of_untracked_containers_and_arrays_are_roots() -> None:
+    h = Harness()
+    h.track(A)
+    h.track(B)
+    h.ins.heap.ensure(hex(G), "struct Node", 0)  # drawn, size unknown: untracked
+    arrays = [ArraySnapshot(name="slots", type="struct Node *[2]", elements=["0x0", hex(B)])]
+
+    report = h.stop(
+        1,
+        variables=[ptr("g", G)],
+        decoded={G: DecodedBlock([3, A], True)},
+        holders={G: "g", A: "g->next"},
+        arrays=arrays,
+    )
+
+    assert report.stats.leak_check == "complete"
+    assert h.evaluator.batches == []
+    assert h.block(A).holder == "g->next"
+    assert h.block(B).holder == "slots[1]"
+
+
+@pytest.mark.parametrize("owner_tracked", [False, True])
+def test_block_held_only_through_untracked_heap_table_is_inconclusive(owner_tracked: bool) -> None:
+    """``g->heads`` is an untracked table of unknown length; its only slot holds A."""
+    h = Harness()
+    h.track(A)
+    if owner_tracked:
+        h.track(G)
+    else:
+        h.ins.heap.ensure(hex(G), "struct Node", 0)
+    h.evaluator.memory.update({G: 2, G + 8: TABLE, TABLE: A})
+
+    report = h.stop(
+        1,
+        variables=[ptr("g", G)],
+        decoded={G: DecodedBlock([2, TABLE], False)},
+        holders={G: "g"},
+    )
+
+    assert report.stats.leak_check == "inconclusive"
+    assert report.warnings == []
+    assert h.block(A).state is BlockState.ALLOCATED
+    assert h.block(A).last_reachable_step is None
+
+
+def test_untracked_block_reached_without_decoded_words_is_inconclusive() -> None:
+    """A global holds an untracked block the crawl never visited: its words are unknown."""
+    h = Harness()
+    h.track(A)
+    h.ins.heap.ensure(hex(G), "struct Node", 0)
+    h.evaluator.memory.update({DATA_START: G, G + 8: A})
+
+    report = h.stop(1)
+
+    assert report.stats.leak_check == "inconclusive"
+    assert report.warnings == []
+    assert h.block(A).state is BlockState.ALLOCATED
+
+
+# ---------------------------------------------------------------------- exit report
+def test_exit_report_splits_still_reachable_possibly_lost_lost() -> None:
+    h = Harness()
+    h.track(A)
+    h.track(B, size=64)
+    h.track(C)
+    h.evaluator.memory.update({DATA_START: A, DATA_START + 8: B + 8})
+
+    report = h.detector.exit_report()
+
+    assert report is not None
+    assert (report.still_reachable_bytes, report.still_reachable_blocks) == (16, 1)
+    assert (report.possibly_lost_bytes, report.possibly_lost_blocks) == (64, 1)
+    assert (report.lost_bytes, report.lost_blocks) == (16, 1)
+    assert {(b.address, b.size, b.state) for b in report.blocks} == {
+        (hex(A), 16, "still_reachable"),
+        (hex(B), 64, "possibly_lost"),
+        (hex(C), 16, "lost"),
+    }
+    assert len(h.evaluator.reads) == 1
+
+
+def test_exit_report_counts_leaked_blocks_lost_and_needs_an_exact_ledger() -> None:
+    h = Harness()
+    h.track(A)
+    chain_stop(h, 1, line=DROP)
+    h.stop(2, line=DROP + 1)
+
+    report = h.detector.exit_report()
+    assert report is not None
+    assert (report.lost_bytes, report.lost_blocks) == (16, 1)
+
+    h.ins.heap.mark_inexact("free() argument not evaluated: p")
+    assert h.detector.exit_report() is None
+
+
+# ---------------------------------------------------------------------- leaked cards
+def test_leaked_graph_caps_and_replays_fields() -> None:
+    h = Harness()
+    addrs = [0x406000 + 0x20 * n for n in range(10)]
+    for n, addr in enumerate(addrs):
+        block = h.track(addr)
+        block.fields = {"value": n, "next": hex(addrs[n + 1]) if n < 9 else "NULL"}
+        if n < 9:
+            block.edges = [GraphEdge(source=hex(addr), target=hex(addrs[n + 1]), label="next")]
+        h.ins.heap.mark_leaked(
+            hex(addr), LeakSite(line=DROP, function="main", step=n + 1, kind="definite")
+        )
+    h.track(0x407000, type_name="")  # an untyped leaked block is never drawn
+    newest = LeakSite(line=DROP, function="main", step=99, kind="definite")
+    h.ins.heap.mark_leaked(hex(0x407000), newest)
+
+    nodes, edges = h.detector.leaked_graph()
+
+    assert [n.id for n in nodes] == [hex(a) for a in reversed(addrs[2:])]
+    assert all(n.status == "leaked" for n in nodes)
+    assert all(n.fields["value"] == addrs.index(int(n.id, 16)) for n in nodes)
+    assert all(n.leak is not None and n.allocation is not None for n in nodes)
+    assert len(edges) == 7  # edges among the eight drawn cards only
+    assert {e.source for e in edges} <= {n.id for n in nodes}
+    assert {e.target for e in edges} <= {n.id for n in nodes}
