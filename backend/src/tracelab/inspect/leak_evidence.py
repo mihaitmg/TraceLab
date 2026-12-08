@@ -15,13 +15,17 @@ Gathering evidence sends no debugger command: it only re-reads this stop's resul
 
 from __future__ import annotations
 
+import math
+import re
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 
 from tracelab.contracts.snapshot import ArrayElement, ArraySnapshot, CompoundElement, Scalar
-from tracelab.gdb.frames import FrameSnapshot
+from tracelab.dwarf.ptype_parser import array_base_type, strip_qualifiers
+from tracelab.dwarf.type_resolver import TypeKind, TypeResolver
+from tracelab.gdb.frames import FrameSnapshot, FrameVar
 from tracelab.gdb.mi_values import parse_scalar
-from tracelab.heap.address_space import extract_hex_address, is_valid_heap_or_data_address
+from tracelab.heap.address_space import extract_hex_address
 from tracelab.heap.lifecycle import BlockState, HeapBlock, HeapLedger
 from tracelab.heap.reachability import BlockIndex, Extent
 from tracelab.inspect.classifier import ClassifiedFrame, display_name
@@ -30,6 +34,7 @@ from tracelab.inspect.crawl_state import CrawlResult, DecodedBlock
 
 HIDDEN_POINTER_NESTING = 2
 """``pointer_nesting`` from which a stack aggregate hides a pointer from every source."""
+_DIMENSION_RE = re.compile(r"\[(\d*)\]")
 
 
 @dataclass(frozen=True, slots=True)
@@ -51,7 +56,11 @@ class Evidence:
     opaque: set[int] = field(default_factory=set)
     """Tracked live blocks whose words are not completely known."""
     hidden_stack_pointer: bool = False
-    """A visible aggregate local has ``pointer_nesting >= 2``."""
+    """A visible aggregate local may hold a pointer no source shows: a nested struct or
+    union member, a struct value the crawl did not decode, struct array elements (only
+    their scalar fields are listed), or array slots the inspected arrays do not cover."""
+    suspects: set[int] = field(default_factory=set)
+    """Root words whose declared target may itself hold pointers (``struct Node **``)."""
 
     def root(self, word: int, label: str) -> None:
         self.roots.setdefault(word, label)
@@ -126,16 +135,21 @@ def collect_evidence(
     type_sizes: Mapping[str, int],
 ) -> Evidence:
     evidence = Evidence()
-    frame = stop.frame
-    for var in (*frame.variables, *(v for scope in frame.callers for v in scope.variables)):
+    frame, types = stop.frame, ins.types
+    decoded = decoded_by_start(stop.crawl)
+    covered = {(a.name, a.frame_depth): _slots_listed(a) for a in stop.arrays}
+    scoped = [(var, frame.depth - var.frame_level) for var in frame.variables]
+    scoped += [(var, scope.depth) for scope in frame.callers for var in scope.variables]
+    for var, depth in scoped:
         if var.value is None:  # an aggregate: its members are not in the frame listing
-            nesting = ins.types.pointer_nesting(var.type)
-            if nesting is not None and nesting >= HIDDEN_POINTER_NESTING:
+            if _hides_pointer(var, depth, stop, types=types, covered=covered, decoded=decoded):
                 evidence.hidden_stack_pointer = True
             continue
         word = scalar_word(var.value)
         if word is not None:
             evidence.root(word, display_name(var.name))
+            if _points_at_pointers(var.type, types):
+                evidence.suspects.add(word)
 
     crawl = stop.crawl
     if crawl is not None:
@@ -152,46 +166,113 @@ def collect_evidence(
                 evidence.root(word, label)
 
     for array in stop.arrays:
-        for slot, element in enumerate(array.elements):
-            for word in _element_words(element):
-                evidence.root(word, f"{array.name}[{slot}]")
-        for row_idx, row in enumerate(array.rows or ()):
-            for col_idx, item in enumerate(row):
-                word = scalar_word(item)
-                if word is not None:
-                    evidence.root(word, f"{array.name}[{row_idx}][{col_idx}]")
+        suspect = _points_at_pointers(array.element_type, types)
+        labelled: list[tuple[int, str]] = [
+            (word, f"{array.name}[{slot}]")
+            for slot, element in enumerate(array.elements)
+            for word in _element_words(element)
+        ]
+        labelled += [
+            (word, f"{array.name}[{row_idx}][{col_idx}]")
+            for row_idx, row in enumerate(array.rows or ())
+            for col_idx, item in enumerate(row)
+            if (word := scalar_word(item)) is not None
+        ]
+        for word, label in labelled:
+            evidence.root(word, label)
+            if suspect:
+                evidence.suspects.add(word)
 
-    decoded = decoded_by_start(crawl)
     for start, block in live_blocks(ins.heap).items():
         if not completely_decoded(block, decoded.get(start), type_sizes):
             evidence.opaque.add(start)
     return evidence
 
 
+def _slots_listed(array: ArraySnapshot) -> int:
+    return sum(len(row) for row in array.rows) if array.rows else len(array.elements)
+
+
+def _points_at_pointers(decl: str, types: TypeResolver) -> bool:
+    """A data pointer whose target type may hold pointers (``void *`` may hold anything)."""
+    clean = strip_qualifiers(decl)
+    if "(" in clean or "[" in clean or not clean.endswith("*"):
+        return False
+    target = clean[:-1].strip()
+    return target == "void" or types.pointer_nesting(target) is not None
+
+
+def _hides_pointer(
+    var: FrameVar,
+    depth: int,
+    stop: StopEvidence,
+    *,
+    types: TypeResolver,
+    covered: Mapping[tuple[str, int], int],
+    decoded: Mapping[int, DecodedBlock],
+) -> bool:
+    """The aggregate ``var`` (in the frame at ``depth``) may hold a pointer no source shows."""
+    decl = strip_qualifiers(var.type)
+    base = array_base_type(decl)
+    nesting = types.pointer_nesting(decl)
+    if nesting is None:  # no pointer inside, unless the type could not be resolved at all
+        info = types.resolve(base)
+        return info.kind is TypeKind.STRUCT_VAL and not types.struct_fields(info.target)
+    if nesting >= HIDDEN_POINTER_NESTING:
+        return True
+    if base == decl:  # a struct value: only a crawled root of the leaf frame shows its members
+        root = stop.classified.struct_roots.get(var.name) if depth == stop.frame.depth else None
+        return root is None or address_of(root[0]) not in decoded
+    if types.pointer_nesting(base) != 0:  # struct elements: arrays list scalar fields only
+        return True
+    dims = [int(n) if n else 0 for n in _DIMENSION_RE.findall(decl)]
+    return covered.get((display_name(var.name), depth), 0) < math.prod(dims) or 0 in dims
+
+
+def untracked_containers(
+    heap: HeapLedger, index: BlockIndex, decoded: Mapping[int, DecodedBlock]
+) -> dict[int, list[int]]:
+    """Untracked live blocks the crawl decoded completely, by start: their words lead on."""
+    containers: dict[int, list[int]] = {}
+    for block in heap.blocks():
+        if block.state is not BlockState.ALLOCATED or block.size is not None:
+            continue
+        address = address_of(block.address)
+        entry = decoded.get(address) if address is not None else None
+        if (
+            address is not None
+            and entry is not None
+            and entry.complete
+            and index.owner(address) is None
+        ):
+            containers[address] = entry.words
+    return containers
+
+
 def unreadable_container_reached(
-    crawl: CrawlResult,
+    decoded: Mapping[int, DecodedBlock],
     heap: HeapLedger,
     index: BlockIndex,
-    data_end: int,
+    heap_window: range,
     *,
-    touched: Collection[int],
-    reached: Collection[int],
+    seen: Collection[int],
+    suspects: Iterable[int],
 ) -> bool:
     """The evidence reached a live container whose words are not all known.
 
-    ``touched`` holds every root word and every word of a ``reached`` tracked block;
-    the crawl's holders were reached from frame variables. A container counts when it
-    is an untracked block without a complete decoded entry, an incomplete container
-    that is not tracked (a stack struct, an untracked block), or a reached tracked one
-    the crawl decoded incompletely that points into heap memory past the data region
-    nobody decoded (an untracked pointer table). A lost verdict would then depend on
-    words nobody could read.
-    """
-    decoded = decoded_by_start(crawl)
-    holders = crawl_holders(crawl)
+    ``seen`` holds every address the evidence reached (root words, words of reached
+    blocks, crawl holders); ``suspects`` the words that may point at a container
+    nobody decoded (pointer roots aimed at pointers, raw and opaque words). True for:
 
-    def seen(address: int) -> bool:
-        return address in holders or address in touched
+    * an untracked block, seen without a complete decoded entry;
+    * a seen container outside the tracked blocks (a stack struct, an untracked
+      block) whose decoded entry is incomplete;
+    * a suspect word inside the brk heap (``heap_window``), outside every tracked
+      block, not released and not a completely decoded container: an untracked pointer
+      table, for instance.
+
+    A lost verdict would then depend on words nobody could read.
+    """
 
     def known(address: int) -> bool:
         entry = decoded.get(address)
@@ -200,28 +281,18 @@ def unreadable_container_reached(
     for block in heap.blocks():
         if block.state is BlockState.ALLOCATED and block.size is None:
             address = address_of(block.address)
-            if address is not None and seen(address) and not known(address):
+            if address is not None and address in seen and not known(address):
                 return True
-
-    def unread_heap(word: int) -> bool:
-        return (
-            word >= data_end
-            and is_valid_heap_or_data_address(hex(word))
-            and index.owner(word) is None
-            and not heap.is_released(hex(word))
-            and not known(word)
-        )
-
     for address, entry in decoded.items():
-        if entry.complete:
-            continue
-        hit = index.owner(address)
-        if hit is None:
-            if seen(address):
-                return True
-        elif hit[0] in reached and any(unread_heap(word) for word in entry.words):
+        if not entry.complete and index.owner(address) is None and address in seen:
             return True
-    return False
+    return any(
+        word in heap_window
+        and index.owner(word) is None
+        and not known(word)
+        and not heap.is_released(hex(word))
+        for word in suspects
+    )
 
 
 def _element_words(element: ArrayElement) -> Iterable[int]:

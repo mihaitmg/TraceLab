@@ -27,7 +27,7 @@ from tracelab.inspect.classifier import ClassifiedFrame
 from tracelab.inspect.context import StepFrame
 from tracelab.inspect.crawl_state import CrawlResult, DecodedBlock
 from tracelab.inspect.inferior_layout import DATA_END_EXPR, DATA_START_EXPR, WORD_SIZE_EXPR
-from tracelab.inspect.leak_detector import LeakDetector, LeakReport, PreviousStop
+from tracelab.inspect.leak_detector import BREAK_EXPR, LeakDetector, LeakReport, PreviousStop
 from tracelab.inspect.leak_evidence import StopEvidence
 from tracelab.inspect.snapshot_builder import build_inspectors
 
@@ -63,12 +63,14 @@ PTYPES = {
     "struct Node": "type = struct Node {\n    int value;\n    struct Node *next;\n}",
     "struct Inner": "type = struct Inner {\n    struct Node *p;\n}",
     "struct Wrap": "type = struct Wrap {\n    int n;\n    struct Inner in;\n}",
+    "struct Pair": "type = struct Pair {\n    int n;\n    struct Node *head;\n}",
 }
 
 WORD = 8
 DATA_START, DATA_END = 0x404000, 0x404040
 DATA = (DATA_START, DATA_END - DATA_START)
 A, B, C, G, TABLE = 0x4052A0, 0x4052C0, 0x4052E0, 0x405300, 0x405400
+BREAK_SLOT, HEAP_END = 0x404100, 0x406000
 SIZEOF_NODE = "sizeof(struct Node)"
 LAYOUT_ANSWERS = {
     WORD_SIZE_EXPR: str(WORD),
@@ -158,6 +160,7 @@ class Harness:
         arrays: Sequence[ArraySnapshot] = (),
         truncated: bool = False,
         crawled: bool = True,
+        struct_roots: Mapping[str, tuple[str, str]] | None = None,
     ) -> LeakReport:
         frame = FrameSnapshot(call_stack=stack, variables=tuple(variables), callers=tuple(callers))
         ctx = StopContext(func=func, line=line, call_stack=stack)
@@ -173,7 +176,8 @@ class Harness:
             if crawled
             else None
         )
-        stop = StopEvidence(frame=frame, classified=ClassifiedFrame(), arrays=arrays, crawl=crawl)
+        classified = ClassifiedFrame(struct_roots=dict(struct_roots or {}))
+        stop = StopEvidence(frame=frame, classified=classified, arrays=arrays, crawl=crawl)
         report = self.detector.judge(stop, StepFrame(ctx=ctx, step=step), self.previous)
         self.previous = PreviousStop(frame=frame, ctx=ctx)
         return report
@@ -244,7 +248,8 @@ def test_setup_reads_are_lazy_and_batched_once() -> None:
     h.stop(1, variables=holds_a, decoded=decoded)  # B is a candidate until globals are read
     h.stop(2, variables=holds_a, decoded=decoded)
 
-    assert h.evaluator.batches == [[WORD_SIZE_EXPR, DATA_START_EXPR, DATA_END_EXPR, SIZEOF_NODE]]
+    setup = [WORD_SIZE_EXPR, DATA_START_EXPR, DATA_END_EXPR, BREAK_EXPR, SIZEOF_NODE]
+    assert h.evaluator.batches == [setup]
     assert len(h.evaluator.reads) == 2
 
 
@@ -538,6 +543,143 @@ def test_untracked_block_reached_without_decoded_words_is_inconclusive() -> None
     assert h.block(A).state is BlockState.ALLOCATED
 
 
+def test_untracked_table_held_by_a_local_is_inconclusive() -> None:
+    """``struct Node **table = make_table(n)`` stays untracked: the crawl never reads it."""
+    h = Harness()
+    h.track(A)
+    h.evaluator.memory[TABLE] = A
+
+    report = h.stop(1, variables=[FrameVar("table", "struct Node **", hex(TABLE), 0, "main")])
+
+    assert report.stats.leak_check == "inconclusive"
+    assert report.warnings == []
+    assert h.block(A).state is BlockState.ALLOCATED
+
+
+def test_untracked_table_held_by_a_global_is_inconclusive() -> None:
+    h = Harness()
+    h.track(A)
+    h.evaluator.memory.update({DATA_START: TABLE, TABLE: A})
+
+    report = h.stop(1)
+
+    assert report.stats.leak_check == "inconclusive"
+    assert report.warnings == []
+
+
+def test_a_primitive_pointer_into_undecoded_heap_does_not_block_a_leak() -> None:
+    """A ``char *`` target holds no pointer by its type, so the leak of A stands."""
+    h = Harness()
+    h.track(A)
+    text = FrameVar("name", "char *", f'{hex(TABLE)} "abc"', 0, "main")
+
+    report = h.stop(1, variables=[text])
+
+    assert report.stats.leak_check == "complete"
+    assert [w.address for w in report.warnings] == [hex(A)]
+
+
+def test_untracked_memory_is_bounded_by_the_program_break() -> None:
+    """A raw word past the break is no heap memory; one below it may be a hidden table."""
+    h = Harness()
+    h.evaluator.answers[BREAK_EXPR] = str(BREAK_SLOT)
+    h.evaluator.memory[BREAK_SLOT] = HEAP_END
+    h.track(A)
+    h.evaluator.memory[DATA_START] = HEAP_END + 0x1000
+
+    report = h.stop(1)
+
+    assert (BREAK_SLOT, WORD) in h.evaluator.reads[0]
+    assert report.stats.leak_check == "complete"
+    assert [w.address for w in report.warnings] == [hex(A)]
+
+    h.track(B)
+    h.evaluator.memory[DATA_START] = TABLE
+    assert h.stop(2).stats.leak_check == "inconclusive"
+
+
+def test_stack_array_cut_by_the_array_cap_is_inconclusive() -> None:
+    h = Harness()
+    h.track(A)
+    pool = ArraySnapshot(name="pool", type="struct Node *", elements=["0x0"] * 256, capacity=256)
+
+    report = h.stop(
+        1, variables=[FrameVar("pool", "struct Node *[300]", None, 0, "main")], arrays=[pool]
+    )
+
+    assert report.stats.leak_check == "inconclusive"
+    assert report.warnings == []
+
+
+def test_stack_array_without_a_snapshot_is_inconclusive() -> None:
+    h = Harness()
+    h.track(A)
+
+    report = h.stop(1, variables=[FrameVar("pool", "struct Node *[4]", None, 0, "main")])
+
+    assert report.stats.leak_check == "inconclusive"
+
+
+def test_fully_listed_stack_array_is_evidence() -> None:
+    h = Harness()
+    h.track(A)
+    pool = ArraySnapshot(name="pool", type="struct Node *", elements=["0x0", hex(A)], capacity=2)
+
+    report = h.stop(
+        1, variables=[FrameVar("pool", "struct Node *[2]", None, 0, "main")], arrays=[pool]
+    )
+
+    assert report.stats.leak_check == "complete"
+    assert h.evaluator.batches == []
+    assert h.block(A).holder == "pool[1]"
+
+
+@pytest.mark.parametrize(
+    "local",
+    [
+        FrameVar("pairs", "struct Pair [2]", None, 0, "main"),  # arrays list scalar fields only
+        FrameVar("pair", "struct Pair", None, 0, "main"),  # a struct value the crawl skipped
+        FrameVar("lost", "struct Mystery", None, 0, "main"),  # a type ptype cannot resolve
+    ],
+    ids=["struct-array", "uncrawled-struct", "unresolved-type"],
+)
+def test_aggregate_hiding_pointers_is_inconclusive(local: FrameVar) -> None:
+    h = Harness()
+    h.track(A)
+
+    report = h.stop(1, variables=[local])
+
+    assert report.stats.leak_check == "inconclusive"
+    assert report.warnings == []
+
+
+def test_caller_struct_value_is_inconclusive_but_a_crawled_leaf_struct_is_evidence() -> None:
+    h = Harness()
+    h.track(A)
+    pair = FrameVar("pair", "struct Pair", None, 0, "main")
+    stack_addr = 0x7FFFFFFFE000
+    leaf = h.stop(
+        1,
+        variables=[pair],
+        struct_roots={"pair": (hex(stack_addr), "struct Pair")},
+        decoded={stack_addr: DecodedBlock([1, A], True)},
+        holders={stack_addr: "pair", A: "pair->head"},
+    )
+    assert leaf.stats.leak_check == "complete"
+    assert h.block(A).holder == "pair->head"
+
+    in_callee = h.stop(
+        2,
+        line=RETURN,
+        func="make_node",
+        stack=("main", "make_node"),
+        callers=[CallerScope(depth=0, func="main", line=QUIET, variables=(pair,))],
+        decoded={A: DecodedBlock([1], True)},
+    )
+    assert in_callee.stats.leak_check == "inconclusive"
+    assert in_callee.warnings == []
+
+
 # ---------------------------------------------------------------------- exit report
 def test_exit_report_splits_still_reachable_possibly_lost_lost() -> None:
     h = Harness()
@@ -558,6 +700,42 @@ def test_exit_report_splits_still_reachable_possibly_lost_lost() -> None:
         (hex(C), 16, "lost"),
     }
     assert len(h.evaluator.reads) == 1
+
+
+def test_exit_report_follows_completely_decoded_untracked_blocks() -> None:
+    """global -> untracked G (decoded [3, A]) -> tracked A: A is still reachable."""
+    h = Harness()
+    h.track(A)
+    h.ins.heap.ensure(hex(G), "struct Node", 0)
+    h.evaluator.memory.update({DATA_START: G, G + 8: A})
+    step = h.stop(1, decoded={G: DecodedBlock([3, A], True)}, holders={G: "g_head"})
+    assert step.stats.leak_check == "complete"
+
+    report = h.detector.exit_report()
+
+    assert report is not None
+    assert [(b.address, b.state) for b in report.blocks] == [(hex(A), "still_reachable")]
+
+
+@pytest.mark.parametrize("decoded", [None, DecodedBlock([3], False)], ids=["absent", "partial"])
+def test_exit_report_is_none_when_an_untracked_block_hides_words(
+    decoded: DecodedBlock | None,
+) -> None:
+    h = Harness()
+    h.track(A)
+    h.ins.heap.ensure(hex(G), "struct Node", 0)
+    h.evaluator.memory.update({DATA_START: G, G + 8: A})
+    h.stop(1, variables=[ptr("a", A)], decoded={G: decoded} if decoded else {})
+
+    assert h.detector.exit_report() is None
+
+
+def test_exit_report_is_none_when_a_global_holds_an_untracked_table() -> None:
+    h = Harness()
+    h.track(A)
+    h.evaluator.memory.update({DATA_START: TABLE, TABLE: A})
+
+    assert h.detector.exit_report() is None
 
 
 def test_exit_report_counts_leaked_blocks_lost_and_needs_an_exact_ledger() -> None:
