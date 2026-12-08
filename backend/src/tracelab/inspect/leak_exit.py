@@ -23,6 +23,7 @@ from tracelab.heap.lifecycle import UNKNOWN_BLOCK_TYPE, HeapBlock, HeapLedger
 from tracelab.heap.reachability import BlockIndex, Extent, reach
 from tracelab.inspect.crawl_state import DecodedBlock
 from tracelab.inspect.leak_evidence import (
+    ContainerZone,
     address_of,
     unreadable_container_reached,
     untracked_containers,
@@ -34,7 +35,7 @@ def categorise_exit(
     live: Mapping[int, HeapBlock],
     index: BlockIndex,
     *,
-    data_end: int,
+    zone: ContainerZone,
     globals_words: Sequence[int],
     contents: Mapping[int, Sequence[int]],
     opaque: Collection[int],
@@ -63,7 +64,7 @@ def categorise_exit(
             decoded,
             heap,
             index,
-            data_end,
+            zone,
             seen=set(globals_words).union(*reached_words),
             suspects=chain(globals_words, *opaque_words),
         ):

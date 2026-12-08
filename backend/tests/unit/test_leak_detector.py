@@ -620,6 +620,32 @@ def test_pointer_to_an_unresolvable_struct_into_undecoded_memory_is_inconclusive
     assert report.stats.leak_check == "inconclusive"
 
 
+def test_text_in_a_tracked_buffer_is_no_pointer() -> None:
+    """``"walk"`` read as a word lies between the brk heap and the mmap window."""
+    h = Harness()
+    h.track(A, type_name="")  # char *text = malloc(16); strcpy(text, "walk");
+    h.track(B)
+    h.evaluator.memory[A] = int.from_bytes(b"walk\0\0\0\0", sys.byteorder)
+    text = FrameVar("text", "char *", f'{hex(A)} "walk"', 0, "main")
+
+    report = h.stop(1, variables=[text])
+
+    assert report.stats.leak_check == "complete"
+    assert [(w.address, w.leak_kind) for w in report.warnings] == [(hex(B), "definite")]
+
+
+@pytest.mark.parametrize(
+    ("offset", "check"), [(-16, "inconclusive"), (0, "complete")], ids=["inside", "past"]
+)
+def test_brk_zone_ends_at_the_address_space_limit(offset: int, check: str) -> None:
+    """The inferior's RLIMIT_AS caps the brk heap above ``.bss`` (randomisation off)."""
+    h = Harness()
+    h.track(A)
+    h.evaluator.memory[DATA_START] = DATA_END + Settings().inferior_address_space_bytes + offset
+
+    assert h.stop(1).stats.leak_check == check
+
+
 def test_stack_and_image_words_are_no_containers() -> None:
     """Pointers into the stack, the executable image or the data region hide nothing."""
     h = Harness()

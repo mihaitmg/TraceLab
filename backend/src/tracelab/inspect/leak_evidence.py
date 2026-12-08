@@ -258,22 +258,37 @@ def untracked_containers(
     return containers
 
 
-def may_be_container(word: int, data_end: int) -> bool:
-    """``word`` may address memory that holds pointers nobody decoded.
+@dataclass(frozen=True, slots=True)
+class ContainerZone:
+    """Where memory holding pointers nobody decoded may live.
 
-    Everything below ``data_end`` is excluded: small integers, the executable image
-    and the data region (which E4 reads whole). So is the topmost stack and anything
-    past the user address space. Heap memory is not bounded from above: big blocks are
-    ``mmap``-ed next to the shared libraries, and no symbol gives a reliable break.
+    Two ranges: the brk heap, ``[data_end, data_end + brk_span)``, and the
+    shared-library / ``mmap`` window below the stack, where glibc places big blocks.
+    The brk bound assumes what :mod:`tracelab.heap.address_space` assumes, that address
+    randomisation is off, so the heap starts right after ``.bss``; and that the
+    inferior's ``RLIMIT_AS`` (``brk_span``) caps how far it can grow. Below ``data_end``
+    lie small integers, the executable image and the data region (which E4 reads whole);
+    between the two ranges nothing can be mapped. Text such as ``"walk"`` read as a word
+    lands there, so it never passes for a pointer.
     """
-    return data_end <= word < host_layout().user_top - BUFFER_STACK_SPAN
+
+    data_end: int
+    brk_span: int
+
+    def __contains__(self, word: object) -> bool:
+        if not isinstance(word, int):
+            return False
+        if self.data_end <= word < self.data_end + self.brk_span:
+            return True
+        layout = host_layout()
+        return layout.mapping_floor <= word < layout.user_top - BUFFER_STACK_SPAN
 
 
 def unreadable_container_reached(
     decoded: Mapping[int, DecodedBlock],
     heap: HeapLedger,
     index: BlockIndex,
-    data_end: int,
+    zone: ContainerZone,
     *,
     seen: Collection[int],
     suspects: Iterable[int],
@@ -287,7 +302,7 @@ def unreadable_container_reached(
     * an untracked block, seen without a complete decoded entry;
     * a seen container outside the tracked blocks (a stack struct, an untracked
       block) whose decoded entry is incomplete;
-    * a suspect word that :func:`may_be_container` addresses, outside every tracked
+    * a suspect word inside the ``zone``, outside every tracked
       block, not released and not a completely decoded container: an untracked pointer
       table (brk or ``mmap``-ed), for instance.
 
@@ -307,7 +322,7 @@ def unreadable_container_reached(
         if not entry.complete and index.owner(address) is None and address in seen:
             return True
     return any(
-        may_be_container(word, data_end)
+        word in zone
         and index.owner(word) is None
         and not known(word)
         and not heap.is_released(hex(word))

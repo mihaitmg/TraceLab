@@ -50,6 +50,7 @@ from tracelab.inspect.inferior_layout import (
     scalar_int,
 )
 from tracelab.inspect.leak_evidence import (
+    ContainerZone,
     Evidence,
     RawWordCache,
     StopEvidence,
@@ -191,7 +192,7 @@ class LeakDetector:
                 decoded_by_start(crawl),
                 heap,
                 index,
-                layout.data_end,
+                self._zone(layout),
                 seen=set(roots).union(crawl_holders(crawl), *reached_words),
                 suspects=chain(evidence.suspects, globals_words, *opaque_words),
             ):
@@ -270,6 +271,9 @@ class LeakDetector:
             if size is not None and size > 0:
                 self._type_sizes[type_name] = size
         return self._layout, bool(pending)
+
+    def _zone(self, layout: InferiorLayout) -> ContainerZone:
+        return ContainerZone(layout.data_end, self.ins.settings.inferior_address_space_bytes)
 
     def _read_raw(
         self, layout: InferiorLayout, blocks: Mapping[int, int]
@@ -380,7 +384,7 @@ class LeakDetector:
             heap,
             live,
             index,
-            data_end=layout.data_end,
+            zone=self._zone(layout),
             globals_words=globals_words,
             contents={s: [*contents.get(s, ()), *fresh.get(s, ())] for s in live},
             opaque=opaque,
