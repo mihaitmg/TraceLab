@@ -69,7 +69,7 @@ def test_four_leak_categories_and_invalid_write(settings: Settings) -> None:
     }
     write = next(d for d in result.errors if d.kind == "InvalidWrite")
     assert (write.file, write.function, write.line) == ("target.c", "main", 35)
-    assert any("after a block of size 16" in aux for aux in write.auxwhat)
+    assert any("after a block of size 16" in aux for aux in (a.text for a in write.aux))
     possibly = next(d for d in result.errors if d.kind == "Leak_PossiblyLost")
     assert possibly.line == 24
 
@@ -80,7 +80,7 @@ def test_use_after_free_is_an_invalid_read(settings: Settings) -> None:
     read = next(d for d in result.errors if d.kind == "InvalidRead")
     assert (read.function, read.line) == ("main", 17)
     assert read.stack[0].is_user_code
-    assert any("free'd" in aux for aux in read.auxwhat)
+    assert any("free'd" in aux for aux in (a.text for a in read.aux))
     leak = next(d for d in result.errors if d.kind == "Leak_DefinitelyLost")
     assert leak.line == 10
     assert result.leak_summary.definitely_lost_bytes == 16

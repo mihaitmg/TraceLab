@@ -12,7 +12,7 @@ afterEach(() => {
   });
 });
 
-const MISMATCH = "Backend wire schema v3 does not match frontend v4 — restart the backend server";
+const MISMATCH = "Backend wire schema v3 does not match frontend v5 — restart the backend server";
 
 describe("FailureBanner", () => {
   it("shows a stale backend as a warning with the mismatch and a retry", () => {

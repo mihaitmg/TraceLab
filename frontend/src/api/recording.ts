@@ -14,6 +14,8 @@ import { type ExecutionSnapshot, SCHEMA_VERSION, type TerminalEvent, type TraceM
 export const RECORDING_FORMAT = "tracelab.recording";
 export const RECORDING_VERSION = 1;
 export const MAX_RECORDING_BYTES = 64 * 1024 * 1024;
+/** Older wire schemas a recording may carry; `upgradeFrame` brings their frames to the current one. */
+export const LEGACY_SCHEMA_VERSIONS = [4] as const;
 
 export type RecordingStatus = "completed" | "failed" | "cancelled";
 
@@ -91,7 +93,7 @@ export function parseRecording(text: string): TraceRecording {
     throw new RecordingError("This file is not a TraceLab recording.");
   }
   const schema = payload.schema_version;
-  if (schema !== SCHEMA_VERSION) {
+  if (!isAcceptedSchema(schema)) {
     const shown = typeof schema === "number" || typeof schema === "string" ? String(schema) : "?";
     throw new RecordingError(`This recording was made with wire schema v${shown}; this TraceLab reads v${String(SCHEMA_VERSION)}. Re-record it from its source.`);
   }
@@ -105,11 +107,15 @@ export function parseRecording(text: string): TraceRecording {
   if (!isKey(STATUSES, status)) throw malformed("status");
   if (!isList(frames)) throw malformed("frames");
   if (frames.length === 0) throw new RecordingError("This recording has no steps.");
+  const upgraded: unknown[] = [];
   for (const [index, frame] of frames.entries()) {
-    const fault = frameFault(frame);
+    const current = isRecord(frame) && isLegacySchema(frame.schema_version) ? upgradeFrame(frame) : frame;
+    const fault = frameFault(current);
     if (fault !== null) throw new RecordingError(`Step ${String(index + 1)} of this recording is malformed (${fault}).`);
+    upgraded.push(current);
   }
   if (!(terminal === null || (isRecord(terminal) && isKey(TERMINAL_EVENTS, terminal.event)))) throw malformed("terminal");
+  const upgradedTerminal = isLegacySchema(schema) && isRecord(terminal) && terminal.event === "completed" ? { heap_exit: null, ...terminal } : terminal;
 
   return {
     format: RECORDING_FORMAT,
@@ -122,9 +128,36 @@ export function parseRecording(text: string): TraceRecording {
     trace_mode,
     status,
     // Shapes checked above; frames stay verbatim, as the live trace would hold them.
-    frames: frames as ExecutionSnapshot[],
-    terminal: terminal as TerminalEvent | null,
+    frames: upgraded as ExecutionSnapshot[],
+    terminal: upgradedTerminal as TerminalEvent | null,
   };
+}
+
+function isLegacySchema(schema: unknown): boolean {
+  return LEGACY_SCHEMA_VERSIONS.some((legacy) => legacy === schema);
+}
+
+function isAcceptedSchema(schema: unknown): boolean {
+  return schema === SCHEMA_VERSION || isLegacySchema(schema);
+}
+
+/**
+ * Bring a frame of a legacy wire schema to the current one: heap accounting and the leak
+ * fields did not exist, so they read as "not recorded" (`null`). Parts that are not the
+ * expected shape are left alone for `frameFault` to name.
+ */
+export function upgradeFrame(frame: Record<string, unknown>): ExecutionSnapshot {
+  const graph = isRecord(frame.graph) ? { ...frame.graph, nodes: isList(frame.graph.nodes) ? frame.graph.nodes.map(upgradeNode) : frame.graph.nodes } : frame.graph;
+  const warnings = isList(frame.memory_warnings) ? frame.memory_warnings.map(upgradeWarning) : frame.memory_warnings;
+  return { ...frame, schema_version: SCHEMA_VERSION, graph, memory_warnings: warnings, heap: null } as unknown as ExecutionSnapshot;
+}
+
+function upgradeNode(node: unknown): unknown {
+  return isRecord(node) ? { allocation: null, leak: null, ...node } : node;
+}
+
+function upgradeWarning(warning: unknown): unknown {
+  return isRecord(warning) ? { allocation: null, leak_kind: null, last_reachable_step: null, ...warning } : warning;
 }
 
 /** `tracelab-<preset or "program">-YYYYMMDD-HHMMSS.tracelab.json`, in UTC. */
@@ -144,6 +177,7 @@ function frameFault(frame: unknown): string | null {
   if (!isRecord(frame)) return "frame";
   if (frame.event !== "snapshot") return "event";
   if (frame.schema_version !== SCHEMA_VERSION) return "schema_version";
+  if (!(frame.heap === null || isRecord(frame.heap))) return "heap";
   if (!isInteger(frame.step)) return "step";
   if (!isInteger(frame.line) || frame.line < 0) return "line";
   if (typeof frame.source_file !== "string") return "source_file";

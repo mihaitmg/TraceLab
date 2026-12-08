@@ -28,6 +28,9 @@ function oob(index: number): MemoryWarning {
     index,
     length: 2,
     target: null,
+    allocation: null,
+    leak_kind: null,
+    last_reachable_step: null,
   };
 }
 

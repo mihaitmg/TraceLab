@@ -72,6 +72,8 @@ function heapNode(overrides: Partial<GraphNode> = {}): GraphNode {
     self_ref_order: [],
     freed_via: null,
     freed_by: null,
+    allocation: null,
+    leak: null,
     ...overrides,
   };
 }

@@ -16,7 +16,7 @@ import re
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 
-from tracelab.contracts.audit import LeakSummary, ValgrindDiagnostic, ValgrindFrame
+from tracelab.contracts.audit import LeakSummary, ValgrindAux, ValgrindDiagnostic, ValgrindFrame
 
 ROOT_TAG = "valgrindoutput"
 MAX_DIAGNOSTICS = 500
@@ -97,7 +97,7 @@ def _diagnostic(err: ET.Element, index: int, source_name: str) -> tuple[Valgrind
         what = _text(err, "what", kind) or kind
         leaked_bytes = leaked_blocks = 0
 
-    auxwhat: list[str] = []
+    aux: list[ValgrindAux] = []
     for child in err:
         if child.tag == "auxwhat":
             text = (child.text or "").strip()
@@ -106,7 +106,7 @@ def _diagnostic(err: ET.Element, index: int, source_name: str) -> tuple[Valgrind
         else:
             continue
         if text:
-            auxwhat.append(text)
+            aux.append(ValgrindAux(text=text))
 
     stack = _frames(err.find("stack"), source_name)
     primary = next((f for f in stack if f.is_user_code and f.line > 0), None)
@@ -117,7 +117,7 @@ def _diagnostic(err: ET.Element, index: int, source_name: str) -> tuple[Valgrind
         id=_text(err, "unique") or f"err-{index}",
         kind=kind,
         what=what,
-        auxwhat=auxwhat,
+        aux=aux,
         bytes_leaked=leaked_bytes,
         blocks_leaked=leaked_blocks,
         file=primary.file if primary else "",

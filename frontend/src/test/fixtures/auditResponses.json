@@ -33,9 +33,15 @@
         "id": "0x0",
         "kind": "InvalidRead",
         "what": "Invalid read of size 4",
-        "auxwhat": [
-          "Address 0x4ac6090 is 0 bytes inside a block of size 16 free'd",
-          "Block was alloc'd at"
+        "aux": [
+          {
+            "text": "Address 0x4ac6090 is 0 bytes inside a block of size 16 free'd",
+            "stack": []
+          },
+          {
+            "text": "Block was alloc'd at",
+            "stack": []
+          }
         ],
         "bytes_leaked": 0,
         "blocks_leaked": 0,
@@ -57,7 +63,7 @@
         "id": "0x1",
         "kind": "Leak_DefinitelyLost",
         "what": "16 bytes in 1 blocks are definitely lost in loss record 1 of 1",
-        "auxwhat": [],
+        "aux": [],
         "bytes_leaked": 16,
         "blocks_leaked": 1,
         "file": "target.c",
@@ -81,7 +87,8 @@
           }
         ]
       }
-    ]
+    ],
+    "heap_sites": []
   },
   "categories": {
     "status": "completed",
@@ -117,8 +124,11 @@
         "id": "0x0",
         "kind": "InvalidWrite",
         "what": "Invalid write of size 4",
-        "auxwhat": [
-          "Address 0x4ac61c0 is 0 bytes after a block of size 16 alloc'd"
+        "aux": [
+          {
+            "text": "Address 0x4ac61c0 is 0 bytes after a block of size 16 alloc'd",
+            "stack": []
+          }
         ],
         "bytes_leaked": 0,
         "blocks_leaked": 0,
@@ -140,7 +150,7 @@
         "id": "0x1",
         "kind": "Leak_StillReachable",
         "what": "16 bytes in 1 blocks are still reachable in loss record 1 of 4",
-        "auxwhat": [],
+        "aux": [],
         "bytes_leaked": 16,
         "blocks_leaked": 1,
         "file": "target.c",
@@ -175,7 +185,7 @@
         "id": "0x2",
         "kind": "Leak_IndirectlyLost",
         "what": "16 bytes in 1 blocks are indirectly lost in loss record 2 of 4",
-        "auxwhat": [],
+        "aux": [],
         "bytes_leaked": 16,
         "blocks_leaked": 1,
         "file": "target.c",
@@ -210,7 +220,7 @@
         "id": "0x3",
         "kind": "Leak_DefinitelyLost",
         "what": "32 (16 direct, 16 indirect) bytes in 1 blocks are definitely lost in loss record 3 of 4",
-        "auxwhat": [],
+        "aux": [],
         "bytes_leaked": 32,
         "blocks_leaked": 1,
         "file": "target.c",
@@ -245,7 +255,7 @@
         "id": "0x4",
         "kind": "Leak_PossiblyLost",
         "what": "64 bytes in 1 blocks are possibly lost in loss record 4 of 4",
-        "auxwhat": [],
+        "aux": [],
         "bytes_leaked": 64,
         "blocks_leaked": 1,
         "file": "target.c",
@@ -269,7 +279,8 @@
           }
         ]
       }
-    ]
+    ],
+    "heap_sites": []
   },
   "clean": {
     "status": "completed",
@@ -300,12 +311,13 @@
       "suppressed_bytes": 0,
       "suppressed_blocks": 0
     },
-    "errors": []
+    "errors": [],
+    "heap_sites": []
   },
   "compile_error": {
     "status": "compile_error",
     "is_clean": false,
-    "compile_error": "target.c: In function \u2018main\u2019:\ntarget.c:1:25: error: \u2018x\u2019 undeclared (first use in this function)\n    1 | int main(void) { return x; }\n      |                         ^\ntarget.c:1:25: note: each undeclared identifier is reported only once for each function it appears in\n",
+    "compile_error": "target.c: In function ‘main’:\ntarget.c:1:25: error: ‘x’ undeclared (first use in this function)\n    1 | int main(void) { return x; }\n      |                         ^\ntarget.c:1:25: note: each undeclared identifier is reported only once for each function it appears in\n",
     "detail": null,
     "exit_code": null,
     "signal": null,
@@ -331,6 +343,7 @@
       "suppressed_bytes": 0,
       "suppressed_blocks": 0
     },
-    "errors": []
+    "errors": [],
+    "heap_sites": []
   }
 }

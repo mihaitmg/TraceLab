@@ -27,7 +27,7 @@ def test_health_reports_capacity(make_client: ClientFactory) -> None:
         "status": "ok",
         "service": "tracelab",
         "version": __version__,
-        "schema_version": 4,
+        "schema_version": 5,
         "active_sessions": 0,
         "capacity": 3,
     }

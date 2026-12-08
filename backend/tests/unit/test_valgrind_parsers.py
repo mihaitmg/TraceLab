@@ -89,7 +89,7 @@ def test_invalid_read_fields_and_auxwhat() -> None:
     assert read.id == "0x0"
     assert read.what == "Invalid read of size 4"
     assert (read.file, read.line, read.function) == ("target.c", 17, "main")
-    assert read.auxwhat == [
+    assert [a.text for a in read.aux] == [
         "Address 0x4ac6090 is 0 bytes inside a block of size 16 free'd",
         "Block was alloc'd at",
     ]
@@ -102,7 +102,9 @@ def test_primary_location_is_first_user_frame_and_xauxwhat_is_read() -> None:
     assert write.kind == "InvalidWrite"
     assert [f.is_user_code for f in write.stack] == [False, True, True]
     assert (write.function, write.line) == ("fill", 35)
-    assert write.auxwhat == ["Address 0x4ac61c0 is 0 bytes after a block of size 16 alloc'd"]
+    assert [a.text for a in write.aux] == [
+        "Address 0x4ac61c0 is 0 bytes after a block of size 16 alloc'd"
+    ]
 
 
 def test_error_counts_become_occurrences() -> None:

@@ -122,7 +122,7 @@ describe("TraceConnection", () => {
       {
         event: "error",
         error_type: "SchemaMismatch",
-        detail: "Backend wire schema v3 does not match frontend v4 — restart the backend server",
+        detail: "Backend wire schema v3 does not match frontend v5 — restart the backend server",
       },
     ]);
     expect(socket.closedWith).toBe(1000);

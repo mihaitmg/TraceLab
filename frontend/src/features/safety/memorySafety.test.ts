@@ -17,6 +17,9 @@ function warning(overrides: Partial<MemoryWarning> = {}): MemoryWarning {
     index: 4,
     length: 4,
     target: "total",
+    allocation: null,
+    leak_kind: null,
+    last_reachable_step: null,
     ...overrides,
   };
 }

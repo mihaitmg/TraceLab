@@ -511,7 +511,7 @@ def _as_int(raw: str | None) -> int | None:
 
 
 def _dedupe(warnings: Iterable[MemoryWarning]) -> list[MemoryWarning]:
-    seen: set[tuple[str, str, str]] = set()
+    seen: set[tuple[str, str | None, str]] = set()
     out: list[MemoryWarning] = []
     for warning in warnings:
         key = (warning.kind, warning.access, warning.expression)

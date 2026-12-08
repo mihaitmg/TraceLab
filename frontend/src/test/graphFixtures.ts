@@ -37,6 +37,8 @@ export function heapNode(id: string, overrides: Partial<GraphNode> = {}): GraphN
     self_ref_order: ["link"],
     freed_via: null,
     freed_by: null,
+    allocation: null,
+    leak: null,
     ...overrides,
   };
 }

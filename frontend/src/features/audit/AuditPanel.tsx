@@ -247,9 +247,9 @@ function DiagnosticCard({ diagnostic, tone }: { diagnostic: ValgrindDiagnostic; 
         )}
       </header>
       <p className="font-mono text-xs font-semibold text-slate-100">{diagnostic.what}</p>
-      {diagnostic.auxwhat.map((aux, i) => (
+      {diagnostic.aux.map((aux, i) => (
         <p key={i} className="mt-1 border-l-2 border-amber-500/50 pl-2 font-mono text-[11px] text-amber-200/90">
-          {aux}
+          {aux.text}
         </p>
       ))}
       {diagnostic.stack.length > 0 && (

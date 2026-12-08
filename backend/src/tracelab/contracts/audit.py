@@ -19,13 +19,20 @@ class ValgrindFrame(WireModel):
     is_user_code: bool = False
 
 
+class ValgrindAux(WireModel):
+    """An auxiliary note of an error record and the stack that follows it, if any."""
+
+    text: str
+    stack: list[ValgrindFrame] = Field(default_factory=list)
+
+
 class ValgrindDiagnostic(WireModel):
     """One Memcheck error record. Leak records have ``kind`` starting with ``Leak_``."""
 
     id: str
     kind: str
     what: str
-    auxwhat: list[str] = Field(default_factory=list)
+    aux: list[ValgrindAux] = Field(default_factory=list)
     bytes_leaked: int = 0
     blocks_leaked: int = 0
     file: str = ""
@@ -70,6 +77,21 @@ class LeakSummary(WireModel):
         )
 
 
+class HeapSiteCost(WireModel):
+    """Heap cost charged to one user-source line that calls into the allocator or other code."""
+
+    file: str
+    line: int
+    function: str
+    callees: list[str] = Field(default_factory=list)
+    cur_bytes: int = 0
+    cur_blocks: int = 0
+    total_bytes: int = 0
+    total_blocks: int = 0
+    freed_bytes: int = 0
+    freed_blocks: int = 0
+
+
 class AuditResponse(WireModel):
     status: AuditStatus
     is_clean: bool = False
@@ -86,3 +108,4 @@ class AuditResponse(WireModel):
     heap_summary: HeapSummary = Field(default_factory=HeapSummary)
     leak_summary: LeakSummary = Field(default_factory=LeakSummary)
     errors: list[ValgrindDiagnostic] = Field(default_factory=list)
+    heap_sites: list[HeapSiteCost] = Field(default_factory=list)
