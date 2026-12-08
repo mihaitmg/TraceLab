@@ -106,7 +106,7 @@ class PointerCrawler:
             state.embedded,
             state.references,
             decoded=state.decoded,
-            holders=state.holders,
+            holders=state.resolve_holders(),
             truncated=any(addr not in emitted for addr, _, _ in frontier),
         )
 
@@ -169,6 +169,7 @@ class PointerCrawler:
                 raise
             except Exception:  # one unreadable node never aborts the crawl
                 logger.debug("cannot expand node %s", addr, exc_info=True)
+                wave.state.incomplete(addr)  # its words stop where the visit failed
         if wave.tables or wave.buffers:
             read_pending(ins, wave)
 
@@ -295,7 +296,7 @@ class PointerCrawler:
             return
         node.fields[name] = target
         wave.state.word(node.addr, int(target, 16))
-        wave.state.hold_through(node.addr, target, f"{node.owner}->{name}")
+        wave.state.refer(node.addr, target, name)
         if not is_valid_heap_or_data_address(target):
             return
 
@@ -356,7 +357,7 @@ class PointerCrawler:
                 node.fields[name] = value
                 return
             elem_decl = decl.rstrip("*").strip()
-        items = self._embedded_items(node, decl, value, inner, wave.state)
+        items = self._embedded_items(node, name, decl, value, inner=inner, state=wave.state)
         elem = ins.types.resolve(elem_decl)
 
         if elem.kind is TypeKind.STRUCT_PTR:
@@ -371,7 +372,6 @@ class PointerCrawler:
                 edge = GraphEdge(source=node.addr, target=sub, label=label, field_order_idx=idx)
                 wave.link(edge, node.out_edges)
                 ins.heap.ensure(sub, elem.target, wave.step.step)
-                wave.state.hold_through(node.addr, sub, f"{node.owner}->{label}")
                 wave.enqueue(sub, elem.target, f"{node.owner}->{label}")
             node.fields[name] = f"ptr[{len(items)}] ({sum(1 for h in heads if h)} active)"
             if ins.types.has_struct_links(elem.target):
@@ -408,7 +408,7 @@ class PointerCrawler:
         )
 
     def _embedded_items(
-        self, node: Node, decl: str, value: str, inner: int | None, state: CrawlState
+        self, node: Node, name: str, decl: str, value: str, *, inner: int | None, state: CrawlState
     ) -> list[Scalar]:
         """Items of an embedded array; its integers and pointer targets are words of ``node``."""
         cap = self.ins.settings.max_struct_buffer_elements
@@ -417,7 +417,7 @@ class PointerCrawler:
         capped = (declared > cap) if declared is not None else (len(items) >= cap)
         if capped:
             state.incomplete(node.addr)
-        for item in items:
+        for idx, item in enumerate(items):
             if isinstance(item, int):
                 state.word(node.addr, item)
             elif isinstance(item, str) and item.startswith("{"):
@@ -425,6 +425,8 @@ class PointerCrawler:
                     state.incomplete(node.addr)
             elif isinstance(item, str) and (target := _pointer_target(item)) is not None:
                 state.word(node.addr, int(target, 16))
+                if inner == 0:
+                    state.refer(node.addr, target, f"{name}[{idx}]")
         return items
 
     def _table_field(

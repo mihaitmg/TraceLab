@@ -25,7 +25,7 @@ from tracelab.contracts.snapshot import (
 )
 from tracelab.gdb.evaluator import ExpressionEvaluator
 from tracelab.gdb.session import GdbSession
-from tracelab.inspect.classifier import ClassifiedFrame
+from tracelab.inspect.classifier import ClassifiedFrame, display_name
 from tracelab.inspect.context import StepFrame
 from tracelab.inspect.crawl_state import CrawlResult
 from tracelab.inspect.inferior_layout import InferiorLayout, probe_layout
@@ -444,33 +444,65 @@ def test_doubly_list_links_both_directions(settings: Settings) -> None:
     assert all(n.self_ref_order == ["prev", "next"] for n in snap.graph.nodes)
 
 
-def test_doubly_list_decoded_words_cover_links(
-    settings: Settings, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    crawls: list[CrawlResult] = []
+CrawlRecord = tuple[set[str], CrawlResult]
+"""Root variables of the frame, and what the crawl returned."""
+
+
+def record_crawls(monkeypatch: pytest.MonkeyPatch) -> list[CrawlRecord]:
+    crawls: list[CrawlRecord] = []
     crawl = PointerCrawler.crawl
 
     def recording(self: PointerCrawler, frame: ClassifiedFrame, step: StepFrame) -> CrawlResult:
         result = crawl(self, frame, step)
-        crawls.append(result)
+        crawls.append(({display_name(label) for label in frame.struct_roots}, result))
         return result
 
     monkeypatch.setattr(PointerCrawler, "crawl", recording)
+    return crawls
+
+
+def assert_held_through(roots: set[str], holder: str, fields: set[str]) -> None:
+    """A holder is a path from a frame variable through real link fields."""
+    variable, *path = holder.split("->")
+    assert variable in roots, holder
+    assert set(path) <= fields, holder
+
+
+def test_doubly_list_decoded_words_cover_links(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    crawls = record_crawls(monkeypatch)
     run = trace("doubly_list.c", settings)
     assert run.completed.exit_code == 0
 
-    linked = [c for c in crawls if len(c.graph.edges) == 4]  # three nodes, both directions
-    assert linked
-    for result in linked:
+    # Three nodes linked both ways, on many consecutive steps (retained orphans included).
+    linked = [(roots, c) for roots, c in crawls if len(c.graph.edges) == 4]
+    assert len(linked) > 1
+    for roots, result in linked:
         assert not result.truncated
         assert len(result.graph.nodes) == 3
         for node in result.graph.nodes:
             decoded = result.decoded[node.id]
             assert decoded.complete
-            assert node.id in result.holders
+            assert_held_through(roots, result.holders[node.id], {"next", "prev"})
             targets = [node.fields[f] for f in ("next", "prev") if node.fields[f] != "NULL"]
             assert targets
             assert all(int(t, 16) in decoded.words for t in targets), node.fields
+
+
+def test_ring_holders_are_paths_from_variables_on_every_step(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    crawls = record_crawls(monkeypatch)
+    assert trace("circular_list.c", settings).completed.exit_code == 0
+    # Closed ring: cells two links away from every variable, on consecutive steps.
+    rings = [(roots, c) for roots, c in crawls if len(c.graph.edges) == 4]
+    assert len(rings) > 1
+    for roots, result in rings:
+        assert {n.id for n in result.graph.nodes} <= set(result.holders)
+        for node in result.graph.nodes:
+            assert_held_through(roots, result.holders[node.id], {"link"})
+    assert any(h.count("->") >= 2 for _, c in rings for h in c.holders.values())
 
 
 def test_layout_probe_and_raw_reads_on_a_real_inferior(

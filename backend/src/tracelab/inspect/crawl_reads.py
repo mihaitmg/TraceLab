@@ -47,7 +47,7 @@ def _expand_table(
         if not ins.heap.is_released(head):
             active += 1
         label = f"{table.field}[{idx}]"
-        state.hold_through(table.owner_addr, head, f"{table.owner_path}->{label}")
+        state.refer(table.owner_addr, head, label)
         edge = GraphEdge(source=table.owner_addr, target=head, label=label, field_order_idx=idx)
         wave.link(edge, table.out_edges)
         ins.heap.ensure(head, table.elem_type, wave.step.step)

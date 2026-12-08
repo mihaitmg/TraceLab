@@ -6,12 +6,13 @@ integer fields, embedded array items, and the slots of tables and integers of
 buffers it points to (memory it reaches, so words it holds transitively).
 ``complete`` says whether they cover every pointer the container may hold; a
 nested struct or union value holding a pointer, a capped embedded array or a
-table of unknown length do not. It also reports the first path (``chain->next``)
-that reached each address from a frame variable.
+table of unknown length do not. It also reports, per address, the shortest path
+(``chain->next``) from a frame variable through pointers read this step.
 """
 
 from __future__ import annotations
 
+from collections import deque
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -63,7 +64,10 @@ class CrawlState:
     seen_edges: set[tuple[str, str, str]] = field(default_factory=set)
     embedded: list[ArraySnapshot] = field(default_factory=list)
     decoded: dict[str, DecodedBlock] = field(default_factory=dict)
-    holders: dict[str, str] = field(default_factory=dict)
+    held: dict[str, str] = field(default_factory=dict)
+    """Root address -> the frame variable that references it."""
+    outgoing: dict[str, list[tuple[str, str]]] = field(default_factory=dict)
+    """Live container -> ``(target, field label)`` of every pointer read from it."""
 
     def ref(self, addr: str) -> None:
         self.references[addr] = self.references.get(addr, 0) + 1
@@ -89,18 +93,30 @@ class CrawlState:
     def incomplete(self, addr: str) -> None:
         self.block(addr).complete = False
 
-    def hold(self, addr: str, path: str) -> None:
-        """Remember the first expression that reached ``addr`` on this step."""
-        self.holders.setdefault(addr, path)
+    def hold(self, addr: str, variable: str) -> None:
+        """``variable`` (a frame root) references ``addr``; the first one named wins."""
+        self.held.setdefault(addr, variable)
 
-    def hold_through(self, source: str, target: str, path: str) -> None:
-        """``source`` points at ``target``: a holder only if a reference reached ``source``.
+    def refer(self, source: str, target: str, label: str) -> None:
+        """The live container ``source`` holds a pointer to ``target`` in field ``label``."""
+        self.outgoing.setdefault(source, []).append((target, label))
 
-        Retained orphans and freed blocks are crawled without being referenced, so
-        what they point at is not held through them.
+    def resolve_holders(self) -> dict[str, str]:
+        """Address -> shortest path from a frame variable, breadth first over live pointers.
+
+        Paths start only at variables: retained orphans and freed blocks are crawled
+        too, but nothing references them, and freed memory is never read so it has no
+        outgoing pointers. The order the crawl visited blocks in cannot change a path.
         """
-        if source in self.holders:
-            self.holders.setdefault(target, path)
+        paths = dict(self.held)
+        queue = deque(paths)
+        while queue:
+            source = queue.popleft()
+            for target, label in self.outgoing.get(source, ()):
+                if target not in paths:
+                    paths[target] = f"{paths[source]}->{label}"
+                    queue.append(target)
+        return paths
 
     def freed_node(self, addr: str, type_name: str, block: HeapBlock | None) -> GraphNode:
         """A ``[FREED]`` card replayed from the ledger (freed memory is never read)."""
@@ -165,6 +181,6 @@ class CrawlResult:
     decoded: dict[str, DecodedBlock] = field(default_factory=dict)
     """Words of every visited container, keyed like :attr:`GraphNode.id`."""
     holders: dict[str, str] = field(default_factory=dict)
-    """Address -> first owner path (``chain->next``) or root variable that reached it."""
+    """Address -> shortest path (``chain->next``) from a frame variable that reaches it."""
     truncated: bool = False
     """The crawl stopped at ``max_graph_nodes`` with unvisited work left."""

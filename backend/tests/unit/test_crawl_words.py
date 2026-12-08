@@ -5,13 +5,17 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 
+import pytest
+
 from tracelab.analysis.c_source import CSourceIndex
 from tracelab.analysis.context import StopContext
 from tracelab.analysis.scope_filter import ScopeFilter
 from tracelab.config import Settings
 from tracelab.contracts.snapshot import AllocationSite
 from tracelab.dwarf.type_resolver import TypeResolver
+from tracelab.gdb.errors import TraceCancelled
 from tracelab.heap.lifecycle import BlockState
+from tracelab.inspect.arrays import typed_slice_expr
 from tracelab.inspect.classifier import ClassifiedFrame
 from tracelab.inspect.context import Inspectors, StepFrame
 from tracelab.inspect.crawl_state import CrawlResult
@@ -36,6 +40,7 @@ PTYPES = {
     "struct Samples": "type = struct Samples {\n    int n;\n    long vals[8];\n}",
     "struct Graph": "type = struct Graph {\n    int n;\n    struct Link **heads;\n}",
     "struct Table": "type = struct Table {\n    struct Link **heads;\n}",
+    "struct Bag": "type = struct Bag {\n    int n;\n    struct Item *items;\n}",
 }
 
 A, B, C, T = "0x4052a0", "0x4052c0", "0x4052e0", "0x405400"
@@ -48,12 +53,18 @@ class FakeEvaluator:
 
     def __init__(self, answers: Mapping[str, str]) -> None:
         self.answers = dict(answers)
+        self.broken: dict[str, Exception] = {}
+        """Expressions whose evaluation raises (a debugger failure mid-crawl)."""
 
     def evaluate(self, expr: str) -> str | None:
-        return self.answers.get(expr)
+        return self.evaluate_many([expr])[expr]
 
     def evaluate_many(self, exprs: Iterable[str]) -> dict[str, str | None]:
-        return {e: self.answers.get(e) for e in exprs}
+        ordered = list(exprs)
+        for expr in ordered:
+            if expr in self.broken:
+                raise self.broken[expr]
+        return {e: self.answers.get(e) for e in ordered}
 
     def evaluate_int(self, expr: str) -> int | None:
         raw = self.answers.get(expr)
@@ -132,6 +143,54 @@ def test_retained_orphans_are_decoded_but_have_no_holder() -> None:
     orphaned = crawl(ins, {}, step=2)  # ``chain`` went out of scope
     assert A in orphaned.decoded
     assert orphaned.holders == {}  # nothing references A, so nothing holds B through it
+
+
+LIST = ["0x405300", "0x405320", "0x405340", "0x405360", "0x405380"]
+STRAY = "0x4053a0"
+LINKED_LIST = {
+    **{
+        deref("struct Link", addr): f"{{tag = {i + 1}, next = {nxt}}}"
+        for i, (addr, nxt) in enumerate(zip(LIST, [*LIST[1:], "0x0"], strict=True))
+    },
+    deref("struct Link", STRAY): f"{{tag = 9, next = {LIST[2]}}}",  # points into the list
+}
+LIST_HOLDERS = {addr: "->".join(["head", *["next"] * i]) for i, addr in enumerate(LIST)}
+
+
+def test_holders_follow_references_on_every_step() -> None:
+    ins, _ = make(LINKED_LIST)
+    # From step 2 on, every block is also a retained orphan seeded before its parent.
+    for step in (1, 2, 3):
+        result = crawl(ins, {"head": (LIST[0], "struct Link")}, step=step)
+        assert result.holders == LIST_HOLDERS, step
+
+
+def test_a_dropped_node_pointing_into_the_list_neither_steals_nor_erases_holders() -> None:
+    ins, _ = make(LINKED_LIST)
+    roots = {"head": (LIST[0], "struct Link"), "stray": (STRAY, "struct Link")}
+    first = crawl(ins, roots, step=1)
+    assert first.holders[STRAY] == "stray"
+    assert first.holders[LIST[2]] == "stray->next"  # the shortest real path wins
+
+    dropped = crawl(ins, {"head": (LIST[0], "struct Link")}, step=2)  # ``stray`` is gone
+    assert STRAY in dropped.decoded  # still crawled as a retained orphan
+    assert dropped.holders == LIST_HOLDERS
+
+
+def test_a_visit_that_fails_midway_leaves_the_block_incomplete() -> None:
+    ins, evaluator = make({deref("struct Bag", A): f"{{n = 2, items = {B}}}"})
+    # ``items`` points at a struct array: reading it fails after ``n`` and ``items`` were decoded.
+    evaluator.broken[typed_slice_expr("struct Item", B, 2)] = RuntimeError("gdb hiccup")
+    result = crawl(ins, {"bag": (A, "struct Bag")})
+    assert result.decoded[A].words == [2, int(B, 16)]
+    assert result.decoded[A].complete is False
+
+
+def test_a_trace_abort_during_a_visit_still_propagates() -> None:
+    ins, evaluator = make({deref("struct Bag", A): f"{{n = 2, items = {B}}}"})
+    evaluator.broken[typed_slice_expr("struct Item", B, 2)] = TraceCancelled("cancelled")
+    with pytest.raises(TraceCancelled):
+        crawl(ins, {"bag": (A, "struct Bag")})
 
 
 def test_nested_struct_holding_a_pointer_makes_the_block_incomplete() -> None:
