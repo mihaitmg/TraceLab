@@ -18,6 +18,7 @@ from tracelab.analysis.index_cursors import IndexCursorAnalyzer
 from tracelab.analysis.matrix_access import MatrixAccessResolver
 from tracelab.analysis.scope_filter import ScopeFilter
 from tracelab.config import Settings
+from tracelab.contracts.protocol import TraceMode
 from tracelab.dwarf.type_resolver import TypeResolver
 from tracelab.heap.address_space import is_valid_heap_or_data_address
 from tracelab.heap.lifecycle import HeapLedger
@@ -68,6 +69,7 @@ class Inspectors:
     cursors: IndexCursorAnalyzer
     bounds: BufferBoundsInferer
     matrices: MatrixAccessResolver
+    trace_mode: TraceMode = "into"
     containers: ContainerRegistry = field(default_factory=ContainerRegistry)
     stack_addresses: dict[tuple[int, str, str], str] = field(default_factory=dict)
     """``(absolute depth, function, array) -> &array[0]`` captured while the frame was the leaf."""

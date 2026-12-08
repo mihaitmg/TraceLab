@@ -19,11 +19,14 @@ from collections.abc import Callable
 from tracelab.analysis.buffer_bounds import BufferBoundsInferer
 from tracelab.analysis.c_source import CSourceIndex
 from tracelab.analysis.context import StopContext
+from tracelab.analysis.heap_effects import calls_through_expression, count_calls
 from tracelab.analysis.index_cursors import IndexCursorAnalyzer
 from tracelab.analysis.matrix_access import MatrixAccessResolver
+from tracelab.analysis.memory_access import analyze_line
 from tracelab.analysis.scope_filter import ScopeFilter
 from tracelab.analysis.value_origins import find_origin_candidates, resolve_value_origins
 from tracelab.config import Settings
+from tracelab.contracts.protocol import TraceMode
 from tracelab.contracts.snapshot import (
     ArraySnapshot,
     CallerFrame,
@@ -41,6 +44,7 @@ from tracelab.gdb.frames import FrameSnapshot
 from tracelab.gdb.session import StopLocation
 from tracelab.heap.address_space import extract_hex_address, is_valid_heap_or_data_address
 from tracelab.heap.lifecycle import HeapLedger
+from tracelab.inspect.allocation_tracker import AllocationTracker
 from tracelab.inspect.arrays import ArrayInspector
 from tracelab.inspect.classifier import ClassifiedFrame, FrameClassifier, path_root
 from tracelab.inspect.context import Evaluator, Inspectors, StepFrame
@@ -57,6 +61,8 @@ def build_inspectors(
     scopes: ScopeFilter,
     evaluator: Evaluator,
     types: TypeResolver,
+    *,
+    mode: TraceMode = "into",
 ) -> Inspectors:
     cursors = IndexCursorAnalyzer(source)
     return Inspectors(
@@ -74,6 +80,7 @@ def build_inspectors(
             max_array_elements=settings.max_array_elements,
         ),
         matrices=MatrixAccessResolver(source, scopes, cursors),
+        trace_mode=mode,
     )
 
 
@@ -85,6 +92,7 @@ class SnapshotBuilder:
         self.crawler = PointerCrawler(ins)
         self.logical = LogicalGraphBuilder(ins)
         self.safety = MemorySafetyMonitor(ins)
+        self.allocations = AllocationTracker(ins)
         self._last_stop: tuple[FrameSnapshot, StopContext] | None = None
 
     # ------------------------------------------------------------------ access tracking
@@ -98,7 +106,24 @@ class SnapshotBuilder:
         if self._last_stop is None:
             return
         frame, ctx = self._last_stop
+        self._mark_unobservable_effects(ctx.line)
         self._guard(lambda: self.safety.prepare(frame, ctx), None)
+        allocations = analyze_line(self.ins.source.clean_line(ctx.line)).allocations
+        self.allocations.capture(frame, ctx, allocations)
+
+    def _mark_unobservable_effects(self, line: int) -> None:
+        """The ledger stops claiming exactness when ``line`` may free or move blocks unseen."""
+        ins = self.ins
+        text = ins.source.clean_line(line)
+        if ins.trace_mode == "over" and ins.source.has_user_call(line):
+            ins.heap.mark_inexact(f"over mode stepped over a user call at line {line}")
+        if calls_through_expression(text):
+            ins.heap.mark_inexact(f"call through an expression at line {line}")
+        seen = sum(1 for a in analyze_line(text).allocations if a.kind == "realloc")
+        if count_calls(text, "realloc") > seen:
+            ins.heap.mark_inexact(f"realloc result not captured at line {line}")
+        if count_calls(text, "free") > len(ins.source.free_exprs(line)):
+            ins.heap.mark_inexact(f"free() argument not recognised at line {line}")
 
     # ------------------------------------------------------------------ free tracking
     def record_pending_frees(self, line: int, next_step: int) -> None:
@@ -116,8 +141,13 @@ class SnapshotBuilder:
         except TraceAbort:
             raise
         except Exception:
+            logger.warning("cannot evaluate free() arguments at line %s", line, exc_info=True)
+            self.ins.heap.mark_inexact(f"free() argument not evaluated: {', '.join(exprs)}")
             return
         for expr, raw in values.items():
+            if raw is None:
+                self.ins.heap.mark_inexact(f"free() argument not evaluated: {expr}")
+                continue
             addr = extract_hex_address(raw)
             if addr and is_valid_heap_or_data_address(addr):
                 self.ins.heap.mark_freed(addr, next_step, freed_by=expr)
@@ -139,7 +169,7 @@ class SnapshotBuilder:
         step_frame = StepFrame(ctx=ctx, step=step, prev_line_text=prev_text)
         self._last_stop = (frame, ctx)
 
-        self._guard(lambda: self.safety.resolve_allocations(frame), None)
+        self._guard(lambda: self.allocations.resolve(frame, step), None)
         classified = self._guard(lambda: self.classifier.classify(frame, step_frame), None)
         if classified is None:
             classified = ClassifiedFrame()

@@ -13,11 +13,19 @@
 
 Allocated blocks no longer reached from any root are kept on the canvas for a
 few steps (function epilogues briefly drop the only reference) and then simply
-stop being crawled; they are leaks, which the Valgrind audit reports.
+stop being crawled.
+
+The ledger is also the single owner of proven block sizes, allocation sites and
+the heap counters (:class:`~tracelab.heap.accounting.HeapCounters`). A block is
+*tracked* once :meth:`HeapLedger.record_allocation` saw the size an allocator was
+asked for; a block the crawler merely reached is *untracked*: it is drawn, never
+counted in bytes. ``LEAKED`` is a terminal state set by the leak detector; the
+only way out is an observed ``free()``, which proves that verdict wrong.
 """
 
 from __future__ import annotations
 
+import logging
 import re
 from dataclasses import dataclass, field
 from enum import StrEnum
@@ -25,8 +33,18 @@ from functools import lru_cache
 from typing import Any
 
 from tracelab.analysis.c_lexicon import leaf_name
-from tracelab.contracts.snapshot import FreedVia, GraphEdge
+from tracelab.contracts.snapshot import (
+    AllocationSite,
+    FreedVia,
+    GraphEdge,
+    HeapStats,
+    LeakCheck,
+    LeakSite,
+)
+from tracelab.heap.accounting import HeapCounters
 from tracelab.heap.address_space import is_null_or_invalid_address
+
+logger = logging.getLogger(__name__)
 
 UNKNOWN_BLOCK_TYPE = "heap block"
 """Type of a block first seen when it is freed (a primitive buffer, typically)."""
@@ -36,6 +54,7 @@ class BlockState(StrEnum):
     ALLOCATED = "allocated"
     FREED = "freed"
     PURGED = "purged"
+    LEAKED = "leaked"
 
 
 @dataclass(slots=True)
@@ -56,14 +75,24 @@ class HeapBlock:
     last_seen_step: int = 0
     observed_clean: bool = False
     """Contents were seen without allocator free-list metadata at least once."""
+    size: int | None = None
+    """Requested size in bytes, proven when the allocation was observed (``None``: untracked)."""
+    allocation: AllocationSite | None = None
+    leak: LeakSite | None = None
+    holder: str | None = None
+    """Expression that referenced the block when it was last proven reachable."""
+    last_reachable_step: int | None = None
+    release_via: FreedVia | None = None
 
     @property
     def is_released(self) -> bool:
-        return self.state is not BlockState.ALLOCATED
+        return self.state in (BlockState.FREED, BlockState.PURGED)
 
     @property
     def freed_via(self) -> FreedVia:
-        """An observed ``free()`` call, or glibc tcache metadata found in the block."""
+        """How the block was released: a stored cause, an observed ``free()``, or tcache."""
+        if self.release_via is not None:
+            return self.release_via
         return "free" if self.freed_by_expr else "tcache"
 
 
@@ -84,6 +113,8 @@ def assigns_allocation(line_text: str, lvalue: str) -> bool:
 class HeapLedger:
     def __init__(self) -> None:
         self._blocks: dict[str, HeapBlock] = {}
+        self._counters = HeapCounters()
+        self._inexact_reason: str | None = None
 
     # ------------------------------------------------------------------ queries
     def get(self, address: str) -> HeapBlock | None:
@@ -104,6 +135,65 @@ class HeapLedger:
 
     def is_known(self, address: str) -> bool:
         return address in self._blocks
+
+    def proven_size(self, address: str) -> int | None:
+        """Byte size of a tracked block that is still allocated (or leaked), else ``None``."""
+        block = self._blocks.get(address)
+        if block is None or block.size is None:
+            return None
+        return block.size if block.state in (BlockState.ALLOCATED, BlockState.LEAKED) else None
+
+    def tracked_live(self) -> list[HeapBlock]:
+        """Allocated blocks with a proven size (leak candidates), leaked ones excluded."""
+        return [
+            b
+            for b in self._blocks.values()
+            if b.state is BlockState.ALLOCATED and b.size is not None
+        ]
+
+    def leaked_blocks(self) -> list[HeapBlock]:
+        return [b for b in self._blocks.values() if b.state is BlockState.LEAKED]
+
+    # ------------------------------------------------------------------ exactness
+    @property
+    def exact(self) -> bool:
+        """False once code ran that the trace cannot observe (frees may be missing)."""
+        return self._inexact_reason is None
+
+    @property
+    def inexact_reason(self) -> str | None:
+        return self._inexact_reason
+
+    def mark_inexact(self, reason: str) -> None:
+        """Give up exact accounting for the rest of the session; the first reason is kept."""
+        if self._inexact_reason is None:
+            self._inexact_reason = reason
+            logger.info("heap ledger is no longer exact: %s", reason)
+
+    def stats(self, leak_check: LeakCheck) -> HeapStats:
+        """Counters of the tracked blocks; also folds the live bytes into the peak."""
+        live = self.tracked_live()
+        live_bytes = sum(b.size or 0 for b in live)
+        self._counters.observe_live(live_bytes)
+        leaked = [b for b in self.leaked_blocks() if b.size is not None]
+        counters = self._counters
+        return HeapStats(
+            live_bytes=live_bytes,
+            live_blocks=len(live),
+            total_allocated_bytes=counters.total_allocated_bytes,
+            total_allocs=counters.total_allocs,
+            total_freed_bytes=counters.total_freed_bytes,
+            total_frees=counters.total_frees,
+            leaked_bytes=sum(b.size or 0 for b in leaked),
+            leaked_blocks=len(leaked),
+            peak_bytes=counters.peak_bytes,
+            untracked_blocks=sum(
+                1
+                for b in self._blocks.values()
+                if b.state is BlockState.ALLOCATED and b.size is None
+            ),
+            leak_check=leak_check,
+        )
 
     # ------------------------------------------------------------------ transitions
     def ensure(self, address: str, type_name: str, step: int) -> HeapBlock:
@@ -134,15 +224,36 @@ class HeapLedger:
         self._blocks[address] = block
         return block
 
-    def forget(self, address: str) -> None:
-        """Drop a released block whose address an allocator just handed out again.
+    def record_allocation(self, address: str, size: int, site: AllocationSite) -> HeapBlock:
+        """Start a fresh, tracked lifecycle at ``address`` and count one allocation.
 
-        Whatever lives there now starts a new lifecycle the next time it is reached,
-        so pointers to it are no longer dangling.
+        An address an allocator hands out again (after a ``free()``, or ``realloc`` in
+        place) replaces whatever the ledger held there: pointers to it are no longer
+        dangling. The type is filled in when the crawler first reaches the block.
         """
+        block = HeapBlock(
+            address=address,
+            type="",
+            allocated_at_step=site.step,
+            last_seen_step=site.step,
+            size=size,
+            allocation=site,
+        )
+        self._blocks[address] = block
+        self._counters.on_alloc(size)
+        return block
+
+    def release_by_realloc(self, address: str, step: int) -> HeapBlock | None:
+        """``realloc`` gave the block back: it is ``FREED`` (counted as one free)."""
+        return self.mark_freed(address, step, via="realloc")
+
+    def mark_leaked(self, address: str, site: LeakSite) -> None:
         block = self._blocks.get(address)
-        if block is not None and block.is_released:
-            del self._blocks[address]
+        if block is None or block.state is not BlockState.ALLOCATED:
+            return
+        block.state = BlockState.LEAKED
+        block.leak = site
+        block.holder = site.holder
 
     def revive_if_reallocated(
         self, address: str, lvalue: str, type_name: str, step: int, prev_line_text: str
@@ -153,7 +264,13 @@ class HeapLedger:
         self.reallocate(address, type_name, step)
         return True
 
-    def mark_freed(self, address: str, step: int, freed_by: str | None = None) -> HeapBlock | None:
+    def mark_freed(
+        self,
+        address: str,
+        step: int,
+        freed_by: str | None = None,
+        via: FreedVia | None = None,
+    ) -> HeapBlock | None:
         if is_null_or_invalid_address(address):
             return None
         by_var = leaf_name(freed_by) if freed_by else None
@@ -168,13 +285,28 @@ class HeapLedger:
                 last_seen_step=step,
             )
             self._blocks[address] = block
-        if block.state is BlockState.ALLOCATED:
+        elif not block.type:
+            block.type = UNKNOWN_BLOCK_TYPE
+            block.label = "FREED"
+        if block.state in (BlockState.ALLOCATED, BlockState.LEAKED):
+            if block.size is not None:
+                self._counters.on_free(block.size)
+            if block.state is BlockState.LEAKED:
+                logger.warning(
+                    "block %s reported leaked at step %s was freed at step %s",
+                    address,
+                    block.leak.step if block.leak else "?",
+                    step,
+                )
+                block.leak = None
             block.state = BlockState.FREED
             block.freed_at_step = step
         elif block.state is BlockState.PURGED:
             # Freeing a purged address again (double free): show it freed once more.
             block.state = BlockState.FREED
             block.freed_at_step = step
+        if via is not None:
+            block.release_via = via
         if by_var:
             block.freed_by_var = by_var
             block.freed_by_expr = freed_by

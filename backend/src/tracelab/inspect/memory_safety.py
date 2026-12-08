@@ -8,8 +8,8 @@ state that access will see:
   (an observed ``free()``, or glibc tcache metadata found in it) is a
   use-after-free;
 * a subscript outside ``[0, length)`` is out of bounds, when the length is proven:
-  the DWARF dimensions of a fixed array, or the byte size captured when the heap
-  block a pointer addresses was allocated. Inferred buffer lengths never are.
+  the DWARF dimensions of a fixed array, or the byte size the heap ledger proved when
+  the heap block a pointer addresses was allocated. Inferred buffer lengths never are.
 
 The verdicts surface on the next stop, once the line has executed: as
 :class:`MemoryWarning` entries, and as a taint on the local that received a value
@@ -31,13 +31,14 @@ from dataclasses import dataclass, field
 
 from tracelab.analysis.c_lexicon import IDENT, INT_LITERAL_RE, is_side_effect_free
 from tracelab.analysis.context import StopContext
-from tracelab.analysis.memory_access import Allocation, MemoryAccess, PathStep, analyze_line
+from tracelab.analysis.memory_access import MemoryAccess, PathStep, analyze_line
 from tracelab.contracts.snapshot import LocalHazard, MemoryWarning
 from tracelab.dwarf.ptype_parser import POINTER_TYPE_RE, strip_qualifiers
 from tracelab.dwarf.type_resolver import TypeKind
 from tracelab.gdb.frames import FrameSnapshot, FrameVar
 from tracelab.gdb.mi_values import parse_scalar
-from tracelab.heap.address_space import extract_hex_address, is_valid_heap_or_data_address
+from tracelab.heap.address_space import extract_hex_address
+from tracelab.inspect.allocation_tracker import known_values
 from tracelab.inspect.classifier import display_name
 from tracelab.inspect.context import Inspectors
 
@@ -111,13 +112,6 @@ class _ExecutedLine:
     assigned: frozenset[str]
 
 
-@dataclass(frozen=True, slots=True)
-class _PendingAllocation:
-    call_stack: tuple[str, ...]
-    lvalue: str
-    size: int
-
-
 @dataclass(slots=True)
 class _Check:
     """One access being judged."""
@@ -145,17 +139,15 @@ class MemorySafetyMonitor:
     def __init__(self, ins: Inspectors) -> None:
         self.ins = ins
         self._executed: _ExecutedLine | None = None
-        self._allocations: list[_PendingAllocation] = []
         self._taints: dict[FrameKey, dict[str, LocalHazard]] = {}
         self._type_sizes: dict[str, int | None] = {}
 
     # ------------------------------------------------------------------ before the step
     def prepare(self, frame: FrameSnapshot, ctx: StopContext) -> None:
-        """Judge the accesses of ``ctx.line`` and capture the sizes of its allocations."""
+        """Judge the accesses of ``ctx.line`` before it runs."""
         self._executed = None
-        self._allocations = []
         effects = analyze_line(self.ins.source.clean_line(ctx.line))
-        if not (effects.accesses or effects.assigned or effects.allocations):
+        if not (effects.accesses or effects.assigned):
             return
         leaf = {display_name(v.name): v for v in frame.variables if v.frame_level == 0}
         warnings: list[MemoryWarning] = []
@@ -165,29 +157,8 @@ class MemorySafetyMonitor:
         self._executed = _ExecutedLine(
             (ctx.depth, ctx.func), tuple(warnings), taints, effects.assigned
         )
-        if effects.allocations:
-            self._allocations = self._capture_sizes(effects.allocations, frame.call_stack)
 
     # ------------------------------------------------------------------ at the next stop
-    def resolve_allocations(self, frame: FrameSnapshot) -> None:
-        """Record the blocks the allocations of the line just executed returned.
-
-        Must run before the frame is classified: a released address handed out again
-        is dropped from the heap ledger, so the new block is not drawn as freed.
-        """
-        pending, self._allocations = self._allocations, []
-        live = [p for p in pending if p.call_stack == frame.call_stack]
-        if not live:
-            return
-        leaf = {display_name(v.name): v for v in frame.variables if v.frame_level == 0}
-        values = self._values([p.lvalue for p in live], leaf)
-        for alloc in live:
-            address = extract_hex_address(values.get(alloc.lvalue))
-            if address is None or not is_valid_heap_or_data_address(address):
-                continue
-            self.ins.heap.forget(address)
-            self.ins.bounds.record_allocation(address, alloc.size)
-
     def observe(self, frame: FrameSnapshot, ctx: StopContext) -> SafetyReport:
         """Warnings of the line just executed and the hazards of every visible local."""
         stack = frame.call_stack
@@ -406,7 +377,7 @@ class MemorySafetyMonitor:
             if check.bound is None and check.length_expr is None:
                 if check.address is None:
                     continue
-                extent = self.ins.bounds.allocation_size(check.address)
+                extent = self.ins.heap.proven_size(check.address)
                 if extent is None:
                     continue
                 check.extent = extent
@@ -473,34 +444,9 @@ class MemorySafetyMonitor:
                 return value
         return expr if expr and is_side_effect_free(expr) else None
 
-    # ------------------------------------------------------------------ allocations
-    def _capture_sizes(
-        self, allocations: Sequence[Allocation], call_stack: tuple[str, ...]
-    ) -> list[_PendingAllocation]:
-        sizes = self.ins.evaluator.evaluate_many(
-            a.size_expr for a in allocations if not INT_LITERAL_RE.match(a.size_expr)
-        )
-        pending: list[_PendingAllocation] = []
-        for alloc in allocations:
-            literal = INT_LITERAL_RE.match(alloc.size_expr)
-            size = int(alloc.size_expr) if literal else _as_int(sizes.get(alloc.size_expr))
-            if size is not None and size > 0:
-                pending.append(_PendingAllocation(call_stack, alloc.lvalue, size))
-        return pending
-
     def _values(self, exprs: Sequence[str], leaf: Mapping[str, FrameVar]) -> dict[str, str | None]:
         """Values of ``exprs``: from the frame's variables when collected, else from GDB."""
-        values: dict[str, str | None] = {}
-        missing: list[str] = []
-        for expr in exprs:
-            var = leaf.get(expr)
-            if var is not None and var.value is not None:
-                values[expr] = var.value
-            else:
-                missing.append(expr)
-        if missing:
-            values.update(self.ins.evaluator.evaluate_many(missing))
-        return values
+        return known_values(self.ins, exprs, leaf)
 
 
 def _as_int(raw: str | None) -> int | None:

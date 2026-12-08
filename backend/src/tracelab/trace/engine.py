@@ -111,6 +111,7 @@ class TraceEngine:
             scopes,
             self.evaluator_factory(session),
             TypeResolver(_ptype_query(session)),
+            mode=mode,
         )
         builder = SnapshotBuilder(inspectors)
 
