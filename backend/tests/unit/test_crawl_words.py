@@ -1,0 +1,230 @@
+"""Words, holders and truncation the pointer crawler reports per step (no gcc/gdb)."""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Mapping, Sequence
+from pathlib import Path
+
+from tracelab.analysis.c_source import CSourceIndex
+from tracelab.analysis.context import StopContext
+from tracelab.analysis.scope_filter import ScopeFilter
+from tracelab.config import Settings
+from tracelab.contracts.snapshot import AllocationSite
+from tracelab.dwarf.type_resolver import TypeResolver
+from tracelab.heap.lifecycle import BlockState
+from tracelab.inspect.classifier import ClassifiedFrame
+from tracelab.inspect.context import Inspectors, StepFrame
+from tracelab.inspect.crawl_state import CrawlResult
+from tracelab.inspect.pointer_crawler import PointerCrawler
+from tracelab.inspect.snapshot_builder import build_inspectors
+
+SOURCE = """\
+struct Link { int tag; struct Link *next; };
+int main(void) {
+    struct Link *chain = 0;
+    return 0;
+}
+"""
+
+PTYPES = {
+    "struct Link": "type = struct Link {\n    int tag;\n    struct Link *next;\n}",
+    "struct Pair": "type = struct Pair {\n    int a;\n    char *s;\n}",
+    "struct Holder": "type = struct Holder {\n    int n;\n    struct Pair p;\n}",
+    "struct Item": "type = struct Item {\n    int id;\n    double score;\n}",
+    "struct Box": "type = struct Box {\n    int w;\n    struct Item it;\n}",
+    "struct Vertex": "type = struct Vertex {\n    int label;\n    struct Vertex *adj[2];\n}",
+    "struct Samples": "type = struct Samples {\n    int n;\n    long vals[8];\n}",
+    "struct Graph": "type = struct Graph {\n    int n;\n    struct Link **heads;\n}",
+    "struct Table": "type = struct Table {\n    struct Link **heads;\n}",
+}
+
+A, B, C, T = "0x4052a0", "0x4052c0", "0x4052e0", "0x405400"
+SITE = AllocationSite(line=3, function="main", size=16, step=0)
+WORKSPACE = Path("/nonexistent")
+
+
+class FakeEvaluator:
+    """Answers expressions from a table; the crawler never reads raw memory."""
+
+    def __init__(self, answers: Mapping[str, str]) -> None:
+        self.answers = dict(answers)
+
+    def evaluate(self, expr: str) -> str | None:
+        return self.answers.get(expr)
+
+    def evaluate_many(self, exprs: Iterable[str]) -> dict[str, str | None]:
+        return {e: self.answers.get(e) for e in exprs}
+
+    def evaluate_int(self, expr: str) -> int | None:
+        raw = self.answers.get(expr)
+        return int(raw) if raw is not None and raw.isdigit() else None
+
+    def read_memory_many(
+        self, ranges: Sequence[tuple[int, int]]
+    ) -> dict[tuple[int, int], bytes | None]:
+        raise AssertionError("the crawler decodes typed values only")
+
+
+def deref(struct: str, addr: str) -> str:
+    return f"*(({struct} *){addr})"
+
+
+def make(
+    answers: Mapping[str, str], settings: Settings | None = None
+) -> tuple[Inspectors, FakeEvaluator]:
+    source = CSourceIndex(SOURCE)
+    evaluator = FakeEvaluator(answers)
+    ins = build_inspectors(
+        settings or Settings(workspace_root=WORKSPACE),
+        source,
+        ScopeFilter(source),
+        evaluator,
+        TypeResolver(lambda name: PTYPES.get(name.strip(), "")),
+    )
+    return ins, evaluator
+
+
+def crawl(ins: Inspectors, roots: Mapping[str, tuple[str, str]], step: int = 1) -> CrawlResult:
+    frame = ClassifiedFrame(struct_roots=dict(roots))
+    ctx = StopContext("main", 3, ("main",))
+    return PointerCrawler(ins).crawl(frame, StepFrame(ctx=ctx, step=step))
+
+
+CHAIN = {
+    deref("struct Link", A): f"{{tag = 1, next = {B}}}",
+    deref("struct Link", B): "{tag = 2, next = 0x0}",
+}
+
+
+def test_crawl_records_pointer_words_per_block() -> None:
+    ins, _ = make(CHAIN)
+    result = crawl(ins, {"chain": (A, "struct Link")})
+
+    assert int(B, 16) in result.decoded[A].words
+    assert 1 in result.decoded[A].words  # integer fields are words too
+    assert result.decoded[A].complete is True
+    assert result.decoded[B].words == [2]  # a NULL pointer is no word
+    assert result.holders == {A: "chain", B: "chain->next"}
+    assert result.truncated is False
+
+
+def test_crawl_reports_truncation() -> None:
+    ins, _ = make(CHAIN, Settings(workspace_root=WORKSPACE, max_graph_nodes=1))
+    result = crawl(ins, {"chain": (A, "struct Link")})
+    assert result.truncated is True
+    assert list(result.decoded) == [A]
+
+    ins, _ = make(CHAIN, Settings(workspace_root=WORKSPACE, max_graph_nodes=2))
+    assert crawl(ins, {"chain": (A, "struct Link")}).truncated is False
+
+
+def test_live_nodes_carry_their_allocation_site() -> None:
+    ins, _ = make(CHAIN)
+    ins.heap.record_allocation(A, 16, SITE)
+    nodes = {n.id: n for n in crawl(ins, {"chain": (A, "struct Link")}).graph.nodes}
+    assert nodes[A].allocation == SITE
+    assert nodes[B].allocation is None  # reached, never seen allocated: untracked
+
+
+def test_retained_orphans_are_decoded_but_have_no_holder() -> None:
+    ins, _ = make(CHAIN)
+    crawl(ins, {"chain": (A, "struct Link")}, step=1)
+    orphaned = crawl(ins, {}, step=2)  # ``chain`` went out of scope
+    assert A in orphaned.decoded
+    assert orphaned.holders == {}  # nothing references A, so nothing holds B through it
+
+
+def test_nested_struct_holding_a_pointer_makes_the_block_incomplete() -> None:
+    ins, _ = make(
+        {
+            deref("struct Holder", A): f'{{n = 1, p = {{a = 2, s = {C} "hi"}}}}',
+            deref("struct Box", B): "{w = 3, it = {id = 4, score = 0.5}}",
+        }
+    )
+    result = crawl(ins, {"h": (A, "struct Holder"), "box": (B, "struct Box")})
+    assert result.decoded[A].complete is False
+    assert result.decoded[B].complete is True  # a nested struct without pointers hides none
+
+
+def test_capped_embedded_array_makes_the_block_incomplete() -> None:
+    answers = {deref("struct Samples", A): "{n = 8, vals = {1, 2, 3, 4, 5, 6, 7, 8}}"}
+    ins, _ = make(answers, Settings(workspace_root=WORKSPACE, max_struct_buffer_elements=4))
+    capped = crawl(ins, {"s": (A, "struct Samples")})
+    assert capped.decoded[A].complete is False
+
+    ins, _ = make(answers)
+    whole = crawl(ins, {"s": (A, "struct Samples")})
+    assert whole.decoded[A].complete is True
+    assert sorted(whole.decoded[A].words) == [1, 2, 3, 4, 5, 6, 7, 8, 8]  # ``n`` and the items
+
+
+def test_pointer_array_items_are_words_with_indexed_holders() -> None:
+    ins, _ = make(
+        {
+            deref("struct Vertex", A): f"{{label = 1, adj = {{{B}, 0x0}}}}",
+            deref("struct Vertex", B): "{label = 2, adj = {0x0, 0x0}}",
+        }
+    )
+    result = crawl(ins, {"v": (A, "struct Vertex")})
+    assert int(B, 16) in result.decoded[A].words
+    assert result.decoded[A].complete is True
+    assert result.holders[B] == "v->adj[0]"
+
+
+def test_table_slots_are_words_of_the_owner() -> None:
+    ins, _ = make(
+        {
+            deref("struct Graph", A): f"{{n = 2, heads = {T}}}",
+            f"*(void *[2]*)({T})": f"{{{B}, 0x0}}",
+            deref("struct Link", B): "{tag = 7, next = 0x0}",
+        }
+    )
+    result = crawl(ins, {"g": (A, "struct Graph")})
+    assert {int(T, 16), int(B, 16)} <= set(result.decoded[A].words)
+    assert result.decoded[A].complete is True
+    assert result.holders[T] == "g->heads"
+    assert result.holders[B] == "g->heads[0]"
+
+
+def test_table_without_an_inferable_length_makes_the_owner_incomplete() -> None:
+    ins, _ = make({deref("struct Table", A): f"{{heads = {T}}}"})
+    result = crawl(ins, {"t": (A, "struct Table")})
+    assert result.decoded[A].words == [int(T, 16)]
+    assert result.decoded[A].complete is False
+
+
+CLEAN = {deref("struct Link", A): "{tag = 1, next = 0x0}"}
+# glibc's tcache writes ``addr >> 12`` into the first word of a chunk it frees.
+POISONED = {deref("struct Link", A): f"{{tag = {int(A, 16) >> 12}, next = 0x0}}"}
+
+
+def _crawl_then_poison(ins: Inspectors, evaluator: FakeEvaluator) -> None:
+    crawl(ins, {"chain": (A, "struct Link")}, step=1)
+    evaluator.answers = dict(POISONED)
+    crawl(ins, {"chain": (A, "struct Link")}, step=2)
+
+
+def test_tracked_block_freed_out_of_sight_makes_the_ledger_inexact() -> None:
+    ins, evaluator = make(CLEAN)
+    ins.heap.record_allocation(A, 16, SITE)
+    _crawl_then_poison(ins, evaluator)
+
+    block = ins.heap.get(A)
+    assert block is not None
+    assert block.state is BlockState.FREED
+    assert block.freed_via == "tcache"
+    assert ins.heap.exact is False
+    assert ins.heap.inexact_reason == (
+        f"tracked block {A} was freed out of sight (tcache metadata)"
+    )
+
+
+def test_untracked_block_freed_out_of_sight_keeps_the_ledger_exact() -> None:
+    ins, evaluator = make(CLEAN)
+    _crawl_then_poison(ins, evaluator)
+
+    block = ins.heap.get(A)
+    assert block is not None
+    assert block.state is BlockState.FREED
+    assert block.freed_via == "tcache"
+    assert ins.heap.exact is True

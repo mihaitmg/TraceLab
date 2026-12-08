@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 
 import pytest
@@ -63,6 +63,11 @@ class ScriptedEvaluator:
     def evaluate_int(self, expr: str) -> int | None:
         raw = self.evaluate(expr)
         return int(raw) if raw is not None and raw.lstrip("-").isdigit() else None
+
+    def read_memory_many(
+        self, ranges: Sequence[tuple[int, int]]
+    ) -> dict[tuple[int, int], bytes | None]:
+        return dict.fromkeys(ranges)
 
 
 def _ptype(name: str) -> str:

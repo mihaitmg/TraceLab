@@ -4,17 +4,21 @@ Every decision comes from the type spelling and from ``ptype`` (DWARF) output:
 struct tags, typedef names and field names are never special-cased. Results are
 cached per spelling for the whole session, so each distinct type costs at most
 one ``ptype`` round trip.
+
+:meth:`TypeResolver.pointer_nesting` also tells how deep inside a value a pointer
+may hide, so evidence decoded field by field knows what it cannot see.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from enum import StrEnum
 
 from tracelab.analysis.c_lexicon import PRIMITIVE_TYPES, is_system_or_runtime_symbol
 from tracelab.dwarf.ptype_parser import (
     POINTER_TYPE_RE,
+    array_base_type,
     array_element_type,
     parse_ptype_fields,
     ptype_struct_header,
@@ -27,6 +31,8 @@ PtypeQuery = Callable[[str], str]
 """Runs ``ptype <type>`` and returns its console text (``""`` on failure)."""
 
 MAX_TYPEDEF_DEPTH = 8
+FOLDED_AGGREGATE_NESTING = 2
+"""Nesting assumed for ``struct {...}`` / ``union {...}`` members whose fields ptype folded."""
 
 
 class TypeKind(StrEnum):
@@ -90,6 +96,7 @@ class TypeResolver:
         self._structs: dict[str, StructLayout] = {}
         self._ptype_cache: dict[str, str] = {}
         self._field_shapes: dict[str, tuple[FieldShape | None, str]] = {}
+        self._nesting: dict[str, int | None] = {}
 
     # ------------------------------------------------------------------ public
     def resolve(self, raw_type: str) -> TypeInfo:
@@ -134,6 +141,23 @@ class TypeResolver:
             return _VALUE_POINTER
         return FieldShape(False, TypeKind.PRIMITIVE, clean or "int")
 
+    def pointer_nesting(self, decl: str) -> int | None:
+        """How deep inside a value of type ``decl`` a pointer may sit.
+
+        ``None``: the value cannot hold a pointer; ``0``: it is one (data or function
+        pointer, typedefs included); ``1``: a direct member or array element is one;
+        ``>= 2``: one sits behind a nested struct value member, or anywhere inside a
+        union. An aggregate reports its deepest pointer; an array of aggregates
+        reports its element's nesting. Memoised per spelling.
+        """
+        clean = strip_qualifiers(decl)
+        if clean in self._nesting:
+            return self._nesting[clean]
+        self._nesting[clean] = None  # guards a malformed self-containing type
+        nesting = self._nesting_of(clean)
+        self._nesting[clean] = nesting
+        return nesting
+
     def struct_target(self, spelling: str, fallback: str) -> str:
         """Canonical struct name for an element/target type spelled in a declaration."""
         clean = strip_qualifiers(spelling).rstrip("*").strip() or fallback
@@ -145,6 +169,53 @@ class TypeResolver:
         return clean
 
     # ------------------------------------------------------------------ internals
+    def _nesting_of(self, clean: str) -> int | None:
+        if not clean:
+            return None
+        base = array_base_type(clean)
+        if base != clean:
+            element = self.pointer_nesting(base)
+            return None if element is None else max(element, 1)
+        if "*" in clean:
+            return 0
+        if clean.split(None, 1)[0] == "enum" or clean in PRIMITIVE_TYPES:
+            return None
+        if "{" in clean:
+            return FOLDED_AGGREGATE_NESTING
+        info = self.resolve(clean)
+        if info.is_pointer:
+            return 0
+        if info.kind is TypeKind.PRIMITIVE:
+            return None
+        if info.kind is TypeKind.STRUCT_VAL:
+            return self._members_nesting(self.struct_fields(info.target).values(), union=False)
+        return self._dump_nesting(clean)
+
+    def _dump_nesting(self, clean: str) -> int | None:
+        """A union, enum or typedef the shape table leaves as "other": read its ``ptype``."""
+        dump = self._query(clean)
+        if not dump.startswith("type ="):
+            return None
+        body = dump.removeprefix("type =").strip()
+        if "{" not in body:
+            return self.pointer_nesting(body) if body and body != clean else None
+        if ptype_tail(dump).startswith("*"):
+            return 0
+        keyword = body.split(None, 1)[0]
+        if keyword == "enum":
+            return None
+        return self._members_nesting(parse_ptype_fields(dump).values(), union=keyword == "union")
+
+    def _members_nesting(self, decls: Iterable[str], *, union: bool) -> int | None:
+        deepest: int | None = None
+        for decl in decls:
+            inner = self.pointer_nesting(array_base_type(decl))
+            if inner is not None:
+                deepest = inner + 1 if deepest is None else max(deepest, inner + 1)
+        if deepest is None or not union:
+            return deepest
+        return max(deepest, 2)
+
     def _declared_shape(self, clean: str) -> tuple[FieldShape | None, str]:
         """``(shape, clean)``; the shape is ``None`` when the type alone settles nothing."""
         if not clean:

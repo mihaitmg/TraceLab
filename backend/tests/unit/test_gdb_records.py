@@ -1,10 +1,14 @@
+from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
+from typing import cast
 
 import pytest
 
+from tracelab.gdb.evaluator import ExpressionEvaluator
 from tracelab.gdb.frames import user_call_stack, user_frames
 from tracelab.gdb.mi_transport import MiResult, mi_quote
-from tracelab.gdb.session import StopEvent
+from tracelab.gdb.session import GdbSession, StopEvent
+from tracelab.inspect.inferior_layout import InferiorLayout, probe_layout
 from tracelab.sandbox.limits import ProcessLimits
 from tracelab.sandbox.workspace import session_workspace
 
@@ -114,3 +118,136 @@ def test_session_workspace_is_private_and_removed(tmp_path: Path) -> None:
     with pytest.raises(RuntimeError), session_workspace(root) as failing:
         raise RuntimeError("boom")
     assert not failing.exists()
+
+
+# --------------------------------------------------------------------------- memory reads
+class ScriptedSession:
+    """Answers MI commands from a script and records every batch it is sent."""
+
+    def __init__(self, replies: Mapping[str, MiResult]) -> None:
+        self.replies = dict(replies)
+        self.batches: list[list[str]] = []
+
+    def commands(self, commands: Sequence[str]) -> list[MiResult]:
+        self.batches.append(list(commands))
+        unreadable = MiResult(0, "error", {"msg": "Unable to read memory."})
+        return [self.replies.get(cmd, unreadable) for cmd in commands]
+
+
+def _memory(begin: int, contents: str, offset: int = 0) -> dict[str, str]:
+    end = begin + len(contents) // 2
+    return {"begin": hex(begin), "offset": hex(offset), "end": hex(end), "contents": contents}
+
+
+def _read(start: int, length: int, *chunks: dict[str, str]) -> tuple[str, MiResult]:
+    return f"-data-read-memory-bytes {start:#x} {length}", MiResult(
+        0, "done", {"memory": list(chunks)}
+    )
+
+
+def _reader(*replies: tuple[str, MiResult]) -> tuple[ExpressionEvaluator, ScriptedSession]:
+    session = ScriptedSession(dict(replies))
+    return ExpressionEvaluator(cast(GdbSession, session)), session
+
+
+def test_read_memory_many_batches_ranges_and_isolates_errors() -> None:
+    evaluator, session = _reader(_read(0x1000, 8, _memory(0x1000, "efbeadde00000000")))
+    result = evaluator.read_memory_many([(0x1000, 8), (0x2000, 8)])
+    assert result == {(0x1000, 8): bytes.fromhex("efbeadde00000000"), (0x2000, 8): None}
+    assert session.batches == [
+        ["-data-read-memory-bytes 0x1000 8", "-data-read-memory-bytes 0x2000 8"]
+    ]
+
+
+def test_read_memory_many_sends_nothing_for_no_ranges_or_only_null_ones() -> None:
+    evaluator, session = _reader()
+    assert evaluator.read_memory_many([]) == {}
+    assert evaluator.read_memory_many([(0x0, 8), (0xFFF, 8)]) == {(0x0, 8): None, (0xFFF, 8): None}
+    assert session.batches == []
+
+
+def test_read_memory_many_reads_a_duplicate_range_once() -> None:
+    evaluator, session = _reader(_read(0x405000, 4, _memory(0x405000, "01020304")))
+    result = evaluator.read_memory_many([(0x405000, 4), (0x405000, 4)])
+    assert result == {(0x405000, 4): b"\x01\x02\x03\x04"}
+    assert session.batches == [["-data-read-memory-bytes 0x405000 4"]]
+
+
+def test_read_memory_many_joins_chunks_in_address_order() -> None:
+    evaluator, _ = _reader(
+        _read(0x405000, 8, _memory(0x405004, "05060708", 4), _memory(0x405000, "01020304"))
+    )
+    assert evaluator.read_memory_many([(0x405000, 8)]) == {(0x405000, 8): bytes(range(1, 9))}
+
+
+@pytest.mark.parametrize(
+    "chunks",
+    [
+        [_memory(0x405000, "01020304")],  # short: the tail was unreadable
+        [_memory(0x405000, "0102"), _memory(0x405004, "0708", 4)],  # a hole in the middle
+        [_memory(0x405002, "030405060708", 2)],  # the head was unreadable
+        [],
+    ],
+)
+def test_read_memory_many_rejects_a_reply_that_does_not_cover_the_range(
+    chunks: list[dict[str, str]],
+) -> None:
+    evaluator, _ = _reader(_read(0x405000, 8, *chunks))
+    assert evaluator.read_memory_many([(0x405000, 8)]) == {(0x405000, 8): None}
+
+
+# --------------------------------------------------------------------------- inferior layout
+class LayoutEvaluator:
+    """Answers the layout probe from a table and records every batch."""
+
+    def __init__(self, answers: Mapping[str, str]) -> None:
+        self.answers = dict(answers)
+        self.batches: list[list[str]] = []
+
+    def evaluate(self, expr: str) -> str | None:
+        return self.evaluate_many([expr]).get(expr)
+
+    def evaluate_many(self, exprs: Iterable[str]) -> dict[str, str | None]:
+        ordered = list(exprs)
+        self.batches.append(ordered)
+        return {e: self.answers.get(e) for e in ordered}
+
+    def evaluate_int(self, expr: str) -> int | None:
+        raise AssertionError("the probe batches its reads")
+
+    def read_memory_many(
+        self, ranges: Sequence[tuple[int, int]]
+    ) -> dict[tuple[int, int], bytes | None]:
+        raise AssertionError("the probe reads no raw memory")
+
+
+LAYOUT = {
+    "sizeof(void *)": "8",
+    "(unsigned long)&__data_start": "4210688",
+    "(unsigned long)&_end": "4210752",
+}
+
+
+def test_probe_layout_reads_word_size_and_data_region_in_one_batch() -> None:
+    evaluator = LayoutEvaluator(LAYOUT)
+    assert probe_layout(evaluator) == InferiorLayout(
+        word_size=8, data_start=4210688, data_end=4210752
+    )
+    assert len(evaluator.batches) == 1
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"(unsigned long)&_end": None},
+        {"(unsigned long)&__data_start": None},
+        {"sizeof(void *)": None},
+        {"(unsigned long)&_end": 'No symbol "_end" in current context.'},
+        {"(unsigned long)&_end": "4210688"},  # empty region
+        {"(unsigned long)&_end": "4210000"},  # ends before it starts
+        {"sizeof(void *)": "2"},
+    ],
+)
+def test_probe_layout_returns_none_when_symbols_missing(changes: dict[str, str | None]) -> None:
+    answers = {k: v for k, v in {**LAYOUT, **changes}.items() if v is not None}
+    assert probe_layout(LayoutEvaluator(answers)) is None

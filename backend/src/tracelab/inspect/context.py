@@ -7,7 +7,7 @@ carries what is specific to one stop of the program.
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from typing import Protocol
 
@@ -30,6 +30,10 @@ class Evaluator(Protocol):
     def evaluate_many(self, exprs: Iterable[str]) -> dict[str, str | None]: ...
 
     def evaluate_int(self, expr: str) -> int | None: ...
+
+    def read_memory_many(
+        self, ranges: Sequence[tuple[int, int]]
+    ) -> dict[tuple[int, int], bytes | None]: ...
 
 
 @dataclass(slots=True)

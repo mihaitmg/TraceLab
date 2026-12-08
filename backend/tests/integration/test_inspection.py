@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import re
+import struct
 import sys
 import threading
 import time
@@ -24,6 +25,11 @@ from tracelab.contracts.snapshot import (
 )
 from tracelab.gdb.evaluator import ExpressionEvaluator
 from tracelab.gdb.session import GdbSession
+from tracelab.inspect.classifier import ClassifiedFrame
+from tracelab.inspect.context import StepFrame
+from tracelab.inspect.crawl_state import CrawlResult
+from tracelab.inspect.inferior_layout import InferiorLayout, probe_layout
+from tracelab.inspect.pointer_crawler import PointerCrawler
 from tracelab.trace.engine import TraceEngine
 
 from .conftest import fixture_source
@@ -436,6 +442,65 @@ def test_doubly_list_links_both_directions(settings: Settings) -> None:
     assert len(nexts) == 2
     assert nexts == prevs
     assert all(n.self_ref_order == ["prev", "next"] for n in snap.graph.nodes)
+
+
+def test_doubly_list_decoded_words_cover_links(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    crawls: list[CrawlResult] = []
+    crawl = PointerCrawler.crawl
+
+    def recording(self: PointerCrawler, frame: ClassifiedFrame, step: StepFrame) -> CrawlResult:
+        result = crawl(self, frame, step)
+        crawls.append(result)
+        return result
+
+    monkeypatch.setattr(PointerCrawler, "crawl", recording)
+    run = trace("doubly_list.c", settings)
+    assert run.completed.exit_code == 0
+
+    linked = [c for c in crawls if len(c.graph.edges) == 4]  # three nodes, both directions
+    assert linked
+    for result in linked:
+        assert not result.truncated
+        assert len(result.graph.nodes) == 3
+        for node in result.graph.nodes:
+            decoded = result.decoded[node.id]
+            assert decoded.complete
+            assert node.id in result.holders
+            targets = [node.fields[f] for f in ("next", "prev") if node.fields[f] != "NULL"]
+            assert targets
+            assert all(int(t, 16) in decoded.words for t in targets), node.fields
+
+
+def test_layout_probe_and_raw_reads_on_a_real_inferior(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    probes: list[tuple[InferiorLayout | None, dict[tuple[int, int], bytes | None]]] = []
+    crawl = PointerCrawler.crawl
+
+    def probing(self: PointerCrawler, frame: ClassifiedFrame, step: StepFrame) -> CrawlResult:
+        if not probes:
+            evaluator = self.ins.evaluator
+            layout = probe_layout(evaluator)
+            ranges = [(0x0, 8)]
+            if layout is not None:
+                ranges.append((layout.data_start, layout.data_end - layout.data_start))
+            probes.append((layout, evaluator.read_memory_many(ranges)))
+        return crawl(self, frame, step)
+
+    monkeypatch.setattr(PointerCrawler, "crawl", probing)
+    assert trace("doubly_list.c", settings).completed.exit_code == 0
+
+    ((layout, reads),) = probes
+    assert layout is not None
+    assert layout.word_size == struct.calcsize("P")
+    assert layout.data_start < layout.data_end
+    region = (layout.data_start, layout.data_end - layout.data_start)
+    data = reads[region]
+    assert data is not None
+    assert len(data) == region[1]
+    assert reads[(0x0, 8)] is None
 
 
 # --------------------------------------------------------------------------- heap lifecycle

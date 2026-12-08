@@ -10,20 +10,24 @@ found in a level are read in one more.
 Freed blocks are never dereferenced: their last observed fields and outgoing
 edges are replayed from the heap ledger. Field names on edges are the real
 struct member names (``next``, ``adj[2]``).
+
+Along the way the crawl records the words it decoded per visited container and
+the first path that reached each address (see :mod:`tracelab.inspect.crawl_state`),
+the typed evidence the leak detector judges reachability from.
 """
 
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass, field
 from typing import Any
 
 from tracelab.analysis.c_lexicon import is_system_or_runtime_symbol
 from tracelab.contracts.snapshot import ArraySnapshot, GraphEdge, GraphNode, GraphSnapshot
-from tracelab.dwarf.ptype_parser import array_element_type
+from tracelab.dwarf.ptype_parser import array_base_type, array_element_type, array_length
 from tracelab.dwarf.type_resolver import FieldShape, TypeKind
 from tracelab.gdb.errors import TraceAbort
 from tracelab.gdb.mi_values import (
+    Scalar,
     format_scalar_val,
     parse_gdb_array,
     parse_gdb_struct_body,
@@ -35,23 +39,25 @@ from tracelab.heap.address_space import (
     is_null_or_invalid_address,
     is_valid_heap_or_data_address,
 )
-from tracelab.heap.lifecycle import UNKNOWN_BLOCK_TYPE, BlockState, HeapBlock
+from tracelab.heap.lifecycle import UNKNOWN_BLOCK_TYPE, BlockState
 from tracelab.heap.tcache import looks_tcache_poisoned
-from tracelab.inspect.arrays import (
-    StructArrayReader,
-    parse_address_slots,
-    pointer_slice_expr,
-    typed_slice_expr,
-)
+from tracelab.inspect.arrays import StructArrayReader, typed_slice_expr
 from tracelab.inspect.classifier import ClassifiedFrame, display_name
 from tracelab.inspect.context import Inspectors, StepFrame
+from tracelab.inspect.crawl_reads import read_pending
+from tracelab.inspect.crawl_state import (
+    CrawlResult,
+    CrawlState,
+    Node,
+    PendingBuffer,
+    PendingTable,
+    Wave,
+    WorkItem,
+)
 
 logger = logging.getLogger(__name__)
 
 NULL_FIELD = "NULL"
-
-WorkItem = tuple[str, str, str]
-"""``(address, struct type, owner path)``."""
 
 
 def display_field_value(raw: str) -> Any:
@@ -76,95 +82,6 @@ def _pointer_target(raw: str) -> str | None:
     return extract_hex_address(raw)
 
 
-@dataclass(slots=True)
-class _PendingTable:
-    owner_addr: str
-    owner_path: str
-    field: str
-    elem_type: str
-    length: int
-    target_addr: str
-    out_edges: list[GraphEdge]
-
-
-@dataclass(slots=True)
-class _PendingBuffer:
-    owner_path: str
-    field: str
-    elem_type: str
-    length: int
-    sisters: dict[str, int]
-    expr: str
-
-
-@dataclass(slots=True)
-class CrawlState:
-    emitted: set[str] = field(default_factory=set)
-    queued: set[str] = field(default_factory=set)
-    references: dict[str, int] = field(default_factory=dict)
-    pointers: dict[str, list[str]] = field(default_factory=dict)
-    nodes: list[GraphNode] = field(default_factory=list)
-    edges: list[GraphEdge] = field(default_factory=list)
-    seen_edges: set[tuple[str, str, str]] = field(default_factory=set)
-    embedded: list[ArraySnapshot] = field(default_factory=list)
-
-    def ref(self, addr: str) -> None:
-        self.references[addr] = self.references.get(addr, 0) + 1
-
-    def point(self, addr: str, label: str) -> None:
-        names = self.pointers.setdefault(addr, [])
-        if label not in names:
-            names.append(label)
-
-    def add_edge(self, edge: GraphEdge) -> None:
-        key = (edge.source, edge.target, edge.label)
-        if key not in self.seen_edges:
-            self.seen_edges.add(key)
-            self.edges.append(edge)
-
-
-@dataclass(slots=True)
-class _Wave:
-    """Everything one BFS level reads and appends to."""
-
-    frame: ClassifiedFrame
-    step: StepFrame
-    state: CrawlState
-    frontier: list[WorkItem] = field(default_factory=list)
-    tables: list[_PendingTable] = field(default_factory=list)
-    buffers: list[_PendingBuffer] = field(default_factory=list)
-
-    def enqueue(self, addr: str, struct_type: str, owner: str) -> None:
-        if addr not in self.state.queued and addr not in self.state.emitted:
-            self.state.queued.add(addr)
-            self.frontier.append((addr, struct_type, owner))
-
-    def link(self, edge: GraphEdge, out_edges: list[GraphEdge]) -> None:
-        self.state.ref(edge.target)
-        out_edges.append(edge)
-        self.state.add_edge(edge)
-
-
-@dataclass(slots=True)
-class _Node:
-    """The struct currently being expanded."""
-
-    addr: str
-    struct_type: str
-    owner: str
-    field_types: dict[str, str]
-    sisters: dict[str, int]
-    fields: dict[str, Any] = field(default_factory=dict)
-    out_edges: list[GraphEdge] = field(default_factory=list)
-
-
-@dataclass(frozen=True, slots=True)
-class CrawlResult:
-    graph: GraphSnapshot
-    embedded_arrays: list[ArraySnapshot]
-    references: dict[str, int]
-
-
 class PointerCrawler:
     def __init__(self, ins: Inspectors) -> None:
         self.ins = ins
@@ -177,7 +94,7 @@ class PointerCrawler:
         cap = self.ins.settings.max_graph_nodes
         while frontier and len(state.nodes) < cap:
             room = cap - len(state.nodes)
-            wave = _Wave(frame, step, state)
+            wave = Wave(frame, step, state)
             self._expand(frontier[:room], wave)
             frontier = frontier[room:] + wave.frontier
 
@@ -185,7 +102,12 @@ class PointerCrawler:
         edges = [e for e in state.edges if e.source in emitted and e.target in emitted]
         self.ins.heap.purge_unreferenced(step.step, state.references)
         return CrawlResult(
-            GraphSnapshot(nodes=state.nodes, edges=edges), state.embedded, state.references
+            GraphSnapshot(nodes=state.nodes, edges=edges),
+            state.embedded,
+            state.references,
+            decoded=state.decoded,
+            holders=state.holders,
+            truncated=any(addr not in emitted for addr, _, _ in frontier),
         )
 
     def _seed(self, frame: ClassifiedFrame, step: StepFrame, state: CrawlState) -> list[WorkItem]:
@@ -203,6 +125,7 @@ class PointerCrawler:
                 shown = display_name(label)
                 state.point(addr, shown)
                 state.ref(addr)
+                state.hold(addr, shown)
                 push(addr, struct_type, shown)
 
         heap = self.ins.heap
@@ -221,7 +144,7 @@ class PointerCrawler:
         return frontier
 
     # ------------------------------------------------------------------ one BFS level
-    def _expand(self, batch: list[WorkItem], wave: _Wave) -> None:
+    def _expand(self, batch: list[WorkItem], wave: Wave) -> None:
         ins = self.ins
         candidates: list[WorkItem] = []
         for addr, struct_type, owner in batch:
@@ -247,14 +170,14 @@ class PointerCrawler:
             except Exception:  # one unreadable node never aborts the crawl
                 logger.debug("cannot expand node %s", addr, exc_info=True)
         if wave.tables or wave.buffers:
-            self._read_pending(wave)
+            read_pending(ins, wave)
 
-    def _emit_freed(self, addr: str, struct_type: str, owner: str, wave: _Wave) -> None:
+    def _emit_freed(self, addr: str, struct_type: str, owner: str, wave: Wave) -> None:
         heap = self.ins.heap
         block = heap.get(addr)
         wave.state.emitted.add(addr)
         saved_type = block.type if block and block.type != UNKNOWN_BLOCK_TYPE else struct_type
-        wave.state.nodes.append(self._freed_node(addr, saved_type, block, wave.state))
+        wave.state.nodes.append(wave.state.freed_node(addr, saved_type, block))
         if block is None:
             return
         for edge in block.edges:
@@ -268,30 +191,8 @@ class PointerCrawler:
                 wave.enqueue(edge.target, target_type, f"{owner}->{edge.label}")
             wave.state.add_edge(edge)
 
-    @staticmethod
-    def _freed_node(
-        addr: str, type_name: str, block: HeapBlock | None, state: CrawlState
-    ) -> GraphNode:
-        pointing = state.pointers.get(addr, [])
-        freed_by = block.freed_by_expr if block else None
-        return GraphNode(
-            id=addr,
-            type=type_name,
-            c_type=type_name,
-            label="FREED",
-            status="freed",
-            fields=dict(block.fields) if block and block.fields else {"status": "FREED"},
-            is_active=bool(pointing),
-            is_freed=True,
-            is_dangling=True,
-            pointers=list(pointing),
-            self_ref_order=list(block.self_ref_order) if block else [],
-            freed_via=block.freed_via if block else None,
-            freed_by=freed_by,
-        )
-
     # ------------------------------------------------------------------ one node
-    def _visit(self, addr: str, struct_type: str, owner: str, raw: str, wave: _Wave) -> None:
+    def _visit(self, addr: str, struct_type: str, owner: str, raw: str, wave: Wave) -> None:
         ins = self.ins
         raw_fields = parse_gdb_struct_body(raw)
         if not raw_fields:
@@ -302,13 +203,18 @@ class PointerCrawler:
 
         poisoned = looks_tcache_poisoned(addr, raw_fields, field_types, ins.heap.is_known)
         if poisoned and block.observed_clean:
-            ins.heap.mark_freed(addr, wave.step.step)
-            wave.state.nodes.append(self._freed_node(addr, struct_type, block, wave.state))
+            if block.state is BlockState.ALLOCATED and block.size is not None:
+                ins.heap.mark_inexact(
+                    f"tracked block {addr} was freed out of sight (tcache metadata)"
+                )
+            ins.heap.mark_freed(addr, wave.step.step, via="tcache")
+            wave.state.nodes.append(wave.state.freed_node(addr, struct_type, block))
             return
 
-        node = _Node(
+        node = Node(
             addr, struct_type, owner, field_types, self._sister_scalars(raw_fields, field_types)
         )
+        wave.state.block(addr).words.extend(node.sisters.values())
         summary: list[str] = []
         self_refs: list[str] = []
         order = list(field_types)
@@ -351,6 +257,7 @@ class PointerCrawler:
                 is_active=bool(pointing),
                 pointers=list(pointing),
                 self_ref_order=self_refs,
+                allocation=block.allocation,
             )
         )
 
@@ -372,14 +279,14 @@ class PointerCrawler:
 
     def _pointer_field(
         self,
-        node: _Node,
+        node: Node,
         name: str,
         *,
         decl: str,
         value: str,
         shape: FieldShape,
         order_idx: int,
-        wave: _Wave,
+        wave: Wave,
     ) -> None:
         ins = self.ins
         target = _pointer_target(value)
@@ -387,6 +294,8 @@ class PointerCrawler:
             node.fields[name] = NULL_FIELD
             return
         node.fields[name] = target
+        wave.state.word(node.addr, int(target, 16))
+        wave.state.hold_through(node.addr, target, f"{node.owner}->{name}")
         if not is_valid_heap_or_data_address(target):
             return
 
@@ -402,7 +311,9 @@ class PointerCrawler:
                 if length and 1 <= length <= ins.settings.max_struct_buffer_elements:
                     expr = typed_slice_expr(shape.target, target, length)
                     wave.buffers.append(
-                        _PendingBuffer(node.owner, name, shape.target, length, node.sisters, expr)
+                        PendingBuffer(
+                            node.addr, node.owner, name, shape.target, length, node.sisters, expr
+                        )
                     )
             return
 
@@ -433,16 +344,19 @@ class PointerCrawler:
         ins.heap.ensure(target, target_type, wave.step.step)
         wave.enqueue(target, target_type, f"{node.owner}->{name}")
 
-    def _aggregate_field(self, node: _Node, name: str, decl: str, value: str, wave: _Wave) -> None:
+    def _aggregate_field(self, node: Node, name: str, decl: str, value: str, wave: Wave) -> None:
         """An embedded fixed array (``int vals[4]``, ``struct E *adj[8]``) or nested struct."""
         ins = self.ins
+        inner = ins.types.pointer_nesting(array_base_type(decl))
+        if inner is not None and inner >= 1:  # a struct/union value (or array) holding a pointer
+            wave.state.incomplete(node.addr)
         elem_decl = array_element_type(decl)
         if elem_decl is None:
             if "{" in decl or ins.types.resolve(decl).kind is TypeKind.STRUCT_VAL:
                 node.fields[name] = value
                 return
             elem_decl = decl.rstrip("*").strip()
-        items = parse_gdb_array(value, max_elems=ins.settings.max_struct_buffer_elements)
+        items = self._embedded_items(node, decl, value, inner, wave.state)
         elem = ins.types.resolve(elem_decl)
 
         if elem.kind is TypeKind.STRUCT_PTR:
@@ -457,6 +371,7 @@ class PointerCrawler:
                 edge = GraphEdge(source=node.addr, target=sub, label=label, field_order_idx=idx)
                 wave.link(edge, node.out_edges)
                 ins.heap.ensure(sub, elem.target, wave.step.step)
+                wave.state.hold_through(node.addr, sub, f"{node.owner}->{label}")
                 wave.enqueue(sub, elem.target, f"{node.owner}->{label}")
             node.fields[name] = f"ptr[{len(items)}] ({sum(1 for h in heads if h)} active)"
             if ins.types.has_struct_links(elem.target):
@@ -492,8 +407,28 @@ class PointerCrawler:
             )
         )
 
+    def _embedded_items(
+        self, node: Node, decl: str, value: str, inner: int | None, state: CrawlState
+    ) -> list[Scalar]:
+        """Items of an embedded array; its integers and pointer targets are words of ``node``."""
+        cap = self.ins.settings.max_struct_buffer_elements
+        items = parse_gdb_array(value, max_elems=cap)
+        declared = array_length(decl)
+        capped = (declared > cap) if declared is not None else (len(items) >= cap)
+        if capped:
+            state.incomplete(node.addr)
+        for item in items:
+            if isinstance(item, int):
+                state.word(node.addr, item)
+            elif isinstance(item, str) and item.startswith("{"):
+                if inner == 0:  # rows of pointers are not decoded one by one
+                    state.incomplete(node.addr)
+            elif isinstance(item, str) and (target := _pointer_target(item)) is not None:
+                state.word(node.addr, int(target, 16))
+        return items
+
     def _table_field(
-        self, node: _Node, name: str, decl: str, shape: FieldShape, target: str, *, wave: _Wave
+        self, node: Node, name: str, decl: str, shape: FieldShape, target: str, *, wave: Wave
     ) -> None:
         """A ``S **`` member: a vertex table / bucket array, or a pointer array of values."""
         ins = self.ins
@@ -505,13 +440,14 @@ class PointerCrawler:
         if ins.types.has_struct_links(elem_struct):
             length = ins.bounds.infer(wave.step.ctx, name, node.sisters, wave.frame.scalars, target)
             if not length or not 1 <= length <= ins.settings.max_struct_buffer_elements:
+                wave.state.incomplete(node.addr)  # its slots stay unknown
                 return
             if ins.heap.is_released(target):
                 ins.containers.register(node.addr, length, [None] * length, elem_struct)
                 node.fields[name] = f"ptr[{length}] (freed)"
                 return
             wave.tables.append(
-                _PendingTable(
+                PendingTable(
                     node.addr, node.owner, name, elem_struct, length, target, node.out_edges
                 )
             )
@@ -529,64 +465,7 @@ class PointerCrawler:
             leaf_scalars=wave.frame.leaf_scalars,
             all_scalars=wave.frame.scalars,
         )
-        if snap is not None:
+        if snap is None:
+            wave.state.incomplete(node.addr)
+        else:
             wave.state.embedded.append(snap)
-
-    # ------------------------------------------------------------------ deferred reads
-    def _read_pending(self, wave: _Wave) -> None:
-        ins = self.ins
-        table_exprs = [pointer_slice_expr(t.target_addr, t.length) for t in wave.tables]
-        values = ins.evaluator.evaluate_many([*table_exprs, *(b.expr for b in wave.buffers)])
-        nodes_by_id = {n.id: n for n in wave.state.nodes}
-
-        for table, expr in zip(wave.tables, table_exprs, strict=True):
-            heads = parse_address_slots(values.get(expr), table.length)
-            if not heads:
-                continue
-            active = 0
-            for idx, head in enumerate(heads):
-                if head is None:
-                    continue
-                if not ins.heap.is_released(head):
-                    active += 1
-                label = f"{table.field}[{idx}]"
-                edge = GraphEdge(
-                    source=table.owner_addr, target=head, label=label, field_order_idx=idx
-                )
-                wave.link(edge, table.out_edges)
-                ins.heap.ensure(head, table.elem_type, wave.step.step)
-                wave.enqueue(head, table.elem_type, f"{table.owner_path}->{label}")
-            summary = f"ptr[{table.length}] ({active} active)"
-            owner_node = nodes_by_id.get(table.owner_addr)
-            if owner_node is not None:
-                owner_node.fields[table.field] = summary
-            block = ins.heap.get(table.owner_addr)
-            if block is not None:
-                block.fields[table.field] = summary
-            ins.containers.register(table.owner_addr, table.length, heads, table.elem_type)
-
-        for buf in wave.buffers:
-            raw = values.get(buf.expr)
-            if not raw:
-                continue
-            items = parse_gdb_array(raw, buf.length)[: buf.length]
-            elements = [format_scalar_val(x) for x in items]
-            if not elements:
-                continue
-            wave.state.embedded.append(
-                ArraySnapshot(
-                    name=f"{buf.owner_path}->{buf.field}",
-                    type=buf.elem_type,
-                    element_type=buf.elem_type,
-                    capacity=buf.length,
-                    elements=elements,
-                    active_indices=ins.cursors.struct_buffer_indices(
-                        wave.step.ctx,
-                        owner=buf.owner_path,
-                        field=buf.field,
-                        sister_scalars=buf.sisters,
-                        frame_scalars=wave.frame.leaf_scalars,
-                        array_len=len(elements),
-                    ),
-                )
-            )

@@ -19,6 +19,13 @@ PTYPES = {
     "Point": "type = struct {\n    int x;\n    int y;\n}",
     "Count": "type = unsigned long",
     "Color": "type = enum Color {RED, GREEN}",
+    "struct Link": "type = struct Link {\n    int tag;\n    struct Link *next;\n}",
+    "struct Pair": "type = struct Pair {\n    int a;\n    char *s;\n}",
+    "struct Holder": "type = struct Holder {\n    int n;\n    struct Pair p;\n}",
+    "struct Mixed": ("type = struct Mixed {\n    struct Mixed *next;\n    struct Pair p;\n}"),
+    "union U": "type = union U {\n    long l;\n    char *s;\n}",
+    "union Num": "type = union Num {\n    long l;\n    double d;\n}",
+    "Callback": "type = void (*)(int)",
 }
 
 
@@ -125,3 +132,39 @@ def test_field_shape_is_memoised_per_declared_type_but_not_per_value(
 def test_struct_target_resolves_typedef(resolver: TypeResolver) -> None:
     assert resolver.struct_target("Vertex *", "struct X") == "struct Vertex"
     assert resolver.struct_target("struct Item *", "struct X") == "struct Item"
+
+
+@pytest.mark.parametrize(
+    ("decl", "nesting"),
+    [
+        ("struct Node *", 0),
+        ("struct Link", 1),
+        ("struct Holder", 2),
+        ("int [8]", None),
+        ("union U", 2),
+        ("VertexRef", 0),  # a typedef that resolves to a pointer
+        ("void (*)(int)", 0),  # function pointers are pointers
+        ("Callback", 0),
+        ("struct Vertex *[4]", 1),  # an array of pointers: direct elements
+        ("Vertex", 1),
+        ("struct Holder [2]", 2),  # an array of structs: the struct's own nesting
+        ("struct Mixed", 2),  # the deepest pointer counts, not the shallowest
+        ("const struct Link", 1),
+        ("struct Item", None),
+        ("Point", None),
+        ("Count", None),
+        ("Color", None),
+        ("union Num", None),
+        ("union {...}", 2),  # members folded away by ptype: assume the worst
+    ],
+)
+def test_pointer_nesting(resolver: TypeResolver, decl: str, nesting: int | None) -> None:
+    assert resolver.pointer_nesting(decl) == nesting
+
+
+def test_pointer_nesting_is_memoised(resolver: TypeResolver, ptype: FakePtype) -> None:
+    assert resolver.pointer_nesting("struct Holder") == 2
+    assert resolver.pointer_nesting("struct Holder") == 2
+    assert resolver.pointer_nesting("struct Holder [2]") == 2
+    assert ptype.calls.count("struct Holder") == 1
+    assert ptype.calls.count("struct Pair") == 1

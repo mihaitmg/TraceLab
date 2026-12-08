@@ -21,6 +21,7 @@ FIXED_ARRAY_RE = re.compile(r"^([a-zA-Z_][a-zA-Z0-9_\s\*]*?)\s*\[(\d+)\]$")
 FIXED_2D_ARRAY_RE = re.compile(r"^([a-zA-Z_][a-zA-Z0-9_\s\*]*?)\s*\[(\d+)\]\s*\[(\d+)\]$")
 POINTER_TYPE_RE = re.compile(r"^([a-zA-Z_][a-zA-Z0-9_\s\*]*?)\s*\*$")
 STRUCT_HEADER_RE = re.compile(r"type\s*=\s*(struct\s+[a-zA-Z_][a-zA-Z0-9_]*)")
+_ARRAY_DIMS_RE = re.compile(r"(?:\s*\[\d*\])+$")
 _BLOCK_COMMENT_RE = re.compile(r"/\*.*?\*/")
 _FIELD_LINE_RE = re.compile(r"^(.+?[\s\*]+)([a-zA-Z_][a-zA-Z0-9_]*)((?:\[\d+\])*)$")
 _QUALIFIER_RE = re.compile(r"\b(?:const|volatile|restrict)\b")
@@ -84,3 +85,17 @@ def ptype_tail(ptype_output: str) -> str:
 def array_element_type(decl: str) -> str | None:
     match = FIXED_ARRAY_RE.match(decl.strip())
     return match.group(1).strip() if match else None
+
+
+def array_length(decl: str) -> int | None:
+    """Element count of a one-dimensional fixed array spelling (``long[8]`` -> 8)."""
+    match = FIXED_ARRAY_RE.match(decl.strip())
+    return int(match.group(2)) if match else None
+
+
+def array_base_type(decl: str) -> str:
+    """Innermost element type of an array of any rank (``int[3][4]`` -> ``int``).
+
+    Any other spelling is returned unchanged (stripped).
+    """
+    return _ARRAY_DIMS_RE.sub("", decl.strip()).strip()

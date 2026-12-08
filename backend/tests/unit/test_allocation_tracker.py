@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 
 from tracelab.analysis.c_source import CSourceIndex
@@ -42,6 +42,11 @@ class Scripted:
     def evaluate_int(self, expr: str) -> int | None:
         raw = self.answers.get(expr)
         return int(raw) if raw is not None and raw.isdigit() else None
+
+    def read_memory_many(
+        self, ranges: Sequence[tuple[int, int]]
+    ) -> dict[tuple[int, int], bytes | None]:
+        return dict.fromkeys(ranges)
 
 
 def make(answers: Mapping[str, str]) -> tuple[Inspectors, AllocationTracker]:

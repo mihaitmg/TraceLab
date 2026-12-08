@@ -1,19 +1,23 @@
-"""Batched ``-data-evaluate-expression`` with per-expression error isolation.
+"""Batched ``-data-evaluate-expression`` and ``-data-read-memory-bytes`` with
+per-command error isolation.
 
-Every distinct expression of a batch is sent in one pipe write with its own
-token; a GDB ``^error`` on one of them yields ``None`` for that expression only.
-Expressions that would dereference a NULL cast are never sent.
+Every distinct expression (or memory range) of a batch is sent in one pipe write
+with its own token; a GDB ``^error`` on one of them yields ``None`` for that
+expression or range only. Expressions that would dereference a NULL cast, and
+ranges starting in the first page, are never sent.
 """
 
 from __future__ import annotations
 
 import logging
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
+from typing import Any
 
 from tracelab.gdb.errors import TraceAbort
 from tracelab.gdb.mi_transport import mi_quote
 from tracelab.gdb.mi_values import parse_scalar
 from tracelab.gdb.session import GdbSession
+from tracelab.heap.address_space import LOW_ADDRESS_GUARD
 
 logger = logging.getLogger(__name__)
 
@@ -61,3 +65,40 @@ class ExpressionEvaluator:
             return None
         value = parse_scalar(raw)
         return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+    def read_memory_many(
+        self, ranges: Sequence[tuple[int, int]]
+    ) -> dict[tuple[int, int], bytes | None]:
+        """Raw bytes of each ``(start, length)`` range, in one batch.
+
+        A range is ``None`` when GDB answers ``^error`` or reads only part of it.
+        """
+        ordered = list(dict.fromkeys(ranges))
+        results: dict[tuple[int, int], bytes | None] = dict.fromkeys(ordered)
+        safe = [(start, n) for start, n in ordered if start >= LOW_ADDRESS_GUARD and n > 0]
+        if not safe:
+            return results
+        replies = self.session.commands(
+            [f"-data-read-memory-bytes {start:#x} {n}" for start, n in safe]
+        )
+        for (start, n), reply in zip(safe, replies, strict=True):
+            if reply.cls == "done":
+                results[(start, n)] = _memory_contents(reply.payload.get("memory"), start, n)
+        return results
+
+
+def _memory_contents(chunks: Any, start: int, length: int) -> bytes | None:
+    """Join the ``memory`` blocks of one reply; ``None`` unless they cover the range exactly."""
+    if not isinstance(chunks, list):
+        return None
+    try:
+        blocks = sorted((int(c["begin"], 16), bytes.fromhex(c["contents"])) for c in chunks)
+    except (KeyError, TypeError, ValueError):
+        logger.debug("malformed memory reply for %#x+%d: %r", start, length, chunks)
+        return None
+    data = bytearray()
+    for begin, contents in blocks:
+        if begin != start + len(data):
+            return None
+        data += contents
+    return bytes(data) if len(data) == length else None
