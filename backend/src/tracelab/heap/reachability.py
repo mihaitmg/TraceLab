@@ -92,15 +92,46 @@ def reach(
     )
 
 
-def _descendants(edges: Mapping[int, set[int]], origin: int) -> set[int]:
-    seen = {origin}
-    stack = [origin]
-    while stack:
-        for nxt in edges[stack.pop()]:
-            if nxt not in seen:
-                seen.add(nxt)
-                stack.append(nxt)
-    return seen
+def _components(edges: Mapping[int, set[int]]) -> list[list[int]]:
+    """Strongly connected components via iterative Tarjan (safe for long chains)."""
+    number: dict[int, int] = {}
+    low: dict[int, int] = {}
+    on_stack: set[int] = set()
+    stack: list[int] = []
+    components: list[list[int]] = []
+    for root in sorted(edges):
+        if root in number:
+            continue
+        number[root] = low[root] = len(number)
+        stack.append(root)
+        on_stack.add(root)
+        work = [(root, iter(sorted(edges[root])))]
+        while work:
+            node, targets = work[-1]
+            for target in targets:
+                if target not in number:
+                    number[target] = low[target] = len(number)
+                    stack.append(target)
+                    on_stack.add(target)
+                    work.append((target, iter(sorted(edges[target]))))
+                    break
+                if target in on_stack:
+                    low[node] = min(low[node], number[target])
+            else:
+                work.pop()
+                if work:
+                    parent = work[-1][0]
+                    low[parent] = min(low[parent], low[node])
+                if low[node] == number[node]:
+                    group: list[int] = []
+                    while True:
+                        member = stack.pop()
+                        on_stack.discard(member)
+                        group.append(member)
+                        if member == node:
+                            break
+                    components.append(group)
+    return components
 
 
 def leak_kinds(
@@ -127,20 +158,19 @@ def leak_kinds(
         start: "indirect" if start in pointed_to else "definite" for start in members
     }
 
-    covered: set[int] = set()
-    for start, kind in kinds.items():
-        if kind == "definite":
-            covered |= _descendants(edges, start)
-
-    for start in sorted(members - covered):
-        if start in covered:
-            continue
-        below = _descendants(edges, start)
-        ancestors = {other for other in members if start in _descendants(edges, other)}
-        # Only a group nothing outside it points into needs its own definite head.
-        if ancestors <= below:
-            kinds[start] = "definite"
-            covered |= below
+    # A source component (nothing outside it points in) with no definite member
+    # is a cycle: promote its lowest-address block.
+    components = _components(edges)
+    owner_of = {member: slot for slot, group in enumerate(components) for member in group}
+    has_outside_parent = {
+        owner_of[target]
+        for start, targets in edges.items()
+        for target in targets
+        if owner_of[target] != owner_of[start]
+    }
+    for slot, group in enumerate(components):
+        if slot not in has_outside_parent and all(kinds[m] == "indirect" for m in group):
+            kinds[min(group)] = "definite"
     return kinds
 
 

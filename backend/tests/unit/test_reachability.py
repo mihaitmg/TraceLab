@@ -93,3 +93,21 @@ def test_words_of_skips_unaligned_head_and_tail() -> None:
     ]
     assert words_of(bytes(7), 0x1000, 8, "big") == []
     assert words_of(b"\x00\x00\x00\x01", 0x1000, 4, "big") == [1]
+
+
+def test_leak_kinds_lower_cycle_reachable_from_higher_cycle() -> None:
+    d, e = 0x4000, 0x5000
+    index = _index(A, B, d, e)
+    contents = {d: [e], e: [d, A], A: [B], B: [A]}
+    kinds = leak_kinds({A, B, d, e}, index, contents)
+    assert kinds == {d: "definite", e: "indirect", A: "indirect", B: "indirect"}
+
+
+def test_leak_kinds_large_circular_list_is_classified() -> None:
+    count = 10_000
+    starts = [0x10000 + 0x20 * i for i in range(count)]
+    index = _index(*starts)
+    contents = {s: [starts[(i + 1) % count]] for i, s in enumerate(starts)}
+    kinds = leak_kinds(set(starts), index, contents)
+    assert [s for s, k in kinds.items() if k == "definite"] == [starts[0]]
+    assert len(kinds) == count
