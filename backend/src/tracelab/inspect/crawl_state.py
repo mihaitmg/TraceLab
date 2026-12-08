@@ -29,6 +29,9 @@ WorkItem = tuple[str, str, str]
 class DecodedBlock:
     words: list[int] = field(default_factory=list)
     complete: bool = True
+    pointers: list[int] = field(default_factory=list)
+    """Words read from pointers whose declared target may itself hold pointers
+    (``void *``, ``S *``, ``T **``): the leak pass asks whether their targets were read."""
 
 
 @dataclass(slots=True)
@@ -89,6 +92,10 @@ class CrawlState:
 
     def word(self, addr: str, value: int) -> None:
         self.block(addr).words.append(value)
+
+    def aimed(self, addr: str, value: int) -> None:
+        """The container at ``addr`` points at ``value`` through a pointer-holding type."""
+        self.block(addr).pointers.append(value)
 
     def incomplete(self, addr: str) -> None:
         self.block(addr).complete = False

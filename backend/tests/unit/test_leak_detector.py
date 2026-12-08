@@ -22,7 +22,10 @@ from tracelab.contracts.snapshot import (
 from tracelab.dwarf.type_resolver import TypeResolver
 from tracelab.gdb.errors import TraceCancelled
 from tracelab.gdb.frames import CallerScope, FrameSnapshot, FrameVar
+from tracelab.heap import address_space
+from tracelab.heap.address_space import AddressLayout
 from tracelab.heap.lifecycle import BlockState, HeapBlock
+from tracelab.inspect import leak_evidence
 from tracelab.inspect.classifier import ClassifiedFrame
 from tracelab.inspect.context import StepFrame
 from tracelab.inspect.crawl_state import CrawlResult, DecodedBlock
@@ -70,8 +73,6 @@ WORD = 8
 DATA_START, DATA_END = 0x404000, 0x404040
 DATA = (DATA_START, DATA_END - DATA_START)
 A, B, C, G, TABLE = 0x4052A0, 0x4052C0, 0x4052E0, 0x405300, 0x405400
-MMAP_TABLE = 0x7FFFF7D7A010
-"""Where glibc ``mmap``-s a big ``calloc`` (128 KiB or more), next to the libraries."""
 SIZEOF_NODE = "sizeof(struct Node)"
 LAYOUT_ANSWERS = {
     WORD_SIZE_EXPR: str(WORD),
@@ -80,6 +81,26 @@ LAYOUT_ANSWERS = {
     SIZEOF_NODE: "16",
 }
 WORKSPACE = Path("/nonexistent")
+
+
+@pytest.fixture(autouse=True, params=[1 << 47, 1 << 48], ids=["top47", "top48"])
+def address_layout(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> AddressLayout:
+    """Every test runs under the x86-64 and the arm64 user address-space size."""
+    layout = AddressLayout(request.param)
+    monkeypatch.setattr(address_space, "host_layout", lambda: layout)
+    monkeypatch.setattr(leak_evidence, "host_layout", lambda: layout)
+    return layout
+
+
+def mmap_table() -> int:
+    """Where glibc ``mmap``-s a big ``calloc`` (128 KiB or more), next to the libraries."""
+    return address_space.host_layout().user_top - 0x8000_0000 + 0x10
+
+
+def stack_word() -> int:
+    return address_space.host_layout().user_top - 0x2000
 
 
 class FakeEvaluator:
@@ -568,8 +589,9 @@ def test_a_primitive_pointer_into_undecoded_heap_does_not_block_a_leak() -> None
     assert [w.address for w in report.warnings] == [hex(A)]
 
 
-@pytest.mark.parametrize("table", [TABLE, MMAP_TABLE], ids=["brk", "mmap"])
-def test_untracked_table_of_any_size_held_by_a_local_is_inconclusive(table: int) -> None:
+@pytest.mark.parametrize("zone", ["brk", "mmap"])
+def test_untracked_table_of_any_size_held_by_a_local_is_inconclusive(zone: str) -> None:
+    table = TABLE if zone == "brk" else mmap_table()
     h = Harness()
     h.track(A)
     h.evaluator.memory[table] = A
@@ -583,7 +605,7 @@ def test_untracked_table_of_any_size_held_by_a_local_is_inconclusive(table: int)
 def test_mmap_table_held_by_a_global_is_inconclusive_and_has_no_exit_report() -> None:
     h = Harness()
     h.track(A)
-    h.evaluator.memory.update({DATA_START: MMAP_TABLE, MMAP_TABLE: A})
+    h.evaluator.memory.update({DATA_START: mmap_table(), mmap_table(): A})
 
     report = h.stop(1)
 
@@ -597,12 +619,12 @@ def test_struct_field_pointing_at_an_mmap_table_is_inconclusive() -> None:
     h = Harness()
     h.track(A)
     h.track(G)
-    h.evaluator.memory.update({G: 2, G + 8: MMAP_TABLE, MMAP_TABLE: A})
+    h.evaluator.memory.update({G: 2, G + 8: mmap_table(), mmap_table(): A})
 
     report = h.stop(
         1,
         variables=[ptr("g", G)],
-        decoded={G: DecodedBlock([2, MMAP_TABLE], False)},
+        decoded={G: DecodedBlock([2, mmap_table()], False)},
         holders={G: "g"},
     )
 
@@ -646,11 +668,53 @@ def test_brk_zone_ends_at_the_address_space_limit(offset: int, check: str) -> No
     assert h.stop(1).stats.leak_check == check
 
 
+@pytest.mark.parametrize("zone", ["brk", "mmap"])
+def test_complete_owner_aiming_at_an_untracked_table_is_inconclusive(zone: str) -> None:
+    """A ``void *payload`` field decodes completely, yet its target was never read."""
+    table = TABLE if zone == "brk" else mmap_table()
+    h = Harness()
+    h.track(A)
+    h.track(G)
+    h.evaluator.memory.update({G: 2, G + 8: table, table: A})
+
+    report = h.stop(
+        1,
+        variables=[ptr("g", G)],
+        decoded={G: DecodedBlock([2, table], True, pointers=[table])},
+        holders={G: "g"},
+    )
+
+    assert report.stats.leak_check == "inconclusive"
+    assert report.warnings == []
+
+
+def test_owner_aiming_at_a_decoded_untracked_struct_still_judges() -> None:
+    """The target was decoded completely, so the verdict on B depends on nothing unread."""
+    h = Harness()
+    h.track(A)
+    h.track(B)
+    h.track(G)
+    h.ins.heap.ensure(hex(TABLE), "struct Node", 0)  # drawn, size unknown: untracked
+
+    report = h.stop(
+        1,
+        variables=[ptr("g", G)],
+        decoded={
+            G: DecodedBlock([2, TABLE], True, pointers=[TABLE]),
+            TABLE: DecodedBlock([7, A], True),
+        },
+        holders={G: "g", TABLE: "g->next", A: "g->next->next"},
+    )
+
+    assert report.stats.leak_check == "complete"
+    assert [(w.address, w.leak_kind) for w in report.warnings] == [(hex(B), "definite")]
+
+
 def test_stack_and_image_words_are_no_containers() -> None:
     """Pointers into the stack, the executable image or the data region hide nothing."""
     h = Harness()
     h.track(A)
-    stack_slot = 0x7FFFFFFFE000
+    stack_slot = stack_word()
     h.evaluator.memory.update({DATA_START: stack_slot, DATA_START + 8: 0x401136})
     walker = FrameVar("cursor", "struct Node **", hex(DATA_START + 16), 0, "main")
 
@@ -719,7 +783,7 @@ def test_caller_struct_value_is_inconclusive_but_a_crawled_leaf_struct_is_eviden
     h = Harness()
     h.track(A)
     pair = FrameVar("pair", "struct Pair", None, 0, "main")
-    stack_addr = 0x7FFFFFFFE000
+    stack_addr = stack_word()
     leaf = h.stop(
         1,
         variables=[pair],

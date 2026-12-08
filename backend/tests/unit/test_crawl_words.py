@@ -14,6 +14,8 @@ from tracelab.config import Settings
 from tracelab.contracts.snapshot import AllocationSite
 from tracelab.dwarf.type_resolver import TypeResolver
 from tracelab.gdb.errors import TraceCancelled
+from tracelab.heap import address_space
+from tracelab.heap.address_space import AddressLayout
 from tracelab.heap.lifecycle import BlockState
 from tracelab.inspect.arrays import typed_slice_expr
 from tracelab.inspect.classifier import ClassifiedFrame
@@ -41,11 +43,22 @@ PTYPES = {
     "struct Graph": "type = struct Graph {\n    int n;\n    struct Link **heads;\n}",
     "struct Table": "type = struct Table {\n    struct Link **heads;\n}",
     "struct Bag": "type = struct Bag {\n    int n;\n    struct Item *items;\n}",
+    "struct Cargo": "type = struct Cargo {\n    int n;\n    void *payload;\n}",
 }
 
 A, B, C, T = "0x4052a0", "0x4052c0", "0x4052e0", "0x405400"
 SITE = AllocationSite(line=3, function="main", size=16, step=0)
 WORKSPACE = Path("/nonexistent")
+
+
+@pytest.fixture(autouse=True, params=[1 << 47, 1 << 48], ids=["top47", "top48"])
+def address_layout(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> AddressLayout:
+    """Every test runs under the x86-64 and the arm64 user address-space size."""
+    layout = AddressLayout(request.param)
+    monkeypatch.setattr(address_space, "host_layout", lambda: layout)
+    return layout
 
 
 class FakeEvaluator:
@@ -252,15 +265,26 @@ def test_table_without_an_inferable_length_makes_the_owner_incomplete() -> None:
     assert result.decoded[A].complete is False
 
 
-MMAP_TABLE = "0x7ffff7d7a010"
-"""A ``calloc`` of 128 KiB or more lives next to the libraries, outside the heap window."""
-
-
 def test_field_pointing_outside_the_heap_window_makes_the_owner_incomplete() -> None:
-    ins, _ = make({deref("struct Table", A): f"{{heads = {MMAP_TABLE}}}"})
+    """A ``calloc`` of 128 KiB or more lives next to the libraries, outside the window."""
+    mmap_table = hex(address_space.host_layout().user_top - 0x8000_0000 + 0x10)
+    ins, _ = make({deref("struct Table", A): f"{{heads = {mmap_table}}}"})
     result = crawl(ins, {"t": (A, "struct Table")})
-    assert result.decoded[A].words == [int(MMAP_TABLE, 16)]
+    assert result.decoded[A].words == [int(mmap_table, 16)]
     assert result.decoded[A].complete is False
+
+
+def test_pointer_holding_fields_are_recorded_as_aimed_words() -> None:
+    ins, _ = make(
+        {
+            deref("struct Cargo", A): f"{{n = 1, payload = {T}}}",
+            deref("struct Pair", B): '{a = 1, s = 0x405500 "abc"}',
+        }
+    )
+    result = crawl(ins, {"c": (A, "struct Cargo"), "p": (B, "struct Pair")})
+    assert result.decoded[A].pointers == [int(T, 16)]  # void *: may hold anything
+    assert result.decoded[A].complete is True
+    assert result.decoded[B].pointers == []  # char *: holds no pointer by its type
 
 
 def test_function_or_image_pointers_keep_the_owner_complete() -> None:

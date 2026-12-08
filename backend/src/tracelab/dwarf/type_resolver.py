@@ -158,6 +158,24 @@ class TypeResolver:
         self._nesting[clean] = nesting
         return nesting
 
+    def points_at_pointers(self, decl: str) -> bool:
+        """A data pointer whose target may hold pointers: ``T **``, ``void *``, or a
+        pointer to a struct that holds pointers or whose layout is unknown."""
+        clean = strip_qualifiers(decl)
+        if "(" in clean or "[" in clean or not clean.endswith("*"):
+            return False
+        target = clean[:-1].strip()
+        return (
+            target == "void"
+            or self.pointer_nesting(target) is not None
+            or self.is_unresolved_struct(target)
+        )
+
+    def is_unresolved_struct(self, decl: str) -> bool:
+        """A struct type whose layout ``ptype`` could not give: it may hold anything."""
+        info = self.resolve(decl)
+        return info.kind is TypeKind.STRUCT_VAL and not self.struct_fields(info.target)
+
     def struct_target(self, spelling: str, fallback: str) -> str:
         """Canonical struct name for an element/target type spelled in a declaration."""
         clean = strip_qualifiers(spelling).rstrip("*").strip() or fallback

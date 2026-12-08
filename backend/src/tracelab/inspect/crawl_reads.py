@@ -44,6 +44,7 @@ def _expand_table(
         if head is None:
             continue
         state.word(table.owner_addr, int(head, 16))
+        state.aimed(table.owner_addr, int(head, 16))
         if not ins.heap.is_released(head):
             active += 1
         label = f"{table.field}[{idx}]"

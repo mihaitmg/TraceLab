@@ -39,6 +39,7 @@ def categorise_exit(
     globals_words: Sequence[int],
     contents: Mapping[int, Sequence[int]],
     opaque: Collection[int],
+    field_suspects: Mapping[int, Sequence[int]],
     decoded: Mapping[int, DecodedBlock],
 ) -> HeapExitReport | None:
     """The exit report from the globals' words and every tracked block's known words.
@@ -60,13 +61,14 @@ def categorise_exit(
     if not live.keys() <= result.start_reached:
         reached_words = [merged[start] for start in result.reached]
         opaque_words = [merged[start] for start in result.reached if start in opaque]
+        field_words = [field_suspects.get(start, ()) for start in result.reached]
         if unreadable_container_reached(
             decoded,
             heap,
             index,
             zone,
             seen=set(globals_words).union(*reached_words),
-            suspects=chain(globals_words, *opaque_words),
+            suspects=chain(globals_words, *opaque_words, *field_words),
         ):
             return None
 

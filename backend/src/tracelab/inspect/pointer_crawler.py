@@ -297,6 +297,8 @@ class PointerCrawler:
             return
         node.fields[name] = target
         wave.state.word(node.addr, int(target, 16))
+        if not decl or ins.types.points_at_pointers(decl):
+            wave.state.aimed(node.addr, int(target, 16))
         wave.state.refer(node.addr, target, name)
         if not is_valid_heap_or_data_address(target):
             if int(target, 16) >= MIN_DATA_ADDRESS:  # an mmap-ed block or a deep stack
@@ -420,6 +422,7 @@ class PointerCrawler:
         capped = (declared > cap) if declared is not None else (len(items) >= cap)
         if capped:
             state.incomplete(node.addr)
+        aimed = self.ins.types.points_at_pointers(array_base_type(decl))
         for idx, item in enumerate(items):
             if isinstance(item, int):
                 state.word(node.addr, item)
@@ -428,6 +431,8 @@ class PointerCrawler:
                     state.incomplete(node.addr)
             elif isinstance(item, str) and (target := _pointer_target(item)) is not None:
                 state.word(node.addr, int(target, 16))
+                if aimed:
+                    state.aimed(node.addr, int(target, 16))
                 if inner == 0:
                     state.refer(node.addr, target, f"{name}[{idx}]")
         return items

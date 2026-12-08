@@ -188,13 +188,18 @@ class LeakDetector:
         if lost:
             reached_words = [contents[start] for start in second.reached]
             opaque_words = [contents[s] for s in second.reached if s in evidence.opaque]
+            field_words = [
+                words
+                for owner, words in evidence.field_suspects.items()
+                if owner in second.reached or owner not in live
+            ]
             if unreadable_container_reached(
                 decoded_by_start(crawl),
                 heap,
                 index,
                 self._zone(layout),
                 seen=set(roots).union(crawl_holders(crawl), *reached_words),
-                suspects=chain(evidence.suspects, globals_words, *opaque_words),
+                suspects=chain(evidence.suspects, globals_words, *opaque_words, *field_words),
             ):
                 return "inconclusive", [], []
         verdicts = self._verdicts(lost, index, contents, live=live, step=step, previous=previous)
@@ -373,9 +378,11 @@ class LeakDetector:
             return None
         contents: dict[int, list[int]] = {}
         opaque: Collection[int] = live.keys()
+        field_suspects: dict[int, list[int]] = {}
         if self._last is not None:
             evidence = collect_evidence(self._last, self.ins, index, self._type_sizes)
             contents, opaque = evidence.contents, evidence.opaque
+            field_suspects = evidence.field_suspects
         raw = self._read_raw(layout, {s: live[s].size or 0 for s in opaque if live[s].size})
         if raw is None:
             return None
@@ -388,6 +395,7 @@ class LeakDetector:
             globals_words=globals_words,
             contents={s: [*contents.get(s, ()), *fresh.get(s, ())] for s in live},
             opaque=opaque,
+            field_suspects=field_suspects,
             decoded=decoded_by_start(crawl),
         )
 

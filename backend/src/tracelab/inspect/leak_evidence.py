@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 
 from tracelab.contracts.snapshot import ArrayElement, ArraySnapshot, CompoundElement, Scalar
 from tracelab.dwarf.ptype_parser import array_base_type, strip_qualifiers
-from tracelab.dwarf.type_resolver import TypeKind, TypeResolver
+from tracelab.dwarf.type_resolver import TypeResolver
 from tracelab.gdb.frames import FrameSnapshot, FrameVar
 from tracelab.gdb.mi_values import parse_scalar
 from tracelab.heap.address_space import BUFFER_STACK_SPAN, extract_hex_address, host_layout
@@ -61,6 +61,9 @@ class Evidence:
     their scalar fields are listed), or array slots the inspected arrays do not cover."""
     suspects: set[int] = field(default_factory=set)
     """Root words whose declared target may itself hold pointers (``struct Node **``)."""
+    field_suspects: dict[int, list[int]] = field(default_factory=dict)
+    """Container (tracked block start, or the address of any other container) -> the
+    words its pointer-holding pointer fields aim at; they count once it is reached."""
 
     def root(self, word: int, label: str) -> None:
         self.roots.setdefault(word, label)
@@ -148,7 +151,7 @@ def collect_evidence(
         word = scalar_word(var.value)
         if word is not None:
             evidence.root(word, display_name(var.name))
-            if _points_at_pointers(var.type, types):
+            if types.points_at_pointers(var.type):
                 evidence.suspects.add(word)
 
     crawl = stop.crawl
@@ -158,6 +161,9 @@ def collect_evidence(
             if address is None:
                 continue
             hit = index.owner(address)
+            if container.pointers:
+                owner = address if hit is None else hit[0]
+                evidence.field_suspects.setdefault(owner, []).extend(container.pointers)
             if hit is not None:
                 evidence.contents.setdefault(hit[0], []).extend(container.words)
                 continue
@@ -166,7 +172,7 @@ def collect_evidence(
                 evidence.root(word, label)
 
     for array in stop.arrays:
-        suspect = _points_at_pointers(array.element_type, types)
+        suspect = types.points_at_pointers(array.element_type)
         labelled: list[tuple[int, str]] = [
             (word, f"{array.name}[{slot}]")
             for slot, element in enumerate(array.elements)
@@ -193,25 +199,6 @@ def _slots_listed(array: ArraySnapshot) -> int:
     return sum(len(row) for row in array.rows) if array.rows else len(array.elements)
 
 
-def _points_at_pointers(decl: str, types: TypeResolver) -> bool:
-    """A data pointer whose target type may hold pointers (``void *`` may hold anything)."""
-    clean = strip_qualifiers(decl)
-    if "(" in clean or "[" in clean or not clean.endswith("*"):
-        return False
-    target = clean[:-1].strip()
-    return (
-        target == "void"
-        or types.pointer_nesting(target) is not None
-        or _unresolved_struct(target, types)
-    )
-
-
-def _unresolved_struct(decl: str, types: TypeResolver) -> bool:
-    """A struct type whose layout ``ptype`` could not give: it may hold anything."""
-    info = types.resolve(decl)
-    return info.kind is TypeKind.STRUCT_VAL and not types.struct_fields(info.target)
-
-
 def _hides_pointer(
     var: FrameVar,
     depth: int,
@@ -226,7 +213,7 @@ def _hides_pointer(
     base = array_base_type(decl)
     nesting = types.pointer_nesting(decl)
     if nesting is None:  # no pointer inside, unless the type could not be resolved at all
-        return _unresolved_struct(base, types)
+        return types.is_unresolved_struct(base)
     if nesting >= HIDDEN_POINTER_NESTING:
         return True
     if base == decl:  # a struct value: only a crawled root of the leaf frame shows its members
