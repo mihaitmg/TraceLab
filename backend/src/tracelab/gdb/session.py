@@ -41,6 +41,23 @@ class StopLocation:
     line: int
 
 
+def frame_location(frame: object) -> StopLocation | None:
+    """The location of one MI frame tuple (``{func, file, fullname, line}``)."""
+    if not isinstance(frame, dict):
+        return None
+    file_raw = str(frame.get("file") or frame.get("fullname") or "")
+    try:
+        line = int(frame.get("line", 0) or 0)
+    except (TypeError, ValueError):
+        line = 0
+    return StopLocation(
+        func=str(frame.get("func") or ""),
+        file=Path(file_raw).name if file_raw else "",
+        fullname=str(frame.get("fullname") or ""),
+        line=line,
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class StopEvent:
     reason: str
@@ -49,6 +66,8 @@ class StopEvent:
     signal_meaning: str = ""
     exit_code: int | None = None
     error: str = ""
+    return_value: str = ""
+    """What the finished function returned (``-exec-finish``), as GDB prints it."""
 
     @property
     def exited(self) -> bool:
@@ -70,20 +89,7 @@ class StopEvent:
 
     @classmethod
     def from_mi(cls, payload: dict[str, Any]) -> StopEvent:
-        frame = payload.get("frame")
-        location = None
-        if isinstance(frame, dict):
-            file_raw = str(frame.get("file") or frame.get("fullname") or "")
-            try:
-                line = int(frame.get("line", 0) or 0)
-            except (TypeError, ValueError):
-                line = 0
-            location = StopLocation(
-                func=str(frame.get("func") or ""),
-                file=Path(file_raw).name if file_raw else "",
-                fullname=str(frame.get("fullname") or ""),
-                line=line,
-            )
+        location = frame_location(payload.get("frame"))
         exit_code: int | None = None
         if "exit-code" in payload:
             try:
@@ -98,6 +104,7 @@ class StopEvent:
             signal_name=str(payload.get("signal-name", "")),
             signal_meaning=str(payload.get("signal-meaning", "")),
             exit_code=exit_code,
+            return_value=str(payload.get("return-value", "")),
         )
 
 
@@ -199,6 +206,15 @@ class GdbSession:
             return []
         tokens = self.transport.send_many(commands)
         return self.transport.wait_results(tokens, self.settings.step_inactivity_timeout_sec)
+
+    def caller_location(self) -> StopLocation | None:
+        """Where the selected frame returns to (frame 1), read without selecting it."""
+        result = self.command("-stack-list-frames 1 1")
+        stack = result.payload.get("stack") if result.ok else None
+        if not isinstance(stack, list) or not stack:
+            return None
+        entry = stack[0]
+        return frame_location(entry.get("frame", entry) if isinstance(entry, dict) else None)
 
     def console(self, command: str) -> list[str]:
         """Run a CLI command through MI and return its console output lines."""

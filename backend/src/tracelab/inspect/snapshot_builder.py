@@ -1,12 +1,15 @@
 """Assemble one :class:`ExecutionSnapshot` by running the inspection passes in order.
 
-1. classify frame variables (null-guarded, scope-filtered);
-2. read struct tables, arrays and matrices;
-3. crawl the struct pointer graph through the heap ledger;
-4. project the logical graph and resolve value origins;
-5. report the memory-safety verdicts on the line just executed and tag unsafe locals.
+1. resolve the allocations captured on the line just executed;
+2. classify frame variables (null-guarded, scope-filtered);
+3. read struct tables, arrays and matrices;
+4. crawl the struct pointer graph through the heap ledger;
+5. judge leaks against the previous stop, tag the lost blocks and add the leaked cards;
+6. project the logical graph and resolve value origins;
+7. report the memory-safety verdicts on the line just executed and tag unsafe locals.
 
-Each pass is isolated: an exception inside one pass drops only that pass's output.
+Each pass is isolated: an exception inside one pass drops only that pass's output (a
+failed leak pass reports ``leak_check = "inconclusive"``).
 :class:`~tracelab.gdb.errors.TraceAbort` (cancel, timeout, dead debugger) always
 propagates so the session ends promptly.
 """
@@ -14,7 +17,7 @@ propagates so the session ends promptly.
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Collection, Sequence
 
 from tracelab.analysis.buffer_bounds import BufferBoundsInferer
 from tracelab.analysis.c_source import CSourceIndex
@@ -32,7 +35,10 @@ from tracelab.contracts.snapshot import (
     CallerFrame,
     CompoundElement,
     ExecutionSnapshot,
+    GraphEdge,
+    GraphNode,
     GraphSnapshot,
+    HeapExitReport,
     LogicalGraphPayload,
     Scalar,
     StackFrames,
@@ -48,7 +54,9 @@ from tracelab.inspect.allocation_tracker import AllocationTracker
 from tracelab.inspect.arrays import ArrayInspector
 from tracelab.inspect.classifier import ClassifiedFrame, FrameClassifier, path_root
 from tracelab.inspect.context import Evaluator, Inspectors, StepFrame
-from tracelab.inspect.logical_graph import LogicalGraphBuilder
+from tracelab.inspect.leak_detector import LeakDetector, LeakReport, PreviousStop
+from tracelab.inspect.leak_evidence import StopEvidence
+from tracelab.inspect.logical_graph import LogicalGraphBuilder, split_leaked
 from tracelab.inspect.memory_safety import MemorySafetyMonitor, SafetyReport
 from tracelab.inspect.pointer_crawler import PointerCrawler
 
@@ -84,6 +92,32 @@ def build_inspectors(
     )
 
 
+def merge_leaked_cards(
+    graph: GraphSnapshot,
+    newly_leaked: Collection[str],
+    cards: Sequence[GraphNode],
+    card_edges: Sequence[GraphEdge],
+) -> None:
+    """Show lost blocks as leaked cards, in place.
+
+    A crawled block this step proved lost (or one the ledger already holds leaked) is
+    replaced by its ledger card, or re-tagged ``leaked`` when the card is not among the
+    newest shown. Cards and card edges not already drawn are appended.
+    """
+    by_id = {card.id: card for card in cards}
+    leaked = set(newly_leaked) | by_id.keys()
+    drawn: set[str] = set()
+    for i, node in enumerate(graph.nodes):
+        drawn.add(node.id)
+        if node.id in leaked:
+            graph.nodes[i] = by_id.get(node.id) or node.model_copy(
+                update={"status": "leaked", "is_active": False}
+            )
+    graph.nodes.extend(card for card in cards if card.id not in drawn)
+    present = {(e.source, e.target, e.label) for e in graph.edges}
+    graph.edges.extend(e for e in card_edges if (e.source, e.target, e.label) not in present)
+
+
 class SnapshotBuilder:
     def __init__(self, ins: Inspectors) -> None:
         self.ins = ins
@@ -93,6 +127,7 @@ class SnapshotBuilder:
         self.logical = LogicalGraphBuilder(ins)
         self.safety = MemorySafetyMonitor(ins)
         self.allocations = AllocationTracker(ins)
+        self.leaks = LeakDetector(ins)
         self._last_stop: tuple[FrameSnapshot, StopContext] | None = None
 
     # ------------------------------------------------------------------ access tracking
@@ -163,10 +198,14 @@ class SnapshotBuilder:
         source_file: str,
         prev_line: int | None = None,
         stdout_delta: str | None = None,
+        transit: tuple[str, str] | None = None,
     ) -> ExecutionSnapshot:
+        """One snapshot; ``transit`` is ``(callee, value)`` still in flight (see
+        :attr:`~tracelab.gdb.stepper.Stepper.transit`)."""
         ctx = StopContext(func=location.func, line=location.line, call_stack=frame.call_stack)
         prev_text = self.ins.source.clean_line(prev_line) if prev_line else ""
         step_frame = StepFrame(ctx=ctx, step=step, prev_line_text=prev_text)
+        previous = PreviousStop(*self._last_stop) if self._last_stop is not None else None
         self._last_stop = (frame, ctx)
 
         self._guard(lambda: self.allocations.resolve(frame, step), None)
@@ -176,6 +215,7 @@ class SnapshotBuilder:
         arrays: list[ArraySnapshot] = self._guard(
             lambda: self.arrays.inspect(classified, step_frame), []
         )
+        inspected = list(arrays)
 
         graph = GraphSnapshot()
         crawl = self._guard(lambda: self.crawler.crawl(classified, step_frame), None)
@@ -188,18 +228,21 @@ class SnapshotBuilder:
                 embedded.frame_depth = max(0, ctx.depth - level)
                 arrays.append(embedded)
 
+        evidence = StopEvidence(frame, classified, inspected, crawl, transit)
+        leaks = self._guard(lambda: self.leaks.judge(evidence, step_frame, previous), None)
+        if leaks is None:
+            leaks = LeakReport([], self.ins.heap.stats("inconclusive"), [])
+        no_cards: tuple[list[GraphNode], list[GraphEdge]] = ([], [])
+        cards, card_edges = self._guard(self.leaks.leaked_graph, no_cards)
+        merge_leaked_cards(graph, leaks.newly_leaked, cards, card_edges)
+
         logical: LogicalGraphPayload | None = None
         projection = self._guard(
             lambda: self.logical.build(graph, arrays, classified, step_frame), None
         )
         if projection is not None:
             logical = projection.payload
-            if not graph.edges and projection.physical_fallback is not None:
-                graph = projection.physical_fallback
-            elif not graph.nodes and logical.is_forest:
-                # Only when there is no memory card to draw: a table of self-rooted
-                # blocks has no physical edges, yet its cards (every field) must stay.
-                graph = GraphSnapshot(nodes=list(logical.nodes), edges=list(logical.edges))
+            graph = self._with_projection(graph, projection.physical_fallback, logical)
         graph.logical_graph = logical
 
         no_origins: dict[str, ValueOrigin] = {}
@@ -233,9 +276,38 @@ class SnapshotBuilder:
                 ],
             ),
             value_origins=origins,
-            memory_warnings=safety.warnings,
+            memory_warnings=[*safety.warnings, *leaks.warnings],
+            heap=leaks.stats,
             stdout_delta=stdout_delta or None,
         )
+
+    def exit_report(self) -> HeapExitReport | None:
+        """The heap report of the blocks alive when ``main`` returned (``None``: unknown)."""
+        return self.leaks.exit_report()
+
+    @staticmethod
+    def _with_projection(
+        graph: GraphSnapshot,
+        fallback: GraphSnapshot | None,
+        logical: LogicalGraphPayload,
+    ) -> GraphSnapshot:
+        """The memory cards to draw once the logical projection is known.
+
+        Leaked cards never count as memory to draw: they are kept on top of whatever
+        the live mesh is replaced with.
+        """
+        live, leaked = split_leaked(graph)
+        if not live.edges and fallback is not None:
+            replacement = fallback
+        elif not live.nodes and logical.is_forest:
+            # Only when there is no memory card to draw: a table of self-rooted
+            # blocks has no physical edges, yet its cards (every field) must stay.
+            replacement = GraphSnapshot(nodes=list(logical.nodes), edges=list(logical.edges))
+        else:
+            return graph
+        replacement.nodes.extend(leaked.nodes)
+        replacement.edges.extend(leaked.edges)
+        return replacement
 
     def _value_origins(
         self, frame: ClassifiedFrame, arrays: list[ArraySnapshot], ctx: StopContext

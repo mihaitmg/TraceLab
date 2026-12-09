@@ -201,6 +201,17 @@ def test_mark_leaked_then_observed_free_moves_bytes_out_of_leaked(
     assert any(r.levelno == logging.WARNING for r in caplog.records)
 
 
+def test_leaked_blocks_stay_in_live_bytes_and_peak() -> None:
+    # Like Memcheck's "in use": a lost block is still allocated memory.
+    ledger = _ledger_with_two()
+    ledger.mark_leaked(ADDR, LeakSite(line=9, function="main", step=4, kind="definite"))
+    stats = ledger.stats("complete")
+    assert (stats.live_bytes, stats.live_blocks) == (80, 2)
+    assert (stats.leaked_bytes, stats.leaked_blocks) == (16, 1)
+    assert stats.peak_bytes == 80
+    assert [b.address for b in ledger.tracked_live()] == [OTHER]
+
+
 def test_untracked_block_from_crawl_not_counted() -> None:
     ledger = HeapLedger()
     ledger.ensure(ADDR, "struct Item", 1)

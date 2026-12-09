@@ -1,6 +1,8 @@
 """Reachability evidence one stop has already read (E1 to E3) and cached raw block words (E5).
 
-* **E1:** the value of every visible scalar or pointer variable, leaf and cached callers.
+* **E1:** the value of every visible scalar or pointer variable, leaf and cached callers,
+  plus a value a callee returned that is still in flight at the closing brace of the
+  frame it returned into (``return f(x);``): it sits in the return register only.
 * **E2:** the words the pointer crawl decoded per container. Words of a tracked live
   block are its *contents* (followed only once the block is reached); words of any
   other container (a stack or data struct, an untracked heap block) are roots.
@@ -45,6 +47,12 @@ class StopEvidence:
     classified: ClassifiedFrame
     arrays: Sequence[ArraySnapshot]
     crawl: CrawlResult | None
+    transit: tuple[str, str] | None = None
+    """``(callee, value)`` returned by a user callee and still in flight at this stop."""
+
+
+TRANSIT_TYPE = "void *"
+"""Declared type assumed for a value in flight: it may point at pointers (R6)."""
 
 
 @dataclass(slots=True)
@@ -153,6 +161,13 @@ def collect_evidence(
         if word is not None:
             evidence.root(word, display_name(var.name))
             evidence.typed.append((word, var.type))
+    if stop.transit is not None:
+        callee, value = stop.transit
+        if value.lstrip().startswith("{"):  # a struct in flight may hide any pointer
+            evidence.hidden_stack_pointer = True
+        elif (word := scalar_word(value)) is not None:
+            evidence.root(word, f"{callee}()")
+            evidence.typed.append((word, TRANSIT_TYPE))
 
     crawl = stop.crawl
     if crawl is not None:

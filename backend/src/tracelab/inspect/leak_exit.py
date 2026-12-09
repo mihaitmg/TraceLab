@@ -78,10 +78,17 @@ def categorise_exit(
         return "possibly_lost" if start in result.reached else "lost"
 
     states = [(block, state_of(start)) for start, block in live.items()]
-    states += [(block, "lost") for block in heap.leaked_blocks()]
+    return exit_report_of(states, heap)
+
+
+def exit_report_of(
+    states: Sequence[tuple[HeapBlock, ExitBlockState]], heap: HeapLedger
+) -> HeapExitReport:
+    """The report of the categorised live ``states``; every leaked block counts as lost."""
+    lost: list[tuple[HeapBlock, ExitBlockState]] = [(b, "lost") for b in heap.leaked_blocks()]
     blocks = [
         ExitBlock(address=b.address, size=b.size, allocation=b.allocation, state=state)
-        for b, state in sorted(states, key=lambda item: address_of(item[0].address) or 0)
+        for b, state in sorted([*states, *lost], key=lambda item: address_of(item[0].address) or 0)
         if b.size is not None and b.allocation is not None
     ]
 
@@ -90,14 +97,14 @@ def categorise_exit(
         return sum(sizes), len(sizes)
 
     (kept, kept_n), (maybe, maybe_n) = total("still_reachable"), total("possibly_lost")
-    lost, lost_n = total("lost")
+    gone, gone_n = total("lost")
     return HeapExitReport(
         still_reachable_bytes=kept,
         still_reachable_blocks=kept_n,
         possibly_lost_bytes=maybe,
         possibly_lost_blocks=maybe_n,
-        lost_bytes=lost,
-        lost_blocks=lost_n,
+        lost_bytes=gone,
+        lost_blocks=gone_n,
         blocks=blocks,
     )
 

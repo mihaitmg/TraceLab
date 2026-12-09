@@ -117,6 +117,27 @@ def _is_table_slot_tag(tag: str) -> bool:
     return clean.endswith(INDEXED_TAG_SUFFIX) and "[" in clean and "->" not in clean
 
 
+def split_leaked(physical: GraphSnapshot) -> tuple[GraphSnapshot, GraphSnapshot]:
+    """``(live mesh, leaked cards and their edges)``.
+
+    Leaked cards are replayed from the ledger: they are no topology and no vertex.
+    """
+    leaked = {n.id for n in physical.nodes if n.status == "leaked"}
+    if not leaked:
+        return physical, GraphSnapshot()
+    touches = [e.source in leaked or e.target in leaked for e in physical.edges]
+    return (
+        GraphSnapshot(
+            nodes=[n for n in physical.nodes if n.id not in leaked],
+            edges=[e for e, t in zip(physical.edges, touches, strict=True) if not t],
+        ),
+        GraphSnapshot(
+            nodes=[n for n in physical.nodes if n.id in leaked],
+            edges=[e for e, t in zip(physical.edges, touches, strict=True) if t],
+        ),
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class _TableView:
     heads: list[str | None]
@@ -147,6 +168,7 @@ class LogicalGraphBuilder:
         frame: ClassifiedFrame,
         step: StepFrame,
     ) -> LogicalProjection | None:
+        physical, _ = split_leaked(physical)
         container = self.ins.containers.latest()
         if (
             container is not None

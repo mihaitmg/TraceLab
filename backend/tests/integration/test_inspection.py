@@ -9,7 +9,7 @@ import sys
 import threading
 import time
 from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 
 import pytest
@@ -39,10 +39,11 @@ pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("no_leftovers")]
 # A cast of an address below the first page, e.g. ``*((struct N *)0x0)``.
 _LOW_DEREF_RE = re.compile(r"\*\s*\(\s*\([^()]*\*\s*\)\s*\(?\s*0x0*[0-9a-fA-F]{1,3}\s*\)?\s*\)")
 
-# Wall-clock ceilings of the 24-node AVL trace (about 1,950 stops). It takes 4-5 s
-# on a developer machine and about 7.5 s there under branch coverage; a virtualised
-# CI runner under coverage needed 11 s. A real regression (per-step sleeps such as
-# pygdbmi's 200 ms polling, or one GDB round trip per expression) costs minutes.
+# Wall-clock ceilings of the 24-node AVL trace (about 2,500 stops). It takes 5-6 s
+# on a developer machine, with or without branch coverage; a virtualised CI runner
+# under coverage needed 11 s for its former 1,950 stops. A real regression (per-step
+# sleeps such as pygdbmi's 200 ms polling, or one GDB round trip per expression) costs
+# minutes.
 AVL_TRACE_BUDGET_SEC = 20.0
 AVL_TRACE_BUDGET_SLOW_SEC = 25.0
 """On a CI runner (``CI`` set) or under a coverage tracer."""
@@ -67,6 +68,7 @@ class RecordingEvaluator(ExpressionEvaluator):
         super().__init__(session)
         self.sent: list[str] = []
         self.failed: list[str] = []
+        self.memory_reads: list[tuple[int, int]] = []
 
     def evaluate_many(self, exprs: Iterable[str]) -> dict[str, str | None]:
         ordered = list(exprs)
@@ -74,6 +76,12 @@ class RecordingEvaluator(ExpressionEvaluator):
         self.sent.extend(ordered)
         self.failed.extend(e for e, v in results.items() if v is None)
         return results
+
+    def read_memory_many(
+        self, ranges: Sequence[tuple[int, int]]
+    ) -> dict[tuple[int, int], bytes | None]:
+        self.memory_reads.extend(ranges)
+        return super().read_memory_many(ranges)
 
 
 @dataclass
@@ -155,6 +163,14 @@ def test_avl_24_node_trace_is_fast_and_never_dereferences_null(settings: Setting
     (evaluator,) = run.evaluators
     assert not [e for e in evaluator.sent if _LOW_DEREF_RE.search(e)]
     assert not [e for e in evaluator.failed if e.startswith("*((")]
+    # Typed evidence reaches every tracked node: the leak pass never reads raw memory.
+    assert evaluator.memory_reads == []
+    assert [
+        (s.step, s.heap and s.heap.leak_check)
+        for s in run.snapshots
+        if s.heap is None or s.heap.leak_check != "complete"
+    ] == []
+    assert [w for s in run.snapshots for w in s.memory_warnings if w.kind == "leak"] == []
 
 
 def test_avl_tree_shape_follows_rotations(settings: Settings) -> None:
@@ -558,10 +574,12 @@ def test_freed_block_is_shown_then_dangles_then_is_purged(settings: Settings) ->
     after_reset = run.snapshots[lines.index(20)]  # gone = NULL executed
     assert not freed_nodes(after_reset)
 
-    # ``kept = NULL`` leaks its block: retained briefly, then dropped from the canvas.
-    leaked = [s for s in run.snapshots[lines.index(21) :] if live_nodes(s)]
-    assert 1 <= len(leaked) <= settings.orphan_retention_steps + 1
-    assert not live_nodes(run.snapshots[-1])
+    # ``kept = NULL`` leaks its block: from the next stop to the end of the trace it is
+    # drawn only as a leaked card, replayed from the ledger.
+    after_drop = run.snapshots[lines.index(21) :]
+    (kept,) = {w.address for s in after_drop for w in s.memory_warnings if w.kind == "leak"}
+    for snap in after_drop:
+        assert [(n.id, n.status) for n in snap.graph.nodes] == [(kept, "leaked")]
 
 
 # --------------------------------------------------------------------------- memory safety
@@ -591,7 +609,8 @@ def test_dangling_pointer_and_use_after_free_read_are_flagged_live(settings: Set
     after_reset = run.snapshots[lines.index(20)]  # gone = NULL executed
     assert "gone" not in after_reset.stack_frames.hazards
     assert after_reset.stack_frames.hazards["stale"].kind == "uaf_read"  # never reassigned
-    assert [s.step for s in run.snapshots if s.memory_warnings] == [after_read.step]
+    unsafe = [s.step for s in run.snapshots if any(w.kind != "leak" for w in s.memory_warnings)]
+    assert unsafe == [after_read.step]
 
 
 def test_out_of_bounds_accesses_are_flagged_when_bounds_are_proven(settings: Settings) -> None:

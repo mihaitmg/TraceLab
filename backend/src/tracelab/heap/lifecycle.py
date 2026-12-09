@@ -171,11 +171,15 @@ class HeapLedger:
             logger.info("heap ledger is no longer exact: %s", reason)
 
     def stats(self, leak_check: LeakCheck) -> HeapStats:
-        """Counters of the tracked blocks; also folds the live bytes into the peak."""
-        live = self.tracked_live()
+        """Counters of the tracked blocks; also folds the live bytes into the peak.
+
+        Leaked blocks are still allocated memory, so they count in the live bytes (and
+        the peak) as well as in the leaked bytes, as Memcheck counts "in use at exit".
+        """
+        leaked = [b for b in self.leaked_blocks() if b.size is not None]
+        live = [*self.tracked_live(), *leaked]
         live_bytes = sum(b.size or 0 for b in live)
         self._counters.observe_live(live_bytes)
-        leaked = [b for b in self.leaked_blocks() if b.size is not None]
         counters = self._counters
         return HeapStats(
             live_bytes=live_bytes,

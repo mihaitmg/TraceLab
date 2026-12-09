@@ -36,6 +36,24 @@ def test_into_mode_steps_through_user_functions(settings: Settings) -> None:
     assert_no_leftover_processes(run)
 
 
+def test_into_mode_enters_calls_left_on_the_line_after_a_return(settings: Settings) -> None:
+    # ``cache_head(make_node(3))``: once ``make_node`` returns mid-line, ``cache_head``
+    # is still stepped into, and no stop is reported mid-way through the caller line.
+    code = fixture_source("leak_patterns.c")
+    line = {text.strip(): n for n, text in enumerate(code.splitlines(), start=1)}
+    run = run_trace(code, settings, mode="into")
+    assert run.error is None
+    call = run.steps.index(("main", line["cache_head(make_node(3));"]))
+    window = [func for func, _ in run.steps[call : call + 11]]
+    assert window == ["main"] + ["make_node"] * 5 + ["cache_head"] * 4 + ["main"]
+    assert run.steps[call + 10] == ("main", line["make_node(4);"])
+    # ``make_link(2, make_link(3, NULL))`` enters the outer call after the inner one.
+    run = run_trace(fixture_source("memcheck_categories.c"), settings, mode="into")
+    assert [func for func, _ in run.steps].count("make_link") == 15
+    assert run.termination is not None
+    assert run.termination.exit_code == 0
+
+
 def test_over_mode_treats_calls_as_one_step(settings: Settings) -> None:
     run = run_trace(fixture_source("calls.c"), settings, mode="over")
     assert run.error is None

@@ -63,7 +63,7 @@ from tracelab.inspect.leak_evidence import (
     live_blocks,
     unreadable_container_reached,
 )
-from tracelab.inspect.leak_exit import categorise_exit, leaked_cards
+from tracelab.inspect.leak_exit import categorise_exit, exit_report_of, leaked_cards
 
 logger = logging.getLogger(__name__)
 
@@ -367,6 +367,8 @@ class LeakDetector:
         if not heap.exact:
             return None
         live = live_blocks(heap)
+        if not live:  # nothing to categorise: no read at all
+            return exit_report_of([], heap)
         index = block_index(live)
         crawl = self._last.crawl if self._last is not None else None
         layout, _ = self._prepare(crawl, live)
