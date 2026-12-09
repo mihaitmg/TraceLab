@@ -56,6 +56,7 @@ from tracelab.inspect.leak_evidence import (
     StopEvidence,
     address_of,
     block_index,
+    candidate_suspects,
     collect_evidence,
     crawl_holders,
     decoded_by_start,
@@ -185,23 +186,18 @@ class LeakDetector:
         roots = [*evidence.roots, *globals_words]
         second = reach(index, roots, contents)
         lost = sorted(live.keys() - second.reached)
-        if lost:
-            reached_words = [contents[start] for start in second.reached]
-            opaque_words = [contents[s] for s in second.reached if s in evidence.opaque]
-            field_words = [
-                words
-                for owner, words in evidence.field_suspects.items()
-                if owner in second.reached or owner not in live
-            ]
-            if unreadable_container_reached(
-                decoded_by_start(crawl),
-                heap,
-                index,
-                self._zone(layout),
-                seen=set(roots).union(crawl_holders(crawl), *reached_words),
-                suspects=chain(evidence.suspects, globals_words, *opaque_words, *field_words),
-            ):
-                return "inconclusive", [], []
+        if lost and unreadable_container_reached(
+            decoded_by_start(crawl),
+            heap,
+            index,
+            self._zone(layout),
+            seen=set(roots).union(crawl_holders(crawl), *(contents[s] for s in second.reached)),
+            suspects=chain(
+                globals_words,
+                candidate_suspects(evidence, self.ins.types, second.reached, live, contents),
+            ),
+        ):
+            return "inconclusive", [], []
         verdicts = self._verdicts(lost, index, contents, live=live, step=step, previous=previous)
         # Only now, with every read and decision done, does the ledger change.
         self._prove(second.reached, evidence, crawl, index=index, live=live, step=step.step)

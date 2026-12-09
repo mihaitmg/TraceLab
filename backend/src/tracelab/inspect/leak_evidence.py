@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import math
 import re
-from collections.abc import Collection, Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 
 from tracelab.contracts.snapshot import ArrayElement, ArraySnapshot, CompoundElement, Scalar
@@ -59,8 +59,9 @@ class Evidence:
     """A visible aggregate local may hold a pointer no source shows: a nested struct or
     union member, a struct value the crawl did not decode, struct array elements (only
     their scalar fields are listed), or array slots the inspected arrays do not cover."""
-    suspects: set[int] = field(default_factory=set)
-    """Root words whose declared target may itself hold pointers (``struct Node **``)."""
+    typed: list[tuple[int, str]] = field(default_factory=list)
+    """Root words of variables and array elements, with their declared type; see
+    :func:`candidate_suspects`."""
     field_suspects: dict[int, list[int]] = field(default_factory=dict)
     """Container (tracked block start, or the address of any other container) -> the
     words its pointer-holding pointer fields aim at; they count once it is reached."""
@@ -151,8 +152,7 @@ def collect_evidence(
         word = scalar_word(var.value)
         if word is not None:
             evidence.root(word, display_name(var.name))
-            if types.points_at_pointers(var.type):
-                evidence.suspects.add(word)
+            evidence.typed.append((word, var.type))
 
     crawl = stop.crawl
     if crawl is not None:
@@ -172,7 +172,6 @@ def collect_evidence(
                 evidence.root(word, label)
 
     for array in stop.arrays:
-        suspect = types.points_at_pointers(array.element_type)
         labelled: list[tuple[int, str]] = [
             (word, f"{array.name}[{slot}]")
             for slot, element in enumerate(array.elements)
@@ -186,8 +185,7 @@ def collect_evidence(
         ]
         for word, label in labelled:
             evidence.root(word, label)
-            if suspect:
-                evidence.suspects.add(word)
+            evidence.typed.append((word, array.element_type))
 
     for start, block in live_blocks(ins.heap).items():
         if not completely_decoded(block, decoded.get(start), type_sizes):
@@ -212,8 +210,8 @@ def _hides_pointer(
     decl = strip_qualifiers(var.type)
     base = array_base_type(decl)
     nesting = types.pointer_nesting(decl)
-    if nesting is None:  # no pointer inside, unless the type could not be resolved at all
-        return types.is_unresolved_struct(base)
+    if nesting is None:  # resolved, and no pointer inside (an unknown type never is)
+        return False
     if nesting >= HIDDEN_POINTER_NESTING:
         return True
     if base == decl:  # a struct value: only a crawled root of the leaf frame shows its members
@@ -269,6 +267,30 @@ class ContainerZone:
             return True
         layout = host_layout()
         return layout.mapping_floor <= word < layout.user_top - BUFFER_STACK_SPAN
+
+
+def candidate_suspects(
+    evidence: Evidence,
+    types: TypeResolver,
+    reached: Collection[int],
+    live: Collection[int],
+    contents: Mapping[int, Sequence[int]],
+) -> Iterator[int]:
+    """Words of a candidate step that may aim at a container nobody decoded.
+
+    Root words whose declared type may lead to pointers (``struct Node **``,
+    ``void *``, a pointer typedef, a type nobody could resolve), every word of a
+    reached opaque block, and the aimed words of reached tracked blocks and of every
+    other container. The declared types are resolved only here, on candidate steps,
+    so a step whose typed evidence reaches every block resolves no type.
+    """
+    yield from (word for word, decl in evidence.typed if types.points_at_pointers(decl))
+    for start in reached:
+        if start in evidence.opaque:
+            yield from contents[start]
+    for owner, words in evidence.field_suspects.items():
+        if owner in reached or owner not in live:
+            yield from words
 
 
 def unreadable_container_reached(

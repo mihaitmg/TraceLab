@@ -297,7 +297,7 @@ class PointerCrawler:
             return
         node.fields[name] = target
         wave.state.word(node.addr, int(target, 16))
-        if not decl or ins.types.points_at_pointers(decl):
+        if ins.types.points_at_pointers(decl):  # an unknown or empty type counts too
             wave.state.aimed(node.addr, int(target, 16))
         wave.state.refer(node.addr, target, name)
         if not is_valid_heap_or_data_address(target):
@@ -354,7 +354,7 @@ class PointerCrawler:
         """An embedded fixed array (``int vals[4]``, ``struct E *adj[8]``) or nested struct."""
         ins = self.ins
         inner = ins.types.pointer_nesting(array_base_type(decl))
-        if inner is not None and inner >= 1:  # a struct/union value (or array) holding a pointer
+        if inner is not None and inner >= 1:  # a struct/union value holding a pointer, or unknown
             wave.state.incomplete(node.addr)
         elem_decl = array_element_type(decl)
         if elem_decl is None:
@@ -415,7 +415,8 @@ class PointerCrawler:
     def _embedded_items(
         self, node: Node, name: str, decl: str, value: str, *, inner: int | None, state: CrawlState
     ) -> list[Scalar]:
-        """Items of an embedded array; its integers and pointer targets are words of ``node``."""
+        """Items of an embedded array; its integers and pointer targets are words of ``node``,
+        and targets of an element type that may lead to pointers are aimed words."""
         cap = self.ins.settings.max_struct_buffer_elements
         items = parse_gdb_array(value, max_elems=cap)
         declared = array_length(decl)

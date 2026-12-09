@@ -44,7 +44,15 @@ PTYPES = {
     "struct Table": "type = struct Table {\n    struct Link **heads;\n}",
     "struct Bag": "type = struct Bag {\n    int n;\n    struct Item *items;\n}",
     "struct Cargo": "type = struct Cargo {\n    int n;\n    void *payload;\n}",
+    "Handle": "type = void *",
+    "Score": "type = int",
+    "struct Parcel": "type = struct Parcel {\n    int n;\n    Handle payload;\n}",
+    "struct Rack": "type = struct Rack {\n    int n;\n    Handle slots[2];\n}",
+    "struct Veiled": "type = struct Veiled {\n    int n;\n    Opaque payload;\n}",
+    "struct Shelf": "type = struct Shelf {\n    int n;\n    Opaque slots[2];\n}",
+    "struct Tally": "type = struct Tally {\n    int n;\n    Score s[4];\n}",
 }
+"""``Opaque`` is a type name ``ptype`` cannot resolve."""
 
 A, B, C, T = "0x4052a0", "0x4052c0", "0x4052e0", "0x405400"
 SITE = AllocationSite(line=3, function="main", size=16, step=0)
@@ -285,6 +293,43 @@ def test_pointer_holding_fields_are_recorded_as_aimed_words() -> None:
     assert result.decoded[A].pointers == [int(T, 16)]  # void *: may hold anything
     assert result.decoded[A].complete is True
     assert result.decoded[B].pointers == []  # char *: holds no pointer by its type
+
+
+def test_typedef_pointer_field_is_recorded_as_aimed() -> None:
+    """``typedef void *Handle;``: the spelling hides the ``*``, the resolved type does not."""
+    ins, _ = make({deref("struct Parcel", A): f"{{n = 1, payload = {T}}}"})
+    result = crawl(ins, {"p": (A, "struct Parcel")})
+    assert result.decoded[A].pointers == [int(T, 16)]
+    assert result.decoded[A].complete is True
+
+
+def test_embedded_array_of_typedef_pointers_records_its_slots_as_aimed() -> None:
+    ins, _ = make({deref("struct Rack", A): f"{{n = 1, slots = {{{T}, 0x0}}}}"})
+    result = crawl(ins, {"r": (A, "struct Rack")})
+    assert result.decoded[A].pointers == [int(T, 16)]
+    assert result.decoded[A].words == [1, int(T, 16)]
+    assert result.decoded[A].complete is True
+
+
+def test_unresolvable_field_type_is_aimed_and_its_array_leaves_the_owner_incomplete() -> None:
+    ins, _ = make(
+        {
+            deref("struct Veiled", A): f"{{n = 1, payload = {T}}}",
+            deref("struct Shelf", B): f"{{n = 1, slots = {{{T}, 0x0}}}}",
+        }
+    )
+    result = crawl(ins, {"v": (A, "struct Veiled"), "s": (B, "struct Shelf")})
+    assert result.decoded[A].pointers == [int(T, 16)]
+    assert result.decoded[B].pointers == [int(T, 16)]
+    assert result.decoded[B].complete is False  # what an ``Opaque`` element holds is unknown
+
+
+def test_embedded_array_of_an_int_typedef_holds_no_pointer() -> None:
+    ins, _ = make({deref("struct Tally", A): f"{{n = 4, s = {{{int(T, 16)}, 2, 3, 4}}}}"})
+    result = crawl(ins, {"t": (A, "struct Tally")})
+    assert result.decoded[A].pointers == []
+    assert result.decoded[A].words == [4, int(T, 16), 2, 3, 4]
+    assert result.decoded[A].complete is True
 
 
 def test_function_or_image_pointers_keep_the_owner_complete() -> None:

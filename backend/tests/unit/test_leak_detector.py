@@ -32,6 +32,7 @@ from tracelab.inspect.crawl_state import CrawlResult, DecodedBlock
 from tracelab.inspect.inferior_layout import DATA_END_EXPR, DATA_START_EXPR, WORD_SIZE_EXPR
 from tracelab.inspect.leak_detector import LeakDetector, LeakReport, PreviousStop
 from tracelab.inspect.leak_evidence import StopEvidence
+from tracelab.inspect.pointer_crawler import PointerCrawler
 from tracelab.inspect.snapshot_builder import build_inspectors
 
 SOURCE = """\
@@ -67,7 +68,12 @@ PTYPES = {
     "struct Inner": "type = struct Inner {\n    struct Node *p;\n}",
     "struct Wrap": "type = struct Wrap {\n    int n;\n    struct Inner in;\n}",
     "struct Pair": "type = struct Pair {\n    int n;\n    struct Node *head;\n}",
+    "Handle": "type = void *",
+    "Score": "type = int",
+    "struct Rack": "type = struct Rack {\n    int n;\n    Handle slots[2];\n}",
+    "struct Tally": "type = struct Tally {\n    int n;\n    Score s[4];\n}",
 }
+"""``ptype`` cannot resolve ``Opaque``, ``Blob``, ``struct Mystery`` or ``union Lost``."""
 
 WORD = 8
 DATA_START, DATA_END = 0x404000, 0x404040
@@ -79,6 +85,8 @@ LAYOUT_ANSWERS = {
     DATA_START_EXPR: str(DATA_START),
     DATA_END_EXPR: str(DATA_END),
     SIZEOF_NODE: "16",
+    "sizeof(struct Rack)": "24",
+    "sizeof(struct Tally)": "20",
 }
 WORKSPACE = Path("/nonexistent")
 
@@ -147,16 +155,33 @@ def ptr(name: str, addr: int | None, level: int = 0, func: str = "main") -> Fram
 class Harness:
     def __init__(self, settings: Settings | None = None) -> None:
         self.evaluator = FakeEvaluator(LAYOUT_ANSWERS)
+        self.ptype_calls: list[str] = []
+        """Every ``ptype`` the type resolver sent (a GDB console command each)."""
         source = CSourceIndex(SOURCE)
         self.ins = build_inspectors(
             settings or Settings(workspace_root=WORKSPACE),
             source,
             ScopeFilter(source),
             self.evaluator,
-            TypeResolver(lambda name: PTYPES.get(name.strip(), "")),
+            TypeResolver(self._ptype),
         )
         self.detector = LeakDetector(self.ins)
         self.previous: PreviousStop | None = None
+
+    def _ptype(self, name: str) -> str:
+        self.ptype_calls.append(name.strip())
+        return PTYPES.get(name.strip(), "")
+
+    def crawl(
+        self, roots: Mapping[str, tuple[int, str]], answers: Mapping[str, str]
+    ) -> CrawlResult:
+        """What the real pointer crawler decodes from ``answers``; its reads are not counted."""
+        self.evaluator.answers.update(answers)
+        frame = ClassifiedFrame(struct_roots={k: (hex(a), t) for k, (a, t) in roots.items()})
+        ctx = StopContext(func="main", line=QUIET, call_stack=("main",))
+        result = PointerCrawler(self.ins).crawl(frame, StepFrame(ctx=ctx, step=1))
+        self.evaluator.batches.clear()
+        return result
 
     def track(self, addr: int, size: int = 16, type_name: str = "struct Node") -> HeapBlock:
         site = AllocationSite(line=13, function="make_node", size=size, step=0)
@@ -183,10 +208,11 @@ class Harness:
         truncated: bool = False,
         crawled: bool = True,
         struct_roots: Mapping[str, tuple[str, str]] | None = None,
+        crawl_result: CrawlResult | None = None,
     ) -> LeakReport:
         frame = FrameSnapshot(call_stack=stack, variables=tuple(variables), callers=tuple(callers))
         ctx = StopContext(func=func, line=line, call_stack=stack)
-        crawl = (
+        crawl = crawl_result or (
             CrawlResult(
                 graph=GraphSnapshot(),
                 embedded_arrays=[],
@@ -710,6 +736,87 @@ def test_owner_aiming_at_a_decoded_untracked_struct_still_judges() -> None:
     assert [(w.address, w.leak_kind) for w in report.warnings] == [(hex(B), "definite")]
 
 
+@pytest.mark.parametrize("decl", ["Handle", "Opaque"])
+def test_typedef_or_unresolvable_local_holding_an_untracked_table_is_inconclusive(
+    decl: str,
+) -> None:
+    """``Handle h = table;`` (``typedef void *Handle;``): the spelling has no ``*``."""
+    h = Harness()
+    h.track(A)
+    h.evaluator.memory[TABLE] = A
+
+    report = h.stop(1, variables=[FrameVar("h", decl, hex(TABLE), 0, "main")])
+
+    assert report.stats.leak_check == "inconclusive"
+    assert report.warnings == []
+
+
+def gen_owner(h: Harness, struct: str, size: int, body: str) -> CrawlResult:
+    """``g`` holds the tracked ``struct`` at G, decoded by the real crawler from ``body``."""
+    h.track(G, size=size, type_name=struct)
+    crawl = h.crawl({"g": (G, struct)}, {f"*(({struct} *){hex(G)})": body})
+    assert crawl.decoded[hex(G)].complete is True  # no gate other than the aimed slots
+    return crawl
+
+
+def test_crawled_typedef_pointer_slots_aiming_at_an_untracked_table_are_inconclusive() -> None:
+    """``Handle slots[2]`` aims at a table nobody decoded; the table holds A."""
+    h = Harness()
+    h.track(A)
+    h.evaluator.memory[TABLE] = A
+    crawl = gen_owner(h, "struct Rack", 24, f"{{n = 1, slots = {{{hex(TABLE)}, 0x0}}}}")
+
+    report = h.stop(
+        1, variables=[FrameVar("g", "struct Rack *", hex(G), 0, "main")], crawl_result=crawl
+    )
+
+    assert report.stats.leak_check == "inconclusive"
+    assert report.warnings == []
+    assert h.block(A).state is BlockState.ALLOCATED
+
+
+def test_crawled_int_typedef_array_holds_no_pointer() -> None:
+    """``Score s[4]`` (``typedef int Score;``): an integer that looks like a heap address
+    is no pointer, so the lost block A is still judged."""
+    h = Harness()
+    h.track(A)
+    crawl = gen_owner(h, "struct Tally", 20, f"{{n = 4, s = {{{TABLE}, 2, 3, 4}}}}")
+
+    report = h.stop(
+        1, variables=[FrameVar("g", "struct Tally *", hex(G), 0, "main")], crawl_result=crawl
+    )
+
+    assert report.stats.leak_check == "complete"
+    assert [(w.address, w.leak_kind) for w in report.warnings] == [(hex(A), "definite")]
+
+
+def test_typed_roots_resolve_no_type_on_a_healthy_step() -> None:
+    """Typedef and unresolvable spellings cost no ``ptype`` while every block is reached,
+    and at most one per spelling per session once a step is a candidate."""
+    h = Harness()
+    h.track(A)
+    image = "0x401136"  # an address in the executable image: never a container
+    typed = [FrameVar("h", "Handle", image, 0, "main"), FrameVar("o", "Opaque", image, 0, "main")]
+
+    healthy = h.stop(
+        1,
+        variables=[ptr("chain", A), *typed],
+        decoded={A: DecodedBlock([1], True)},
+        holders={A: "chain"},
+    )
+    assert healthy.stats.leak_check == "complete"
+    assert h.evaluator.batches == []
+    assert h.ptype_calls == []
+
+    dropped = h.stop(2, variables=typed)  # ``chain`` dropped: a candidate step
+    assert dropped.stats.leak_check == "complete"
+    assert [w.address for w in dropped.warnings] == [hex(A)]
+    h.track(B)
+    h.stop(3, variables=typed)  # another candidate step, B lost
+    assert h.ptype_calls.count("Handle") == 1
+    assert h.ptype_calls.count("Opaque") == 1
+
+
 def test_stack_and_image_words_are_no_containers() -> None:
     """Pointers into the stack, the executable image or the data region hide nothing."""
     h = Harness()
@@ -766,8 +873,18 @@ def test_fully_listed_stack_array_is_evidence() -> None:
         FrameVar("pairs", "struct Pair [2]", None, 0, "main"),  # arrays list scalar fields only
         FrameVar("pair", "struct Pair", None, 0, "main"),  # a struct value the crawl skipped
         FrameVar("lost", "struct Mystery", None, 0, "main"),  # a type ptype cannot resolve
+        FrameVar("u", "union Lost", None, 0, "main"),
+        FrameVar("blob", "Blob", None, 0, "main"),  # a typedef ptype cannot resolve
+        FrameVar("blobs", "Blob [2]", None, 0, "main"),
     ],
-    ids=["struct-array", "uncrawled-struct", "unresolved-type"],
+    ids=[
+        "struct-array",
+        "uncrawled-struct",
+        "unresolved-type",
+        "unresolved-union",
+        "unresolved-typedef",
+        "unresolved-typedef-array",
+    ],
 )
 def test_aggregate_hiding_pointers_is_inconclusive(local: FrameVar) -> None:
     h = Harness()
