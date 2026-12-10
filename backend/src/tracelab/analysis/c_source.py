@@ -19,6 +19,7 @@ from tracelab.analysis.c_lexicon import (
     CALL_SITE_RE,
     FREE_CALL_RE,
     IDENT,
+    LOOP_KEYWORD_RE,
     STDLIB_FUNCTIONS,
     base_name,
     is_system_or_runtime_symbol,
@@ -32,8 +33,6 @@ _PREPROCESSOR_RE = re.compile(r"^[ \t]*#(?:[^\n]*\\\n)*[^\n]*", re.MULTILINE)
 def _blank(match: re.Match[str]) -> str:
     return re.sub(r"[^\n]", " ", match.group(0))
 
-
-_LOOP_RE = re.compile(r"\b(?:for|while|do|goto)\b")
 
 _FUNC_HEADER_RE = re.compile(rf"({IDENT})\s*\(([^()]*(?:\([^()]*\)[^()]*)*)\)\s*$")
 
@@ -112,7 +111,7 @@ class CSourceIndex:
         not a call.
         """
         text = self.clean_line(line)
-        if _LOOP_RE.search(text):
+        if LOOP_KEYWORD_RE.search(text):
             return True
         callees = [m.group(1) for m in CALL_SITE_RE.finditer(text)]
         calls = [name for name in callees if self._is_user_callee(name)]

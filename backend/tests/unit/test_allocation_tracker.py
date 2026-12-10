@@ -5,6 +5,8 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 
+import pytest
+
 from tracelab.analysis.c_source import CSourceIndex
 from tracelab.analysis.context import StopContext
 from tracelab.analysis.memory_access import analyze_line
@@ -157,3 +159,17 @@ def test_tracker_marks_inexact_when_realloc_size_is_unknown() -> None:
     tracker.resolve(stop(var("p->buf", "char *", NEW)), 7)
     assert not ins.heap.exact
     assert ins.heap.get(NEW) is None
+
+
+class Failing(Scripted):
+    def evaluate_many(self, exprs: Iterable[str]) -> dict[str, str | None]:
+        raise RuntimeError("debugger reply could not be parsed")
+
+
+def test_tracker_marks_inexact_when_a_pending_realloc_cannot_be_resolved() -> None:
+    ins, tracker = make({"p->buf": OLD, "n": "256"})
+    capture(ins, tracker, REALLOC_LINE, stop())
+    ins.evaluator = Failing({})
+    with pytest.raises(RuntimeError):
+        tracker.resolve(stop(), 7)
+    assert ins.heap.inexact_reason == "realloc result could not be resolved"

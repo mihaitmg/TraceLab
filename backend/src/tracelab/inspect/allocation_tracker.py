@@ -103,6 +103,15 @@ class AllocationTracker:
         address handed out again, so the new block is not drawn as freed.
         """
         pending, self._pending = self._pending, []
+        try:
+            self._resolve(pending, frame, step)
+        except Exception:
+            # A realloc whose result was never read may have released its old block.
+            if any(p.kind == "realloc" for p in pending):
+                self.ins.heap.mark_inexact("realloc result could not be resolved")
+            raise
+
+    def _resolve(self, pending: list[_PendingAllocation], frame: FrameSnapshot, step: int) -> None:
         live = [p for p in pending if p.call_stack == frame.call_stack]
         for dropped in pending:
             if dropped.kind == "realloc" and dropped not in live:

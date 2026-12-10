@@ -22,7 +22,6 @@ from collections.abc import Callable, Collection, Sequence
 from tracelab.analysis.buffer_bounds import BufferBoundsInferer
 from tracelab.analysis.c_source import CSourceIndex
 from tracelab.analysis.context import StopContext
-from tracelab.analysis.heap_effects import calls_through_expression, count_calls
 from tracelab.analysis.index_cursors import IndexCursorAnalyzer
 from tracelab.analysis.matrix_access import MatrixAccessResolver
 from tracelab.analysis.memory_access import analyze_line
@@ -54,6 +53,7 @@ from tracelab.inspect.allocation_tracker import AllocationTracker
 from tracelab.inspect.arrays import ArrayInspector
 from tracelab.inspect.classifier import ClassifiedFrame, FrameClassifier, path_root
 from tracelab.inspect.context import Evaluator, Inspectors, StepFrame
+from tracelab.inspect.exactness_gate import ExactnessGate
 from tracelab.inspect.leak_detector import LeakDetector, LeakReport, PreviousStop
 from tracelab.inspect.leak_evidence import StopEvidence
 from tracelab.inspect.logical_graph import LogicalGraphBuilder, split_leaked
@@ -128,6 +128,7 @@ class SnapshotBuilder:
         self.safety = MemorySafetyMonitor(ins)
         self.allocations = AllocationTracker(ins)
         self.leaks = LeakDetector(ins)
+        self.gate = ExactnessGate(ins)
         self._last_stop: tuple[FrameSnapshot, StopContext] | None = None
 
     # ------------------------------------------------------------------ access tracking
@@ -141,24 +142,14 @@ class SnapshotBuilder:
         if self._last_stop is None:
             return
         frame, ctx = self._last_stop
-        self._mark_unobservable_effects(ctx.line)
+        self.gate.check(ctx.line, frame)
         self._guard(lambda: self.safety.prepare(frame, ctx), None)
-        allocations = analyze_line(self.ins.source.clean_line(ctx.line)).allocations
+        allocations = (
+            analyze_line(self.ins.source.clean_line(ctx.line)).allocations
+            if self.gate.captures_allocations(ctx.line)
+            else []
+        )
         self.allocations.capture(frame, ctx, allocations)
-
-    def _mark_unobservable_effects(self, line: int) -> None:
-        """The ledger stops claiming exactness when ``line`` may free or move blocks unseen."""
-        ins = self.ins
-        text = ins.source.clean_line(line)
-        if ins.trace_mode == "over" and ins.source.has_user_call(line):
-            ins.heap.mark_inexact(f"over mode stepped over a user call at line {line}")
-        if calls_through_expression(text):
-            ins.heap.mark_inexact(f"call through an expression at line {line}")
-        seen = sum(1 for a in analyze_line(text).allocations if a.kind == "realloc")
-        if count_calls(text, "realloc") > seen:
-            ins.heap.mark_inexact(f"realloc result not captured at line {line}")
-        if count_calls(text, "free") > len(ins.source.free_exprs(line)):
-            ins.heap.mark_inexact(f"free() argument not recognised at line {line}")
 
     # ------------------------------------------------------------------ free tracking
     def record_pending_frees(self, line: int, next_step: int) -> None:

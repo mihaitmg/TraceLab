@@ -238,3 +238,32 @@ def test_one_line_function_with_a_second_user_call_disables_leak_check(settings:
     after = [s for s in run.snapshots if s.line == run.line("free(kept);")]
     assert after
     assert run.heap(after[0]).leak_check == "untracked"
+
+
+# --------------------------------------------------------------------------- untraced releases
+@pytest.mark.parametrize(
+    ("name", "gate_line"),
+    [
+        ("untraced_loop_frees.c", "for (int i = 0; i < 3; i++) free(bufs[i]);"),
+        ("untraced_loop_allocs.c", "for (i = 0; i < 3; i++) rows[i] = malloc(16);"),
+        ("untraced_reallocarray.c", "p = reallocarray(p, 100, sizeof *p);"),
+        ("untraced_getline.c", "getline(&line, &cap, f);"),
+        ("untraced_callback.c", "tdestroy(root, release);"),
+        ("untraced_thread.c", "pthread_create(&thread, NULL, worker, arg);"),
+    ],
+)
+def test_frees_the_trace_cannot_see_disable_leak_check(
+    settings: Settings, name: str, gate_line: str
+) -> None:
+    """Each program releases tracked blocks out of sight (a one-line loop, a libc call
+    that reallocates, a callback or a thread). None may be reported leaked: from the
+    step after ``gate_line`` on, leak checks are off and no exit report is claimed."""
+    run = heap_trace(name, settings)
+    assert run.completed.exit_code == 0
+    assert run.leaks == []
+    gate = run.line(gate_line)
+    after = [s for i, s in enumerate(run.snapshots) if i and run.snapshots[i - 1].line == gate]
+    assert after, f"no stop after line {gate}"
+    assert run.heap(after[0]).leak_check == "untracked"
+    assert run.heap(run.snapshots[-1]).leak_check == "untracked"
+    assert run.completed.heap_exit is None

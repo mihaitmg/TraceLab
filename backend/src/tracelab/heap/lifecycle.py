@@ -57,6 +57,9 @@ class BlockState(StrEnum):
     LEAKED = "leaked"
 
 
+_LIVE_STATES = (BlockState.ALLOCATED, BlockState.LEAKED)
+
+
 @dataclass(slots=True)
 class HeapBlock:
     address: str
@@ -234,7 +237,19 @@ class HeapLedger:
         An address an allocator hands out again (after a ``free()``, or ``realloc`` in
         place) replaces whatever the ledger held there: pointers to it are no longer
         dangling. The type is filled in when the crawler first reaches the block.
+
+        An address the ledger still holds as a live tracked block proves that block was
+        released out of sight, so the ledger stops claiming exactness.
         """
+        held = self._blocks.get(address)
+        if held is not None and held.size is not None and held.state in _LIVE_STATES:
+            logger.warning(
+                "allocator returned %s at step %s, still %s in the ledger",
+                address,
+                site.step,
+                held.state.value,
+            )
+            self.mark_inexact(f"allocator returned live block {address} at step {site.step}")
         block = HeapBlock(
             address=address,
             type="",

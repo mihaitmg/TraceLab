@@ -75,6 +75,8 @@ PRIMITIVE_TYPES = frozenset(
 IDENT = r"[a-zA-Z_][a-zA-Z0-9_]*"
 C_IDENT_RE = re.compile(rf"\b({IDENT})\b")
 CALL_SITE_RE = re.compile(rf"\b({IDENT})\s*\(")
+LOOP_KEYWORD_RE = re.compile(r"\b(?:for|while|do|goto)\b")
+"""A keyword that can run the rest of a line (or a jump target) more than once."""
 FREE_CALL_RE = re.compile(r"\bfree\s*\(\s*([a-zA-Z_][a-zA-Z0-9_\->\.\[\]]*)\s*\)")
 INT_LITERAL_RE = re.compile(r"^-?\d+$")
 INNER_BRACKET_RE = re.compile(r"\[([^\]]+)\]")
