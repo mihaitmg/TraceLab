@@ -265,13 +265,23 @@ records by default, `TRACELAB_ALLOC_JOURNAL_CAPACITY`). GDB passes its path in t
 `TRACELAB_ALLOC_JOURNAL` environment variable. The shim `open`s and `mmap`s the file
 once in a constructor, then only writes into the mapping: the program never extends the
 file, so `RLIMIT_FSIZE` cannot trigger, and a full journal sets an overflow bit instead
-of growing. It uses no syscall the program could not already make (`open`, `fstat`,
+of growing. It uses no syscall the program could not already make (`open`, `lseek`,
 `mmap`, `close`, `sched_yield`), so the seccomp profile is unchanged. The backend reads
 the file through its own read-only mapping at each stop, bounds every read by the
 capacity in the header and treats a malformed header or an unknown record as a lost
 journal (the leak check turns off). A program can forge records in its own mapping, but
 that only falsifies its own trace. Memcheck audits compile the source without the shim,
 so Valgrind still sees the program exactly as written.
+
+The image links the read-only prebuilt object `/usr/lib/tracelab/alloc_journal.o`
+(`TRACELAB_ALLOC_SHIM_OBJECT`). A development checkout without that setting builds the
+object lazily, once, into `<workspace_root>/.alloc-shim/` (written atomically, keyed by a
+hash of the shim source, rebuilt if it disappears). That cache sits outside every session
+workspace but is writable by any program running as the same user, so on a dev machine a
+traced program could replace the object later traces link. This is a dev-only risk: the
+container never takes the lazy path, and outside the container submitted code already
+runs as your own user, without the image's seccomp profile or read-only root
+filesystem.
 
 **Workspaces.** Each session compiles in its own `trace-XXXX` or `audit-XXXX` directory,
 created by `mkdtemp` with mode 0700 on the workspace tmpfs and removed in a `finally`
@@ -350,7 +360,9 @@ reproducible traces:
   tell heap and data pointers from stack and library ones.
 
 The allocator journal shim shifts `.text` and `.bss` by a fixed amount, so heap
-addresses stay identical from run to run.
+addresses stay identical from run to run. Its constructor runs before `main` and sizes the
+journal with `lseek` rather than `fstat`, so it leaves no inode or timestamp bytes on the
+stack: a program that reads uninitialised locals prints the same values on every run.
 
 Both affect only the untrusted program, which already runs arbitrary code with the same
 privileges these mitigations would protect. The server, GDB and Valgrind keep the
