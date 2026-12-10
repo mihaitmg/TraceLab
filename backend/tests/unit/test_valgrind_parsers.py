@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from tracelab.config import Settings
-from tracelab.contracts.audit import HeapSummary, LeakSummary
+from tracelab.contracts.audit import HeapSummary, LeakSummary, ValgrindFrame
 from tracelab.valgrind.report import render_report
 from tracelab.valgrind.runner import (
     MEMCHECK_FLAGS,
@@ -24,7 +24,23 @@ from tracelab.valgrind.text_summary import (
 )
 from tracelab.valgrind.xml_parser import MAX_DIAGNOSTICS, parse_int, parse_memcheck_xml
 
-SAMPLE = (Path(__file__).parent.parent / "fixtures" / "valgrind" / "memcheck.xml").read_text()
+VALGRIND_FIXTURES = Path(__file__).parent.parent / "fixtures" / "valgrind"
+SAMPLE = (VALGRIND_FIXTURES / "memcheck.xml").read_text()
+AUX_SAMPLE = (VALGRIND_FIXTURES / "memcheck_aux.xml").read_text()
+"""A real Memcheck run of ``leak_and_uaf.c`` (sandbox path prefix replaced by ``/w``)."""
+LEAK_AND_UAF = (VALGRIND_FIXTURES.parent / "c" / "leak_and_uaf.c").read_text()
+
+
+def line_of(source: str, text: str) -> int:
+    hits = [n for n, line in enumerate(source.splitlines(), start=1) if text in line]
+    assert len(hits) == 1, f"{text!r} found on lines {hits}"
+    return hits[0]
+
+
+def user_lines(frames: list[ValgrindFrame]) -> list[int]:
+    return [f.line for f in frames if f.is_user_code]
+
+
 SOURCE = "target.c"
 
 CLASSIC_LOG = """\
@@ -147,6 +163,59 @@ def test_truncation_right_after_an_error_keeps_it() -> None:
     cut = SAMPLE.index("</error>") + len("</error>")
     parsed = parse_memcheck_xml(SAMPLE[:cut], SOURCE)
     assert [d.kind for d in parsed.diagnostics] == ["InvalidRead"]
+
+
+def test_aux_notes_keep_their_stacks() -> None:
+    read = parse_memcheck_xml(AUX_SAMPLE, SOURCE).diagnostics[0]
+    assert read.kind == "InvalidRead"
+    freed, allocated = read.aux
+    assert freed.text.startswith("Address")
+    assert freed.text.endswith("free'd")
+    assert user_lines(freed.stack) == [line_of(LEAK_AND_UAF, "free(gone);")]
+    assert freed.stack[0].fn == "free"
+    assert allocated.text == "Block was alloc'd at"
+    assert user_lines(allocated.stack) == [line_of(LEAK_AND_UAF, "struct Cell *gone = malloc")]
+
+
+def test_primary_stack_unchanged() -> None:
+    read = parse_memcheck_xml(AUX_SAMPLE, SOURCE).diagnostics[0]
+    assert (read.function, read.line) == ("main", line_of(LEAK_AND_UAF, "gone->id;"))
+    assert [f.fn for f in read.stack] == ["main"]
+
+
+def test_aux_without_stack_has_empty_stack() -> None:
+    read = parse_memcheck_xml(SAMPLE, SOURCE).diagnostics[0]
+    assert [f.fn for f in read.aux[0].stack] == ["free"]
+    assert read.aux[-1].text == "Block was alloc'd at"
+    assert read.aux[-1].stack == []
+    write = parse_memcheck_xml(SAMPLE, SOURCE).diagnostics[1]
+    assert write.aux[0].stack == []  # an <xauxwhat> with no stack after it
+
+
+def test_truncated_xml_keeps_completed_aux() -> None:
+    # A complete UAF record followed by a copy cut inside its second aux <stack>.
+    start, end = AUX_SAMPLE.index("<error>"), AUX_SAMPLE.index("</error>") + len("</error>")
+    record = AUX_SAMPLE[start:end]
+    cut = record.index("<stack>", record.index("Block was alloc'd at")) + len("<stack><frame>")
+    truncated = AUX_SAMPLE[:end] + record.replace("0x0", "0x7")[:cut]
+    parsed = parse_memcheck_xml(truncated, SOURCE)
+    assert not parsed.complete
+    [read] = parsed.diagnostics
+    assert [len(a.stack) for a in read.aux] == [2, 2]
+
+
+def test_report_prints_each_aux_followed_by_its_frames() -> None:
+    parsed = parse_memcheck_xml(AUX_SAMPLE, SOURCE)
+    heap = HeapSummary(total_allocs=2, total_frees=1, total_bytes_allocated=32)
+    report = render_report(parsed.diagnostics, heap, parsed.leak_summary)
+    lines = report.splitlines()
+    freed = next(i for i, line in enumerate(lines) if line.endswith("free'd"))
+    assert lines[freed + 1].startswith("   at 0x488C9EF: free (vg_replace_malloc.c:989)")
+    assert lines[freed + 2].startswith("   by 0x4011B1: main (target.c:16)")
+    allocated = lines.index(" Block was alloc'd at")
+    assert lines[allocated + 1].startswith("   at 0x48898A8: malloc")
+    assert lines[allocated + 2].startswith("   by 0x40118B: main (target.c:13)")
+    assert parse_text_summary(report) == (heap, parsed.leak_summary)
 
 
 @pytest.mark.parametrize("raw", ["", "   \n", "not xml at all", "<valgrindoutput><err"])

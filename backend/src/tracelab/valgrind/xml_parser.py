@@ -75,6 +75,29 @@ def _frames(stack: ET.Element | None, source_name: str) -> list[ValgrindFrame]:
     ]
 
 
+def _stacks(err: ET.Element, source_name: str) -> tuple[list[ValgrindFrame], list[ValgrindAux]]:
+    """The primary stack and the aux notes, each with the ``<stack>`` that follows it.
+
+    In document order, the first ``<stack>`` is the primary one; every later ``<stack>``
+    belongs to the closest preceding ``<auxwhat>`` / ``<xauxwhat>`` (an aux note with no
+    stack after it keeps an empty one).
+    """
+    primary: list[ValgrindFrame] | None = None
+    aux: list[ValgrindAux] = []
+    for child in err:
+        if child.tag == "stack":
+            frames = _frames(child, source_name)
+            if primary is None:
+                primary = frames
+            elif aux and not aux[-1].stack:
+                aux[-1].stack = frames
+        elif child.tag in ("auxwhat", "xauxwhat"):
+            text = (child.text or "") if child.tag == "auxwhat" else _text(child, "text")
+            if text.strip():
+                aux.append(ValgrindAux(text=text.strip()))
+    return primary or [], aux
+
+
 def _leak_direct_bytes(what: str, total: int) -> int:
     """Bytes owned directly by a loss record.
 
@@ -97,18 +120,7 @@ def _diagnostic(err: ET.Element, index: int, source_name: str) -> tuple[Valgrind
         what = _text(err, "what", kind) or kind
         leaked_bytes = leaked_blocks = 0
 
-    aux: list[ValgrindAux] = []
-    for child in err:
-        if child.tag == "auxwhat":
-            text = (child.text or "").strip()
-        elif child.tag == "xauxwhat":
-            text = _text(child, "text")
-        else:
-            continue
-        if text:
-            aux.append(ValgrindAux(text=text))
-
-    stack = _frames(err.find("stack"), source_name)
+    stack, aux = _stacks(err, source_name)
     primary = next((f for f in stack if f.is_user_code and f.line > 0), None)
     if primary is None and stack:
         primary = stack[0]

@@ -80,11 +80,28 @@ def test_use_after_free_is_an_invalid_read(settings: Settings) -> None:
     read = next(d for d in result.errors if d.kind == "InvalidRead")
     assert (read.function, read.line) == ("main", 17)
     assert read.stack[0].is_user_code
-    assert any("free'd" in aux for aux in (a.text for a in read.aux))
+    assert any("free'd" in a.text for a in read.aux)
     leak = next(d for d in result.errors if d.kind == "Leak_DefinitelyLost")
     assert leak.line == 10
     assert result.leak_summary.definitely_lost_bytes == 16
     assert "stale=2" in result.stdout
+
+
+def test_memcheck_uaf_aux_stacks_point_at_free_and_malloc_lines(settings: Settings) -> None:
+    source = fixture_source("leak_and_uaf.c")
+    lines = source.splitlines()
+
+    def line_of(text: str) -> int:
+        [hit] = [n for n, line in enumerate(lines, start=1) if text in line]
+        return hit
+
+    read = next(d for d in audit("leak_and_uaf.c", settings).errors if d.kind == "InvalidRead")
+    freed, allocated = read.aux
+    assert freed.text.endswith("free'd")
+    assert [f.line for f in freed.stack if f.is_user_code] == [line_of("free(gone);")]
+    assert allocated.text == "Block was alloc'd at"
+    user = [f.line for f in allocated.stack if f.is_user_code]
+    assert user == [line_of("struct Cell *gone = malloc")]
 
 
 def test_report_log_is_readable_and_has_no_sandbox_paths(settings: Settings) -> None:
