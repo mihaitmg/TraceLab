@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { auditResponse, diagnostic } from "../../test/auditFixtures";
 import {
+  allocationHeat,
   categorize,
   editorMarkers,
   errorCount,
@@ -183,5 +184,30 @@ describe("heapSiteRows", () => {
   it("keeps the backend order", () => {
     const sites = auditResponse("categories").heap_sites;
     expect(heapSiteRows(sites).map((row) => row.line)).toEqual(sites.map((site) => site.line));
+  });
+});
+
+describe("allocationHeat", () => {
+  const sites = auditResponse("categories").heap_sites;
+
+  it("allocationHeat levels sites by allocated bytes", () => {
+    const cells = allocationHeat(sites, "target.c");
+    expect(cells.map((c) => [c.line, c.level])).toEqual([
+      [13, 3],
+      [24, 3],
+      [33, 2],
+      [36, 2],
+      [38, 5],
+    ]);
+    expect(cells.find((c) => c.line === 13)?.tooltip).toBe("Line 13 · 3 allocs · 48 B allocated · 48 B in use at exit · via malloc");
+    expect(cells.find((c) => c.line === 33)?.tooltip).toBe("Line 33 · 1 alloc · 16 B allocated · via malloc");
+    expect(allocationHeat(sites, "other.c")).toEqual([]);
+    expect(allocationHeat(sites, "main.c", () => "main.c")).toHaveLength(5);
+    expect(allocationHeat([], "target.c")).toEqual([]);
+  });
+
+  it("allocationHeat describes a free-only site", () => {
+    const cell = allocationHeat(sites, "target.c").find((c) => c.line === 36);
+    expect(cell).toEqual({ line: 36, level: 2, tooltip: "Line 36 · 16 B freed · via free" });
   });
 });

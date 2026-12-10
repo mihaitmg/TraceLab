@@ -4,6 +4,7 @@
  * panel only renders what this module derives from the backend's `AuditResponse`.
  */
 import type { AuditResponse, HeapSiteCost, LeakSummary, ValgrindDiagnostic, ValgrindFrame } from "../../api/contracts";
+import { type HeatCell, heatLevel } from "../editor/coverage";
 
 export type Tone = "rose" | "orange" | "amber" | "sky" | "emerald" | "slate";
 
@@ -320,4 +321,31 @@ export function heapSiteRows(sites: readonly HeapSiteCost[]): HeapSiteRow[] {
     inUseAtExit: bytesInBlocks(site.cur_bytes, site.cur_blocks),
     callees: site.callees.join(", "),
   }));
+}
+
+/** The bytes a site is levelled by: what it allocated, or what it freed for a free-only site. */
+function siteWeight(site: HeapSiteCost): number {
+  return site.total_bytes > 0 ? site.total_bytes : site.freed_bytes;
+}
+
+function siteTooltip(site: HeapSiteCost): string {
+  const parts = [`Line ${String(site.line)}`];
+  if (site.total_blocks > 0) parts.push(plural(site.total_blocks, "alloc"));
+  if (site.total_bytes > 0) parts.push(`${formatBytes(site.total_bytes)} allocated`);
+  if (site.freed_bytes > 0) parts.push(`${formatBytes(site.freed_bytes)} freed`);
+  if (site.cur_bytes > 0) parts.push(`${formatBytes(site.cur_bytes)} in use at exit`);
+  if (site.callees.length > 0) parts.push(`via ${site.callees.join(", ")}`);
+  return parts.join(" · ");
+}
+
+/**
+ * Allocation heat of the sites in buffer `file`, by line: logarithmic in the bytes each
+ * site allocated (freed, for a free-only site) against the largest site.
+ */
+export function allocationHeat(sites: readonly HeapSiteCost[], file: string, toBuffer: (auditFile: string) => string = (f) => f): HeatCell[] {
+  const own = sites.filter((site) => toBuffer(site.file) === file && site.line > 0);
+  const hottest = Math.log1p(Math.max(0, ...own.map(siteWeight)));
+  return own
+    .map((site) => ({ line: site.line, level: heatLevel(siteWeight(site), hottest), tooltip: siteTooltip(site) }))
+    .sort((a, b) => a.line - b.line);
 }

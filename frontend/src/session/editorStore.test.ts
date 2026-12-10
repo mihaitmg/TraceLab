@@ -32,3 +32,20 @@ describe("markdownText", () => {
     expect(markdownText("32 (16 direct, 16 indirect) bytes in *1* block_s")).toBe("32 \\(16 direct, 16 indirect\\) bytes in \\*1\\* block\\_s");
   });
 });
+
+describe("heat mode", () => {
+  it("setHeatMode toggles and falls back when allocations are unavailable", () => {
+    const store = editorStore.getState();
+    store.setAllocationsAvailable(true);
+    expect(editorStore.getState().heatMode).toBe("execution");
+    store.setHeatMode("allocations");
+    expect(editorStore.getState().heatMode).toBe("allocations");
+    store.setHeatMode("execution");
+    expect(editorStore.getState().heatMode).toBe("execution");
+    store.setHeatMode("allocations");
+    store.setAllocationsAvailable(false);
+    expect(editorStore.getState().heatMode).toBe("execution");
+    store.setHeatMode("allocations");
+    expect(editorStore.getState().heatMode).toBe("execution");
+  });
+});

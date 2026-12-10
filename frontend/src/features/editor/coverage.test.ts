@@ -17,17 +17,17 @@ const one = singleSourceMapper("main.c");
 describe("lineHeat", () => {
   it("counts stops per line up to the cursor, levelled against the whole recording", () => {
     expect(lineHeat(FR, 2, "main.c", one)).toEqual([
-      { line: 3, soFar: 2, total: 2, level: 5 },
-      { line: 4, soFar: 1, total: 2, level: 4 },
+      { line: 3, soFar: 2, total: 2, level: 5, tooltip: "Line 3 · 2 stops so far · 2 in the recording" },
+      { line: 4, soFar: 1, total: 2, level: 4, tooltip: "Line 4 · 1 stop so far · 2 in the recording" },
     ]);
-    expect(lineHeat(FR, 99, "main.c", one).at(-1)).toEqual({ line: 5, soFar: 1, total: 1, level: 4 });
+    expect(lineHeat(FR, 99, "main.c", one).at(-1)).toEqual({ line: 5, soFar: 1, total: 1, level: 4, tooltip: "Line 5 · 1 stop so far · 1 in the recording" });
     expect(lineHeat(FR, -1, "main.c", one)).toEqual([]);
     expect(lineHeat([], 0, "main.c", one)).toEqual([]);
   });
 
   it("keeps other files out of a buffer's heat", () => {
     const mixed = [...trail([["main", 3]], "a.c"), ...trail([["main", 3]], "b.c")];
-    expect(lineHeat(mixed, 1, "a.c", (f) => f)).toEqual([{ line: 3, soFar: 1, total: 1, level: 5 }]);
+    expect(lineHeat(mixed, 1, "a.c", (f) => f)).toEqual([{ line: 3, soFar: 1, total: 1, level: 5, tooltip: "Line 3 · 1 stop so far · 1 in the recording" }]);
   });
 
   it("never drops a visited line below the first level", () => {
@@ -38,8 +38,8 @@ describe("lineHeat", () => {
 
 describe("heatTooltip", () => {
   it("words tooltips", () => {
-    expect(heatTooltip({ line: 3, soFar: 2, total: 9, level: 3 })).toBe("Line 3 · 2 stops so far · 9 in the recording");
-    expect(heatTooltip({ line: 4, soFar: 1, total: 1, level: 5 })).toBe("Line 4 · 1 stop so far · 1 in the recording");
+    expect(heatTooltip({ line: 3, soFar: 2, total: 9 })).toBe("Line 3 · 2 stops so far · 9 in the recording");
+    expect(heatTooltip({ line: 4, soFar: 1, total: 1 })).toBe("Line 4 · 1 stop so far · 1 in the recording");
   });
 });
 

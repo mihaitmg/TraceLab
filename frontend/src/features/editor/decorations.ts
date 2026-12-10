@@ -15,7 +15,7 @@ import type { EditorMarker } from "../audit/auditModel";
 import type { SafetyMarker } from "../safety/memorySafety";
 import type { LineReveal } from "../../session/editorStore";
 import type { LineRange } from "./codeBlocks";
-import { heatTooltip, type LineHeat } from "./coverage";
+import type { HeatCell } from "./coverage";
 import type { InlineValue } from "./inlineValues";
 import { markdownText } from "./markdown";
 
@@ -144,11 +144,11 @@ export function laneReservationLayer(): Decorations {
   }));
 }
 
-/** Execution heat as bars in the line-decoration strip, one per line stopped on so far. */
-export function heatLayer(heat: readonly LineHeat[], lineCount: number): Decorations {
-  return heat
+/** Heat (execution or allocations) as bars in the line-decoration strip, one per cell. */
+export function heatLayer(cells: readonly HeatCell[], lineCount: number): Decorations {
+  return cells
     .filter((h) => inRange(h.line, lineCount))
-    .map((h) => ({ range: lineRange(h.line), options: { linesDecorationsClassName: `tl-heat-${h.level}`, linesDecorationsTooltip: heatTooltip(h) } }));
+    .map((h) => ({ range: lineRange(h.line), options: { linesDecorationsClassName: `tl-heat-${String(h.level)}`, linesDecorationsTooltip: h.tooltip } }));
 }
 
 const UNREACHED_MESSAGE = "No recorded stop in this block. Calls made from library code, and every call in “over” mode, are not recorded.";
