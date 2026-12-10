@@ -21,7 +21,7 @@ from tracelab.heap.journal import (
     LostFlag,
     create_journal,
 )
-from tracelab.sandbox.alloc_shim import JOURNAL_ENV, JOURNAL_NAME
+from tracelab.sandbox.alloc_shim import JOURNAL_ENV, JOURNAL_NAME, WRAPPED_SYMBOLS
 from tracelab.sandbox.compiler import CompileResult, compile_c
 from tracelab.sandbox.limits import ProcessLimits, prlimit_available
 from tracelab.sandbox.workspace import session_workspace
@@ -280,8 +280,14 @@ def test_audit_binary_has_no_wrap_symbols(settings: Settings) -> None:
         traced_symbols = subprocess.run(
             ["nm", str(traced.binary_path)], capture_output=True, text=True, check=True
         ).stdout
-    assert "__wrap_" not in plain_symbols
-    assert "__wrap_malloc" in traced_symbols
+    # Only the shim's symbols: arm64 glibc's own crt1.o defines a local ``__wrap_main``.
+    shim = {f"__wrap_{symbol}" for symbol in WRAPPED_SYMBOLS}
+    assert not shim.intersection(_symbol_names(plain_symbols))
+    assert shim <= _symbol_names(traced_symbols)
+
+
+def _symbol_names(nm_output: str) -> set[str]:
+    return {line.split()[-1] for line in nm_output.splitlines() if line.split()}
 
 
 def test_instrumented_heap_addresses_are_deterministic(settings: Settings) -> None:
