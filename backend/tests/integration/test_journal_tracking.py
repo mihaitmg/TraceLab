@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from tracelab.config import Settings
+from tracelab.trace.engine import TraceEngine
 
-from .heap_trace import heap_trace
+from .heap_trace import HeapTrace, heap_trace
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("no_leftovers")]
 
@@ -106,3 +109,142 @@ def test_one_line_loop_index_is_never_judged_before_it_is_set(settings: Settings
     run = heap_trace("journal_one_line_loop_index.c", settings)
     assert run.completed.exit_code == 0
     assert run.warnings("out_of_bounds") == []
+
+
+# --------------------------------------------------------------------------- previously untracked
+def test_runtime_sized_and_returned_blocks_are_tracked(settings: Settings) -> None:
+    run = heap_trace("journal_runtime_sizes.c", settings)
+    assert run.completed.exit_code == 0
+    assert all(run.heap(s).untracked_blocks == 0 for s in run.snapshots)
+    assert run.verdicts() == {"complete"}
+
+    (leak,) = run.leaks
+    assert (leak.line, leak.expression, leak.leak_kind) == (run.line("c = NULL;"), "c", "definite")
+    assert leak.allocation is not None
+    assert (leak.allocation.line, leak.allocation.size) == (run.line("char *c = malloc"), 8)
+
+    returned = {
+        n.allocation.line: n.allocation.size
+        for s in run.snapshots
+        for n in s.graph.nodes
+        if n.allocation is not None and n.type == "struct Node"
+    }
+    assert returned == {run.line("return malloc(sizeof(struct Node));"): 16}
+
+    after = next(s for s in run.snapshots if s.line == run.line('printf("%s %d\\n"'))
+    stats = run.heap(after)
+    assert (stats.total_allocs, stats.total_frees) == (3, 1)
+    assert (stats.total_allocated_bytes, stats.total_freed_bytes) == (32, 8)
+
+
+def test_realloc_lifecycle_is_exact(settings: Settings) -> None:
+    run = heap_trace("journal_realloc.c", settings)
+    assert run.completed.exit_code == 0
+    assert "1\n" in run.stdout
+    assert run.leaks == []
+    assert run.verdicts() == {"complete"}
+
+    moved = run.line("p = realloc(p, 4096);")
+    at = next(i for i, s in enumerate(run.snapshots) if s.line == moved)
+    after_move = run.snapshots[at + 1]
+    old = after_move.stack_frames.locals["old"]
+    (card,) = [n for n in after_move.graph.nodes if n.id == old]
+    assert (card.status, card.freed_via) == ("freed", "realloc")
+
+    # (allocs, frees, allocated bytes, freed bytes) after each realloc line.
+    expected = {
+        "p = realloc(p, 24);": (2, 1, 44, 20),  # in place: a free and an allocation
+        "p = realloc(p, 4096);": (4, 2, 4160, 44),
+        "struct Rec *q = realloc(p, huge);": (4, 2, 4160, 44),  # failed: nothing changed
+        "p = realloc(q, 0);": (4, 3, 4160, 4140),
+    }
+    for text, totals in expected.items():
+        i = next(i for i, s in enumerate(run.snapshots) if s.line == run.line(text))
+        stats = run.heap(run.snapshots[i + 1])
+        got = (
+            stats.total_allocs,
+            stats.total_frees,
+            stats.total_allocated_bytes,
+            stats.total_freed_bytes,
+        )
+        assert got == totals, text
+    last = run.heap(run.snapshots[-1])
+    assert (last.total_frees, last.live_bytes) == (4, 0)
+    assert run.exit_report().lost_blocks == 0
+
+
+def test_libc_owned_blocks_are_tracked_and_freed(settings: Settings) -> None:
+    long_line = "x" * 200
+    run = heap_trace("journal_libc_owned.c", settings, stdin=f"hi\n{long_line}\n")
+    assert run.completed.exit_code == 0
+    printed = [line.split() for line in run.stdout.splitlines()]
+    sizes = {i: int(size) for i, (_, size) in enumerate(printed)}
+    assert [name for name, _ in printed] == [
+        "strdup",
+        "strndup",
+        "getline",
+        "getline",
+        "asprintf",
+        "reallocarray",
+    ]
+    assert sizes[3] > sizes[2]  # the long line grew the buffer
+    live = [sizes[0], sizes[0] + sizes[1]]
+    live += [live[-1] + sizes[2], live[-1] + sizes[3]]
+    live += [live[-1] + sizes[4], live[-1] + sizes[4] + sizes[5]]
+
+    prints = [
+        s
+        for s in run.snapshots
+        if run.source.splitlines()[s.line - 1].lstrip().startswith("printf")
+    ]
+    assert [run.heap(s).live_bytes for s in prints] == live
+    assert all(run.heap(s).untracked_blocks == 0 for s in run.snapshots)
+    assert run.leaks == []
+    report = run.exit_report()
+    assert (report.lost_blocks, report.still_reachable_blocks) == (0, 0)
+
+
+def test_stdio_noise_is_not_user_heap(settings: Settings) -> None:
+    run = heap_trace("journal_stdio_noise.c", settings)
+    assert run.completed.exit_code == 0
+    assert "done\n" in run.stdout
+    assert all(s.memory_warnings == [] for s in run.snapshots)
+    assert all(run.heap(s).live_blocks == 0 for s in run.snapshots)
+    assert run.heap(run.snapshots[-1]).total_allocs == 0
+    report = run.exit_report()
+    assert report.model_dump(exclude={"blocks"}) == dict.fromkeys(
+        report.model_dump(exclude={"blocks"}), 0
+    )
+    assert report.blocks == []
+
+
+def test_oob_on_runtime_sized_blocks(settings: Settings) -> None:
+    run = heap_trace("journal_oob_runtime.c", settings, stdin="5\n")
+    assert run.completed.exit_code == 0
+    found = sorted((w.line, w.expression, w.index, w.length) for w in run.warnings("out_of_bounds"))
+    assert found == [
+        (run.line("d[4] = 'x';"), "d[4]", 4, 4),
+        (run.line("b[n] = 1;"), "b[n]", 5, 5),
+    ]
+
+
+# --------------------------------------------------------------------------- presets
+PRESETS = Path(__file__).resolve().parents[3] / "frontend" / "src" / "presets" / "c"
+PRESET_WARNINGS: dict[str, list[tuple[str, str]]] = {
+    "leak_and_uaf.c": [
+        ("leak", "kept = NULL;"),
+        ("use_after_free", "int stale = gone->id;"),
+    ],
+}
+"""Expected ``(kind, line text)`` warnings per preset (M14's); every other preset has none."""
+
+
+@pytest.mark.parametrize("preset", sorted(p.name for p in PRESETS.glob("*.c")))
+def test_presets_still_trace_cleanly(settings: Settings, preset: str) -> None:
+    source = (PRESETS / preset).read_text()
+    run = HeapTrace(source, list(TraceEngine(settings).run(source)))
+    assert run.completed.exit_code == 0
+    found = sorted({(w.kind, w.line) for s in run.snapshots for w in s.memory_warnings})
+    expected = sorted((kind, run.line(text)) for kind, text in PRESET_WARNINGS.get(preset, []))
+    assert found == expected
+    assert run.verdicts() <= {"complete", "inconclusive"}
