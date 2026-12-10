@@ -339,7 +339,7 @@ nothing while a trace is loaded, because the editor is read-only. None of them t
 TraceLab compiles and executes whatever C code it receives. That is its purpose, so the
 container is treated as a hostile-code sandbox:
 
-- **Non-root, read-only container.** The service runs as uid 1001 with a read-only
+- **Non-root, read-only container.** The service runs as uid 10001 with a read-only
   root filesystem, `cap_drop: ALL` and `no-new-privileges`. The only place an
   executable can be written is a `nosuid,nodev` tmpfs.
 - **Custom seccomp profile.** It is Docker's default profile (pinned upstream
