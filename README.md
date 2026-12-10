@@ -38,17 +38,28 @@ one that calls it `AVLNode`.
 
 - **Fast step-by-step tracing.** The GDB/MI transport is a custom non-blocking pipe
   with tokenized commands and batched expression evaluation. A 24-node AVL insertion
-  trace (about 1,950 recorded stops) takes about 5 seconds; the test suite fails it past
+  trace (about 2,500 recorded stops) takes about 5 to 6 seconds; the test suite fails it past
   20 seconds (25 on CI or under coverage), far below the minutes a per-step sleep costs.
 - **Step into or over.** In `into` mode, library frames (`malloc`, `printf`, glibc
   internals, system headers) are left automatically with `-exec-finish`, so only your
-  code is recorded.
+  code is recorded. A call left on a line after another call returns (`use(make())`) is
+  still stepped into.
 - **Scope-aware locals.** A variable is only shown once its declaration has run and
   while execution is inside its `{ ... }` block. GDB itself lists every local from the
   function prologue on, garbage values included.
 - **Heap lifecycle.** Each block moves through `ALLOCATED`, then `FREED` (still drawn
   with `[FREED]`, or `[FREED · DANGLING]` while something points at it), then `PURGED`.
   Blocks released through glibc's tcache are detected from allocator metadata.
+- **Live leak detection.** The step that drops the last reference to a heap block raises
+  an orange `Memory leak` warning on that exact line (a discarded return value is blamed
+  on the caller's call line), naming where the block was allocated and who held it last.
+  The lost block stays on the canvas as a `[LEAKED]` card, and blocks reachable only from
+  it are tagged `indirect`. A block kept alive only by a global, a function-scope
+  `static` or an interior pointer is never reported.
+- **Heap accounting.** Every step carries the tracked live bytes, the peak, the leaked
+  bytes and the alloc/free totals: a heap readout in the execution bar and a heap track
+  under the timeline (live in emerald, leaked in orange, a tick per leak). When `main`
+  returns, the run ends with a Memcheck-style split: still reachable, possibly lost, lost.
 - **Two graph views.**
   - *Physical memory*: SVG struct cards with one row per field, `⏚ NULL` ground
     symbols and floating pointer badges (`head ↓`).
@@ -67,9 +78,10 @@ one that calls it `AVLNode`.
   breakpoints, then continue, reverse continue or run to the cursor through the recorded
   trace. A breakpoint in a recursive function stops once per activation, and breakpoints
   follow their statements while you edit. Hits are ticked on the timeline.
-- **Execution heatmap and unreached blocks.** A gutter strip shows how often each line
-  has run up to the current step, and blocks with no recorded stop are dimmed once the
-  run has finished.
+- **Execution and allocation heatmaps, unreached blocks.** A gutter strip shows how often
+  each line has run up to the current step; the *Heat: Steps | Allocations* toggle swaps
+  it for the heap bytes a Memcheck audit of the code on screen charged to each line.
+  Blocks with no recorded stop are dimmed once the run has finished.
 - **Inline and hover values.** The active line ends with the values it reads
   (`arr[j] = 43 · j = 2 · pivot = 19`), and hovering a variable shows its value in the
   frame that runs that function, including a caller picked in the call stack.
@@ -89,8 +101,9 @@ one that calls it `AVLNode`.
   replay it later without the backend. Imports are validated strictly, and a refused file
   leaves the loaded trace untouched.
 - **Valgrind Memcheck audit.** One click gives leak categories (definitely, indirectly
-  or possibly lost, still reachable), invalid reads and writes, editor markers and
-  click-to-jump stack frames.
+  or possibly lost, still reachable), invalid reads and writes, editor markers,
+  click-to-jump stack frames (including the *alloc'd at* / *free'd at* stacks of each
+  error) and an *Allocation sites* table of the heap cost per source line.
 - **Hardened by default.** Programs run in a non-root, read-only container with no
   capabilities, a custom seccomp profile, `prlimit` resource caps, and a bounded
   session registry. See [docs/security.md](docs/security.md).
@@ -138,7 +151,7 @@ flowchart LR
     HTTP["POST /api/audit"] --> VG["Valgrind Memcheck runner"]
   end
   Store -- "start request" --> WS
-  WS -- "v4 snapshots" --> Store
+  WS -- "v5 snapshots" --> Store
   Audit -- "audit request" --> HTTP
 ```
 
@@ -257,8 +270,9 @@ date.
      graph. *Re-Layout / Center* re-frames the canvas, and its dropdown overrides the
      automatic layout (Auto, Hierarchical, Organic, Circular).
    - *Memory audit*: runs Valgrind Memcheck on the current source and stdin. It shows a
-     verdict, leak categories, the heap balance and diagnostics grouped by kind.
-     Clicking a stack frame jumps to that line in the editor.
+     verdict, leak categories, the heap balance, the allocation sites table and
+     diagnostics grouped by kind, each with its stack and its auxiliary stacks. Clicking
+     a frame or a site jumps to that line in the editor.
 
 ## Real-time memory hazard diagnostics
 
@@ -269,6 +283,7 @@ heap and bounds state it will actually see. The verdict arrives with the next st
 | --- | --- | --- |
 | **Use-after-free** (error) | A dereference (`p->f`, `*p`, `p[i]`) through a pointer whose block was released by an observed `free()`, or whose bytes carry glibc tcache metadata | Banner at the bottom of the editor (click to jump), rose gutter marker |
 | **Out-of-bounds** (warning) | A subscript outside `[0, length)` when the length is *proven*: DWARF dimensions of a fixed array, or the byte size captured when the heap block was allocated | Banner, amber gutter marker |
+| **Memory leak** (orange) | The line just executed dropped the last reference to a *tracked* heap block (one whose `malloc` / `calloc` / `realloc` size was captured). `indirect` when the block is reachable only from another block lost on the same step | Banner, orange gutter marker, `[LEAKED]` card, timeline tick |
 | `dangling` | A local that holds the address of a freed or purged block | Hazard tag on the local in *Locals* |
 | `uaf_read` / `oob_read` | A local that received a value read from freed or out-of-bounds memory. The tag stays until the variable is assigned again or its frame returns | Hazard tag on the local in *Locals* |
 
@@ -278,6 +293,15 @@ involved. Inferred buffer lengths are good enough to draw a buffer but never pro
 out-of-bounds verdict, so the live warnings have no false positives from guessed
 lengths. Valgrind still catches what the live analysis cannot follow (see
 [Known limits](#known-limits)).
+
+Leak verdicts are just as conservative. The heap readout says when a step gave none:
+
+| Leak check | Meaning |
+| --- | --- |
+| `complete` | Every tracked block was judged; leaks on this step are reported |
+| `truncated` | The pointer graph went past the node cap, so verdicts pause |
+| `inconclusive` | A word that could hide a pointer could not be read (an untracked container, a struct value in flight, a scan over budget) |
+| `untracked` | Code ran that may free memory out of the trace's sight (an `over`-mode call, `(*fp)(p)`, an unrecognised `free(...)` or `realloc`, `free` / `malloc` in a loop on one line, `getline(&line, …)`, a freeing callback or thread handed to a library call, a one-line function with two calls), so leak checks stop for the rest of the trace |
 
 ## Keyboard shortcuts
 
@@ -397,6 +421,8 @@ The backend reads `TRACELAB_*` environment variables
 | `TRACELAB_SESSION_TIMEOUT_SEC` | `60` | Wall-clock budget of one trace |
 | `TRACELAB_STEP_INACTIVITY_TIMEOUT_SEC` | `3` | Longest a single step may run (catches infinite loops on one line) |
 | `TRACELAB_VALGRIND_TIMEOUT_SEC` | `8` | Wall-clock budget of one audit |
+| `TRACELAB_LEAK_SCAN_MAX_BYTES` | `262144` | Raw bytes one step may read to confirm a leak (globals plus blocks the crawl could not decode); over it the step is `inconclusive` |
+| `TRACELAB_MAX_LEAKED_CARDS` | `8` | Newest leaked blocks drawn on the canvas |
 | `TRACELAB_ALLOWED_ORIGINS` | `[]` | Extra browser origins as a JSON list (same-origin is always allowed) |
 | `TRACELAB_STATIC_DIR` | unset | Serve the built frontend at `/` (set in the image) |
 
@@ -415,14 +441,19 @@ Docker and `make` variables: `TRACELAB_PORT` (host port, default `8080`),
   (`*(p + i)`), interior pointers and casts of expressions are not followed.
 - Inspection is capped to keep traces responsive: 256 array elements, 16×16 matrices,
   48 graph nodes, 5,000 steps.
-- Valgrind auxiliary stacks (`Block was alloc'd at` / `free'd at`) are not parsed into
-  frames yet. The text line is kept.
+- Live leak detection covers *tracked* blocks only: an allocation whose size is a call
+  (`malloc(strlen(s) + 1)`), `return malloc(...)`, `strdup` and allocations passed as
+  arguments are drawn but neither counted in bytes nor judged (the allocator journal is
+  M15). `over` mode turns leak checks off after the first stepped-over user call, and
+  `exit()`, a crash or a timeout gives no exit heap report. The heap bytes count only
+  tracked blocks; the readout's `untracked` blocks are not in them.
 - C types are not part of the recording, so the bit inspector's width is your choice.
   It warns when the value does not fit that width or is an integer beyond 2^53 (already
   rounded on the wire). Values recorded as `∞` cannot be inspected.
 - Dimmed blocks mean *no recorded stop*, not *unreachable*: calls made from library code
   (a `qsort` comparator) and every call in `over` mode leave no stops.
-- Recordings open single-file programs only, made with the same wire schema (v4).
+- Recordings open single-file programs only. Wire schema v5 recordings open as they are;
+  v4 recordings are upgraded on import and show "Heap not recorded".
 - Editor IntelliSense is static analysis of the one buffer being edited. Macros are not
   expanded, so types or declarations produced by a macro are not followed. A cast in a
   member receiver (`((Node *)p)->`) does not resolve. The C library catalog has 447
@@ -435,7 +466,8 @@ Docker and `make` variables: `TRACELAB_PORT` (host port, default `8080`),
 ## Further reading
 
 - [docs/architecture.md](docs/architecture.md): the execution, inspection and Valgrind
-  pipelines, the v4 wire contract, the memory-safety analyzer, the frontend stores, the
+  pipelines, the v5 wire contract, the memory-safety analyzer, live leak detection, the
+  frontend stores, the
   array model, the graph layout engine, the editor overlays and the recording format.
 - [docs/security.md](docs/security.md): the threat model, seccomp, `prlimit`, container
   hardening and the session registry.

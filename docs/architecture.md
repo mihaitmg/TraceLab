@@ -1,8 +1,8 @@
 # TraceLab Architecture
 
 This document describes how a C program travels from the editor to the screen: the
-backend execution, inspection and Valgrind pipelines, the v4 wire contract between them,
-the real-time memory-safety analyzer, the frontend state, array and graph models, the
+backend execution, inspection and Valgrind pipelines, the v5 wire contract between them,
+the real-time memory-safety analyzer, live leak detection and heap accounting, the frontend state, array and graph models, the
 editor overlays, the recording file format, and the static demo build.
 Security controls are covered in [security.md](security.md); the reasoning behind
 individual decisions is recorded milestone by milestone in [PROGRESS.md](PROGRESS.md).
@@ -21,8 +21,9 @@ individual decisions is recorded milestone by milestone in [PROGRESS.md](PROGRES
    - [3.7 Inspection passes](#37-inspection-passes)
    - [3.8 Heap lifecycle](#38-heap-lifecycle)
    - [3.9 Real-time memory-safety analyzer](#39-real-time-memory-safety-analyzer)
-   - [3.10 Valgrind Memcheck pipeline](#310-valgrind-memcheck-pipeline)
-4. [Wire contract v4](#4-wire-contract-v4)
+   - [3.10 Live leak detection](#310-live-leak-detection)
+   - [3.11 Valgrind Memcheck pipeline](#311-valgrind-memcheck-pipeline)
+4. [Wire contract v5](#4-wire-contract-v5)
 5. [Frontend](#5-frontend)
    - [5.1 Module map](#51-module-map)
    - [5.2 Trace client](#52-trace-client)
@@ -79,7 +80,7 @@ sequenceDiagram
   GDB->>INF: exec via prlimit wrapper
   loop every user-visible stop
     ENG->>GDB: frames, variables, batched evaluations
-    ENG-->>WS: ExecutionSnapshot (schema v4)
+    ENG-->>WS: ExecutionSnapshot (schema v5)
     WS-->>UI: snapshot frame
     ENG->>GDB: -exec-step / -exec-next (+ -exec-finish out of libc)
   end
@@ -105,10 +106,10 @@ the MI grammar parser (`pygdbmi.gdbmiparser`) is used. Tooling: `uv`, `ruff`,
 | `sandbox/` | Workspaces, compilation, rlimits, process-group teardown | `workspace.py`, `compiler.py`, `limits.py` |
 | `gdb/` | MI transport, value parsing, session budgets, stepping, frames | `mi_transport.py`, `mi_values.py`, `session.py`, `stepper.py`, `frames.py`, `evaluator.py`, `inferior_tty.py` |
 | `dwarf/` | Type and symbol queries through GDB | `type_resolver.py`, `ptype_parser.py`, `symbols.py` |
-| `analysis/` | Pure syntactic analysis of the C source (no GDB) | `c_source.py`, `declarations.py`, `scope_filter.py`, `index_cursors.py`, `matrix_access.py`, `buffer_bounds.py`, `value_origins.py`, `index_forest.py`, `memory_access.py`, `pointer_usage.py` |
-| `heap/` | Null guards, address windows, heap ledger, tcache detection | `address_space.py`, `lifecycle.py`, `tcache.py` |
-| `inspect/` | Snapshot passes over one stop | `classifier.py`, `arrays.py`, `pointer_crawler.py`, `logical_graph.py`, `graph_semantics.py`, `memory_safety.py`, `snapshot_builder.py` |
-| `valgrind/` | Memcheck runner and parsers | `runner.py`, `xml_parser.py`, `text_summary.py`, `report.py` |
+| `analysis/` | Pure syntactic analysis of the C source (no GDB) | `c_source.py`, `declarations.py`, `scope_filter.py`, `index_cursors.py`, `matrix_access.py`, `buffer_bounds.py`, `value_origins.py`, `index_forest.py`, `memory_access.py`, `pointer_usage.py`, `heap_effects.py` |
+| `heap/` | Null guards, address windows, heap ledger and counters, tcache detection, pure reachability | `address_space.py`, `lifecycle.py`, `accounting.py`, `tcache.py`, `reachability.py` |
+| `inspect/` | Snapshot passes over one stop | `classifier.py`, `arrays.py`, `pointer_crawler.py` (`crawl_state.py`, `crawl_reads.py`), `logical_graph.py`, `graph_semantics.py`, `memory_safety.py`, `allocation_tracker.py`, `exactness_gate.py`, `inferior_layout.py`, `leak_evidence.py`, `leak_detector.py`, `leak_exit.py`, `snapshot_builder.py` |
+| `valgrind/` | Memcheck runner and parsers | `runner.py`, `xml_parser.py`, `text_summary.py`, `callgrind.py`, `xtree_memory.py`, `report.py` |
 | `trace/` | Engine, async bridge, session registry | `engine.py`, `runner.py`, `registry.py` |
 | `contracts/` | Wire models and JSON Schema export | `snapshot.py`, `protocol.py`, `audit.py`, `schema.py` |
 | `api/` | App factory, routes, guards | `app.py`, `ws_trace.py`, `routes_audit.py`, `routes_health.py`, `guards.py`, `services.py` |
@@ -193,7 +194,10 @@ event and its processes; nothing ever reaches into another session.
    its `free()` ran, and lets memory accesses be judged against the state they will see.
 5. **Completion.** When the stepper reports termination (or `main` returned into libc),
    `run_to_exit()` deletes breakpoints and continues so final output is flushed; the
-   engine yields `CompletedEvent(total_steps, exit_code, signal, stdout_delta)`.
+   engine yields `CompletedEvent(total_steps, exit_code, signal, stdout_delta,
+   heap_exit)`. When `main` returned normally, the process is still alive in the C
+   runtime, so the leak detector builds the exit heap report
+   ([§3.10](#310-live-leak-detection)) *before* `run_to_exit()`.
    `TraceAbort` subclasses become `ErrorEvent`s (`TimeoutError`, `StepLimitExceeded`,
    `DebuggerError`); cancellation ends the stream silently.
 
@@ -240,6 +244,20 @@ with a `selectors` loop over non-blocking pipes:
   left with `-exec-finish`. When that lands back in the middle of the line it started
   from, the original step command is re-issued, so the rest of the line, including a
   second user call on it, still runs. At most 64 hops per step.
+- **Returns in `into` mode.** GDB finishes a line with the stepping mode of the frame
+  that started the command, so a plain step out of a callee that returned mid-line would
+  step *over* every later user call on that line (`use(make())` would never enter
+  `use`). Stepping off a function's closing brace therefore runs `-exec-finish` to the
+  caller and re-issues the step from the caller's line. The value `-exec-finish` reports
+  is kept as `Stepper.transit` while it is still in flight at the caller's closing brace
+  (`return f(x);`), because it then lives only in the return register; the leak detector
+  treats it as a root. A one-line function whose line holds a user call
+  (`{ return make(x); }`) is finished as well, and if that line could still run another
+  user call, `Stepper.unseen` says so and the heap ledger turns inexact. No stop is ever
+  reported mid-line.
+- `returned_from_main` is set when a step from `main` reaches the C runtime frame it
+  returns to (named, or unnamed without a line on a stripped libc; never a
+  `signal-received` stop).
 - Reaching the libc entry frames (`__libc_start_call_main`, `__libc_start_main`, `exit`,
   …) means `main` has returned.
 
@@ -283,13 +301,14 @@ pass is wrapped in a guard: an exception drops only that pass's output, while
 
 | Pass | Module | Output |
 | --- | --- | --- |
-| 0. Allocation results | `memory_safety.py` | Proven byte sizes of blocks allocated by the line just executed |
+| 0. Allocation results | `allocation_tracker.py` | Proven byte sizes and allocation sites of blocks allocated (or moved by `realloc`) by the line just executed, recorded in the heap ledger |
 | 1. Classify | `classifier.py` | Scope-filtered locals sorted by type shape; pointers null-guarded; stack addresses of fixed arrays and structs resolved in one batch; caller locals |
 | 2. Arrays | `arrays.py` | 1D arrays, compound (struct) arrays, fixed `T[R][C]` matrices, `T **` row-pointer matrices, struct pointer tables; each with `active_indices`, `access` and `frame_depth` |
 | 3. Pointer crawl | `pointer_crawler.py` | BFS over the struct graph, one batched round trip per level; freed blocks replayed from the ledger, never dereferenced; buffers owned by structs (`s->data`) |
 | 4. Logical projection | `logical_graph.py`, `graph_semantics.py` | `G = (V, E)` from vertex tables, adjacency lists or index forests; variable roles (vertex, metric, traversal pointer) |
 | 5. Value origins | `value_origins.py` | `x = arr[expr]` loads resolved to a slot |
 | 6. Memory safety | `memory_safety.py` | `memory_warnings` and per-local `hazards` |
+| 7. Leak pass | `leak_detector.py` | `leak` warnings, `heap: HeapStats` and the leaked cards ([§3.10](#310-live-leak-detection)) |
 
 **DWARF type resolution** (`dwarf/type_resolver.py`). Each distinct type spelling costs
 at most one `ptype` round trip per session. `ptype_parser.py` extracts the canonical
@@ -350,8 +369,10 @@ the session.
 
 ```text
 ALLOCATED ──free() observed──▶ FREED ──no longer referenced, later step──▶ PURGED
-    ▲                            │                                            │
-    └──── allocator returns the same address on the line just executed ◀─────┘
+  │   ▲                          ▲                                            │
+  │   └── allocator returns the same address on the line just executed ◀─────┘
+  │                              │
+  └─last reference dropped─▶ LEAKED ──free() observed (verdict was wrong)
 ```
 
 - `record_pending_frees()` evaluates each `free(expr)` argument on the line about to run
@@ -366,9 +387,54 @@ ALLOCATED ──free() observed──▶ FREED ──no longer referenced, later
   missed (`freed_via: "tcache"`).
 - When an allocator hands a released address out again, the old entry is dropped
   (`forget`) or restarted (`reallocate`), so the new owner is not reported as dangling.
-- Allocated blocks no longer reached from any root are kept for
+- Allocated blocks no longer reached from any root are kept on the canvas for
   `orphan_retention_steps` (3) stops, because function epilogues briefly drop the only
-  reference; after that they are leaks, which the Valgrind audit reports.
+  reference; whether such a block is lost is decided by the leak pass, not by the
+  crawler.
+- `LEAKED` is terminal. The one way out is an observed `free()` of a leaked block, which
+  proves the verdict wrong: the block becomes `FREED`, its bytes leave `leaked_bytes`
+  and a `logger.warning` records the event.
+
+**Accounting.** The ledger is the single owner of proven block sizes, allocation sites
+and the heap counters (`heap/accounting.py`). `AllocationTracker`
+(`inspect/allocation_tracker.py`) evaluates, before a line runs, the byte size of every
+`lvalue = malloc / calloc / realloc (...)` whose size is side-effect free (and the old
+pointer of a `realloc`), in one batch; at the next stop it reads the pointers the line
+stored and calls `record_allocation(address, size, AllocationSite)`. Such a block is
+*tracked*. A block the crawler merely reaches (an allocation whose size is a call, a
+`return malloc(...)`, `strdup`) is *untracked*: it is drawn, never counted in bytes and
+never judged. Out-of-bounds checks read proven sizes from the ledger
+(`proven_size`), so there is one store of sizes.
+
+- `realloc` counts as one free plus one allocation, as Memcheck counts it: the old block
+  becomes `FREED` (`freed_via: "realloc"`) and the returned address starts a fresh
+  lifecycle, even when it did not move.
+- `stats(leak_check)` builds the `HeapStats` sent on every snapshot: live bytes and
+  blocks (leaked blocks are still allocated memory, so they count there and in
+  `leaked_bytes`), totals of allocations and frees, the peak (measured at stop
+  granularity) and `untracked_blocks`, the number of drawn blocks missing from every byte
+  counter.
+
+**Exactness gate.** `HeapLedger.exact` starts `True` and turns `False` for the rest of the
+session, keeping the first reason, as soon as code runs that the trace cannot observe,
+because a `free` may then be missing:
+
+| Cause | Detected by |
+| --- | --- |
+| `over` mode steps over a line with a user call | `CSourceIndex.has_user_call` |
+| A line calls through an expression, `)(`, as in `(*fp)(p)` | `analysis/heap_effects.calls_through_expression` |
+| A `free(...)` argument could not be evaluated, or a `free` / `realloc` / `reallocarray` call the capture does not recognise | `record_pending_frees`, `ExactnessGate` |
+| A `realloc` whose old pointer could not be captured, or whose result was not observed or could not be resolved | `AllocationTracker` |
+| Allocator calls inside a loop on one line (`for (...) free(rows[i]);`): they run an unknown number of times in one step, so their allocations are not captured either | `heap_effects.repeats_heap_calls` |
+| A callback that may free (a user function whose body, through its user calls, frees, reallocates, calls through an expression or calls a library function outside `NEVER_RELEASES`), `free` itself, or a function pointer variable, handed to library code that runs it unseen: `tdestroy(root, release)`, `pthread_create(&t, NULL, worker, arg)`. Read-only `qsort` comparators keep the ledger exact | `heap_effects.handed_to_untraced_calls`, `releasing_functions` |
+| `&p` of a variable whose type is not a plain scalar (or is unknown, such as a global) handed to a library call outside `NEVER_RELEASES`, which may replace the pointer: `getline(&line, &cap, f)` | `ExactnessGate` (frame variable types) |
+| A tracked block carries tcache metadata (freed out of sight) | `pointer_crawler.py` |
+| An allocator returns an address the ledger still holds as a live tracked block, which proves a missed free (a backstop for any gap above) | `HeapLedger.record_allocation` |
+| A one-line function's line may run another user call after a callee returned into it | `Stepper.unseen` |
+
+The line-level checks live in `inspect/exactness_gate.py` and run before each step,
+together with the allocation capture. While the ledger is inexact, accounting continues on the observed events, every step
+reports `leak_check: "untracked"` and no leak is reported.
 
 ### 3.9 Real-time memory-safety analyzer
 
@@ -438,7 +504,106 @@ program, has no next stop to report it (the Valgrind audit still does). `free(p)
 x = p->v;` on one line is missed. Pointer arithmetic (`*(p + i)`), interior pointers and
 casts of expressions are not followed.
 
-### 3.10 Valgrind Memcheck pipeline
+### 3.10 Live leak detection
+
+The leak pass (`inspect/leak_detector.py`) runs after the other inspection passes on every
+stop and answers one question: is every tracked live block still reachable? A block that
+is not is reported once, as a `leak` `MemoryWarning` on the line that dropped its last
+reference. The rule that binds every choice below: **no false positives**. When a verdict
+cannot be proven, the step says so (`leak_check`) and reports nothing.
+
+**Verdict gates.** A step is judged only when all of these hold; otherwise it reports the
+first failing state and emits no leak:
+
+| `leak_check` | Condition that fails |
+| --- | --- |
+| `untracked` | The ledger is exact ([§3.8](#38-heap-lifecycle)) |
+| `truncated` | The crawl was not cut by `max_graph_nodes` |
+| `inconclusive` | No visible stack aggregate hides a pointer behind a nested struct or union member, or a type whose layout `ptype` could not resolve (`TypeResolver.pointer_nesting`) |
+| `inconclusive` | The raw scan fits `leak_scan_max_bytes` (256 KiB) and every range reads |
+| `inconclusive` | No reached container whose words nobody could read may hold a pointer (see *Suspect words*) |
+| `inconclusive` | The pass raised: it is logged and the raw-word cache dropped (`TraceAbort` still propagates) |
+
+Only `complete` steps emit leaks and advance each block's `last_reachable_step`.
+
+**Evidence tiers, cheapest first** (`inspect/leak_evidence.py`, `heap/reachability.py`):
+
+| Tier | Source | Cost |
+| --- | --- | --- |
+| E1 | Scalar and pointer values of every visible variable, leaf and cached callers, plus a value in flight from a returning callee (`Stepper.transit`) | None: already in `FrameSnapshot` |
+| E2 | Words the pointer crawl decoded per container: pointer and integer fields, table slots, pointer-array items, each container with a `complete` flag. Words of a tracked live block are its *contents*; words of any other container (a stack or data struct, an untracked block) are roots | None: already in `CrawlResult.decoded` |
+| E3 | Address-like elements of the inspected arrays | None: already in `ArraySnapshot` |
+| E4 | Raw words of `[&__data_start, &_end)`: `.data` then `.bss`, every global and function-scope `static` | Raw read, candidate steps only |
+| E5 | Raw words of *opaque* tracked blocks: not completely decoded by E2, or whose type does not span the whole allocation | Raw read, candidate steps only; cached per block |
+
+A word `w` reaches block `b` iff `b.start <= w < b.start + max(b.size, 1)`, so interior
+pointers (`text += 2`, `buffer + 8`) keep a block alive. `reach()` is a pure BFS over a
+sorted interval index: roots first, then the contents of every block reached.
+
+- **The fast path.** When E1 to E3 (plus cached E5 words) reach every tracked block, the
+  step is `complete` and the pass sends **zero** debugger commands. The 24-node AVL
+  trace takes this path on every step and sends no memory read.
+- **Candidate steps.** When some block stays unreached, the pass issues **one**
+  `read_memory_many` batch of `-data-read-memory-bytes` commands: E4 plus every opaque
+  block whose words are not cached. The layout probe (`sizeof(void *)`, `&__data_start`,
+  `&_end`; `inspect/inferior_layout.py`) and the `sizeof` of each crawled type are
+  memoised setup, sent lazily in one `evaluate_many` on the first candidate step that
+  needs them. Over budget, or if any range fails, nothing is judged (`inconclusive`).
+  Words are split with the measured word size and the host byte order, so nothing
+  assumes an ISA.
+- **The E5 cache** (`RawWordCache`) is dropped whenever the call stack changed, the line
+  just executed contains `return`, closes its function, or may write heap memory
+  (`heap_effects.may_mutate_heap`); a block leaves it when it is released.
+
+**Suspect words.** A block can also be held by memory nobody decoded: an untracked heap
+table, a struct field typed `void *`, a pointer array beyond the element cap. After the
+second reach, if blocks are still unreached, the pass looks for *suspects*: words that
+may point into such memory. Typed suspects are E1/E3 values and E2 field targets whose
+declared type may point at pointers (`T **`, `void *`, a struct holding pointers, a
+struct whose layout is unknown); untyped suspects are E4 words and raw E5 words. A suspect
+counts only when it is not inside a tracked block, not a stack address and lies in the
+`ContainerZone`: the brk heap `[&_end, &_end + RLIMIT_AS)` (the inferior's address-space
+limit bounds how far it can grow, and randomisation is off; without `prlimit` the program
+inherits the debugger's limit, and the zone uses that one, `sandbox/limits.inferior_address_space_bytes`) or the
+shared-library / `mmap` window below the stack (glibc's big blocks). If a suspect lands in
+memory with no complete decoded entry, the step is `inconclusive`. Text read as a word
+(`"walk"` is `0x6b6c6177`) falls between the two ranges and never passes for a pointer.
+
+**Attribution** (`_loss_site`). The leak line is the line executed since the previous
+stop, in that stop's function. When the previous leaf frame returned during the step
+(the previous call stack is not a prefix of the current one), it is instead the
+call-site line of the deepest surviving common frame, as recorded at the previous stop:
+a discarded return value (`make_node(4);`), a local dying at return (`drop_local();`) and
+an overwrite of a returned pointer (`spare = make_node(6);`) are all blamed on the
+caller's call line. The warning's `expression` is the *holder*, the expression that
+referenced the block at its last proof: the crawl path from a frame variable
+(`chain->next`, the shortest one) or the variable name. `last_reachable_step` lets the
+UI say when the loss happened inside a window of unjudged steps.
+
+**Leak kinds** (`leak_kinds`). Among the blocks lost on one step, a block pointed to
+(start or interior) by another newly lost block is `indirect`; otherwise it is
+`definite`. A group of lost blocks with no definite member (a cycle) promotes its
+lowest-address block. Each block gets exactly one warning.
+
+**Leaked cards.** Leaked blocks are drawn as `status: "leaked"` cards replayed from the
+ledger (their last observed fields and edges), with no memory read, for the rest of the
+trace. Only the `max_leaked_cards` (8) newest typed ones are drawn, and
+`LogicalGraphBuilder` ignores them.
+
+**Exit report** (`inspect/leak_exit.py`). When `main` returned normally, the detector
+categorises the tracked blocks still allocated the way Memcheck does. Roots are E4 only
+(the frames are gone); contents are the last stop's decoded words plus fresh E5 reads, in
+one batch under the same budget. A block reached from a start pointer is
+`still_reachable`, one reached only through interior pointers is `possibly_lost`, and the
+rest, together with every block already reported leaked, is `lost`. `exit()`, a crash, a
+timeout, an inexact ledger, a failed or over-budget scan, or a suspect landing in
+undecoded memory give `heap_exit: null`.
+
+**Cost.** Gathering E1 to E3 only re-reads the stop's own results. The pass adds at most
+one MI batch per step, and none on steps whose typed evidence reaches every block;
+`TypeResolver` may send one memoised `ptype` per new aggregate spelling per session.
+
+### 3.11 Valgrind Memcheck pipeline
 
 `run_memcheck(code, stdin, settings)` (`valgrind/runner.py`) is synchronous and
 self-contained; the audit route runs it on a registry worker under the same concurrency
@@ -462,11 +627,27 @@ bound as traces.
      still yields every complete record (at most 500). Any input declaring a DTD or
      entity is rejected outright.
    - In XML mode Valgrind suppresses its text `HEAP SUMMARY`, so exact heap totals come
-     from the xtree memory report (`text_summary.parse_xtree_totals`). That keeps the
-     audit to a single run.
+     from the xtree memory report. That keeps the audit to a single run.
    - Leak categories (`definitely`, `indirectly`, `possibly lost`, `still reachable`,
-     `suppressed`) come from loss records; diagnostics carry kind, `what`, `auxwhat`,
-     the stack with `is_user_code` frames, and `occurrences` from `<errorcounts>`.
+     `suppressed`) come from loss records; diagnostics carry kind, `what`, the stack with
+     `is_user_code` frames, `occurrences` from `<errorcounts>`, and `aux`: each
+     auxiliary note (`Address 0x… is 0 bytes inside a block of size 16 free'd`,
+     `Block was alloc'd at`) with the `<stack>` that follows it, if any. A record cut off
+     mid-write is dropped whole, so a truncated stack is never shown.
+   - **The xtree file.** `valgrind/callgrind.py` is a generic reader of the Callgrind
+     profile format (M16 reuses it): `events:` / `positions:` / `totals:` / `summary:`
+     headers, `fl=` / `fi=` / `fe=` / `fn=` / `cfi=` / `cfl=` / `cfn=` with `(id) name`
+     compression, `calls=` lines bound to the one cost line that follows, relative
+     positions and missing trailing costs. Blank lines never reset context and a malformed
+     line is skipped, so a cut-off report keeps every record before the cut.
+     `valgrind/xtree_memory.py` reduces it to the heap totals and to
+     `AuditResponse.heap_sites`: the heap cost charged to each user-source line, summed
+     per `(file, line)`. A *site* is a call from a user line into non-user code
+     (`printf` allocating its stream buffer, `strdup`) or a user line's own cost: Valgrind
+     hides the allocators it replaces, so `p = malloc(n)` shows as a cost of the line
+     itself, and its callee names are the allocator calls written on that line. Calls
+     between user functions are not sites; their cost is charged where the callee reaches
+     the allocator.
 5. **Report.** Valgrind's text log is empty in XML mode, so `report.py` renders the
    familiar human-readable report from the parsed results (it round-trips through the
    text parser), prefixed with Valgrind's own warnings stripped of PID prefixes and
@@ -474,7 +655,7 @@ bound as traces.
 6. `is_clean` holds when nothing timed out or crashed, there are no error records, no
    leaked bytes, and nothing is in use at exit.
 
-## 4. Wire contract v4
+## 4. Wire contract v5
 
 All models live in `backend/src/tracelab/contracts/` and inherit `WireModel`
 (`extra="forbid"`, defaults always serialized). `contracts/schema.py` emits one JSON
@@ -497,8 +678,8 @@ committed; `make contracts-check` fails CI on drift.
 
 | Event | Fields |
 | --- | --- |
-| `ExecutionSnapshot` (`event: "snapshot"`) | `schema_version: 4`, `step`, `line`, `source_file`, `call_stack` (outermost first), `arrays`, `graph`, `logical_graph`, `stack_frames`, `value_origins`, `memory_warnings`, `stdout_delta`, `status: "running"` |
-| `CompletedEvent` | `total_steps`, `exit_code`, `signal` (`SIGSEGV`, …), `stdout_delta` (output after the last snapshot) |
+| `ExecutionSnapshot` (`event: "snapshot"`) | `schema_version: 5`, `step`, `line`, `source_file`, `call_stack` (outermost first), `arrays`, `graph`, `logical_graph`, `stack_frames`, `value_origins`, `memory_warnings`, `heap: HeapStats` (`null` only in upgraded v4 recordings), `stdout_delta`, `status: "running"` |
+| `CompletedEvent` | `total_steps`, `exit_code`, `signal` (`SIGSEGV`, …), `stdout_delta` (output after the last snapshot), `heap_exit: HeapExitReport \| null` |
 | `ErrorEvent` | `error_type` (`ServerBusy`, `TimeoutError`, `StepLimitExceeded`, `DebuggerError`, `InvalidRequest`, …), `detail` |
 | `CompileErrorEvent` | `stderr` |
 
@@ -509,29 +690,39 @@ committed; `make contracts-check` fails CI on drift.
 | `ArraySnapshot` | `kind: "array" \| "matrix"`, `elements` (1D) or `rows` + `dimensions` (matrices; an `int **` row that is NULL or freed is `[]`), `is_compound`, `capacity`, `active_indices` (proven cursor → value), `access: MatrixAccess` (`row_var`, `row_val`, `col_var`, `col_val`, `target_repr`), `frame_depth` (index into `call_stack` of the owning frame) |
 | `CompoundElement` | One struct element of a value-struct array: scalar `fields`, `label`, `value`, `secondary`, `address` |
 | `GraphSnapshot` | Physical `nodes` and `edges`, plus `logical_graph` |
-| `GraphNode` | `id` (address or `vertex-i`), `type`, `c_type`, `label`, `fields`, `status`, `is_freed`, `is_dangling`, `pointers` (locals or `table[i]` slots pointing at it), `self_ref_order` (self-referential fields in declaration order), `freed_via: "free" \| "tcache"`, `freed_by` |
+| `GraphNode` | `id` (address or `vertex-i`), `type`, `c_type`, `label`, `fields`, `status: "active" \| "freed" \| "leaked"`, `is_freed`, `is_dangling`, `pointers` (locals or `table[i]` slots pointing at it), `self_ref_order` (self-referential fields in declaration order), `freed_via: "free" \| "tcache" \| "realloc"`, `freed_by`, `allocation: AllocationSite \| null` (tracked blocks), `leak: LeakSite \| null` (leaked blocks) |
 | `GraphEdge` | `source`, `target`, `label` (the real field name), `field_order_idx`, `directed`, `is_active_edge`, `active_metric_label` |
 | `LogicalGraphPayload` | `nodes`, `edges`, `is_forest` |
 | `StackFrames` | Leaf `locals` and `hazards`; `callers: CallerFrame[]` (outermost first: `depth`, `function`, `line` of the call site, `locals`, `hazards`) |
 | `LocalHazard` | `kind: "dangling" \| "uaf_read" \| "oob_read"`, `address`, `freed_via`, `line`, `expression` |
-| `MemoryWarning` | `kind: "use_after_free" \| "out_of_bounds"`, `access: "read" \| "write"`, `line`, `function`, `expression`, `pointer`, `address`, `freed_via`, `index`, `length`, `target` |
+| `MemoryWarning` | `kind: "use_after_free" \| "out_of_bounds" \| "leak"`, `access: "read" \| "write" \| null` (`null` only for `leak`), `line`, `function`, `expression` (for `leak`: the holder, or `block 0x…`), `pointer` (for `leak`: the holder's root variable), `address`, `freed_via`, `index`, `length`, `target`, and for `leak`: `allocation`, `leak_kind: "definite" \| "indirect"`, `last_reachable_step` |
+| `AllocationSite` | `line`, `function`, `size` (requested bytes), `step` (the stop that observed the allocation) |
+| `LeakSite` | `line` (the line that dropped the last reference), `function`, `step`, `kind`, `holder` |
+| `HeapStats` | `live_bytes`, `live_blocks`, `total_allocated_bytes`, `total_allocs`, `total_freed_bytes`, `total_frees`, `leaked_bytes`, `leaked_blocks`, `peak_bytes`, `untracked_blocks`, `leak_check: "complete" \| "truncated" \| "inconclusive" \| "untracked"`. Tracked blocks only |
+| `HeapExitReport` | `still_reachable_*`, `possibly_lost_*` and `lost_*` bytes and blocks, `blocks: ExitBlock[]` (`address`, `size`, `allocation`, `state`) |
 | `ValueOrigin` | `array`, `index` |
 
 ### Audit response and versioning
 
 `AuditResponse` carries `status` (`completed`, `compile_error`,
 `timeout`, `error`), `is_clean`, `compile_error`, `detail`, `exit_code`, `signal`,
-capped `stdout` / `stderr`, the rendered `log`, `heap_summary`, `leak_summary` and
-`errors: ValgrindDiagnostic[]` (each with `stack: ValgrindFrame[]`).
+capped `stdout` / `stderr`, the rendered `log`, `heap_summary`, `leak_summary`,
+`errors: ValgrindDiagnostic[]` (each with `stack: ValgrindFrame[]` and
+`aux: ValgrindAux[]`, a note's `text` with its own `stack`, which replaced v4's
+`auxwhat: string[]`) and `heap_sites: HeapSiteCost[]` (`file`, `line`, `function`,
+`callees`, current, total and freed bytes and blocks).
 
 **Versioning.** `SCHEMA_VERSION` is bumped whenever a snapshot field is added, removed or
-changes meaning; v4 added `memory_warnings` and the frames' `hazards`. The frontend
+changes meaning; v4 added `memory_warnings` and the frames' `hazards`, v5 the `heap`
+stats, leak warnings, leaked nodes, allocation sites and the exit report. The frontend
 (`api/contracts.ts`) checks only the discriminator and the version at run time, since the
 server validates every model before sending it. A snapshot of any other version raises
 `SchemaMismatchError` and is never rendered; the message says whether to restart the
 backend (older server) or reload the page (newer server). Recorded fixtures can predate a
 field, so newer fields are read through defensive helpers (`callerFrames`, `arrayDepth`,
-`memoryWarnings`, `scopeAt`).
+`memoryWarnings`, `scopeAt`). Live frames stay strict (a v4 backend still raises
+`SchemaMismatchError`); only recordings are upgraded, on import
+([§5.8](#58-recording-format)).
 
 ## 5. Frontend
 
@@ -546,16 +737,16 @@ Testing Library. Monaco and Cytoscape are split into their own chunks.
 | `api/` | `contracts.gen.ts` (generated), `contracts.ts` (friendly names, runtime guards), `traceClient.ts`, `auditClient.ts`, `endpoints.ts`, `recording.ts` (recording format v1: build, serialize, strict parse), `demoRecordings.ts` (static demo: recording URL and fetch) |
 | `lib/` | `cn.ts`, `demoMode.ts` (`IS_DEMO_MODE`, `REPOSITORY_URL`), `format.ts` (value classification), `cLexer.ts` (comment-, literal- and directive-aware C tokens with positions), `cCursor.ts` (lexical and directive context at a caret), `cDirectives.ts` (`#include` and `#define` scan) |
 | `session/` | `traceStore.ts`, `runFailure.ts` (terminal event or refused import → banner model), `navigation.ts`, `frames.ts`, `auditStore.ts`, `workspaceStore.ts`, `editorStore.ts`, `breakpoints.ts` (`(file, line)` lists, edit remapping), `sourceFiles.ts` (recorded file → editor buffer seam) |
-| `features/editor/` | `CodeEditor` (Monaco, read-only while a trace is loaded), `ReplayLock` (the *Replay* lock and *Edit source*), `monacoSetup.ts`, `theme.ts`, `decorations.ts` (one builder per layer), `useDecorationLayer`, `useBreakpointGutter`, `codeBlocks.ts`, `coverage.ts` (heat, unreached blocks), `inlineValues.ts`, `hoverValues.ts`, `useValueHover` (runtime value, else static declaration), `useEditorOverlays`, `editorOptions.ts`, `cProviders.ts` (completion and signature-help adapters), `useCIntellisense` |
+| `features/editor/` | `CodeEditor` (Monaco, read-only while a trace is loaded), `ReplayLock` (the *Replay* lock and *Edit source*), `monacoSetup.ts`, `theme.ts`, `decorations.ts` (one builder per layer), `useDecorationLayer`, `useBreakpointGutter`, `codeBlocks.ts`, `coverage.ts` (heat, unreached blocks), `inlineValues.ts`, `hoverValues.ts`, `useValueHover` (runtime value, else static declaration), `useEditorOverlays`, `HeatModeToggle` (*Heat: Steps \| Allocations*), `EditorCorner` (the toggle and `ReplayLock` in one top-right row), `editorOptions.ts`, `cProviders.ts` (completion and signature-help adapters), `useCIntellisense` |
 | `features/editor/intellisense/` | The Monaco-free C IntelliSense engine ([§5.9](#59-c-intellisense)): `types.ts`, `cLanguage.ts` (keywords), `tokenScan.ts`, `declarations.ts`, `symbolIndex.ts`, `scope.ts`, `memberAccess.ts`, `callContext.ts`, `libcCatalog.ts` (header list, symbol lookup, memoized signatures), `libcEntry.ts` (entry type and constructors), `libcDataIo.ts`, `libcDataString.ts`, `libcDataMath.ts`, `libcDataCore.ts`, `libcDataNumeric.ts` (the catalog entries by header group), `cSnippets.ts`, `completions.ts`, `signatureHelp.ts`, `staticHover.ts` |
-| `features/controls/` | `ExecutionBar`, `runProgram.ts` (the one Run entry point), `Timeline` with a call-depth profile and breakpoint hit ticks, `shortcuts.ts`, `breakpointActions.ts` (continue, reverse continue, run to cursor, toggle at caret), `timelineMarks.ts` |
+| `features/controls/` | `ExecutionBar` with the `HeapReadout` chip (`heapReadout.ts`), `runProgram.ts` (the one Run entry point), `Timeline` with a call-depth profile, the heap strip (`heapProfile.ts`), leak ticks and breakpoint hit ticks, `shortcuts.ts`, `breakpointActions.ts` (continue, reverse continue, run to cursor, toggle at caret), `timelineMarks.ts` |
 | `features/inspector/` | Call stack (clickable caller frames), Locals (diffs, hazard tags) and the bit inspector (`bitView.ts`, `BitInspector`) |
 | `features/recording/` | `recordingIo.ts` (export, read, import), `RecordingMenu` (export / import buttons) |
 | `features/demo/` | Static demo ([§5.10](#510-static-demo-mode)): `demoLoader.ts` (load state, stale guard, import), `demoCopy.ts`, `DemoBadge`, `DemoRunSlot`, `DemoAuditNotice` |
 | `features/arrays/` | `arrayModel.ts`, `ArrayVisualizer`, `ArrayCard`, `MatrixCard` |
 | `features/graph/` | `graphModel.ts`, `topology.ts`, `layouts.ts`, `nodeSvg.ts`, `fieldRows.ts`, `cyStyles.ts`, `cyRenderer.ts`, `useGraphCanvas.ts`, toolbar, legend, pointer badges, node inspector |
 | `features/safety/` | `memorySafety.ts`, `MemoryWarningBanner` |
-| `features/audit/` | `auditModel.ts`, `AuditPanel` |
+| `features/audit/` | `auditModel.ts`, `AuditPanel`, `DiagnosticCard`, `StackTrace` (main and auxiliary stacks), `HeapSitesTable`, `tones.ts` |
 | `features/visualizer/`, `features/shell/`, `features/io/` | Tabbed visualizer panel (`suggestTab`), splitter, preset picker, status pill, failure banner, stdin and program output drawer |
 | `components/` | `Dropdown` (dark listbox), `ErrorBoundary`, `IconButton`, `useDismiss` / `useEscapeKey` |
 | `presets/` | Bundled C programs, each traced to completion by the backend before shipping, led by the showcase; `defaultPresetId()`; `recordings.test.ts` checks the static demo's recording of each |
@@ -638,7 +829,10 @@ flowchart LR
   from, so `isStale` can tell when the editor has moved on.
 - **`editorStore`**: reveal-and-flash requests for the editor from other panels; each
   carries a fresh nonce, so jumping to the same line twice flashes it twice. The editor
-  also publishes its caret location here, for run to cursor and `F9`.
+  also publishes its caret location here, for run to cursor and `F9`. It also holds the
+  heat mode (`execution` or `allocations`) and whether allocation heat is available;
+  `setHeatMode("allocations")` is ignored while it is not, and losing availability falls
+  back to `execution`.
 
 `ErrorBoundary` wraps the app: a render exception shows the error and the component
 stack, and "Reset view" clears the trace while keeping the code.
@@ -792,14 +986,29 @@ wrapper and never positioned with Tailwind utilities. Node styles keep
 
 - **`memorySafety.ts`** turns `memory_warnings` into view models: a title and sentence
   per warning, gutter markers (`tl-safety-uaf-*` in rose, `tl-safety-oob-*` in amber,
-  matching the audit's colours) and hazard badges for Locals rows (`data-hazard`).
+  `tl-safety-leak-*` in orange, matching the audit's colours) and hazard badges for
+  Locals rows (`data-hazard`). A leak's sentence names the allocation line and the
+  holder, and says when the block was last proven reachable several steps earlier.
   `MemoryWarningBanner` overlays the bottom of the editor; clicking a warning reveals its
   line.
+- **Leaked cards.** `graphModel.ts` maps `status: "leaked"` nodes to an orange card
+  tagged `LEAKED` (`LEAKED · INDIRECT` for an indirect leak); the node inspector shows
+  the allocation and loss lines, both click-to-jump, and the legend explains the tone.
+- **Heap strip and readout.** `heapProfile.ts` turns each frame's `heap` into a 12 px
+  strip under the call-depth strip, sharing its x-scale and peak-preserving downsampling:
+  live bytes in emerald, leaked bytes in orange, an orange tick per leak warning. The
+  `HeapReadout` chip in `ExecutionBar` (`heapReadout.ts`) shows the live bytes and
+  blocks, the peak, the leaked bytes, why the step gave no leak verdict, and on the last
+  step of a completed run the exit split (still reachable, possibly lost, lost). A frame
+  with `heap: null` (an upgraded v4 recording) reads "Heap not recorded".
 - **`auditModel.ts`** derives the verdict, leak categories, heap balance (allocs, frees,
-  bytes in use at exit), diagnostics grouped by category, user-code locations and editor
-  markers from an `AuditResponse`. `AuditPanel` renders summary cards, the categorized
-  diagnostics with clickable stack frames, and a drawer with the raw report. The editor
-  draws audit markers only while it still holds the audited source.
+  bytes in use at exit), diagnostics grouped by category, user-code locations, editor
+  markers and the allocation-site rows (`heapSiteRows`, sorted by total bytes) from an
+  `AuditResponse`. `AuditPanel` renders summary cards, the categorized diagnostics
+  (`DiagnosticCard`) with clickable stack frames and auxiliary stacks (`StackTrace`), the
+  *Allocation sites* table (`HeapSitesTable`, a row click reveals its line), and a
+  drawer with the raw report. The editor draws audit markers only while it still holds
+  the audited source.
 
 ### 5.7 Editor overlays
 
@@ -814,7 +1023,7 @@ layer owns its own, and a pure builder in `decorations.ts` produces each one
 | --- | --- | --- | --- | --- |
 | execution (active and previous line) | whole-line background; glyph lane Right | `tl-active-line`, `tl-prev-line`, `tl-active-glyph` | Full | 10 |
 | audit (Valgrind) | whole-line background; glyph lane Center | `tl-audit-{error,warn}-{line,glyph}` | Right | 20 |
-| safety (live use-after-free / out-of-bounds) | whole-line background; glyph lane Center | `tl-safety-{uaf,oob}-{line,glyph}` | Left | 30 |
+| safety (live use-after-free / out-of-bounds / leak) | whole-line background; glyph lane Center | `tl-safety-{uaf,oob,leak}-{line,glyph}` | Left | 30 |
 | flash (click to jump) | whole-line background (animation) | `tl-flash-{tone}` | — | 40 |
 | breakpoints | glyph lane Left | `tl-bp-glyph`, `tl-bp-glyph-current` on the active line | Center | — |
 | breakpoint hint (hover) | glyph lane Left | `tl-bp-hint` | — | — |
@@ -841,6 +1050,12 @@ layer owns its own, and a pure builder in `decorations.ts` produces each one
   on a logarithmic scale against the hottest line of the whole recording, so scrubbing
   the timeline grows the heat and the scale never shifts. The tooltip reads
   `Line 13 · 19 stops so far · 19 in the recording`.
+- **Allocation heat.** The *Heat: Steps | Allocations* toggle swaps what the same strip
+  shows: `allocationHeat()` levels each `heap_sites` row's total bytes on the same 1–5
+  scale, mapping the audit's source name onto the buffer through the `FileMapper`. It is
+  offered only for a non-stale audit of the code on screen that found sites, and never in
+  the static demo; otherwise the *Allocations* button is disabled with its reason as a
+  tooltip.
 - **Unreached blocks.** `codeBlocks.ts` finds function bodies and statement blocks from
   the `cLexer.ts` token stream: braces inside comments, string and char literals and
   directives never count, and neither do brace initializers, compound literals,
@@ -874,7 +1089,7 @@ later without a backend:
 {
   "format": "tracelab.recording",      // fixed discriminator
   "version": 1,                        // envelope version, bumped on breaking envelope changes
-  "schema_version": 4,                 // wire schema of every frame
+  "schema_version": 5,                 // wire schema of every frame
   "created_at": "2026-12-06T09:05:03.000Z",
   "sources": [{ "name": "main.c", "code": "…" }],   // exactly one today; an array so multi-file needs no v2
   "stdin": null,
@@ -892,8 +1107,11 @@ later without a backend:
    is read);
 2. valid JSON (a truncated file fails here, never as a shorter trace);
 3. `format`; then `version` (a newer integer version asks to update TraceLab, anything
-   else is "not a TraceLab recording"); then `schema_version` (another wire version asks
-   to re-record from the source);
+   else is "not a TraceLab recording"); then `schema_version`: 5 is current, 4 is
+   upgraded in memory (every frame gets `schema_version: 5` and `heap: null`, every node
+   `allocation: null` and `leak: null`, every warning `allocation`, `leak_kind` and
+   `last_reachable_step` set to null, a `completed` terminal `heap_exit: null`), and any
+   other version asks to re-record from the source;
 4. the envelope: a non-empty `sources` list of `{ name, code }`, `stdin` and `preset_id`
    strings or null, `trace_mode` and `status` from their enums, `created_at`;
 5. at least one frame, and every frame's top-level shape: `event`, `schema_version`,
@@ -1137,12 +1355,12 @@ visualizers, the inspector, Export and Import are unchanged. All demo copy lives
 
 | Layer | Tooling | What it covers |
 | --- | --- | --- |
-| Backend unit | `pytest -m "not integration"` | Parsers (MI values, `ptype`, declarations, scopes, memory accesses, Valgrind XML and text), heap ledger, address windows, frame inspector and graph semantics with fakes |
-| Backend integration | `pytest -m integration`, real gcc, gdb and valgrind | C fixtures traced end to end: the showcase (every visualizer, no warning, clean Memcheck), AVL rotations (speed, NULL guards), Dijkstra, DSU array and node table, DP and `int **` matrices, lists, quicksort, `<math.h>` calls linked against libm, out-parameters, out-of-bounds, leaks, use-after-free, segfault, infinite loop, stdin |
+| Backend unit | `pytest -m "not integration"` | Parsers (MI values, `ptype`, declarations, scopes, memory accesses, Valgrind XML and text, Callgrind and xtree reports captured from real runs), heap ledger, accounting and exactness gates, pure reachability and leak kinds, the leak detector over fake sessions (budget, gates, suspects, attribution), address windows, frame inspector and graph semantics with fakes |
+| Backend integration | `pytest -m integration`, real gcc, gdb and valgrind | C fixtures traced end to end: the showcase (every visualizer, no warning, clean Memcheck), AVL rotations (speed, NULL guards), Dijkstra, DSU array and node table, DP and `int **` matrices, lists, quicksort, `<math.h>` calls linked against libm, out-parameters, out-of-bounds, leaks, use-after-free, segfault, infinite loop, stdin; live leaks and heap counters (`leak_patterns.c` in both modes, `untracked_tables.c`, `one_line_helpers.c`, `one_line_repeat.c`, the AVL trace sending no memory read); Memcheck aux stacks and heap sites |
 | API | FastAPI `TestClient`, fake engines and auditors, plus real-toolchain API tests | Protocol, close codes, origin policy, body limits, registry, schema export |
 | Frontend | Vitest, jsdom, Testing Library | Every pure model, including the C IntelliSense engine over inline C sources; Monaco adapters against a real jsdom editor; stores with fake sockets and timers; components, with demo-mode variants in `*.demo.test.tsx` files that mock `lib/demoMode`; fixtures recorded from real preset traces (`src/test/fixtures/*.json`); the committed demo recordings (strict parse, freshness against each preset, size budget) |
 | Contracts | `make contracts-check` | Generated TypeScript matches the Pydantic models |
-| Container | `make docker-test`, `make docker-smoke` | Integration tests under the runtime sandbox flags; a booted stack checked for UI assets, a full AVL trace, deterministic addresses, an audit, hardening and leftover processes |
+| Container | `make docker-test`, `make docker-smoke` | Integration tests under the runtime sandbox flags; a booted stack checked for UI assets, a full AVL trace, deterministic addresses, a live leak with its exit report, an audit with aux stacks and heap sites, hardening and leftover processes |
 
 CI ([`.github/workflows/ci.yml`](../.github/workflows/ci.yml)) runs on every push to
 `main` and on pull requests. The backend, frontend and Docker jobs start in parallel; the
