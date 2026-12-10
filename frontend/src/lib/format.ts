@@ -24,6 +24,11 @@ export function shortAddress(address: string, keep = 6): string {
   return `0x…${text.slice(-keep)}`;
 }
 
+/** ``line 12 in make()``, or ``an unknown line`` for a site outside the user's code (line 0). */
+export function sourcePlace(line: number, func: string): string {
+  return line > 0 ? `line ${String(line)} in ${func}()` : "an unknown line";
+}
+
 export function truncate(text: string, max: number): string {
   return text.length > max ? `${text.slice(0, Math.max(1, max - 1))}…` : text;
 }

@@ -12,7 +12,7 @@
  * only through these helpers, where a missing field means "nothing unsafe".
  */
 import type { ExecutionSnapshot, LocalHazard, MemoryWarning } from "../../api/contracts";
-import { shortAddress } from "../../lib/format";
+import { shortAddress, sourcePlace } from "../../lib/format";
 
 export type SafetyTone = "error" | "warning" | "leak";
 /** Locals' hazards are never leaks. */
@@ -55,7 +55,7 @@ export function warningTitle(warning: Pick<MemoryWarning, "kind" | "access" | "l
 /** Where the lost block came from, who held it last, and whether the loss was judged late. */
 function leakDetail(warning: MemoryWarning, step?: number): string {
   const a = warning.allocation;
-  const parts = [a ? `${String(a.size)} B allocated at line ${String(a.line)} in ${a.function}()` : "a tracked heap block"];
+  const parts = [a ? `${String(a.size)} B allocated at ${sourcePlace(a.line, a.function)}` : "a tracked heap block"];
   if (warning.expression) parts.push(`last held by ${warning.expression}`);
   if (warning.leak_kind === "indirect") parts.push("reachable only from another lost block");
   const seen = warning.last_reachable_step;

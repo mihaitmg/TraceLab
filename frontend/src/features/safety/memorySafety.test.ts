@@ -105,6 +105,7 @@ describe("leak warnings", () => {
       "16 B allocated at line 13 in make_link() · last held by chain->next · reachable only from another lost block",
     );
     expect(warningDetail(leak({ expression: "" }))).toBe("16 B allocated at line 13 in make_link()");
+    expect(warningDetail(leak({ expression: "", allocation: { line: 0, function: "", size: 8, step: 2 } }))).toBe("8 B allocated at an unknown line");
   });
 
   it("leak detail mentions an unjudged window", () => {
