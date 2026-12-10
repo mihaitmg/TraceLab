@@ -14,12 +14,15 @@ from __future__ import annotations
 
 from collections import deque
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from tracelab.contracts.snapshot import ArraySnapshot, GraphEdge, GraphNode, GraphSnapshot
 from tracelab.heap.lifecycle import HeapBlock
 from tracelab.inspect.classifier import ClassifiedFrame
 from tracelab.inspect.context import StepFrame
+
+if TYPE_CHECKING:
+    from tracelab.inspect.struct_reads import StructReads
 
 WorkItem = tuple[str, str, str]
 """``(address, struct type, owner path)``."""
@@ -152,6 +155,8 @@ class Wave:
     frame: ClassifiedFrame
     step: StepFrame
     state: CrawlState
+    reads: StructReads
+    """This crawl's struct values (one cache per stop)."""
     frontier: list[WorkItem] = field(default_factory=list)
     tables: list[PendingTable] = field(default_factory=list)
     buffers: list[PendingBuffer] = field(default_factory=list)

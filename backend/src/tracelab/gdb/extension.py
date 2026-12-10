@@ -9,8 +9,9 @@ default.
 from __future__ import annotations
 
 import json
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal, cast, get_args
 
 from tracelab.gdb.errors import GdbProcessError
 from tracelab.gdb.mi_transport import mi_quote
@@ -49,6 +50,45 @@ class RawFrame:
     fullname: str
     line: int
     variables: tuple[RawVar, ...]
+
+
+FieldKind = Literal["pointer", "int", "float", "char_array", "array", "struct", "union", "other"]
+_FIELD_KINDS: frozenset[str] = frozenset(get_args(FieldKind))
+
+
+@dataclass(frozen=True, slots=True)
+class CrawlRoot:
+    address: int
+    struct_type: str
+    """A type name ``gdb.lookup_type`` resolves (``struct Node``, a typedef name)."""
+    owner: str
+
+
+@dataclass(frozen=True, slots=True)
+class RawField:
+    name: str
+    kind: FieldKind
+    text: str
+    """GDB's formatting of the member, exactly as a whole-struct print shows it."""
+    target: int | None
+    """The pointer value of a ``pointer`` field."""
+    target_type: str | None
+    """The pointee type name when it is a struct or union (the crawl follows these)."""
+
+
+@dataclass(frozen=True, slots=True)
+class RawBlock:
+    address: int
+    struct_type: str
+    owner: str
+    readable: bool
+    fields: tuple[RawField, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class CrawlReply:
+    blocks: tuple[RawBlock, ...]
+    truncated: bool
 
 
 def _field[T](payload: dict[str, Any], key: str, kind: type[T]) -> T:
@@ -92,6 +132,32 @@ class GdbExtension:
             raise GdbProcessError("-tracelab-frames reply has no frame list")
         return tuple(_frame(entry) for entry in raw_frames)
 
+    def crawl(
+        self,
+        roots: Sequence[CrawlRoot],
+        *,
+        skip: Collection[int],
+        max_nodes: int,
+        low_guard: int,
+    ) -> CrawlReply:
+        """The struct closure of ``roots``, breadth first, read inside GDB in one call."""
+        reply = self.call(
+            "-tracelab-crawl",
+            {
+                "roots": [[root.address, root.struct_type, root.owner] for root in roots],
+                "skip": sorted(skip),
+                "max_nodes": max_nodes,
+                "low_guard": low_guard,
+            },
+        )
+        if not isinstance(reply, dict):
+            raise GdbProcessError("-tracelab-crawl reply is not an object")
+        raw_blocks = _field(reply, "blocks", list)
+        return CrawlReply(
+            blocks=tuple(_block(entry) for entry in raw_blocks),
+            truncated=_field(reply, "truncated", bool),
+        )
+
     def symbols(self) -> tuple[str, dict[str, tuple[int, bool]]]:
         """Frame 0's function and ``{local: (decl_line, is_argument)}``, innermost first."""
         reply = self.call("-tracelab-symbols")
@@ -110,6 +176,39 @@ class GdbExtension:
                 raise GdbProcessError(f"-tracelab-symbols has a malformed entry for {name!r}")
             symbols[str(name)] = (pair[0], pair[1])
         return function, symbols
+
+
+def _block(entry: object) -> RawBlock:
+    if not isinstance(entry, dict):
+        raise GdbProcessError("-tracelab-crawl has a malformed block")
+    return RawBlock(
+        address=_field(entry, "address", int),
+        struct_type=_field(entry, "struct_type", str),
+        owner=_field(entry, "owner", str),
+        readable=_field(entry, "readable", bool),
+        fields=tuple(_raw_field(item) for item in _field(entry, "fields", list)),
+    )
+
+
+def _raw_field(entry: object) -> RawField:
+    if not isinstance(entry, dict):
+        raise GdbProcessError("-tracelab-crawl has a malformed field")
+    kind = _field(entry, "kind", str)
+    target = entry.get("target")
+    target_type = entry.get("target_type")
+    if (
+        kind not in _FIELD_KINDS
+        or (target is not None and (not isinstance(target, int) or isinstance(target, bool)))
+        or (target_type is not None and not isinstance(target_type, str))
+    ):
+        raise GdbProcessError("-tracelab-crawl has a malformed field")
+    return RawField(
+        name=_field(entry, "name", str),
+        kind=cast(FieldKind, kind),
+        text=_field(entry, "text", str),
+        target=target,
+        target_type=target_type,
+    )
 
 
 def _frame(entry: object) -> RawFrame:

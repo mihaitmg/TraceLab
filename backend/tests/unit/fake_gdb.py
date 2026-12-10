@@ -136,6 +136,9 @@ class FakeValue:
     def cast(self, new_type: FakeType) -> FakeValue:
         return FakeValue(new_type, self.text, self.address_value, self.members, self.gdb)
 
+    def fetch_lazy(self) -> None:
+        """Values are read eagerly: a bad address already raised on ``dereference``."""
+
 
 @dataclass(eq=False)
 class FakeSymbol:
@@ -320,10 +323,16 @@ def make_fake_gdb(version: str = "15.1") -> FakeGdb:
         return FakeSymbol(name, VOID, 0) if name in state.symbols_present else None
 
     inferior = FakeInferior(state)
+    long_type = int_type("long", POINTER_SIZE)
+
+    def value(address: int) -> FakeValue:
+        return FakeValue(long_type, str(address), address, gdb=state)
+
     attrs: dict[str, Any] = {
         "VERSION": version,
         "MICommand": MICommand,
         "Breakpoint": Breakpoint,
+        "Value": value,
         "BP_BREAKPOINT": 1,
         "error": FakeError,
         "MemoryError": FakeMemoryError,

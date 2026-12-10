@@ -223,6 +223,167 @@ class _Symbols(gdb.MICommand):
         return _reply({"function": frame.name() or "", "symbols": symbols})
 
 
+# ----------------------------------------------------------------- crawl
+_AGGREGATE_CODES = frozenset({gdb.TYPE_CODE_STRUCT, gdb.TYPE_CODE_UNION})
+_INTEGER_CODES = frozenset(
+    getattr(gdb, name)
+    for name in ("TYPE_CODE_INT", "TYPE_CODE_BOOL", "TYPE_CODE_CHAR", "TYPE_CODE_ENUM")
+    if hasattr(gdb, name)
+)
+_CHAR_CODES = frozenset({gdb.TYPE_CODE_CHAR, gdb.TYPE_CODE_INT})
+
+
+def _int_list_arg(args: dict[str, Any], key: str) -> list[int]:
+    value = args.get(key)
+    if not isinstance(value, list) or not all(
+        isinstance(item, int) and not isinstance(item, bool) for item in value
+    ):
+        raise gdb.GdbError(f"argument {key!r} must be a list of integers")
+    return value
+
+
+def _roots_arg(args: dict[str, Any]) -> list[tuple[int, str, str]]:
+    raw = args.get("roots")
+    roots: list[tuple[int, str, str]] = []
+    if isinstance(raw, list):
+        for item in raw:
+            if (
+                isinstance(item, list)
+                and len(item) == 3
+                and isinstance(item[0], int)
+                and not isinstance(item[0], bool)
+                and isinstance(item[1], str)
+                and isinstance(item[2], str)
+            ):
+                roots.append((item[0], item[1], item[2]))
+                continue
+            raise gdb.GdbError("argument 'roots' must hold [address, type, owner] triples")
+        return roots
+    raise gdb.GdbError("argument 'roots' must be a list")
+
+
+def _field_kind(ftype: gdb.Type) -> str:
+    code = ftype.strip_typedefs().code
+    if code == gdb.TYPE_CODE_PTR:
+        return "pointer"
+    if code in _INTEGER_CODES:
+        return "int"
+    if code == gdb.TYPE_CODE_FLT:
+        return "float"
+    if code == gdb.TYPE_CODE_ARRAY:
+        element = ftype.strip_typedefs().target().strip_typedefs()
+        return "char_array" if element.code in _CHAR_CODES and element.sizeof == 1 else "array"
+    if code == gdb.TYPE_CODE_STRUCT:
+        return "struct"
+    if code == gdb.TYPE_CODE_UNION:
+        return "union"
+    return "other"
+
+
+class _Crawl(gdb.MICommand):
+    """``-tracelab-crawl {"roots", "skip", "max_nodes", "low_guard"}``: struct closure.
+
+    Breadth-first from ``roots`` (``[address, type name, owner]``), following only
+    pointer fields whose target is a struct or union. An address in ``skip`` (released
+    memory) or below ``low_guard`` is reported as a field's target but never read; each
+    address is read once; at most ``max_nodes`` blocks are read (``truncated`` says more
+    were queued). A block whose type is unknown or whose memory cannot be read is
+    ``readable: false`` and does not stop the others. Field texts are GDB's own value
+    formatting, exactly as a whole-struct print shows them.
+    """
+
+    def __init__(self) -> None:
+        super().__init__("-tracelab-crawl")
+
+    def invoke(self, arguments: list[str]) -> dict[str, object] | None:
+        args = _arguments(arguments)
+        roots = _roots_arg(args)
+        skip = frozenset(_int_list_arg(args, "skip"))
+        max_nodes = _int_arg(args, "max_nodes")
+        low_guard = _int_arg(args, "low_guard")
+        types: dict[str, gdb.Type | None] = {}
+        queue: list[tuple[int, str, str]] = []
+        queued: set[int] = set()
+        for address, type_name, owner in roots:
+            if address not in queued and address not in skip and address >= low_guard:
+                queued.add(address)
+                queue.append((address, type_name, owner))
+        blocks: list[dict[str, Any]] = []
+        head = 0
+        while head < len(queue) and len(blocks) < max_nodes:
+            address, type_name, owner = queue[head]
+            head += 1
+            block = _read_block(address, type_name, owner, types)
+            blocks.append(block)
+            for item in block["fields"]:
+                target = item["target"]
+                if (
+                    item["target_type"] is None
+                    or target is None
+                    or target < low_guard
+                    or target in skip
+                    or target in queued
+                ):
+                    continue
+                queued.add(target)
+                queue.append((target, item["target_type"], f"{owner}->{item['name']}"))
+        return _reply({"blocks": blocks, "truncated": head < len(queue)})
+
+
+def _lookup(type_name: str, types: dict[str, gdb.Type | None]) -> gdb.Type | None:
+    if type_name not in types:
+        try:
+            types[type_name] = gdb.lookup_type(type_name)
+        except gdb.error:
+            types[type_name] = None
+    return types[type_name]
+
+
+def _read_block(
+    address: int, type_name: str, owner: str, types: dict[str, gdb.Type | None]
+) -> dict[str, Any]:
+    block: dict[str, Any] = {
+        "address": address,
+        "struct_type": type_name,
+        "owner": owner,
+        "readable": False,
+        "fields": [],
+    }
+    vtype = _lookup(type_name, types)
+    if vtype is None or vtype.strip_typedefs().code not in _AGGREGATE_CODES:
+        return block
+    try:
+        value = gdb.Value(address).cast(vtype.pointer()).dereference()
+        value.fetch_lazy()
+        fields = [_read_field(value, item) for item in vtype.strip_typedefs().fields()]
+    except gdb.error:  # gdb.MemoryError included: this block only
+        return block
+    block["readable"] = True
+    block["fields"] = fields
+    return block
+
+
+def _read_field(value: gdb.Value, item: gdb.Field) -> dict[str, Any]:
+    member = value[item.name] if item.name else value[item]
+    ftype = member.type
+    kind = _field_kind(ftype)
+    target: int | None = None
+    target_type: str | None = None
+    if kind == "pointer":
+        target = int(member)
+        pointee = ftype.strip_typedefs().target()
+        if pointee.strip_typedefs().code in _AGGREGATE_CODES:
+            target_type = str(pointee)
+    return {
+        "name": item.name or "",
+        "kind": kind,
+        "text": member.format_string(pretty_structs=False, pretty_arrays=False),
+        "target": target,
+        "target_type": target_type,
+    }
+
+
 _Hello()
 _Frames()
 _Symbols()
+_Crawl()
