@@ -103,7 +103,8 @@ def test_lazy_shim_is_rebuilt_when_the_cached_object_disappears(
 
     monkeypatch.setattr(alloc_shim, "build_shim_object", fake_build)
     monkeypatch.setattr(alloc_shim, "_built", {})
-    settings = Settings(workspace_root=tmp_path)
+    # Explicit None: the image sets TRACELAB_ALLOC_SHIM_OBJECT, which would skip the lazy path.
+    settings = Settings(workspace_root=tmp_path, alloc_shim_object=None)
     first = shim_object(settings)
     assert first is not None
     assert shim_object(settings) == first
@@ -121,7 +122,7 @@ def test_lazy_shim_failure_falls_back_to_plain(
 
     monkeypatch.setattr(alloc_shim, "shim_source", missing_source)
     monkeypatch.setattr(alloc_shim, "_built", {})
-    assert shim_object(Settings(workspace_root=tmp_path)) is None
+    assert shim_object(Settings(workspace_root=tmp_path, alloc_shim_object=None)) is None
 
 
 def test_source_defining_free_is_compiled_plain(tmp_path: Path) -> None:
