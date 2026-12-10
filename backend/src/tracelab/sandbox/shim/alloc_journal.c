@@ -64,7 +64,8 @@ struct journal_header {
     _Atomic uint32_t attached;
     uint32_t byte_order;
     uint32_t pointer_size;
-    uint8_t zero[16];
+    _Atomic uint32_t inflight;
+    uint8_t zero[12];
 };
 
 struct journal_record {
@@ -83,6 +84,7 @@ _Static_assert(offsetof(struct journal_header, reserved) == 24, "reserved at 24"
 _Static_assert(offsetof(struct journal_header, lost) == 32, "lost at 32");
 _Static_assert(offsetof(struct journal_header, attached) == 36, "attached at 36");
 _Static_assert(offsetof(struct journal_header, byte_order) == 40, "byte_order at 40");
+_Static_assert(offsetof(struct journal_header, inflight) == 48, "inflight at 48");
 _Static_assert(sizeof(struct journal_record) == 40, "journal record is 40 bytes");
 _Static_assert(offsetof(struct journal_record, result) == 8, "result at 8");
 _Static_assert(offsetof(struct journal_record, caller) == 32, "caller at 32");
@@ -109,6 +111,7 @@ static int attach_done;
 static int missed_before_attach;
 static atomic_flag lock = ATOMIC_FLAG_INIT;
 static __thread int depth;
+static __thread struct journal_header *counted;
 
 /* ------------------------------------------------------------------ locking */
 
@@ -130,12 +133,20 @@ static void lock_release(void) {
  * enter() returns 1 when this call may journal. A nested call on the same thread can
  * only come from a signal handler interrupting a wrapper: it skips journaling (and
  * the lock, which this thread may hold) and marks the journal incomplete.
+ *
+ * The outermost call also counts itself in the header's "inflight" word until it
+ * returns, so a debugger stop that lands while a wrapper is mid-call (a signal handler,
+ * a stdio cookie callback) knows the journal may lag the real heap.
  */
 static int enter(void) {
+    struct journal_header *hdr = journal;
     if (depth++ == 0) {
+        if (hdr != NULL) {
+            atomic_fetch_add_explicit(&hdr->inflight, 1, memory_order_relaxed);
+            counted = hdr;
+        }
         return 1;
     }
-    struct journal_header *hdr = journal;
     if (hdr != NULL) {
         atomic_fetch_or_explicit(&hdr->lost, LOST_REENTRANT, memory_order_relaxed);
     }
@@ -143,7 +154,10 @@ static int enter(void) {
 }
 
 static void leave(void) {
-    depth--;
+    if (--depth == 0 && counted != NULL) {
+        atomic_fetch_sub_explicit(&counted->inflight, 1, memory_order_release);
+        counted = NULL;
+    }
 }
 
 /* ------------------------------------------------------------------ writer */
@@ -189,6 +203,7 @@ static uint8_t failed_if(int failed) {
 
 static void detach_in_child(void) {
     atomic_flag_clear_explicit(&lock, memory_order_relaxed);
+    counted = NULL;
     journal = NULL;
     records = NULL;
 }

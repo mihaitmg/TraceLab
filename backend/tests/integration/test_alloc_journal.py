@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import struct
 import subprocess
 from collections import Counter
 from dataclasses import dataclass
@@ -59,8 +60,9 @@ def _execute(
     capacity: int = 1024,
     stdin: str = "",
     no_aslr: bool = False,
+    extra_env: dict[str, str] | None = None,
 ) -> Run:
-    env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin")}
+    env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), **(extra_env or {})}
     path = workdir / JOURNAL_NAME
     if journal:
         create_journal(path, capacity)
@@ -86,6 +88,7 @@ def _execute(
     with JournalReader(path) as reader:
         batch = reader.read_new()
     assert batch.corrupt is None
+    assert not batch.in_flight  # every wrapper call finished before the exit
     return Run(batch, proc.stdout, proc.returncode)
 
 
@@ -212,7 +215,14 @@ def test_forked_child_does_not_journal(settings: Settings) -> None:
 
 
 def test_overflow_sets_lost_flag(settings: Settings) -> None:
-    run = _run("journal_shim_overflow.c", settings, capacity=8)
+    with session_workspace(settings.workspace_root) as workdir:
+        compiled = _compile(workdir, "journal_shim_overflow.c", settings, instrument=True)
+        run = _execute(compiled.binary_path, workdir, settings, capacity=8)
+        raw = (workdir / JOURNAL_NAME).read_bytes()
+    assert run.returncode == 0
+    # The shim itself sets the overflow bit in the header (not only the reader).
+    assert struct.unpack_from("<I", raw, 32)[0] & LostFlag.OVERFLOW
+    assert struct.unpack_from("<Q", raw, 24)[0] == 40  # every call still reserved a slot
     assert LostFlag.OVERFLOW in run.batch.lost
     assert len(run.events) == 8
 
@@ -230,6 +240,32 @@ def test_constructor_allocation_is_never_silently_missed(settings: Settings) -> 
     run = _run("journal_constructor.c", settings)
     mallocs = [e for e in run.events if e.kind is EventKind.MALLOC and e.size == 48]
     assert mallocs or LostFlag.BEFORE_ATTACH in run.batch.lost
+
+
+def test_allocation_before_the_shim_attaches_marks_the_journal_lost(settings: Settings) -> None:
+    run = _run("journal_constructor_early.c", settings)
+    assert LostFlag.BEFORE_ATTACH in run.batch.lost
+    assert run.batch.attached
+
+
+def test_cross_thread_address_reuse_is_journaled_in_causal_order(settings: Settings) -> None:
+    # One arena and no tcache: a block freed by the consumer is soon reused by main.
+    tunables = {"GLIBC_TUNABLES": "glibc.malloc.tcache_count=0:glibc.malloc.arena_max=1"}
+    run = _run("journal_shim_handoff.c", settings, capacity=4096, extra_env=tunables)
+    assert run.batch.lost == LostFlag(0)
+    live: set[int] = set()
+    reused = 0
+    seen: set[int] = set()
+    for event in run.events:
+        if event.kind is EventKind.MALLOC:
+            assert event.result not in live
+            reused += event.result in seen
+            seen.add(event.result)
+            live.add(event.result)
+        else:
+            live.remove(event.arg)
+    assert live == set()
+    assert reused > 0
 
 
 def test_audit_binary_has_no_wrap_symbols(settings: Settings) -> None:

@@ -4,11 +4,13 @@ import pytest
 
 from tracelab.analysis.c_source import CSourceIndex
 from tracelab.config import Settings
+from tracelab.sandbox import alloc_shim
 from tracelab.sandbox.alloc_shim import (
     WRAPPED_SYMBOLS,
     defines_wrapped_symbol,
     shim_link_flags,
     shim_object,
+    user_defined_wrappers,
 )
 from tracelab.sandbox.compiler import CompileResult, gcc_command, instrumentation_object
 from tracelab.valgrind import runner as valgrind_runner
@@ -68,6 +70,58 @@ def test_wrapped_symbols_cover_the_allocator_and_ownership_calls() -> None:
         "vasprintf",
         "realpath",
     }
+
+
+def test_source_defining_an_ownership_call_only_drops_that_wrap(tmp_path: Path) -> None:
+    shim = tmp_path / "shim.o"
+    shim.write_bytes(b"")
+    settings = Settings(workspace_root=tmp_path, alloc_shim_object=shim)
+    code = (
+        "#include <stdlib.h>\n#include <string.h>\n"
+        "char *strdup(const char *s) { char *d = malloc(strlen(s) + 1); return strcpy(d, s); }\n"
+        'int main(void) { free(strdup("x")); return 0; }\n'
+    )
+    index = CSourceIndex(code)
+    assert defines_wrapped_symbol(index) is None
+    assert user_defined_wrappers(index) == frozenset({"strdup"})
+    assert instrumentation_object(code, settings, instrument=True) == shim
+    argv = gcc_command(tmp_path / "t.c", tmp_path / "t", settings, shim=shim, unwrapped={"strdup"})
+    wrap = next(arg for arg in argv if arg.startswith("-Wl,--wrap="))
+    assert "--wrap=strdup" not in wrap.split(",")
+    assert "--wrap=malloc" in wrap.split(",")
+
+
+def test_lazy_shim_is_rebuilt_when_the_cached_object_disappears(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    builds: list[Path] = []
+
+    def fake_build(dest: Path) -> None:
+        builds.append(dest)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(b"obj")
+
+    monkeypatch.setattr(alloc_shim, "build_shim_object", fake_build)
+    monkeypatch.setattr(alloc_shim, "_built", {})
+    settings = Settings(workspace_root=tmp_path)
+    first = shim_object(settings)
+    assert first is not None
+    assert shim_object(settings) == first
+    assert len(builds) == 1
+    first.unlink()
+    assert shim_object(settings) == first
+    assert len(builds) == 2
+
+
+def test_lazy_shim_failure_falls_back_to_plain(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def missing_source() -> bytes:
+        raise FileNotFoundError("alloc_journal.c")
+
+    monkeypatch.setattr(alloc_shim, "shim_source", missing_source)
+    monkeypatch.setattr(alloc_shim, "_built", {})
+    assert shim_object(Settings(workspace_root=tmp_path)) is None
 
 
 def test_source_defining_free_is_compiled_plain(tmp_path: Path) -> None:

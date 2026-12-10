@@ -1,6 +1,7 @@
 from pathlib import Path
 
 import pytest
+from pydantic import ValidationError
 
 from tracelab.config import Settings
 
@@ -21,3 +22,9 @@ def test_environment_overrides(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) 
     s = Settings()
     assert s.workspace_root == tmp_path
     assert s.max_steps == 42
+
+
+def test_journal_capacity_is_bounded_by_the_record_commit_width() -> None:
+    with pytest.raises(ValidationError):
+        Settings(alloc_journal_capacity=(1 << 24) + 1)
+    assert Settings(alloc_journal_capacity=1 << 24).alloc_journal_capacity == 1 << 24

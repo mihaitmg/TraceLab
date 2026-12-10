@@ -7,12 +7,18 @@ Trace binaries are *instrumented*: linked with the allocator journal shim (see
 from __future__ import annotations
 
 import subprocess
+from collections.abc import Collection
 from dataclasses import dataclass
 from pathlib import Path
 
 from tracelab.analysis.c_source import CSourceIndex
 from tracelab.config import Settings
-from tracelab.sandbox.alloc_shim import defines_wrapped_symbol, shim_link_flags, shim_object
+from tracelab.sandbox.alloc_shim import (
+    defines_wrapped_symbol,
+    shim_link_flags,
+    shim_object,
+    user_defined_wrappers,
+)
 from tracelab.sandbox.limits import ProcessLimits, apply_limits, terminate_process
 
 SOURCE_NAME = "target.c"
@@ -32,9 +38,14 @@ class CompileResult:
 
 
 def gcc_command(
-    source_path: Path, binary_path: Path, settings: Settings, *, shim: Path | None = None
+    source_path: Path,
+    binary_path: Path,
+    settings: Settings,
+    *,
+    shim: Path | None = None,
+    unwrapped: Collection[str] = (),
 ) -> list[str]:
-    instrumentation = [str(shim), *shim_link_flags()] if shim is not None else []
+    instrumentation = [str(shim), *shim_link_flags(unwrapped)] if shim is not None else []
     return [
         "gcc",
         *settings.gcc_flags,
@@ -67,7 +78,13 @@ def compile_c(
     shim = instrumentation_object(source_code, settings, instrument=instrument)
 
     proc = subprocess.Popen(
-        gcc_command(source_path, binary_path, settings, shim=shim),
+        gcc_command(
+            source_path,
+            binary_path,
+            settings,
+            shim=shim,
+            unwrapped=user_defined_wrappers(CSourceIndex(source_code)) if shim else (),
+        ),
         cwd=workdir,
         stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,

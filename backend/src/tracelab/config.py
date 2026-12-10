@@ -51,8 +51,10 @@ class Settings(BaseSettings):
     """Libraries passed after the source file, since the linker resolves them left to right."""
     alloc_shim_object: Path | None = None
     """Prebuilt allocator journal shim (the image sets it); unset builds it lazily."""
-    alloc_journal_capacity: int = Field(default=65536, ge=64)
-    """Allocator journal records per trace; more events mark the heap ledger inexact."""
+    alloc_journal_capacity: int = Field(default=65536, ge=64, le=1 << 24)
+    """Allocator journal records per trace; more events mark the heap ledger inexact.
+
+    Bounded well below 2**32: a record's 32-bit commit word holds its slot number."""
 
     # ---------------------------------------------------------- tracing budgets
     max_steps: int = 5000
