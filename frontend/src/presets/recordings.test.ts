@@ -76,4 +76,10 @@ describe("bundled preset recordings", () => {
     const frames = recording("leak-and-uaf").frames;
     expect(frames.filter((f) => f.memory_warnings.length > 0).length).toBeGreaterThanOrEqual(1);
   });
+
+  it("the hazard preset carries a live leak", () => {
+    const frames = recording("leak-and-uaf").frames;
+    expect(frames.some((f) => f.memory_warnings.some((w) => w.kind === "leak"))).toBe(true);
+    expect(frames.every((f) => f.schema_version === 5 && f.heap !== null)).toBe(true);
+  });
 });
