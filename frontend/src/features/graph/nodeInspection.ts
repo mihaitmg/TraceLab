@@ -3,7 +3,7 @@
  * field, and everything that references the node (stack locals and struct fields).
  * Pure, so every state is unit-testable; it reads only the view graph.
  */
-import { shortAddress } from "../../lib/format";
+import { shortAddress, sourcePlace } from "../../lib/format";
 import { fieldRows, type FieldRow } from "./fieldRows";
 import type { ViewGraph, ViewNode } from "./graphModel";
 import { statusText } from "./graphText";
@@ -13,7 +13,8 @@ export type Lifecycle = "LIVE" | "FREED" | "DANGLING" | "TCACHE" | "LEAKED";
 /** A source site the inspector links to (it reveals `line` in the editor). */
 export interface SiteLink {
   text: string;
-  line: number;
+  /** The source line to reveal; ``null`` when the site has no line in the user's code. */
+  line: number | null;
 }
 
 export interface IncomingReference {
@@ -84,7 +85,7 @@ function typeLabel(node: ViewNode): string {
 function originOf(node: ViewNode): SiteLink | null {
   const a = node.raw.allocation;
   if (!a) return null;
-  return { text: `Allocated at line ${String(a.line)} in ${a.function}() · ${String(a.size)} B · step ${String(a.step)}`, line: a.line };
+  return { text: `Allocated at ${sourcePlace(a.line, a.function)} · ${String(a.size)} B · step ${String(a.step)}`, line: a.line > 0 ? a.line : null };
 }
 
 function lossOf(node: ViewNode): SiteLink | null {

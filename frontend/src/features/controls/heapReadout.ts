@@ -16,8 +16,8 @@ export interface HeapReadoutView {
 const LEAK_CHECK_STATUS: Readonly<Record<HeapStats["leak_check"], string | null>> = {
   complete: null,
   truncated: "Leak check paused: graph truncated",
-  inconclusive: "Leak check inconclusive at this step",
-  untracked: "Leak check off: code ran that the trace could not observe",
+  inconclusive: "Leak check inconclusive: some references cannot be inspected",
+  untracked: "Leak check off: the allocation journal is incomplete",
 };
 
 export function heapReadout(frame: ExecutionSnapshot | null, terminal: TerminalEvent | null, isLastFrame: boolean): HeapReadoutView | null {

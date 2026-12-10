@@ -116,14 +116,23 @@ export function NodeInspector({ node, graph, onSelect, onClose }: NodeInspectorP
 }
 
 function SiteButton({ site, tone }: { site: SiteLink; tone: string }) {
+  const line = site.line;
+  if (line === null) {
+    return (
+      <p className={cn("flex w-full items-center gap-1.5 rounded border border-slate-800 bg-slate-950 px-2 py-1 font-mono text-[11px]", tone)}>
+        <MapPin className="size-3 shrink-0 opacity-40" aria-hidden="true" />
+        <span className="truncate">{site.text}</span>
+      </p>
+    );
+  }
   return (
     <button
       type="button"
       onClick={() => {
-        editorStore.getState().revealLine(site.line, "warning");
+        editorStore.getState().revealLine(line, "warning");
       }}
       className={cn("flex w-full cursor-pointer items-center gap-1.5 rounded border border-slate-800 bg-slate-950 px-2 py-1 text-left font-mono text-[11px] transition-colors hover:border-sky-500/60 hover:bg-slate-800", tone)}
-      title={`Show line ${String(site.line)} in the editor`}
+      title={`Show line ${String(line)} in the editor`}
     >
       <MapPin className="size-3 shrink-0" aria-hidden="true" />
       <span className="truncate">{site.text}</span>

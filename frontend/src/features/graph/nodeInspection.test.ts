@@ -41,6 +41,12 @@ describe("allocation and loss sites", () => {
     expect(other.loss).toBeNull();
     expect(inspectNode(nodeOf(viewOf("avl_tree"), "0x405010"), viewOf("avl_tree")).origin).toBeNull();
   });
+
+  it("an allocation site without a line (a library ran the allocation) is no link", () => {
+    const block = heapNode("0x4052a0", { allocation: { line: 0, function: "", size: 8, step: 3 } });
+    const graph = buildViewGraph({ frame: snapshot(3, { graph: { nodes: [block], edges: [], logical_graph: null } }), history: [], requested: "physical" });
+    expect(inspectNode(nodeOf(graph, "0x4052a0"), graph).origin).toEqual({ text: "Allocated at an unknown line · 8 B · step 3", line: null });
+  });
 });
 
 describe("struct blocks", () => {

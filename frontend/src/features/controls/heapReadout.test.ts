@@ -20,8 +20,8 @@ describe("heapReadout", () => {
 
   it("heapReadout explains each leak_check state", () => {
     expect(heapReadout(frame({ leak_check: "truncated" }), null, false)?.status).toBe("Leak check paused: graph truncated");
-    expect(heapReadout(frame({ leak_check: "inconclusive" }), null, false)?.status).toBe("Leak check inconclusive at this step");
-    expect(heapReadout(frame({ leak_check: "untracked" }), null, false)?.status).toBe("Leak check off: code ran that the trace could not observe");
+    expect(heapReadout(frame({ leak_check: "inconclusive" }), null, false)?.status).toBe("Leak check inconclusive: some references cannot be inspected");
+    expect(heapReadout(frame({ leak_check: "untracked" }), null, false)?.status).toBe("Leak check off: the allocation journal is incomplete");
     expect(heapReadout(frame({ leak_check: "complete" }), null, false)?.status).toBeNull();
   });
 
