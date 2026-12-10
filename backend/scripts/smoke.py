@@ -2,8 +2,9 @@
 
 Checks the health probe, the bundled frontend (index.html and every asset it
 loads), a full WebSocket trace of the 24-node AVL fixture, deterministic heap
-addresses across runs (GDB's ASLR switch works under the seccomp profile), a
-Memcheck audit, and, when a compose file is given, the container hardening and
+addresses across runs (GDB's ASLR switch works under the seccomp profile), a live
+leak on its exact line with the exit heap report, a Memcheck audit (aux stacks and
+allocation sites), and, when a compose file is given, the container hardening and
 that no gdb/valgrind processes outlive their sessions.
 
 Usage: python scripts/smoke.py [--url http://127.0.0.1:8080] [--compose-file FILE]
@@ -119,6 +120,24 @@ def step_deterministic_addresses(base: str) -> None:
     print(f"ok  deterministic heap addresses ({len(first)} nodes)")
 
 
+def step_leak_trace(base: str) -> None:
+    fixture = "leak_and_uaf.c"
+    lines = (FIXTURES / fixture).read_text().splitlines()
+    drop = next(n for n, text in enumerate(lines, start=1) if "kept = NULL;" in text)
+    messages = trace(base, fixture)
+    snapshots = [m for m in messages if m["event"] == "snapshot"]
+    leaks = [(s, w) for s in snapshots for w in s["memory_warnings"] if w["kind"] == "leak"]
+    check(len(leaks) == 1, f"leak trace: {len(leaks)} leak warnings")
+    snapshot, warning = leaks[0]
+    check(warning["line"] == drop, f"leak trace: leak on line {warning['line']}, not {drop}")
+    check(snapshot["heap"]["leak_check"] == "complete", f"leak trace: {snapshot['heap']}")
+    exit_report: dict[str, Any] | None = messages[-1].get("heap_exit")
+    if exit_report is None:
+        raise SmokeFailure("leak trace: no exit heap report")
+    check(exit_report["lost_bytes"] == 16, f"leak trace: exit report {exit_report}")
+    print(f"ok  live leak on line {drop}, {exit_report['lost_bytes']} B lost at exit")
+
+
 def step_audit(base: str) -> None:
     code = (FIXTURES / "leak_and_uaf.c").read_text()
     result = http_json(f"{base}/api/audit", {"code": code})
@@ -126,7 +145,12 @@ def step_audit(base: str) -> None:
     kinds = {e["kind"] for e in result["errors"]}
     check({"InvalidRead", "Leak_DefinitelyLost"} <= kinds, f"audit kinds: {kinds}")
     check(result["leak_summary"]["definitely_lost_bytes"] == 16, "audit: leak bytes")
-    print(f"ok  memcheck audit: {sorted(kinds)}")
+    check(
+        any(aux["stack"] for e in result["errors"] for aux in e["aux"]),
+        "audit: no aux note kept its stack",
+    )
+    check(bool(result["heap_sites"]), "audit: no allocation sites")
+    print(f"ok  memcheck audit: {sorted(kinds)}, {len(result['heap_sites'])} allocation sites")
 
 
 def step_hardening(compose_file: str) -> None:
@@ -178,6 +202,7 @@ def main() -> int:
         step_frontend(base)
         step_avl_trace(base)
         step_deterministic_addresses(base)
+        step_leak_trace(base)
         step_audit(base)
         if args.compose_file:
             step_hardening(args.compose_file)
