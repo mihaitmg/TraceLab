@@ -97,6 +97,11 @@ together form the sandbox. The same settings ship in the portable archive
   `org.tracelab.seccomp-profile`). Seccomp is applied by the Docker daemon, not from
   inside the image; the copy lets an operator recover the exact profile from the image
   alone.
+- **Prebuilt allocator journal shim** at `/usr/lib/tracelab/alloc_journal.o`
+  (`TRACELAB_ALLOC_SHIM_OBJECT`). It is compiled at image build, natively for the
+  image's architecture, from `backend/src/tracelab/sandbox/shim/alloc_journal.c`, and
+  lives on the read-only rootfs. It adds no package, setuid bit or capability. Trace
+  binaries link it with `-Wl,--wrap=malloc,…`; Memcheck audit binaries never do.
 
 ### Runtime (`compose.yaml`)
 
@@ -252,6 +257,22 @@ Valgrind command line is unchanged: the allocation sites come from the
 `--xtree-memory-file` every audit already wrote, now parsed by a pure reader with the
 same 16 MiB cap.
 
+**Allocator journal.** Trace binaries are linked with a small C object that records the
+program's own `malloc` / `free` / `realloc` / `strdup` / `getline` / … calls into
+`alloc.journal`, a file the backend creates in the session's workspace and presizes
+with `ftruncate` before the program starts (64 B header + 40 B per record, 65,536
+records by default, `TRACELAB_ALLOC_JOURNAL_CAPACITY`). GDB passes its path in the
+`TRACELAB_ALLOC_JOURNAL` environment variable. The shim `open`s and `mmap`s the file
+once in a constructor, then only writes into the mapping: the program never extends the
+file, so `RLIMIT_FSIZE` cannot trigger, and a full journal sets an overflow bit instead
+of growing. It uses no syscall the program could not already make (`open`, `fstat`,
+`mmap`, `close`, `sched_yield`), so the seccomp profile is unchanged. The backend reads
+the file through its own read-only mapping at each stop, bounds every read by the
+capacity in the header and treats a malformed header or an unknown record as a lost
+journal (the leak check turns off). A program can forge records in its own mapping, but
+that only falsifies its own trace. Memcheck audits compile the source without the shim,
+so Valgrind still sees the program exactly as written.
+
 **Workspaces.** Each session compiles in its own `trace-XXXX` or `audit-XXXX` directory,
 created by `mkdtemp` with mode 0700 on the workspace tmpfs and removed in a `finally`
 block, however the session ends. Diagnostics shown to the user have the workspace path
@@ -327,6 +348,9 @@ reproducible traces:
 - **ASLR off** for the traced program (section 4).
 - **`-no-pie`**, so text and data sit at `0x400000` and the address-window classifier can
   tell heap and data pointers from stack and library ones.
+
+The allocator journal shim shifts `.text` and `.bss` by a fixed amount, so heap
+addresses stay identical from run to run.
 
 Both affect only the untrusted program, which already runs arbitrary code with the same
 privileges these mitigations would protect. The server, GDB and Valgrind keep the

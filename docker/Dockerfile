@@ -69,6 +69,10 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 FROM deps AS test-env
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --frozen --no-editable
+# The integration tests link the same prebuilt allocator journal shim as the runtime.
+RUN install -d -m 0755 /usr/lib/tracelab \
+    && /opt/venv/bin/python -m tracelab.sandbox.alloc_shim --build /usr/lib/tracelab/alloc_journal.o
+ENV TRACELAB_ALLOC_SHIM_OBJECT=/usr/lib/tracelab/alloc_journal.o
 COPY backend/tests ./tests
 COPY backend/scripts ./scripts
 # Run the suite as the unprivileged user, exactly like the runtime.
@@ -99,15 +103,19 @@ COPY --chmod=0755 docker/entrypoint.sh /usr/local/bin/tracelab-entrypoint
 # profile be recovered from the image alone:
 #   docker run --rm --entrypoint cat tracelab:latest /usr/share/tracelab/seccomp.json
 # (Created first: COPY --chmod would also give the new parent directory mode 0644.)
+# The allocator journal shim linked into every trace binary (never into Memcheck audits)
+# is compiled here, natively for the image's architecture, onto the read-only rootfs.
 RUN install -d -o tracelab -g tracelab -m 0770 /sandbox/workspace \
-    && install -d -m 0755 /usr/share/tracelab
+    && install -d -m 0755 /usr/share/tracelab /usr/lib/tracelab \
+    && /opt/venv/bin/python -m tracelab.sandbox.alloc_shim --build /usr/lib/tracelab/alloc_journal.o
 COPY --chmod=0644 docker/seccomp/tracelab.json /usr/share/tracelab/seccomp.json
 ENV PATH=/opt/venv/bin:$PATH \
     HOME=/tmp \
     PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     TRACELAB_WORKSPACE_ROOT=/sandbox/workspace \
-    TRACELAB_STATIC_DIR=/app/static
+    TRACELAB_STATIC_DIR=/app/static \
+    TRACELAB_ALLOC_SHIM_OBJECT=/usr/lib/tracelab/alloc_journal.o
 USER tracelab:tracelab
 WORKDIR /app
 EXPOSE 8080
