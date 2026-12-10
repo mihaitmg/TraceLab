@@ -1,0 +1,261 @@
+"""The allocator journal shim, exercised by running instrumented programs directly."""
+
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+from collections import Counter
+from dataclasses import dataclass
+from pathlib import Path
+
+import pytest
+
+from tracelab.config import Settings
+from tracelab.heap.journal import (
+    EventKind,
+    JournalBatch,
+    JournalEvent,
+    JournalReader,
+    LostFlag,
+    create_journal,
+)
+from tracelab.sandbox.alloc_shim import JOURNAL_ENV, JOURNAL_NAME
+from tracelab.sandbox.compiler import CompileResult, compile_c
+from tracelab.sandbox.limits import ProcessLimits, prlimit_available
+from tracelab.sandbox.workspace import session_workspace
+
+from .conftest import fixture_source
+
+pytestmark = pytest.mark.integration
+
+MALLOC_FAMILY = {EventKind.MALLOC, EventKind.CALLOC}
+
+
+@dataclass
+class Run:
+    batch: JournalBatch
+    stdout: str
+    returncode: int
+
+    @property
+    def events(self) -> tuple[JournalEvent, ...]:
+        return self.batch.events
+
+
+def _compile(workdir: Path, name: str, settings: Settings, *, instrument: bool) -> CompileResult:
+    compiled = compile_c(fixture_source(name), workdir, settings, instrument=instrument)
+    assert compiled.ok, compiled.diagnostics
+    assert compiled.instrumented is instrument
+    return compiled
+
+
+def _execute(
+    binary: Path,
+    workdir: Path,
+    settings: Settings,
+    *,
+    journal: bool = True,
+    capacity: int = 1024,
+    stdin: str = "",
+    no_aslr: bool = False,
+) -> Run:
+    env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin")}
+    path = workdir / JOURNAL_NAME
+    if journal:
+        create_journal(path, capacity)
+        env[JOURNAL_ENV] = str(path)
+    argv = [str(binary)]
+    if prlimit_available():
+        argv = ProcessLimits.for_inferior(settings).prlimit_argv() + argv
+    if no_aslr:
+        argv = ["setarch", os.uname().machine, "-R", *argv]
+    proc = subprocess.run(
+        argv,
+        input=stdin,
+        capture_output=True,
+        text=True,
+        env=env,
+        cwd=workdir,
+        timeout=20,
+        check=False,
+    )
+    if not journal:
+        empty = JournalBatch(events=(), attached=False, lost=LostFlag(0), corrupt=None)
+        return Run(empty, proc.stdout, proc.returncode)
+    with JournalReader(path) as reader:
+        batch = reader.read_new()
+    assert batch.corrupt is None
+    return Run(batch, proc.stdout, proc.returncode)
+
+
+def _run(name: str, settings: Settings, **kwargs: object) -> Run:
+    with session_workspace(settings.workspace_root) as workdir:
+        compiled = _compile(workdir, name, settings, instrument=True)
+        run = _execute(compiled.binary_path, workdir, settings, **kwargs)  # type: ignore[arg-type]
+    assert run.returncode == 0, run.stdout
+    return run
+
+
+def _kinds(run: Run) -> list[EventKind]:
+    return [event.kind for event in run.events]
+
+
+def test_direct_calls_are_journaled_with_exact_sizes(settings: Settings) -> None:
+    run = _run("journal_shim_sizes.c", settings)
+    assert run.batch.attached
+    assert run.batch.lost == LostFlag(0)
+    allocs = [e for e in run.events if e.kind in MALLOC_FAMILY]
+    assert [(e.kind, e.size) for e in allocs] == [
+        (EventKind.MALLOC, 6),
+        (EventKind.CALLOC, 24),
+        (EventKind.MALLOC, 12),
+        (EventKind.MALLOC, 8),
+        (EventKind.MALLOC, 0),
+    ]
+    assert all(e.result != 0 and not e.failed for e in allocs)
+    frees = [e.arg for e in run.events if e.kind is EventKind.FREE]
+    assert sorted(frees) == sorted(e.result for e in allocs)
+    # consume(malloc(8)) frees its block before malloc(0) runs.
+    assert _kinds(run)[4] is EventKind.FREE
+    assert all(e.caller != 0 for e in run.events)
+
+
+def test_realloc_edge_cases(settings: Settings) -> None:
+    run = _run("journal_shim_realloc.c", settings)
+    a, b, blocker, c, d, e, e_null, f_null = run.stdout.split()
+    assert (e_null, f_null) == ("1", "1")
+    reallocs = [ev for ev in run.events if ev.kind is EventKind.REALLOC]
+    grow, move, zero, huge = reallocs
+    assert (grow.arg, grow.result, grow.size) == (int(a, 16), int(b, 16), 40)
+    assert grow.result == grow.arg  # in-place growth against the top chunk
+    assert (move.arg, move.result, move.size) == (int(b, 16), int(c, 16), 4096)
+    assert move.result != move.arg
+    assert int(blocker, 16) not in (move.arg, move.result)
+    # gcc folds realloc(NULL, n) into malloc(n), even at -O0.
+    fresh = next(ev for ev in run.events if ev.result == int(d, 16) and ev.size == 16)
+    assert fresh.kind in (EventKind.MALLOC, EventKind.REALLOC)
+    assert fresh.arg == 0
+    assert (zero.arg, zero.result, zero.size, zero.failed) == (int(d, 16), 0, 0, False)
+    assert int(e, 16) == 0
+    assert (huge.arg, huge.result, huge.size, huge.failed) == (int(c, 16), 0, 1 << 40, True)
+
+
+def test_ownership_transfer_calls(settings: Settings) -> None:
+    long_line = "x" * 200
+    run = _run("journal_shim_ownership.c", settings, stdin=f"short\n{long_line}\n")
+    printed = [int(line.split("=")[1]) for line in run.stdout.splitlines() if line[:2] == "n="]
+    by_kind: dict[EventKind, list[JournalEvent]] = {}
+    for event in run.events:
+        by_kind.setdefault(event.kind, []).append(event)
+    assert [e.size for e in by_kind[EventKind.STRDUP]] == [4]
+    assert [e.size for e in by_kind[EventKind.STRNDUP]] == [3]
+    getdelim = by_kind[EventKind.GETDELIM]
+    assert len(getdelim) == 2  # first allocation, then growth for the long line
+    assert getdelim[0].arg == 0
+    assert getdelim[1].arg == getdelim[0].result
+    assert [e.size for e in getdelim] == sorted(set(printed))
+    assert [e.size for e in by_kind[EventKind.ASPRINTF]] == [6]
+    assert [e.size for e in by_kind[EventKind.REALLOCARRAY]] == [40]
+    realpath_size = int(run.stdout.split("realpath=")[1].split()[0])
+    assert [e.size for e in by_kind[EventKind.REALPATH]] == [realpath_size]
+    live: set[int] = set()
+    for event in run.events:
+        if event.kind is EventKind.FREE:
+            live.discard(event.arg)
+        else:
+            live.discard(event.arg)
+            live.add(event.result)
+    assert live == set()
+
+
+def test_libc_internal_allocations_are_invisible(settings: Settings) -> None:
+    run = _run("journal_shim_stdio.c", settings)
+    assert "stdio only" in run.stdout
+    assert run.batch.attached
+    assert run.events == ()
+
+
+def test_one_line_free_loop_journals_each_free(settings: Settings) -> None:
+    run = _run("journal_shim_loop_free.c", settings)
+    assert _kinds(run) == [EventKind.MALLOC] * 3 + [EventKind.FREE] * 3
+    assert [e.size for e in run.events[:3]] == [8, 9, 10]
+
+
+def test_callback_free_is_journaled(settings: Settings) -> None:
+    run = _run("journal_shim_callback.c", settings)
+    copies = [e.result for e in run.events if e.kind is EventKind.STRDUP]
+    frees = [e.arg for e in run.events if e.kind is EventKind.FREE]
+    assert len(copies) == 8
+    assert sorted(frees) == sorted(copies)
+
+
+def test_threads_commit_every_record(settings: Settings) -> None:
+    run = _run("journal_shim_threads.c", settings, capacity=4096)
+    assert run.batch.lost == LostFlag(0)
+    assert len(run.events) == 1600
+    live: set[int] = set()
+    for event in run.events:
+        if event.kind is EventKind.MALLOC:
+            assert event.result not in live
+            live.add(event.result)
+        else:
+            assert event.kind is EventKind.FREE
+            live.remove(event.arg)
+    assert live == set()
+
+
+def test_forked_child_does_not_journal(settings: Settings) -> None:
+    run = _run("journal_shim_fork.c", settings)
+    assert [(e.kind, e.size) for e in run.events] == [(EventKind.MALLOC, 32)]
+    assert run.batch.lost == LostFlag(0)
+
+
+def test_overflow_sets_lost_flag(settings: Settings) -> None:
+    run = _run("journal_shim_overflow.c", settings, capacity=8)
+    assert LostFlag.OVERFLOW in run.batch.lost
+    assert len(run.events) == 8
+
+
+def test_missing_env_runs_unjournaled(settings: Settings) -> None:
+    with session_workspace(settings.workspace_root) as workdir:
+        compiled = _compile(workdir, "journal_shim_stdio.c", settings, instrument=True)
+        plain = _execute(compiled.binary_path, workdir, settings, journal=False)
+        journaled = _execute(compiled.binary_path, workdir, settings)
+    assert plain.returncode == 0
+    assert plain.stdout == journaled.stdout
+
+
+def test_constructor_allocation_is_never_silently_missed(settings: Settings) -> None:
+    run = _run("journal_constructor.c", settings)
+    mallocs = [e for e in run.events if e.kind is EventKind.MALLOC and e.size == 48]
+    assert mallocs or LostFlag.BEFORE_ATTACH in run.batch.lost
+
+
+def test_audit_binary_has_no_wrap_symbols(settings: Settings) -> None:
+    if shutil.which("nm") is None:
+        pytest.skip("nm is required")
+    with session_workspace(settings.workspace_root) as workdir:
+        plain = _compile(workdir, "journal_shim_sizes.c", settings, instrument=False)
+        plain_symbols = subprocess.run(
+            ["nm", str(plain.binary_path)], capture_output=True, text=True, check=True
+        ).stdout
+        traced = _compile(workdir, "journal_shim_sizes.c", settings, instrument=True)
+        traced_symbols = subprocess.run(
+            ["nm", str(traced.binary_path)], capture_output=True, text=True, check=True
+        ).stdout
+    assert "__wrap_" not in plain_symbols
+    assert "__wrap_malloc" in traced_symbols
+
+
+def test_instrumented_heap_addresses_are_deterministic(settings: Settings) -> None:
+    if shutil.which("setarch") is None:
+        pytest.skip("setarch is required")
+    with session_workspace(settings.workspace_root) as workdir:
+        compiled = _compile(workdir, "journal_shim_sizes.c", settings, instrument=True)
+        runs = [_execute(compiled.binary_path, workdir, settings, no_aslr=True) for _ in range(2)]
+    if any(run.returncode != 0 for run in runs):
+        pytest.skip("personality(ADDR_NO_RANDOMIZE) is not permitted here")
+    first, second = ([e.result for e in run.events] for run in runs)
+    assert first == second
+    assert Counter(_kinds(runs[0])) == Counter(_kinds(runs[1]))

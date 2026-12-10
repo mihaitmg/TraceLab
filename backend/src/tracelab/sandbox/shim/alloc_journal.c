@@ -1,0 +1,473 @@
+/*
+ * TraceLab allocator journal shim (journal ABI v1, see tracelab/heap/journal.py).
+ *
+ * Linked into trace binaries only, with -Wl,--wrap=<sym> for every symbol below. The
+ * linker redirects only references made from the user's object file, so the user's
+ * malloc/free/... calls (and &free taken in user code) land here, while libc's own
+ * calls into its allocator go straight to glibc and are never journaled.
+ *
+ * Each wrapper appends one fixed 40-byte record to a MAP_SHARED file that the backend
+ * created and presized; the backend reads it at every debugger stop. The wrappers
+ * never allocate, never print and never extend the file. Built without debug info, so
+ * the debugger steps over these frames.
+ */
+
+#include <fcntl.h>
+#include <limits.h>
+#include <pthread.h>
+#include <sched.h>
+#include <stdarg.h>
+#include <stdatomic.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <sys/types.h>
+#include <unistd.h>
+
+#define JOURNAL_ENV "TRACELAB_ALLOC_JOURNAL"
+#define JOURNAL_VERSION 1u
+#define BYTE_ORDER_MARK 0x01020304u
+
+enum event_kind {
+    EV_MALLOC = 1,
+    EV_CALLOC = 2,
+    EV_REALLOC = 3,
+    EV_REALLOCARRAY = 4,
+    EV_FREE = 5,
+    EV_STRDUP = 6,
+    EV_STRNDUP = 7,
+    EV_GETDELIM = 8,
+    EV_ASPRINTF = 9,
+    EV_REALPATH = 10,
+    EV_ALIGNED = 11,
+};
+
+enum lost_flag {
+    LOST_OVERFLOW = 1u,
+    LOST_REENTRANT = 2u,
+    LOST_BEFORE_ATTACH = 4u,
+};
+
+#define FLAG_FAILED 1u
+
+struct journal_header {
+    char magic[8];
+    uint32_t version;
+    uint32_t record_size;
+    uint64_t capacity;
+    _Atomic uint64_t reserved;
+    _Atomic uint32_t lost;
+    _Atomic uint32_t attached;
+    uint32_t byte_order;
+    uint32_t pointer_size;
+    uint8_t zero[16];
+};
+
+struct journal_record {
+    _Atomic uint32_t commit;
+    uint8_t kind;
+    uint8_t flags;
+    uint16_t pad;
+    uint64_t result;
+    uint64_t arg;
+    uint64_t size;
+    uint64_t caller;
+};
+
+_Static_assert(sizeof(struct journal_header) == 64, "journal header is 64 bytes");
+_Static_assert(offsetof(struct journal_header, reserved) == 24, "reserved at 24");
+_Static_assert(offsetof(struct journal_header, lost) == 32, "lost at 32");
+_Static_assert(offsetof(struct journal_header, attached) == 36, "attached at 36");
+_Static_assert(offsetof(struct journal_header, byte_order) == 40, "byte_order at 40");
+_Static_assert(sizeof(struct journal_record) == 40, "journal record is 40 bytes");
+_Static_assert(offsetof(struct journal_record, result) == 8, "result at 8");
+_Static_assert(offsetof(struct journal_record, caller) == 32, "caller at 32");
+_Static_assert(sizeof(_Atomic uint64_t) == 8, "64-bit atomics are plain words");
+
+void *__real_malloc(size_t size);
+void *__real_calloc(size_t nmemb, size_t size);
+void *__real_realloc(void *ptr, size_t size);
+void *__real_reallocarray(void *ptr, size_t nmemb, size_t size);
+void __real_free(void *ptr);
+void *__real_aligned_alloc(size_t alignment, size_t size);
+int __real_posix_memalign(void **memptr, size_t alignment, size_t size);
+char *__real_strdup(const char *s);
+char *__real_strndup(const char *s, size_t n);
+ssize_t __real_getline(char **lineptr, size_t *n, FILE *stream);
+ssize_t __real_getdelim(char **lineptr, size_t *n, int delim, FILE *stream);
+int __real_vasprintf(char **strp, const char *fmt, va_list ap);
+char *__real_realpath(const char *path, char *resolved);
+
+static struct journal_header *journal;
+static struct journal_record *records;
+static uint64_t capacity;
+static int attach_done;
+static int missed_before_attach;
+static atomic_flag lock = ATOMIC_FLAG_INIT;
+static __thread int depth;
+
+/* ------------------------------------------------------------------ locking */
+
+static void lock_acquire(void) {
+    unsigned spins = 0;
+    while (atomic_flag_test_and_set_explicit(&lock, memory_order_acquire)) {
+        if (++spins >= 64) {
+            spins = 0;
+            sched_yield();
+        }
+    }
+}
+
+static void lock_release(void) {
+    atomic_flag_clear_explicit(&lock, memory_order_release);
+}
+
+/*
+ * enter() returns 1 when this call may journal. A nested call on the same thread can
+ * only come from a signal handler interrupting a wrapper: it skips journaling (and
+ * the lock, which this thread may hold) and marks the journal incomplete.
+ */
+static int enter(void) {
+    if (depth++ == 0) {
+        return 1;
+    }
+    struct journal_header *hdr = journal;
+    if (hdr != NULL) {
+        atomic_fetch_or_explicit(&hdr->lost, LOST_REENTRANT, memory_order_relaxed);
+    }
+    return 0;
+}
+
+static void leave(void) {
+    depth--;
+}
+
+/* ------------------------------------------------------------------ writer */
+
+static void journal_append(uint8_t kind, uint8_t flags, uintptr_t result, uintptr_t arg,
+                           uint64_t size, uintptr_t caller) {
+    struct journal_header *hdr = journal;
+    if (hdr == NULL) {
+        if (!attach_done) {
+            missed_before_attach = 1;
+        }
+        return;
+    }
+    uint64_t slot = atomic_fetch_add_explicit(&hdr->reserved, 1, memory_order_relaxed);
+    if (slot >= capacity) {
+        atomic_fetch_or_explicit(&hdr->lost, LOST_OVERFLOW, memory_order_relaxed);
+        return;
+    }
+    struct journal_record *rec = &records[slot];
+    rec->kind = kind;
+    rec->flags = flags;
+    rec->pad = 0;
+    rec->result = (uint64_t)result;
+    rec->arg = (uint64_t)arg;
+    rec->size = size;
+    rec->caller = (uint64_t)caller;
+    atomic_store_explicit(&rec->commit, (uint32_t)(slot + 1), memory_order_release);
+}
+
+static uint64_t product_or_max(size_t a, size_t b) {
+    size_t out;
+    if (__builtin_mul_overflow(a, b, &out)) {
+        return UINT64_MAX;
+    }
+    return (uint64_t)out;
+}
+
+static uint8_t failed_if(int failed) {
+    return failed ? FLAG_FAILED : 0;
+}
+
+/* ------------------------------------------------------------------ attach */
+
+static void detach_in_child(void) {
+    atomic_flag_clear_explicit(&lock, memory_order_relaxed);
+    journal = NULL;
+    records = NULL;
+}
+
+__attribute__((constructor(101))) static void journal_attach(void) {
+    const char *path = getenv(JOURNAL_ENV);
+    struct journal_header *hdr = NULL;
+    int fd = -1;
+    if (path == NULL || path[0] != '/') {
+        goto done;
+    }
+    fd = open(path, O_RDWR | O_CLOEXEC);
+    if (fd < 0) {
+        goto done;
+    }
+    struct stat st;
+    if (fstat(fd, &st) != 0 || st.st_size < (off_t)sizeof(struct journal_header)) {
+        goto done;
+    }
+    void *base = mmap(NULL, (size_t)st.st_size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    if (base == MAP_FAILED) {
+        goto done;
+    }
+    hdr = base;
+    uint64_t max_records =
+        ((uint64_t)st.st_size - sizeof(struct journal_header)) / sizeof(struct journal_record);
+    if (memcmp(hdr->magic, "TLJRNL1\0", 8) != 0 || hdr->version != JOURNAL_VERSION ||
+        hdr->record_size != sizeof(struct journal_record) ||
+        hdr->byte_order != BYTE_ORDER_MARK || hdr->capacity == 0 ||
+        hdr->capacity > max_records) {
+        munmap(base, (size_t)st.st_size);
+        hdr = NULL;
+        goto done;
+    }
+    capacity = hdr->capacity;
+    records = (struct journal_record *)((char *)base + sizeof(struct journal_header));
+    hdr->pointer_size = (uint32_t)sizeof(void *);
+    if (missed_before_attach) {
+        atomic_fetch_or_explicit(&hdr->lost, LOST_BEFORE_ATTACH, memory_order_relaxed);
+    }
+    pthread_atfork(NULL, NULL, detach_in_child);
+    journal = hdr;
+    atomic_store_explicit(&hdr->attached, 1, memory_order_release);
+done:
+    if (fd >= 0) {
+        close(fd);
+    }
+    attach_done = 1;
+}
+
+/* ------------------------------------------------------------------ allocator */
+
+__attribute__((noinline)) void *__wrap_malloc(size_t size) {
+    uintptr_t caller = (uintptr_t)__builtin_return_address(0);
+    if (!enter()) {
+        void *p = __real_malloc(size);
+        leave();
+        return p;
+    }
+    lock_acquire();
+    void *p = __real_malloc(size);
+    journal_append(EV_MALLOC, failed_if(p == NULL && size != 0), (uintptr_t)p, 0, size,
+                   caller);
+    lock_release();
+    leave();
+    return p;
+}
+
+__attribute__((noinline)) void *__wrap_calloc(size_t nmemb, size_t size) {
+    uintptr_t caller = (uintptr_t)__builtin_return_address(0);
+    if (!enter()) {
+        void *p = __real_calloc(nmemb, size);
+        leave();
+        return p;
+    }
+    uint64_t total = product_or_max(nmemb, size);
+    lock_acquire();
+    void *p = __real_calloc(nmemb, size);
+    journal_append(EV_CALLOC, failed_if(p == NULL && total != 0), (uintptr_t)p, 0, total,
+                   caller);
+    lock_release();
+    leave();
+    return p;
+}
+
+/*
+ * realloc and reallocarray hold the lock across the real call: the old block may be
+ * released inside it, and another thread's allocation that reuses the address must
+ * be journaled after this record. "failed" means the old block is still live.
+ */
+static void *reallocate(uint8_t kind, void *ptr, size_t nmemb, size_t size, uintptr_t caller) {
+    uint64_t total = kind == EV_REALLOC ? (uint64_t)size : product_or_max(nmemb, size);
+    if (!enter()) {
+        void *p = kind == EV_REALLOC ? __real_realloc(ptr, size)
+                                     : __real_reallocarray(ptr, nmemb, size);
+        leave();
+        return p;
+    }
+    lock_acquire();
+    void *p = kind == EV_REALLOC ? __real_realloc(ptr, size)
+                                 : __real_reallocarray(ptr, nmemb, size);
+    /* realloc(p, 0) with p != NULL frees p and may return NULL: not a failure. */
+    int failed = p == NULL && !(ptr != NULL && total == 0);
+    journal_append(kind, failed_if(failed), (uintptr_t)p, (uintptr_t)ptr, total, caller);
+    lock_release();
+    leave();
+    return p;
+}
+
+__attribute__((noinline)) void *__wrap_realloc(void *ptr, size_t size) {
+    return reallocate(EV_REALLOC, ptr, 1, size, (uintptr_t)__builtin_return_address(0));
+}
+
+__attribute__((noinline)) void *__wrap_reallocarray(void *ptr, size_t nmemb, size_t size) {
+    return reallocate(EV_REALLOCARRAY, ptr, nmemb, size,
+                      (uintptr_t)__builtin_return_address(0));
+}
+
+/* The free is journaled before the block goes back to the allocator. */
+__attribute__((noinline)) void __wrap_free(void *ptr) {
+    uintptr_t caller = (uintptr_t)__builtin_return_address(0);
+    if (!enter()) {
+        __real_free(ptr);
+        leave();
+        return;
+    }
+    lock_acquire();
+    journal_append(EV_FREE, 0, 0, (uintptr_t)ptr, 0, caller);
+    __real_free(ptr);
+    lock_release();
+    leave();
+}
+
+__attribute__((noinline)) void *__wrap_aligned_alloc(size_t alignment, size_t size) {
+    uintptr_t caller = (uintptr_t)__builtin_return_address(0);
+    if (!enter()) {
+        void *p = __real_aligned_alloc(alignment, size);
+        leave();
+        return p;
+    }
+    lock_acquire();
+    void *p = __real_aligned_alloc(alignment, size);
+    journal_append(EV_ALIGNED, failed_if(p == NULL), (uintptr_t)p, 0, size, caller);
+    lock_release();
+    leave();
+    return p;
+}
+
+__attribute__((noinline)) int __wrap_posix_memalign(void **memptr, size_t alignment,
+                                                    size_t size) {
+    uintptr_t caller = (uintptr_t)__builtin_return_address(0);
+    if (!enter()) {
+        int rc = __real_posix_memalign(memptr, alignment, size);
+        leave();
+        return rc;
+    }
+    lock_acquire();
+    int rc = __real_posix_memalign(memptr, alignment, size);
+    uintptr_t p = rc == 0 ? (uintptr_t)*memptr : 0;
+    journal_append(EV_ALIGNED, failed_if(rc != 0), p, 0, size, caller);
+    lock_release();
+    leave();
+    return rc;
+}
+
+/* ------------------------------------------------------------------ ownership transfer */
+
+/* Blocks allocated by libc on the caller's behalf, with the size their contract defines. */
+static void journal_fresh(uint8_t kind, const char *p, uint64_t size, uintptr_t caller) {
+    lock_acquire();
+    journal_append(kind, failed_if(p == NULL), (uintptr_t)p, 0, p == NULL ? 0 : size, caller);
+    lock_release();
+}
+
+__attribute__((noinline)) char *__wrap_strdup(const char *s) {
+    uintptr_t caller = (uintptr_t)__builtin_return_address(0);
+    if (!enter()) {
+        char *p = __real_strdup(s);
+        leave();
+        return p;
+    }
+    char *p = __real_strdup(s);
+    journal_fresh(EV_STRDUP, p, p == NULL ? 0 : strlen(p) + 1, caller);
+    leave();
+    return p;
+}
+
+__attribute__((noinline)) char *__wrap_strndup(const char *s, size_t n) {
+    uintptr_t caller = (uintptr_t)__builtin_return_address(0);
+    if (!enter()) {
+        char *p = __real_strndup(s, n);
+        leave();
+        return p;
+    }
+    char *p = __real_strndup(s, n);
+    journal_fresh(EV_STRNDUP, p, p == NULL ? 0 : strlen(p) + 1, caller);
+    leave();
+    return p;
+}
+
+__attribute__((noinline)) char *__wrap_realpath(const char *path, char *resolved) {
+    uintptr_t caller = (uintptr_t)__builtin_return_address(0);
+    if (resolved != NULL || !enter()) {
+        char *p = __real_realpath(path, resolved);
+        if (resolved == NULL) {
+            leave();
+        }
+        return p;
+    }
+    char *p = __real_realpath(path, NULL);
+    if (p != NULL) {
+        journal_fresh(EV_REALPATH, p, strlen(p) + 1, caller);
+    }
+    leave();
+    return p;
+}
+
+static int format_owned(char **strp, const char *fmt, va_list ap, uintptr_t caller) {
+    if (!enter()) {
+        int rc = __real_vasprintf(strp, fmt, ap);
+        leave();
+        return rc;
+    }
+    int rc = __real_vasprintf(strp, fmt, ap);
+    if (rc >= 0) {
+        journal_fresh(EV_ASPRINTF, *strp, (uint64_t)rc + 1, caller);
+    }
+    leave();
+    return rc;
+}
+
+__attribute__((noinline)) int __wrap_vasprintf(char **strp, const char *fmt, va_list ap) {
+    return format_owned(strp, fmt, ap, (uintptr_t)__builtin_return_address(0));
+}
+
+__attribute__((noinline)) int __wrap_asprintf(char **strp, const char *fmt, ...) {
+    uintptr_t caller = (uintptr_t)__builtin_return_address(0);
+    va_list ap;
+    va_start(ap, fmt);
+    int rc = format_owned(strp, fmt, ap, caller);
+    va_end(ap);
+    return rc;
+}
+
+/*
+ * getline/getdelim may block on input, so the lock is not held across the real call
+ * (a deadlock would be worse than a reordered record: the replay's "allocator returned
+ * a live address" backstop turns such a reorder into an inexact ledger, never a false
+ * verdict). A changed buffer or size is journaled as a realloc with the new *n, the
+ * exact size glibc passed to malloc/realloc.
+ */
+static ssize_t read_delimited(char **lineptr, size_t *n, int delim, FILE *stream, int is_line,
+                              uintptr_t caller) {
+    if (!enter()) {
+        ssize_t rc = is_line ? __real_getline(lineptr, n, stream)
+                             : __real_getdelim(lineptr, n, delim, stream);
+        leave();
+        return rc;
+    }
+    char *before = lineptr != NULL ? *lineptr : NULL;
+    size_t before_n = n != NULL ? *n : 0;
+    ssize_t rc = is_line ? __real_getline(lineptr, n, stream)
+                         : __real_getdelim(lineptr, n, delim, stream);
+    if (lineptr != NULL && n != NULL && (*lineptr != before || *n != before_n) &&
+        *lineptr != NULL) {
+        lock_acquire();
+        journal_append(EV_GETDELIM, 0, (uintptr_t)*lineptr, (uintptr_t)before, *n, caller);
+        lock_release();
+    }
+    leave();
+    return rc;
+}
+
+__attribute__((noinline)) ssize_t __wrap_getline(char **lineptr, size_t *n, FILE *stream) {
+    return read_delimited(lineptr, n, '\n', stream, 1, (uintptr_t)__builtin_return_address(0));
+}
+
+__attribute__((noinline)) ssize_t __wrap_getdelim(char **lineptr, size_t *n, int delim,
+                                                  FILE *stream) {
+    return read_delimited(lineptr, n, delim, stream, 0,
+                          (uintptr_t)__builtin_return_address(0));
+}
