@@ -1,0 +1,36 @@
+/**
+ * The heap readout chip of the current step: tracked live bytes, the recording's peak so
+ * far, leaked bytes, why the leak check gave no verdict, and on the last step the heap
+ * split at exit. A recording made before heap stats existed says so instead.
+ */
+import type { ExecutionSnapshot, HeapStats, TerminalEvent } from "../../api/contracts";
+import { formatBytes, plural } from "../audit/auditModel";
+
+export interface HeapReadoutView {
+  text: string;
+  leaked: string | null;
+  status: string | null;
+  exit: string | null;
+}
+
+const LEAK_CHECK_STATUS: Readonly<Record<HeapStats["leak_check"], string | null>> = {
+  complete: null,
+  truncated: "Leak check paused: graph truncated",
+  inconclusive: "Leak check inconclusive at this step",
+  untracked: "Leak check off: code ran that the trace could not observe",
+};
+
+export function heapReadout(frame: ExecutionSnapshot | null, terminal: TerminalEvent | null, isLastFrame: boolean): HeapReadoutView | null {
+  if (!frame) return null;
+  const heap = (frame as { heap?: HeapStats | null }).heap ?? null;
+  if (!heap) return { text: "Heap not recorded (wire schema v4 recording)", leaked: null, status: null, exit: null };
+  const report = isLastFrame && terminal?.event === "completed" ? terminal.heap_exit : null;
+  return {
+    text: `Heap ${formatBytes(heap.live_bytes)} in ${plural(heap.live_blocks, "block")} · peak ${formatBytes(heap.peak_bytes)}`,
+    leaked: heap.leaked_bytes > 0 ? `leaked ${formatBytes(heap.leaked_bytes)}` : null,
+    status: LEAK_CHECK_STATUS[heap.leak_check],
+    exit: report
+      ? `At exit: ${formatBytes(report.still_reachable_bytes)} still reachable · ${formatBytes(report.possibly_lost_bytes)} possibly lost · ${formatBytes(report.lost_bytes)} lost`
+      : null,
+  };
+}

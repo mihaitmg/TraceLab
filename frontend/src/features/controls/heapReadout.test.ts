@@ -1,0 +1,48 @@
+import { describe, expect, it } from "vitest";
+import type { HeapStats } from "../../api/contracts";
+import { completed, snapshot } from "../../test/builders";
+import { heapReadout } from "./heapReadout";
+
+function frame(overrides: Partial<HeapStats> = {}) {
+  const base = snapshot(3);
+  return snapshot(3, { heap: { ...base.heap!, live_bytes: 112, live_blocks: 4, peak_bytes: 128, ...overrides } });
+}
+
+describe("heapReadout", () => {
+  it("heapReadout formats live, peak and leaked bytes", () => {
+    expect(heapReadout(frame(), null, false)).toEqual({ text: "Heap 112 B in 4 blocks · peak 128 B", leaked: null, status: null, exit: null });
+    expect(heapReadout(frame({ live_blocks: 1, live_bytes: 16, leaked_bytes: 32, leaked_blocks: 2 }), null, false)).toMatchObject({
+      text: "Heap 16 B in 1 block · peak 128 B",
+      leaked: "leaked 32 B",
+    });
+    expect(heapReadout(null, null, false)).toBeNull();
+  });
+
+  it("heapReadout explains each leak_check state", () => {
+    expect(heapReadout(frame({ leak_check: "truncated" }), null, false)?.status).toBe("Leak check paused: graph truncated");
+    expect(heapReadout(frame({ leak_check: "inconclusive" }), null, false)?.status).toBe("Leak check inconclusive at this step");
+    expect(heapReadout(frame({ leak_check: "untracked" }), null, false)?.status).toBe("Leak check off: code ran that the trace could not observe");
+    expect(heapReadout(frame({ leak_check: "complete" }), null, false)?.status).toBeNull();
+  });
+
+  it("heapReadout says the heap was not recorded for an upgraded v4 frame", () => {
+    expect(heapReadout(snapshot(3, { heap: null }), null, true)).toEqual({ text: "Heap not recorded (wire schema v4 recording)", leaked: null, status: null, exit: null });
+  });
+
+  it("heapReadout adds the exit split on the last frame", () => {
+    const end = completed(4, {
+      heap_exit: {
+        still_reachable_bytes: 16,
+        still_reachable_blocks: 1,
+        possibly_lost_bytes: 64,
+        possibly_lost_blocks: 1,
+        lost_bytes: 32,
+        lost_blocks: 2,
+        blocks: [],
+      },
+    });
+    expect(heapReadout(frame(), end, true)?.exit).toBe("At exit: 16 B still reachable · 64 B possibly lost · 32 B lost");
+    expect(heapReadout(frame(), end, false)?.exit).toBeNull();
+    expect(heapReadout(frame(), completed(4), true)?.exit).toBeNull();
+  });
+});
