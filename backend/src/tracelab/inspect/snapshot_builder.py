@@ -132,6 +132,7 @@ class SnapshotBuilder:
         self.leaks = LeakDetector(ins)
         self.gate = ExactnessGate(ins)
         self._last_stop: tuple[FrameSnapshot, StopContext] | None = None
+        self._in_flight: list[tuple[int, str, str]] = []
 
     # ------------------------------------------------------------------ access tracking
     def record_pending_accesses(self) -> None:
@@ -156,17 +157,23 @@ class SnapshotBuilder:
         prev_line: int | None = None,
         stdout_delta: str | None = None,
         transit: tuple[str, str] | None = None,
+        returned: Sequence[tuple[int, str, str]] = (),
     ) -> ExecutionSnapshot:
-        """One snapshot; ``transit`` is ``(callee, value)`` still in flight (see
-        :attr:`~tracelab.gdb.stepper.Stepper.transit`)."""
+        """One snapshot; ``transit`` is ``(callee, value)`` still in flight and ``returned``
+        the values user callees returned during the last step (see
+        :attr:`~tracelab.gdb.stepper.Stepper.transit` and ``returned``)."""
         ctx = StopContext(func=location.func, line=location.line, call_stack=frame.call_stack)
         step_frame = StepFrame(ctx=ctx, step=step)
         previous = PreviousStop(*self._last_stop) if self._last_stop is not None else None
         self._last_stop = (frame, ctx)
 
         # Not guarded: a failed replay would leave the ledger silently behind the heap.
-        self.allocations.apply(frame, step, prev_line)
-        self.gate.settle(frame, self.allocations.allocated)
+        span = self.ins.source.function_span(location.func, location.line)
+        closing = span is not None and span.end_line == location.line
+        self.allocations.apply(frame, step, prev_line, closing=closing)
+        # Kept while the frame each value returned into is still mid-line (deeper stop).
+        self._in_flight = [r for r in (*self._in_flight, *returned) if r[0] < frame.depth]
+        self.gate.settle(frame, self.allocations.allocated, [v for _, _, v in returned])
         classified = self._guard(lambda: self.classifier.classify(frame, step_frame), None)
         if classified is None:
             classified = ClassifiedFrame()
@@ -187,7 +194,13 @@ class SnapshotBuilder:
                 arrays.append(embedded)
 
         evidence = StopEvidence(
-            frame, classified, inspected, crawl, transit, self.allocations.returning
+            frame,
+            classified,
+            inspected,
+            crawl,
+            transit,
+            self.allocations.returning,
+            tuple((callee, value) for _, callee, value in self._in_flight),
         )
         leaks = self._guard(lambda: self.leaks.judge(evidence, step_frame, previous), None)
         if leaks is None:

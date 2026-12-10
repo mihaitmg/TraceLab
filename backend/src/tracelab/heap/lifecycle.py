@@ -130,9 +130,13 @@ class HeapLedger:
         return address in self._blocks
 
     def proven_size(self, address: str) -> int | None:
-        """Byte size of a tracked block that is still allocated (or leaked), else ``None``."""
+        """Byte size of a tracked block that is still allocated (or leaked), else ``None``.
+
+        ``None`` too once the ledger is inexact: a lost free and a reuse of the address
+        would leave a stale size, so no bound is proven any more.
+        """
         block = self._blocks.get(address)
-        if block is None or block.size is None:
+        if not self.exact or block is None or block.size is None:
             return None
         return block.size if block.state in (BlockState.ALLOCATED, BlockState.LEAKED) else None
 

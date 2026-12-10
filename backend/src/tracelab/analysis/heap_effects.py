@@ -48,7 +48,14 @@ NEVER_RETAINS = NEVER_RELEASES | frozenset(
         "strndup", "getline", "getdelim", "asprintf", "vasprintf", "realpath", "fputs",
         "fputc", "putc", "fflush", "qsort", "bsearch", "memchr", "strtok_r", "setenv",
         "getenv", "fopen", "fclose", "fgetc", "getc", "feof", "ferror", "perror", "strspn",
-        "strcspn", "strpbrk", "exit", "abort",
+        "strcspn", "strpbrk", "exit", "abort", "assert", "strnlen", "strcasecmp",
+        "strncasecmp", "strcoll", "atof", "llabs", "div", "srand", "rand", "time", "clock",
+        "sleep", "usleep", "read", "write", "close", "getchar", "vprintf", "vfprintf",
+        "vsnprintf", "vsprintf", "isxdigit", "ispunct", "isprint", "iscntrl", "isgraph",
+        "isblank", "sqrt", "cbrt", "pow", "fabs", "floor", "ceil", "round", "trunc", "fmod",
+        "sin", "cos", "tan", "asin", "acos", "atan", "atan2", "exp", "log", "log2", "log10",
+        "hypot", "fmin", "fmax", "pthread_join", "pthread_mutex_lock", "pthread_mutex_unlock",
+        "sem_wait", "sem_post",
     }
 )  # fmt: skip
 """The closed list of libc calls known never to keep a pointer they are handed after
@@ -139,7 +146,21 @@ class RetainedArgument:
     """The value is a call result (``tsearch(strdup(k), ...)``): it has no name to read."""
 
 
+_PSEUDO_CALLS = frozenset(
+    {
+        "__attribute__", "__extension__", "__typeof__", "typeof", "__asm__", "asm",
+        "_Alignas", "_Alignof", "alignof", "_Static_assert", "static_assert", "_Generic",
+    }
+)  # fmt: skip
+"""Keywords and compiler extensions written like calls (``__attribute__((constructor))``)."""
+
+RELEASING_THROUGH_ADDRESS = ("argz_", "envz_")
+"""libc families that may ``realloc`` / ``free`` ``*p`` inside libc when handed ``&p``:
+the journal never sees it, so a tracked block handed that way leaves the ledger inexact."""
+
 _LITERAL_RE = re.compile(r"^(?:[0-9][\w.]*|''|\"\"|NULL)$")
+_SCALAR_RESULT_RE = re.compile(r"==|!=|<=|>=|&&|\|\||(?<![-<])<(?!<)|(?<![->])>(?!>)|^!|^sizeof\b")
+"""An argument whose value is a truth value or a size: it carries no pointer."""
 _SIDE_EFFECT_RE = re.compile(r"\+\+|--|(?<![=!<>])=(?!=)")
 _NAME_PATH_RE = re.compile(rf"{IDENT}(?:\s*(?:->|\.)\s*{IDENT})*")
 
@@ -182,7 +203,8 @@ def _callee_at(text: str, open_paren: int) -> str | None:
     match = re.search(rf"({IDENT})$", before)
     if match is not None:
         name = match.group(1)
-        return None if name in C_CONTROL_KEYWORDS or name in C_SYNTAX_KEYWORDS else name
+        keyword = name in C_CONTROL_KEYWORDS or name in C_SYNTAX_KEYWORDS or name in _PSEUDO_CALLS
+        return None if keyword else name
     if before.endswith("]"):
         return ""
     if before.endswith(")"):
@@ -193,9 +215,25 @@ def _callee_at(text: str, open_paren: int) -> str | None:
     return None
 
 
-def library_calls(text: str, user_functions: frozenset[str]) -> list[tuple[str, list[str]]]:
-    """``(callee, arguments)`` of every closed call in ``text`` that is not a user function."""
-    calls: list[tuple[str, list[str]]] = []
+def transparent_macros(macros: Mapping[str, str], user_functions: frozenset[str]) -> frozenset[str]:
+    """Function-like macros whose expansion hands nothing to a retaining library call,
+    through other macros too: their "calls" are expanded code (``MAX(a, b)``)."""
+    transparent = frozenset(macros)
+    while True:
+        skipped = user_functions | transparent
+        kept = frozenset(n for n in transparent if not retained_by_library(macros[n], skipped))
+        if kept == transparent:
+            return transparent
+        transparent = kept
+
+
+@lru_cache(maxsize=4096)
+def library_calls(
+    text: str, user_functions: frozenset[str]
+) -> tuple[tuple[str, tuple[str, ...]], ...]:
+    """``(callee, arguments)`` of every closed call in ``text`` that is not a user function
+    (nor any other name in ``user_functions``, such as a transparent macro)."""
+    calls: list[tuple[str, tuple[str, ...]]] = []
     for i, char in enumerate(text):
         if char != "(":
             continue
@@ -204,8 +242,8 @@ def library_calls(text: str, user_functions: frozenset[str]) -> list[tuple[str, 
             continue
         args = _arguments(text, i)
         if args is not None:
-            calls.append((callee, args))
-    return calls
+            calls.append((callee, tuple(args)))
+    return tuple(calls)
 
 
 def _read_paths(arg: str) -> list[str]:
@@ -237,7 +275,7 @@ def retained_by_library(text: str, user_functions: frozenset[str]) -> tuple[Reta
         if callee in NEVER_RETAINS:
             continue
         for arg in args:
-            if _LITERAL_RE.match(arg):
+            if _LITERAL_RE.match(arg) or _SCALAR_RESULT_RE.search(arg):
                 continue
             computed = _has_call(arg)
             if computed:
@@ -251,19 +289,22 @@ def retained_by_library(text: str, user_functions: frozenset[str]) -> tuple[Reta
     return tuple(retained)
 
 
-def retaining_functions(bodies: Mapping[str, str]) -> frozenset[str]:
+def retaining_functions(
+    bodies: Mapping[str, str], transparent: frozenset[str] = frozenset()
+) -> frozenset[str]:
     """User functions that may hand memory to a library that keeps it, directly or
     through other user functions (named as calls or handed as callbacks).
 
     A call through an expression counts only once some user function retains: it may
-    land there.
+    land there. ``transparent`` names (function-like macros) are no calls.
     """
     users = frozenset(bodies)
+    skipped = users | transparent
     names = {f: set(re.findall(IDENT, body)) for f, body in bodies.items()}
     retaining = {
         f
         for f, body in bodies.items()
-        if any(r.callee and r.expression not in users for r in retained_by_library(body, users))
+        if any(r.callee and r.expression not in users for r in retained_by_library(body, skipped))
     }
     if retaining:
         retaining |= {f for f, body in bodies.items() if calls_through_expression(body)}
@@ -275,3 +316,14 @@ def retaining_functions(bodies: Mapping[str, str]) -> frozenset[str]:
                 retaining.add(function)
                 changed = True
     return frozenset(retaining)
+
+
+@lru_cache(maxsize=4096)
+def released_through_address(text: str, user_functions: frozenset[str]) -> tuple[str, ...]:
+    """Pointers ``p`` handed as ``&p`` to a call of :data:`RELEASING_THROUGH_ADDRESS`
+    (``argz_add(&argz, &len, s)`` -> ``argz``, ``len``)."""
+    released: list[str] = []
+    for callee, args in library_calls(text, user_functions):
+        if callee.startswith(RELEASING_THROUGH_ADDRESS):
+            released += [arg[1:].strip() for arg in args if arg.startswith("&")]
+    return tuple(released)

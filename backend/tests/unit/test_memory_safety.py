@@ -34,10 +34,13 @@ int main(void) {
     buf[3] = 1;
     int deep = gone->next->next->id;
     walk(gone);
+    for (int i = 0; i < 4; i++) scores[i] = 0;
+    scores[k++] = 1;
     return 0;
 }
 """
 UAF_LINE, CLEAR_LINE, OOB_LINE, ALLOC_LINE, HEAP_LINE, DEEP_LINE, CALL_LINE = 4, 5, 7, 8, 9, 10, 11
+LOOP_LINE, STEP_LINE = 12, 13
 
 CELL_PTYPE = "type = struct Cell {\n    int id;\n    struct Cell *next;\n}"
 A, B = "0x405030", "0x405060"
@@ -220,6 +223,25 @@ def test_fixed_array_subscripts_are_checked_against_dwarf_bounds(k: int, flagged
         assert report.warnings == []
         assert report.leaf == {}
     assert gdb.sent == []
+
+
+def test_an_index_the_line_assigns_is_never_judged_before_it_runs() -> None:
+    """``for (int i = 0; …) scores[i]``: before the line ``i`` is garbage."""
+    ins, gdb = make()
+    monitor = MemorySafetyMonitor(ins)
+    before = frame(var("scores", "int [4]", None), var("i", "int", "32767"))
+    monitor.prepare(before, ctx(LOOP_LINE))
+    assert monitor.observe(before, ctx(STEP_LINE)).warnings == []
+    assert gdb.sent == []
+
+
+def test_a_stepped_index_is_judged_with_its_value_before_the_line() -> None:
+    ins, _ = make()
+    monitor = MemorySafetyMonitor(ins)
+    before = frame(var("scores", "int [4]", None), var("k", "int", "4"))
+    monitor.prepare(before, ctx(STEP_LINE))  # scores[k++] = 1;
+    (warning,) = monitor.observe(before, ctx(STEP_LINE + 1)).warnings
+    assert (warning.kind, warning.index, warning.length) == ("out_of_bounds", 4, 4)
 
 
 def test_heap_subscripts_are_checked_against_the_journaled_allocation_size() -> None:

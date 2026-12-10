@@ -3,74 +3,19 @@
 from __future__ import annotations
 
 import shutil
-from dataclasses import dataclass
 
 import pytest
 
 from tracelab.config import Settings
 from tracelab.contracts.protocol import TraceMode
-from tracelab.contracts.snapshot import (
-    CompletedEvent,
-    ExecutionSnapshot,
-    HeapExitReport,
-    HeapStats,
-    MemoryWarning,
-    TraceEvent,
-)
-from tracelab.trace.engine import TraceEngine
 from tracelab.valgrind.runner import run_memcheck
 
 from .conftest import fixture_source
+from .heap_trace import heap_trace
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("no_leftovers")]
 
 
-def line_of(source: str, text: str) -> int:
-    """The 1-based line of the only source line containing ``text``."""
-    hits = [n for n, line in enumerate(source.splitlines(), start=1) if text in line]
-    assert len(hits) == 1, f"{text!r} found on lines {hits}"
-    return hits[0]
-
-
-@dataclass
-class HeapTrace:
-    source: str
-    events: list[TraceEvent]
-
-    @property
-    def snapshots(self) -> list[ExecutionSnapshot]:
-        return [e for e in self.events if isinstance(e, ExecutionSnapshot)]
-
-    @property
-    def completed(self) -> CompletedEvent:
-        last = self.events[-1]
-        assert isinstance(last, CompletedEvent), last
-        return last
-
-    @property
-    def leaks(self) -> list[MemoryWarning]:
-        return [w for s in self.snapshots for w in s.memory_warnings if w.kind == "leak"]
-
-    def line(self, text: str) -> int:
-        return line_of(self.source, text)
-
-    def heap(self, snap: ExecutionSnapshot) -> HeapStats:
-        assert snap.heap is not None, f"step {snap.step} has no heap stats"
-        return snap.heap
-
-    def exit_report(self) -> HeapExitReport:
-        report = self.completed.heap_exit
-        assert report is not None
-        return report
-
-
-def heap_trace(name: str, settings: Settings, mode: TraceMode = "into") -> HeapTrace:
-    source = fixture_source(name)
-    events = list(TraceEngine(settings).run(source, mode=mode))
-    return HeapTrace(source, events)
-
-
-# --------------------------------------------------------------------------- memcheck_categories
 def test_memcheck_categories_live_leaks(settings: Settings) -> None:
     run = heap_trace("memcheck_categories.c", settings)
     assert run.completed.exit_code == 0

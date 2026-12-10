@@ -243,6 +243,8 @@ def test_return_into_a_one_line_function_finishes_it_and_steps_the_caller_line()
     assert stepper.location == user("use", ONE["free(p);"])
     assert session.sent == ["caller", "-exec-finish", "caller", "-exec-finish", "-exec-step"]
     assert stepper.transit is None
+    # Both values landed mid-line: in ``wrap`` (depth 1), then in ``main`` (depth 0).
+    assert stepper.returned == [(1, "make", "(int *) 0x4052a0"), (0, "wrap", "(int *) 0x4052a0")]
 
 
 def test_value_returned_through_a_one_line_function_stays_in_transit() -> None:

@@ -237,3 +237,12 @@ def test_proven_size_only_for_allocated_or_leaked() -> None:
     assert ledger.proven_size(OTHER) is None
     assert ledger.proven_size("0x405800") is None
     assert ledger.proven_size("0x999999") is None
+
+
+def test_an_inexact_ledger_proves_no_size() -> None:
+    """After lost journal events a reused address may keep a stale size: no bound at all."""
+    ledger = HeapLedger()
+    ledger.record_allocation(ADDR, 16, _site(16))
+    assert ledger.proven_size(ADDR) == 16
+    ledger.mark_inexact("allocation journal lost events (overflow)")
+    assert ledger.proven_size(ADDR) is None

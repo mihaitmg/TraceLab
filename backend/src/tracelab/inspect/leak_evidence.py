@@ -50,7 +50,10 @@ class StopEvidence:
     transit: tuple[str, str] | None = None
     """``(callee, value)`` returned by a user callee and still in flight at this stop."""
     returning: tuple[int, ...] = ()
-    """Blocks a ``return`` line just allocated: held only by the return register."""
+    """Blocks allocated just before a closing brace: held only by the return register."""
+    in_flight: tuple[tuple[str, str], ...] = ()
+    """``(callee, value)`` returned mid-line into a caller frame whose line has not
+    completed (``both(make(a), make(b))``): held only by that frame's temporaries."""
 
 
 TRANSIT_TYPE = "void *"
@@ -163,8 +166,7 @@ def collect_evidence(
         if word is not None:
             evidence.root(word, display_name(var.name))
             evidence.typed.append((word, var.type))
-    if stop.transit is not None:
-        callee, value = stop.transit
+    for callee, value in (*stop.in_flight, *((stop.transit,) if stop.transit else ())):
         if value.lstrip().startswith("{"):  # a struct in flight may hide any pointer
             evidence.hidden_stack_pointer = True
         elif (word := scalar_word(value)) is not None:

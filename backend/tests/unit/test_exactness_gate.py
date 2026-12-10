@@ -65,6 +65,8 @@ int main(void) {
     keep(line);
     tdestroy(root, keep);
     putenv(cfg->name);
+    argz_add(&line, &cap, end);
+    for (int i = 0; i < 3; i++) putenv(rows[i]);
     return 0;
 }
 """
@@ -299,3 +301,42 @@ def test_retaining_callback_hides_roots() -> None:
         f"keep() may hand memory to a library unseen at line {LINES['tdestroy(root, keep);']}"
     )
     assert _check("tdestroy(root, release);").ins.heap.roots_hidden_reason is None
+
+
+def test_a_tracked_block_handed_by_address_to_argz_ends_exactness() -> None:
+    gate = _gate()
+    _tracked(gate, BLOCK)
+    text = "argz_add(&line, &cap, end);"
+    gate.check(LINES[text], _frame())
+    assert gate.ins.heap.inexact_reason == (
+        f"a library may reallocate line out of sight at line {LINES[text]}"
+    )
+
+
+def test_an_untracked_pointer_handed_to_argz_keeps_the_ledger_exact() -> None:
+    gate = _check("argz_add(&line, &cap, end);")
+    assert gate.ins.heap.exact
+
+
+def test_a_value_the_line_computes_is_read_again_when_its_frame_resumes() -> None:
+    """``s = strdup(x); putenv(s);``: before the line ``line`` holds no tracked block."""
+    gate = _gate()
+    text = "putenv(line);"
+    before = FrameSnapshot(
+        call_stack=("main",), variables=(FrameVar("line", "char *", "0x0", 0, "main"),)
+    )
+    gate.check(LINES[text], before)
+    _tracked(gate, BLOCK)  # the line allocated it
+    gate.settle(_frame(("main", "helper")), (BLOCK,))  # a deeper stop: not yet
+    assert _pinned(gate) == {}
+    gate.settle(_frame(), (BLOCK,))
+    assert _pinned(gate) == {hex(BLOCK): f"putenv() may keep it (line {LINES[text]})"}
+
+
+def test_a_one_line_loop_handing_indexed_values_hides_roots() -> None:
+    text = "for (int i = 0; i < 3; i++) putenv(rows[i]);"
+    gate = _check(text)
+    assert gate.ins.heap.exact
+    assert gate.ins.heap.roots_hidden_reason == (
+        f"a one-line loop hands a library values no stop shows at line {LINES[text]}"
+    )

@@ -335,7 +335,7 @@ def test_block_allocated_by_a_return_line_is_in_flight_at_the_closing_brace() ->
     )
     journal = AllocationJournal(ins)
     journal.apply(frame(("main", "make")), step=1, prev_line=None)
-    journal.apply(frame(("main", "make")), step=2, prev_line=3)  # stopped at "}"
+    journal.apply(frame(("main", "make")), step=2, prev_line=3, closing=True)  # at "}"
     assert journal.returning == (A,)
     journal.apply(frame(("main",)), step=3, prev_line=4)
     assert not journal.returning

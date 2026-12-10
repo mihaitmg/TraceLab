@@ -153,7 +153,7 @@ class MemorySafetyMonitor:
         warnings: list[MemoryWarning] = []
         taints: dict[str, LocalHazard] = {}
         if effects.accesses:
-            warnings, taints = self._judge(effects.accesses, leaf, ctx)
+            warnings, taints = self._judge(effects.accesses, leaf, ctx, effects.assigned)
         self._executed = _ExecutedLine(
             (ctx.depth, ctx.func), tuple(warnings), taints, effects.assigned
         )
@@ -216,7 +216,11 @@ class MemorySafetyMonitor:
 
     # ------------------------------------------------------------------ judging
     def _judge(
-        self, accesses: Sequence[MemoryAccess], leaf: Mapping[str, FrameVar], ctx: StopContext
+        self,
+        accesses: Sequence[MemoryAccess],
+        leaf: Mapping[str, FrameVar],
+        ctx: StopContext,
+        assigned: frozenset[str] = frozenset(),
     ) -> tuple[list[MemoryWarning], dict[str, LocalHazard]]:
         checks = [c for a in accesses if (c := self._plan(a, leaf, ctx)) is not None]
         self._resolve_bases(checks, leaf)
@@ -252,7 +256,9 @@ class MemorySafetyMonitor:
                             expression=access.expression,
                         ),
                     )
-            elif check.access.kind == "subscript":
+            elif check.access.kind == "subscript" and not _set_by_the_line(
+                check.access.index, assigned
+            ):
                 bounded.append(check)
 
         for check, index, bound in self._bounds(bounded, leaf):
@@ -447,6 +453,16 @@ class MemorySafetyMonitor:
     def _values(self, exprs: Sequence[str], leaf: Mapping[str, FrameVar]) -> dict[str, str | None]:
         """Values of ``exprs``: from the frame's variables when collected, else from GDB."""
         return known_values(self.ins, exprs, leaf)
+
+
+def _set_by_the_line(index: str | None, assigned: frozenset[str]) -> bool:
+    """The subscript reads a name the line itself assigns (``for (int i = 0; …) a[i]``,
+    ``i = 5; a[i]``): its value before the line is not the one used. A step of the index
+    itself (``a[i++]``) uses the value before the line and is still judged."""
+    text = (index or "").strip()
+    if _POSTFIX_STEP_RE.match(text) or _PREFIX_STEP_RE.match(text):
+        return False
+    return bool(assigned.intersection(re.findall(IDENT, text)))
 
 
 def _as_int(raw: str | None) -> int | None:
