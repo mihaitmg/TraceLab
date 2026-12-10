@@ -26,6 +26,9 @@ from tracelab.config import Settings
 
 logger = logging.getLogger(__name__)
 
+SHIM_CACHE_DIR = ".alloc-shim"
+"""Where dev builds cache the shim object, under ``workspace_root`` (never a session)."""
+
 WRAPPED_SYMBOLS: tuple[str, ...] = (
     "malloc",
     "calloc",
@@ -139,7 +142,7 @@ def shim_object(settings: Settings) -> Path | None:
     except OSError:
         logger.exception("allocator shim source unreadable; tracing uninstrumented")
         return None
-    dest = settings.workspace_root / ".alloc-shim" / f"alloc_journal-{digest}.o"
+    dest = settings.workspace_root / SHIM_CACHE_DIR / f"alloc_journal-{digest}.o"
     with _build_lock:
         if dest in _built and (_built[dest] is None or dest.is_file()):
             return _built[dest]

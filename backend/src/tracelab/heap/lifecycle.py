@@ -102,6 +102,7 @@ class HeapLedger:
         self._blocks: dict[str, HeapBlock] = {}
         self._counters = HeapCounters()
         self._inexact_reason: str | None = None
+        self._roots_hidden_reason: str | None = None
         self.lagging = False
         """At this stop an allocator call is still in progress (a signal handler or library
         callback interrupted it): the ledger may lag the heap until it returns."""
@@ -159,6 +160,18 @@ class HeapLedger:
         if self._inexact_reason is None:
             self._inexact_reason = reason
             logger.info("heap ledger is no longer exact: %s", reason)
+
+    @property
+    def roots_hidden_reason(self) -> str | None:
+        """Why some roots can no longer be inspected (accounting stays exact), or ``None``."""
+        return self._roots_hidden_reason
+
+    def hide_roots(self, reason: str) -> None:
+        """Pointers may live where no scan reads (another thread's stack, thread-local
+        storage): no leak verdict from now on. Sticky; the first reason is kept."""
+        if self._roots_hidden_reason is None:
+            self._roots_hidden_reason = reason
+            logger.info("heap roots are hidden: %s", reason)
 
     def stats(self, leak_check: LeakCheck) -> HeapStats:
         """Counters of the tracked blocks; also folds the live bytes into the peak.

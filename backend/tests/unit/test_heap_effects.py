@@ -5,15 +5,14 @@ import pytest
 from tracelab.analysis.heap_effects import (
     NEVER_RELEASES,
     READ_ONLY_LIBC,
-    RELEASING_CALLS,
+    THREAD_SPAWNING_CALLS,
     HandedValue,
     calls_through_expression,
     count_calls,
+    declares_thread_locals,
     enclosing_callee,
-    handed_to_untraced_calls,
+    handed_to_library_calls,
     may_mutate_heap,
-    releasing_functions,
-    repeats_heap_calls,
 )
 from tracelab.contracts.protocol import TraceMode
 
@@ -75,22 +74,6 @@ def test_read_only_libc_lists_no_allocator_or_writer() -> None:
 
 
 @pytest.mark.parametrize(
-    ("line", "expected"),
-    [
-        ("for (i = 0; i < n; i++) free(rows[i]);", True),
-        ("for (i = 0; i < n; i++) rows[i] = malloc(16);", True),
-        ("while (p) { free(p); p = q; }", True),
-        ("do { q = realloc(q, n); } while (!q);", True),
-        ("for (i = 0; i < n; i++) {", False),
-        ("free(rows[i]);", False),
-        ("for (i = 0; i < n; i++) total += rows[i][0];", False),
-    ],
-)
-def test_repeats_heap_calls(line: str, expected: bool) -> None:
-    assert repeats_heap_calls(line) is expected
-
-
-@pytest.mark.parametrize(
     ("line", "marker", "expected"),
     [
         ("getline(&line, &cap, f);", "&cap", "getline"),
@@ -107,34 +90,34 @@ def test_enclosing_callee(line: str, marker: str, expected: str | None) -> None:
     assert enclosing_callee(line, line.index(marker)) == expected
 
 
-def test_handed_to_untraced_calls_skips_user_calls_members_and_binary_and() -> None:
+def test_handed_to_library_calls_skips_user_calls_members_and_binary_and() -> None:
     line = "tdestroy(root, release); use(&line, s->next, a && b, m & k);"
-    assert handed_to_untraced_calls(line, frozenset({"use", "release"})) == [
+    assert handed_to_library_calls(line, frozenset({"use", "release"})) == [
         HandedValue("tdestroy", "root", address_of=False),
         HandedValue("tdestroy", "release", address_of=False),
     ]
-    assert handed_to_untraced_calls("getline(&line, &cap, f);", frozenset()) == [
+    assert handed_to_library_calls("getline(&line, &cap, f);", frozenset()) == [
         HandedValue("getline", "line", address_of=True),
         HandedValue("getline", "cap", address_of=True),
         HandedValue("getline", "f", address_of=False),
     ]
-    assert handed_to_untraced_calls("n = a & b;", frozenset()) == []
+    assert handed_to_library_calls("n = a & b;", frozenset()) == []
 
 
-def test_releasing_functions_follow_calls_transitively() -> None:
-    bodies = {
-        "cmp": "{ return *(int *)a - *(int *)b; }",
-        "show": '{ printf("%d", x); }',
-        "drop": "{ free(p); }",
-        "wrap": "{ drop(p); }",
-        "outer": "{ wrap(p); show(1); }",
-        "close_it": "{ fclose(f); }",
-        "dispatch": "{ (*fn)(p); }",
-        "hand": "{ tdestroy(r, free); }",
-    }
-    assert releasing_functions(bodies) == {"drop", "wrap", "outer", "close_it", "dispatch", "hand"}
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        ("static _Thread_local int *slot;", True),
+        ("__thread char *buf;", True),
+        ("thread_local char *buf;", True),
+        ("int my__thread_count;", False),
+        ("char *threadlocal;", False),
+    ],
+)
+def test_declares_thread_locals(source: str, expected: bool) -> None:
+    assert declares_thread_locals(source) is expected
 
 
-def test_release_lists_are_consistent() -> None:
-    assert RELEASING_CALLS.isdisjoint(NEVER_RELEASES)
+def test_thread_and_release_lists_are_consistent() -> None:
+    assert THREAD_SPAWNING_CALLS.isdisjoint(NEVER_RELEASES)
     assert READ_ONLY_LIBC <= NEVER_RELEASES

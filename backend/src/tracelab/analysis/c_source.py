@@ -19,7 +19,6 @@ from tracelab.analysis.c_lexicon import (
     CALL_SITE_RE,
     FREE_CALL_RE,
     IDENT,
-    LOOP_KEYWORD_RE,
     STDLIB_FUNCTIONS,
     base_name,
     is_system_or_runtime_symbol,
@@ -103,22 +102,6 @@ class CSourceIndex:
     def has_user_call(self, line: int) -> bool:
         """True when ``line`` calls something that is not libc or a C keyword."""
         return line in self._user_call_lines
-
-    def may_repeat_user_call(self, line: int) -> bool:
-        """``line`` may run a user call more than once: several call sites, or a loop.
-
-        The name of a function defined on ``line`` (a one-line function) is its header,
-        not a call.
-        """
-        text = self.clean_line(line)
-        if LOOP_KEYWORD_RE.search(text):
-            return True
-        callees = [m.group(1) for m in CALL_SITE_RE.finditer(text)]
-        calls = [name for name in callees if self._is_user_callee(name)]
-        span = self.function_at_line(line)
-        if span is not None and span.header_line == line and span.name in calls:
-            calls.remove(span.name)
-        return len(calls) > 1
 
     @property
     def defined_functions(self) -> frozenset[str]:

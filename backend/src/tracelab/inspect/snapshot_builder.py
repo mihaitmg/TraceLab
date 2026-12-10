@@ -240,9 +240,9 @@ class SnapshotBuilder:
             stdout_delta=stdout_delta or None,
         )
 
-    def mark_inexact(self, reason: str) -> None:
-        """Code ran that the trace could not observe: no leak verdict from now on."""
-        self.ins.heap.mark_inexact(reason)
+    def hide_roots(self, reason: str) -> None:
+        """Pointers may now live where no scan reads: no leak verdict from now on."""
+        self.ins.heap.hide_roots(reason)
 
     def exit_report(self, step: int) -> HeapExitReport | None:
         """The heap report of the blocks alive when ``main`` returned (``None``: unknown).

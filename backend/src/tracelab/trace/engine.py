@@ -189,8 +189,9 @@ class TraceEngine:
                     builder.record_pending_accesses()
                     prev_line = location.line
                     alive = stepper.step(frame.depth)
-                    if stepper.unseen is not None:
-                        builder.mark_inexact(stepper.unseen)
+                    if session.threads_spawned:
+                        # Backstop for spawns no stepped line shows (``over`` mode, a library).
+                        builder.hide_roots(f"a thread started while stepping line {prev_line}")
                 final = stepper.termination
                 # Only while main has returned and the process is still alive.
                 heap_exit = _exit_report(builder, steps + 1) if stepper.returned_from_main else None
