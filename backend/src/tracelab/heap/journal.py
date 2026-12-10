@@ -3,8 +3,12 @@
 The trace binary is linked with a shim that appends one fixed-size record per
 allocator call made from the user's code into a ``MAP_SHARED`` file the backend
 presized. At each GDB stop (all threads halted) the backend reads the records
-committed since the previous stop through its own read-only ``mmap``: no GDB
-round trip. The module is pure: no GDB, sandbox or subprocess dependency.
+committed since the previous stop with ``pread`` on a descriptor it opened before
+the program ran: no GDB round trip. The traced program can open, shrink or replace
+the file (its path is in the program's environment), so the reader never maps it
+(a mapping read past a shrunk end raises SIGBUS in the server) and never reopens it
+by path (a FIFO put there would block). The module is pure: no GDB, sandbox or
+subprocess dependency.
 
 Header (64 bytes, little-endian)::
 
@@ -21,8 +25,8 @@ Record (40 bytes)::
 
 from __future__ import annotations
 
-import mmap
 import os
+import stat
 import struct
 from dataclasses import dataclass
 from enum import IntEnum, IntFlag
@@ -118,11 +122,16 @@ def create_journal(path: Path, capacity: int) -> None:
 
 
 class JournalReader:
-    """Incremental reader over a journal file (read-only ``mmap``, opened lazily)."""
+    """Incremental reader over a journal file.
+
+    Entering the reader opens the file once (``O_NOFOLLOW | O_NONBLOCK``, a regular file
+    only); enter it before the traced program starts. Every later read is a bounded
+    ``pread`` on that descriptor, and a short read marks the journal corrupt.
+    """
 
     def __init__(self, path: Path) -> None:
         self._path = path
-        self._map: mmap.mmap | None = None
+        self._fd: int | None = None
         self._capacity = 0
         self._next = 0
         self._last_reserved = 0
@@ -130,6 +139,7 @@ class JournalReader:
         self._in_flight = False
 
     def __enter__(self) -> JournalReader:
+        self._open()
         return self
 
     def __exit__(
@@ -141,18 +151,18 @@ class JournalReader:
         self.close()
 
     def close(self) -> None:
-        if self._map is not None:
-            self._map.close()
-            self._map = None
+        if self._fd is not None:
+            os.close(self._fd)
+            self._fd = None
 
     def read_new(self) -> JournalBatch:
         """Return the records committed since the previous call, in slot order."""
         if self._corrupt is not None:
             return self._batch((), False, LostFlag(0))
-        view = self._open()
-        if view is None:
+        header = self._read(0, HEADER_SIZE)
+        if header is None:
             return self._batch((), False, LostFlag(0))
-        _, _, _, _, reserved, lost_bits, attached, _, _, inflight = _HEADER.unpack_from(view, 0)
+        _, _, _, _, reserved, lost_bits, attached, _, _, inflight = _HEADER.unpack(header)
         self._in_flight = inflight != 0
         lost = LostFlag(lost_bits & 0xF)
         if reserved < self._last_reserved:
@@ -165,9 +175,13 @@ class JournalReader:
             lost |= LostFlag.OVERFLOW
         end = min(reserved, self._capacity)
         events: list[JournalEvent] = []
+        first = self._next
+        chunk = self._read(HEADER_SIZE + first * RECORD_SIZE, (end - first) * RECORD_SIZE)
+        if chunk is None:
+            return self._batch((), bool(attached), lost)
         while self._next < end:
-            offset = HEADER_SIZE + self._next * RECORD_SIZE
-            commit, kind, flags, _, result, arg, size, caller = _RECORD.unpack_from(view, offset)
+            offset = (self._next - first) * RECORD_SIZE
+            commit, kind, flags, _, result, arg, size, caller = _RECORD.unpack_from(chunk, offset)
             if commit != self._next + 1:
                 break  # A thread halted mid-write: read it at the next stop.
             if kind not in _KNOWN_KINDS:
@@ -203,31 +217,50 @@ class JournalReader:
             stalled=stalled,
         )
 
-    def _open(self) -> mmap.mmap | None:
-        if self._map is not None:
-            return self._map
+    def _read(self, offset: int, length: int) -> bytes | None:
+        """``length`` bytes at ``offset``, or ``None`` (journal marked corrupt)."""
+        if self._fd is None:
+            self._corrupt = self._corrupt or "journal file was never opened"
+            return None
+        if length == 0:
+            return b""
         try:
-            with self._path.open("rb") as fh:
-                file_size = os.fstat(fh.fileno()).st_size
-                if file_size < HEADER_SIZE:
-                    self._corrupt = f"journal file is too small ({file_size} bytes)"
-                    return None
-                view = mmap.mmap(fh.fileno(), file_size, access=mmap.ACCESS_READ)
+            data = os.pread(self._fd, length, offset)
         except OSError as exc:
             self._corrupt = f"journal file unreadable: {exc.strerror or exc}"
             return None
-        magic, version, record_size, capacity, _, _, _, order, _, _ = _HEADER.unpack_from(view, 0)
-        problem = None
-        if magic != MAGIC or version != VERSION or order != BYTE_ORDER_MARK:
-            problem = "journal header has a bad magic, version or byte order"
-        elif record_size != RECORD_SIZE:
-            problem = f"journal record size {record_size} != {RECORD_SIZE}"
-        elif HEADER_SIZE + capacity * RECORD_SIZE > file_size:
-            problem = f"journal capacity {capacity} exceeds the file size"
-        if problem is not None:
-            view.close()
-            self._corrupt = problem
+        if len(data) != length:
+            self._corrupt = f"journal file shrank below {offset + length} bytes"
             return None
-        self._capacity = capacity
-        self._map = view
-        return view
+        return data
+
+    def _open(self) -> None:
+        flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
+        try:
+            fd = os.open(self._path, flags)
+        except OSError as exc:
+            self._corrupt = f"journal file unreadable: {exc.strerror or exc}"
+            return
+        try:
+            info = os.fstat(fd)
+        except OSError as exc:
+            os.close(fd)
+            self._corrupt = f"journal file unreadable: {exc.strerror or exc}"
+            return
+        if not stat.S_ISREG(info.st_mode):
+            os.close(fd)
+            self._corrupt = "journal is not a regular file"
+            return
+        self._fd = fd
+        header = self._read(0, HEADER_SIZE)
+        if header is None:
+            return
+        magic, version, record_size, capacity, _, _, _, order, _, _ = _HEADER.unpack(header)
+        if magic != MAGIC or version != VERSION or order != BYTE_ORDER_MARK:
+            self._corrupt = "journal header has a bad magic, version or byte order"
+        elif record_size != RECORD_SIZE:
+            self._corrupt = f"journal record size {record_size} != {RECORD_SIZE}"
+        elif HEADER_SIZE + capacity * RECORD_SIZE > info.st_size:
+            self._corrupt = f"journal capacity {capacity} exceeds the file size"
+        else:
+            self._capacity = capacity

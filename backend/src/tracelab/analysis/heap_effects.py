@@ -86,7 +86,8 @@ def _is_cast(inside: str) -> bool:
 def calls_through_expression(line_text: str) -> bool:
     """True when a call's callee is an expression: ``(*fp)(p)``, ``ops[i](x)``, ``s->fn(x)``.
 
-    Where such a call lands cannot be known from the source, so it may free anything.
+    Where such a call lands cannot be known from the source, so it may write the heap or
+    hand memory to a library that retains it.
     """
     for match in _PAREN_CALLEE_RE.finditer(line_text):
         if not _is_cast(match.group(1)):

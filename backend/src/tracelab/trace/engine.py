@@ -169,6 +169,8 @@ class TraceEngine:
         builder = SnapshotBuilder(inspectors)
 
         steps = 0
+        # The reader opens the journal here, before session.start() runs any user code:
+        # the program may replace the file at its path later.
         with session, reader if reader is not None else contextlib.nullcontext():
             try:
                 alive = stepper.begin(session.start())
