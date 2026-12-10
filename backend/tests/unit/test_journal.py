@@ -1,0 +1,178 @@
+from __future__ import annotations
+
+import struct
+from pathlib import Path
+
+from tracelab.heap.journal import (
+    HEADER_SIZE,
+    MAGIC,
+    RECORD_SIZE,
+    VERSION,
+    EventKind,
+    JournalReader,
+    LostFlag,
+    create_journal,
+)
+
+_HEADER = struct.Struct("<8sIIQQIIII16x")
+_RECORD = struct.Struct("<IBBHQQQQ")
+_RESERVED_OFFSET = 24
+_LOST_OFFSET = 32
+_ATTACHED_OFFSET = 36
+
+
+def _journal(tmp_path: Path, capacity: int = 8) -> Path:
+    path = tmp_path / "alloc.journal"
+    create_journal(path, capacity)
+    return path
+
+
+def _write(
+    path: Path,
+    slot: int,
+    kind: int = EventKind.MALLOC,
+    *,
+    commit: int | None = None,
+    flags: int = 0,
+    result: int = 0x405000,
+    arg: int = 0,
+    size: int = 16,
+    caller: int = 0x401234,
+) -> None:
+    with path.open("r+b") as fh:
+        fh.seek(HEADER_SIZE + slot * RECORD_SIZE)
+        fh.write(
+            _RECORD.pack(
+                slot + 1 if commit is None else commit, kind, flags, 0, result, arg, size, caller
+            )
+        )
+
+
+def _set(path: Path, offset: int, fmt: str, value: int) -> None:
+    with path.open("r+b") as fh:
+        fh.seek(offset)
+        fh.write(struct.pack(fmt, value))
+
+
+def _reserve(path: Path, count: int) -> None:
+    _set(path, _RESERVED_OFFSET, "<Q", count)
+    _set(path, _ATTACHED_OFFSET, "<I", 1)
+
+
+def test_create_journal_writes_header_and_size(tmp_path: Path) -> None:
+    path = _journal(tmp_path, capacity=10)
+    data = path.read_bytes()
+    assert len(data) == 64 + 40 * 10
+    magic, version, record_size, capacity, reserved, lost, attached, order, _ = _HEADER.unpack_from(
+        data
+    )
+    assert magic == MAGIC == b"TLJRNL1\0"
+    assert version == VERSION == 1
+    assert record_size == RECORD_SIZE == 40
+    assert capacity == 10
+    assert (reserved, lost, attached) == (0, 0, 0)
+    assert order == 0x01020304
+
+
+def test_read_new_returns_committed_records_in_slot_order_once(tmp_path: Path) -> None:
+    path = _journal(tmp_path)
+    for slot, size in enumerate((6, 24, 12)):
+        _write(path, slot, size=size, result=0x405000 + 0x20 * slot)
+    _reserve(path, 3)
+    with JournalReader(path) as reader:
+        batch = reader.read_new()
+        assert [e.size for e in batch.events] == [6, 24, 12]
+        assert batch.events[1].result == 0x405020
+        assert batch.attached
+        assert batch.lost == LostFlag(0)
+        assert batch.corrupt is None
+        assert reader.read_new().events == ()
+
+
+def test_read_new_stops_at_first_uncommitted_record(tmp_path: Path) -> None:
+    path = _journal(tmp_path)
+    _write(path, 0, size=1)
+    _write(path, 1, size=2, commit=0)
+    _write(path, 2, size=3)
+    _reserve(path, 3)
+    with JournalReader(path) as reader:
+        assert [e.size for e in reader.read_new().events] == [1]
+        _write(path, 1, size=2)
+        assert [e.size for e in reader.read_new().events] == [2, 3]
+
+
+def test_reserved_beyond_capacity_reports_overflow(tmp_path: Path) -> None:
+    path = _journal(tmp_path, capacity=2)
+    _write(path, 0)
+    _write(path, 1)
+    _reserve(path, 5)
+    with JournalReader(path) as reader:
+        batch = reader.read_new()
+        assert len(batch.events) == 2
+        assert LostFlag.OVERFLOW in batch.lost
+
+
+def test_lost_bits_written_by_the_shim_are_reported(tmp_path: Path) -> None:
+    path = _journal(tmp_path)
+    _set(path, _LOST_OFFSET, "<I", LostFlag.OVERFLOW | LostFlag.BEFORE_ATTACH)
+    with JournalReader(path) as reader:
+        lost = reader.read_new().lost
+        assert LostFlag.OVERFLOW in lost
+        assert LostFlag.BEFORE_ATTACH in lost
+
+
+def test_unattached_journal_reports_not_attached(tmp_path: Path) -> None:
+    path = _journal(tmp_path)
+    with JournalReader(path) as reader:
+        assert not reader.read_new().attached
+
+
+def test_bad_magic_or_decreasing_reserved_is_corrupt(tmp_path: Path) -> None:
+    path = _journal(tmp_path)
+    with path.open("r+b") as fh:
+        fh.write(b"XXXXXXXX")
+    with JournalReader(path) as reader:
+        batch = reader.read_new()
+        assert batch.corrupt is not None
+        assert batch.events == ()
+
+    other = tmp_path / "other"
+    other.mkdir()
+    path = _journal(other)
+    _write(path, 0)
+    _write(path, 1)
+    _reserve(path, 2)
+    with JournalReader(path) as reader:
+        assert len(reader.read_new().events) == 2
+        _reserve(path, 1)
+        assert reader.read_new().corrupt is not None
+
+
+def test_unknown_kind_is_corrupt_not_raised(tmp_path: Path) -> None:
+    path = _journal(tmp_path)
+    _write(path, 0)
+    _write(path, 1, kind=99)
+    _reserve(path, 2)
+    with JournalReader(path) as reader:
+        batch = reader.read_new()
+        assert len(batch.events) == 1
+        assert batch.corrupt is not None
+
+
+def test_failed_flag_decodes(tmp_path: Path) -> None:
+    path = _journal(tmp_path)
+    _write(path, 0, kind=EventKind.REALLOC, flags=1, result=0, arg=0x405000, size=1 << 40)
+    _write(path, 1, kind=EventKind.FREE, result=0, arg=0x405000, size=0)
+    _reserve(path, 2)
+    with JournalReader(path) as reader:
+        first, second = reader.read_new().events
+        assert first.failed
+        assert first.kind is EventKind.REALLOC
+        assert first.arg == 0x405000
+        assert not second.failed
+        assert second.kind is EventKind.FREE
+
+
+def test_missing_file_is_corrupt(tmp_path: Path) -> None:
+    with JournalReader(tmp_path / "absent") as reader:
+        assert reader.read_new().corrupt is not None
