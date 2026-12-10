@@ -19,10 +19,10 @@ from tracelab.valgrind.runner import (
 )
 from tracelab.valgrind.text_summary import (
     parse_text_summary,
-    parse_xtree_totals,
     strip_pid_prefixes,
 )
 from tracelab.valgrind.xml_parser import MAX_DIAGNOSTICS, parse_int, parse_memcheck_xml
+from tracelab.valgrind.xtree_memory import parse_xtree_memory
 
 VALGRIND_FIXTURES = Path(__file__).parent.parent / "fixtures" / "valgrind"
 SAMPLE = (VALGRIND_FIXTURES / "memcheck.xml").read_text()
@@ -250,35 +250,6 @@ def test_parse_int(raw: str | None, value: int) -> None:
 
 
 # ------------------------------------------------------------------ text parsers
-def test_xtree_totals_map_columns_by_event_name() -> None:
-    heap = parse_xtree_totals(XTREE)
-    assert heap == HeapSummary(
-        in_use_at_exit_bytes=112,
-        in_use_at_exit_blocks=4,
-        total_allocs=6,
-        total_frees=2,
-        total_bytes_allocated=4224,
-    )
-    reordered = XTREE.replace(
-        "events: curB  curBk  totB  totBk  totFdB  totFdBk\ntotals: 112 4 4,224 6 4112 2",
-        "events: totBk totFdBk curB curBk totB totFdB\ntotals: 6 2 112 4 4224 4112",
-    )
-    assert parse_xtree_totals(reordered) == heap
-
-
-@pytest.mark.parametrize(
-    "report",
-    [
-        "",
-        "events: curB curBk totB totBk totFdB totFdBk\n",  # killed before totals
-        "events: curB curBk\ntotals: 1 2\n",  # missing columns
-        "events: curB curBk totB totBk totFdB totFdBk\ntotals: 1 2 3\n",  # ragged
-    ],
-)
-def test_partial_xtree_reports_yield_none(report: str) -> None:
-    assert parse_xtree_totals(report) is None
-
-
 def test_classic_text_summary() -> None:
     heap, leaks = parse_text_summary(CLASSIC_LOG)
     assert heap == HeapSummary(
@@ -311,7 +282,7 @@ def test_strip_pid_prefixes() -> None:
 # ------------------------------------------------------------------ report
 def test_report_round_trips_through_the_text_parser() -> None:
     parsed = parse_memcheck_xml(SAMPLE, SOURCE)
-    heap = parse_xtree_totals(XTREE)
+    heap = parse_xtree_memory(XTREE, SOURCE).totals
     assert heap is not None
     report = render_report(parsed.diagnostics, heap, parsed.leak_summary, preamble="warn: x")
     assert report.startswith("warn: x\n")

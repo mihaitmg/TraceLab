@@ -74,6 +74,16 @@ def test_four_leak_categories_and_invalid_write(settings: Settings) -> None:
     assert possibly.line == 24
 
 
+def test_audit_heap_sites_for_categories(settings: Settings) -> None:
+    result = audit("memcheck_categories.c", settings)
+    by_line = {site.line: site for site in result.heap_sites}
+    alloc = by_line[13]
+    assert (alloc.function, alloc.total_blocks, alloc.total_bytes) == ("make_link", 3, 48)
+    assert alloc.callees == ["malloc"]
+    assert by_line[36].freed_blocks == 1
+    assert sum(s.total_blocks for s in result.heap_sites) == result.heap_summary.total_allocs
+
+
 def test_use_after_free_is_an_invalid_read(settings: Settings) -> None:
     result = audit("leak_and_uaf.c", settings)
     assert result.status == "completed"

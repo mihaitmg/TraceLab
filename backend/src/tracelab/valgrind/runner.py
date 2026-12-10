@@ -4,7 +4,7 @@ One Valgrind process produces everything the audit needs:
 
 * ``--xml-file``           error and loss records (parsed even when truncated),
 * ``--xtree-memory-file``  exact allocation totals (XML mode suppresses the text
-                           ``HEAP SUMMARY``),
+                           ``HEAP SUMMARY``) and the per-line allocation sites,
 * ``--log-file``           Valgrind's own warnings, prepended to the report.
 
 Valgrind is exec'd through ``prlimit`` so its limits are in place before the
@@ -28,10 +28,10 @@ from tracelab.sandbox.workspace import session_workspace
 from tracelab.valgrind.report import render_report
 from tracelab.valgrind.text_summary import (
     parse_text_summary,
-    parse_xtree_totals,
     strip_pid_prefixes,
 )
 from tracelab.valgrind.xml_parser import parse_memcheck_xml
+from tracelab.valgrind.xtree_memory import parse_xtree_memory
 
 logger = logging.getLogger(__name__)
 
@@ -123,7 +123,9 @@ def _signal_name(returncode: int) -> str:
         return f"SIG{-returncode}"
 
 
-def _execute(binary: Path, workdir: Path, stdin: str | None, settings: Settings) -> AuditResponse:
+def _execute(
+    binary: Path, workdir: Path, stdin: str | None, settings: Settings, *, code: str = ""
+) -> AuditResponse:
     artifacts = _Artifacts.in_dir(workdir, stdin)
     argv = memcheck_argv(binary, artifacts, settings)
     stdin_target = artifacts.stdin or Path("/dev/null")
@@ -147,7 +149,8 @@ def _execute(binary: Path, workdir: Path, stdin: str | None, settings: Settings)
     parsed = parse_memcheck_xml(read_capped(artifacts.xml, 1 << 26), SOURCE_NAME)
     raw_log = clean_valgrind_log(read_capped(artifacts.log, cap), workdir)
     text_heap, text_leaks = parse_text_summary(raw_log)
-    heap = parse_xtree_totals(read_capped(artifacts.xtree, 1 << 24)) or text_heap
+    xtree = parse_xtree_memory(read_capped(artifacts.xtree, 1 << 24), SOURCE_NAME, source=code)
+    heap = xtree.totals or text_heap
     leaks = parsed.leak_summary
     if not parsed.complete and text_leaks is not None:
         leaks = text_leaks
@@ -174,6 +177,7 @@ def _execute(binary: Path, workdir: Path, stdin: str | None, settings: Settings)
         stderr=read_capped(artifacts.stderr, cap),
         errors=parsed.diagnostics,
         leak_summary=leaks,
+        heap_sites=xtree.sites,
     )
     if heap is not None:
         response.heap_summary = heap
@@ -199,7 +203,7 @@ def run_memcheck(code: str, stdin: str | None, settings: Settings) -> AuditRespo
             compiled = compile_c(code, workdir, settings)
             if not compiled.ok:
                 return AuditResponse(status="compile_error", compile_error=compiled.diagnostics)
-            return _execute(compiled.binary_path, workdir, stdin, settings)
+            return _execute(compiled.binary_path, workdir, stdin, settings, code=code)
     except Exception as exc:
         logger.exception("memcheck audit failed")
         return AuditResponse(status="error", detail=f"Internal Memcheck audit error: {exc}")

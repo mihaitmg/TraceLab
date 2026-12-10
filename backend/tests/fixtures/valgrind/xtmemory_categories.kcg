@@ -1,0 +1,159 @@
+# callgrind format
+version: 1
+creator: xtree-1
+pid: 1000
+cmd: /w/target
+
+positions: line
+event: curB : currently allocated Bytes
+event: curBk : currently allocated Blocks
+event: totB : total allocated Bytes
+event: totBk : total allocated Blocks
+event: totFdB : total Freed Bytes
+event: totFdBk : total Freed Blocks
+events: curB  curBk  totB  totBk  totFdB  totFdBk 
+fl=(1) /w/target.c
+fn=(1) main
+21
+cfi=(1)
+cfn=(2) make_link
+calls=0 13
+21 16 1 16 1 0 0
+fl=(1)
+fn=(2)
+13 16 1 16 1 0 0
+
+fl=(1)
+fn=(1)
+24 64 1 64 1 0 0
+
+fl=(1)
+fn=(1)
+29
+cfi=(1)
+cfn=(2)
+calls=0 13
+29 16 1 16 1 0 0
+fl=(1)
+fn=(2)
+13 16 1 16 1 0 0
+
+fl=(1)
+fn=(1)
+29
+cfi=(1)
+cfn=(2)
+calls=0 13
+29 16 1 16 1 0 0
+fl=(1)
+fn=(2)
+13 16 1 16 1 0 0
+
+fl=(1)
+fn=(1)
+33 0 0 16 1 0 0
+
+fl=(1)
+fn=(1)
+36 0 0 0 0 16 1
+
+fl=(1)
+fn=(1)
+38
+cfi=(2) /usr/src/debug/glibc/glibc/stdio-common/printf.c
+cfn=(3) printf
+calls=0 33
+38 0 0 4096 1 0 0
+fl=(2)
+fn=(3)
+33
+cfi=(3) /usr/src/debug/glibc/glibc/stdio-common/vfprintf-internal.c
+cfn=(4) __vfprintf_internal
+calls=0 1549
+33 0 0 4096 1 0 0
+fl=(3)
+fn=(4)
+1549
+cfi=(4) /usr/src/debug/glibc/glibc/stdio-common/printf_buffer_to_file.c
+cfn=(5) __printf_buffer_to_file_done
+calls=0 120
+1549 0 0 4096 1 0 0
+fl=(4)
+fn=(5)
+120
+cfi=(4)
+cfn=(6) __printf_buffer_flush_to_file
+calls=0 59
+120 0 0 4096 1 0 0
+fl=(4)
+fn=(6)
+59
+cfi=(5) /usr/src/debug/glibc/glibc/libio/fileops.c
+cfn=(7) _IO_file_xsputn@@GLIBC_2.2.5
+calls=0 1323
+59 0 0 4096 1 0 0
+fl=(5)
+fn=(7)
+1323
+cfi=(5)
+cfn=(8) _IO_file_overflow@@GLIBC_2.2.5
+calls=0 797
+1323 0 0 4096 1 0 0
+fl=(5)
+fn=(8)
+797
+cfi=(6) /usr/src/debug/glibc/glibc/libio/genops.c
+cfn=(9) _IO_doallocbuf
+calls=0 373
+797 0 0 4096 1 0 0
+fl=(6)
+fn=(9)
+373
+cfi=(7) /usr/src/debug/glibc/glibc/libio/filedoalloc.c
+cfn=(10) _IO_file_doallocate
+calls=0 91
+373 0 0 4096 1 0 0
+fl=(7)
+fn=(10)
+91 0 0 4096 1 0 0
+
+fl=(8) /usr/src/debug/glibc/glibc/csu/../sysdeps/nptl/libc_start_call_main.h
+fn=(11) (below main)
+83
+cfi=(9) /usr/src/debug/glibc/glibc/stdlib/exit.c
+cfn=(12) exit
+calls=0 148
+83 0 0 0 0 4096 1
+fl=(9)
+fn=(12)
+148
+cfi=(9)
+cfn=(13) __run_exit_handlers
+calls=0 141
+148 0 0 0 0 4096 1
+fl=(9)
+fn=(13)
+141
+cfi=(10) /usr/src/debug/valgrind/valgrind-3.25.1/coregrind/vg_preloaded.c
+cfn=(14) _vgnU_freeres
+calls=0 103
+141 0 0 0 0 4096 1
+fl=(10)
+fn=(14)
+103
+cfi=(11) /usr/src/debug/glibc/glibc/malloc/set-freeres.c
+cfn=(15) __libc_freeres
+calls=0 144
+103 0 0 0 0 4096 1
+fl=(11)
+fn=(15)
+144
+cfi=(6)
+cfn=(16) __libio_freemem
+calls=0 879
+144 0 0 0 0 4096 1
+fl=(6)
+fn=(16)
+879 0 0 0 0 4096 1
+
+totals: 112 4 4224 6 4112 2

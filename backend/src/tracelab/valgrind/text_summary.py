@@ -1,11 +1,9 @@
 """Parsers for Valgrind's plain-text outputs.
 
-* :func:`parse_xtree_totals` reads the ``totals:`` line of an xtree memory report
-  (callgrind format). In XML mode Valgrind suppresses its text ``HEAP SUMMARY``,
-  but the same process can still write this report, which carries the exact
-  allocation totals; that is what keeps the audit to a single Valgrind run.
-* :func:`parse_text_summary` reads the classic ``HEAP SUMMARY`` / ``LEAK SUMMARY``
-  blocks of a human-readable Memcheck log.
+:func:`parse_text_summary` reads the classic ``HEAP SUMMARY`` / ``LEAK SUMMARY`` blocks
+of a human-readable Memcheck log. (In XML mode Valgrind suppresses that text summary;
+the exact totals come from the xtree memory report, see
+:mod:`tracelab.valgrind.xtree_memory`.)
 """
 
 from __future__ import annotations
@@ -33,38 +31,9 @@ _LEAK_LINE_RE = {
     )
 }
 
-# xtree event names -> HeapSummary fields
-_XTREE_EVENTS = {
-    "curB": "in_use_at_exit_bytes",
-    "curBk": "in_use_at_exit_blocks",
-    "totB": "total_bytes_allocated",
-    "totBk": "total_allocs",
-    "totFdBk": "total_frees",
-}
-
 
 def strip_pid_prefixes(log: str) -> str:
     return PID_PREFIX_RE.sub("", log).strip()
-
-
-def parse_xtree_totals(report: str) -> HeapSummary | None:
-    """Heap totals from an xtree memory report, or ``None`` if it is missing/partial.
-
-    Columns are matched by the ``events:`` header, not by position.
-    """
-    events: list[str] = []
-    totals: list[str] | None = None
-    for line in report.splitlines():
-        if line.startswith("events:"):
-            events = line.split(":", 1)[1].split()
-        elif line.startswith("totals:"):
-            totals = line.split(":", 1)[1].split()
-    if totals is None or not events or len(totals) != len(events):
-        return None
-    by_event = dict(zip(events, totals, strict=True))
-    if not all(name in by_event for name in _XTREE_EVENTS):
-        return None
-    return HeapSummary(**{fld: parse_int(by_event[name]) for name, fld in _XTREE_EVENTS.items()})
 
 
 def parse_text_summary(log: str) -> tuple[HeapSummary | None, LeakSummary | None]:
