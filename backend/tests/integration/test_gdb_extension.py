@@ -1,0 +1,65 @@
+"""The in-GDB Python extension: hardened start, loading and handshake."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from tracelab.config import Settings
+from tracelab.contracts.snapshot import ErrorEvent
+from tracelab.gdb import session as session_module
+from tracelab.gdb.ext import PROTOCOL
+from tracelab.gdb.session import GdbSession
+from tracelab.sandbox.compiler import compile_c
+from tracelab.sandbox.workspace import session_workspace
+from tracelab.trace.engine import TraceEngine
+
+from .conftest import fixture_source
+
+pytestmark = pytest.mark.integration
+
+SIMPLE = "int main(void) { int x = 1; return x - 1; }\n"
+
+
+def test_session_loads_extension(settings: Settings) -> None:
+    with session_workspace(settings.workspace_root) as workdir:
+        compiled = compile_c(SIMPLE, workdir, settings)
+        assert compiled.ok, compiled.diagnostics
+        with GdbSession(compiled.binary_path, settings) as session:
+            session.start()
+            info = session.extension.hello()
+    assert info.protocol == PROTOCOL
+    assert info.pointer_size in (4, 8)
+    assert info.gdb_version
+    assert info.python_version
+
+
+def test_embedded_gdb_script_is_not_auto_loaded(
+    settings: Settings, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    marker = tmp_path / "autoload-ran"
+    monkeypatch.setenv("TRACELAB_TEST_MARKER", str(marker))
+    with session_workspace(settings.workspace_root) as workdir:
+        compiled = compile_c(fixture_source("gdb_autoload_script.c"), workdir, settings)
+        assert compiled.ok, compiled.diagnostics
+        with GdbSession(compiled.binary_path, settings) as session:
+            session.start()
+            shown = "".join(session.console("show auto-load python-scripts"))
+            session.run_to_exit()
+    assert not marker.exists()
+    assert "off" in shown.lower()
+
+
+def test_broken_extension_is_a_debugger_error(
+    settings: Settings, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    broken = tmp_path / "broken_ext.py"
+    broken.write_text("raise RuntimeError('no MI commands here')\n")
+    monkeypatch.setattr(session_module, "EXTENSION_PATH", broken)
+    events = list(TraceEngine(settings).run(SIMPLE))
+    assert len(events) == 1
+    error = events[0]
+    assert isinstance(error, ErrorEvent)
+    assert error.error_type == "DebuggerError"
+    assert "GDB Python extension unavailable" in error.detail

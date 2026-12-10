@@ -19,6 +19,8 @@ from typing import Any
 
 from tracelab.config import Settings
 from tracelab.gdb.errors import GdbProcessError, TraceCancelled, TraceTimeout
+from tracelab.gdb.ext import EXTENSION_PATH, PROTOCOL
+from tracelab.gdb.extension import GdbExtension
 from tracelab.gdb.inferior_tty import InferiorTerminal
 from tracelab.gdb.mi_transport import MiResult, MiTransport, mi_quote
 from tracelab.sandbox.limits import ProcessLimits, prlimit_available
@@ -128,13 +130,18 @@ class GdbSession:
         self._deadline = float("inf")
         self.terminal = InferiorTerminal(MAX_PROGRAM_OUTPUT_BYTES)
         self.transport = MiTransport(
-            ["gdb", "--nx", "--quiet", "--interpreter=mi3", str(binary_path)],
+            # Auto-load off: a binary's .debug_gdb_scripts section must never run in GDB.
+            [
+                *("gdb", "--nx", "--quiet", "-iex", "set auto-load off"),
+                *("--interpreter=mi3", str(binary_path)),
+            ],
             cwd=binary_path.parent,
             limits=ProcessLimits.for_debugger(settings),
             poll_sec=settings.pipe_poll_sec,
             guard=self.check_budget,
         )
         self.last_stop: StopEvent | None = None
+        self.extension = GdbExtension(self)
 
     # ------------------------------------------------------------- budget
     def check_budget(self) -> None:
@@ -168,7 +175,25 @@ class GdbSession:
                 ("-break-insert", "-inferior-tty-set", "-gdb-set environment")
             ):
                 raise GdbProcessError(f"{command} failed: {result.error_message}")
+            if not result.ok and command == self._load_extension_command():
+                raise GdbProcessError(f"GDB Python extension unavailable: {result.error_message}")
+        self._handshake()
         return self.execute("-exec-run")
+
+    @staticmethod
+    def _load_extension_command() -> str:
+        # Read at call time so tests can point the session at another file.
+        return f"-interpreter-exec console {mi_quote(f'source {EXTENSION_PATH}')}"
+
+    def _handshake(self) -> None:
+        try:
+            info = self.extension.hello()
+        except GdbProcessError as exc:
+            raise GdbProcessError(f"GDB Python extension unavailable: {exc}") from exc
+        if info.protocol != PROTOCOL:
+            raise GdbProcessError(
+                f"GDB Python extension unavailable: protocol {info.protocol}, expected {PROTOCOL}"
+            )
 
     def setup_commands(self, stdin: Path) -> list[str]:
         """The configuration batch sent before ``-exec-run``."""
@@ -191,6 +216,7 @@ class GdbSession:
             *(f"-gdb-set environment {key}={value}" for key, value in self.environment.items()),
             # Always redirect stdin: an unredirected read would block on the pty.
             f"-exec-arguments < {shlex.quote(str(stdin))}",
+            self._load_extension_command(),
             "-break-insert -t main",
         ]
 
