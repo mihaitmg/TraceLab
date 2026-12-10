@@ -274,3 +274,16 @@ def test_program_swapping_the_journal_path_cannot_block_the_backend(settings: Se
     assert run.completed.exit_code == 0
     assert run.verdicts() == {"complete"}
     assert run.heap(run.snapshots[-1]).total_allocs == 1
+
+
+def test_library_allocated_argument_stays_a_root_while_the_line_calls_into_user_code(
+    settings: Settings,
+) -> None:
+    """``both(strdup("x"), make("left"))``: while ``make`` runs, the ``strdup`` block is held
+    by ``main``'s temporaries only (a false leak on arm64 before the fix)."""
+    run = heap_trace("journal_library_arg_before_call.c", settings)
+    assert run.completed.exit_code == 0
+    assert [(w.line, w.allocation.size if w.allocation else None) for w in run.leaks] == [
+        (run.line('strdup("dropped")'), 8)
+    ]
+    assert run.verdicts() == {"complete"}

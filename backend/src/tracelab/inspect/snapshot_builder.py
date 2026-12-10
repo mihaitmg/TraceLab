@@ -94,6 +94,17 @@ def build_inspectors(
     )
 
 
+def _surviving_level(previous: Sequence[str], current: Sequence[str]) -> int:
+    """Depth of the deepest frame both stops share: the code run since the previous stop
+    (after any return) ran there, and that frame is mid-line while the stop is deeper."""
+    shared = 0
+    for before, now in zip(previous, current, strict=False):
+        if before != now:
+            break
+        shared += 1
+    return shared - 1
+
+
 def merge_leaked_cards(
     graph: GraphSnapshot,
     newly_leaked: Collection[str],
@@ -165,14 +176,22 @@ class SnapshotBuilder:
         ctx = StopContext(func=location.func, line=location.line, call_stack=frame.call_stack)
         step_frame = StepFrame(ctx=ctx, step=step)
         previous = PreviousStop(*self._last_stop) if self._last_stop is not None else None
+        level = _surviving_level(previous.frame.call_stack if previous else (), frame.call_stack)
         self._last_stop = (frame, ctx)
 
         # Not guarded: a failed replay would leave the ledger silently behind the heap.
         span = self.ins.source.function_span(location.func, location.line)
         closing = span is not None and span.end_line == location.line
         self.allocations.apply(frame, step, prev_line, closing=closing)
+        # Blocks a library call allocated on a line that then stepped into a user call
+        # (``both(strdup(x), make(y))``) sit in that frame's temporaries only.
+        pending = (
+            [(level, frame.call_stack[level], hex(a)) for a in self.allocations.allocated]
+            if 0 <= level < frame.depth
+            else []
+        )
         # Kept while the frame each value returned into is still mid-line (deeper stop).
-        self._in_flight = [r for r in (*self._in_flight, *returned) if r[0] < frame.depth]
+        self._in_flight = [r for r in (*self._in_flight, *returned, *pending) if r[0] < frame.depth]
         self.gate.settle(frame, self.allocations.allocated, [v for _, _, v in returned])
         classified = self._guard(lambda: self.classifier.classify(frame, step_frame), None)
         if classified is None:

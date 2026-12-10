@@ -31,6 +31,7 @@ from tracelab.inspect.leak_detector import LeakReport, PreviousStop
 from tracelab.inspect.leak_evidence import StopEvidence
 from tracelab.inspect.snapshot_builder import (
     SnapshotBuilder,
+    _surviving_level,
     build_inspectors,
     merge_leaked_cards,
 )
@@ -303,3 +304,12 @@ def test_leaked_cards_survive_a_projected_stand_in_mesh() -> None:
     forest = LogicalGraphPayload(nodes=[_node("vertex-0")], is_forest=True)
     shown = SnapshotBuilder._with_projection(graph, None, forest)
     assert [n.id for n in shown.nodes] == ["vertex-0", lost]
+
+
+def test_surviving_level_is_the_deepest_frame_both_stops_share() -> None:
+    assert _surviving_level(("main",), ("main",)) == 0
+    assert _surviving_level(("main",), ("main", "make")) == 0  # stepped into make
+    assert _surviving_level(("main", "make"), ("main", "both")) == 0  # make returned, both entered
+    assert _surviving_level(("main", "make"), ("main",)) == 0  # returned to main
+    assert _surviving_level(("main", "a"), ("main", "a", "b")) == 1
+    assert _surviving_level((), ("main",)) == -1  # the first stop
