@@ -592,7 +592,7 @@ libc) turns the ledger inexact instead ([§3.8](#38-heap-lifecycle)).
 
 | Tier | Source | Cost |
 | --- | --- | --- |
-| E1 | Scalar and pointer values of every visible variable, leaf and cached callers, plus values in flight: from a returning callee (`Stepper.transit`), returned mid-line by a callee into a pending call (`both(make(a), make(b))`, `Stepper.returned`), and blocks allocated by a function's last line, held by the return register on its closing brace | None: already in `FrameSnapshot` |
+| E1 | Scalar and pointer values of every visible variable, leaf and cached callers, plus values in flight: from a returning callee (`Stepper.transit`), returned mid-line by a callee into a pending call (`both(make(a), make(b))`, `Stepper.returned`), blocks a library call allocated on a line that then stepped into a user call (`both(strdup(x), make(y))`), kept until a stop returns to that frame, and blocks allocated by a function's last line, held by the return register on its closing brace | None: already in `FrameSnapshot` |
 | E2 | Words the pointer crawl decoded per container: pointer and integer fields, table slots, pointer-array items, each container with a `complete` flag. Words of a tracked live block are its *contents*; words of any other container (a stack or data struct, an untracked block) are roots | None: already in `CrawlResult.decoded` |
 | E3 | Address-like elements of the inspected arrays | None: already in `ArraySnapshot` |
 | E4 | Raw words of `[&__data_start, &_end)`: `.data` then `.bss`, every global and function-scope `static` | Raw read, candidate steps only |
