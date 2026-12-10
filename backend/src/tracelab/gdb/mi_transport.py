@@ -7,14 +7,18 @@ the oldest command still awaiting its result (GDB answers strictly in order).
 The wait loop ticks every ``poll_sec`` (default 1.5 ms) only to run the guard
 callback (cancellation / deadlines); data is consumed as soon as it arrives.
 
-Only ``pygdbmi.gdbmiparser`` is reused, for its MI grammar.
+Only ``pygdbmi.gdbmiparser`` is reused, for its MI grammar. Replies of TraceLab's GDB
+extension (``<token>^done,json="..."``) skip it: one regex unescapes the c-string and
+``json.loads`` decodes it (:func:`decode_json_record`).
 """
 
 from __future__ import annotations
 
 import contextlib
+import json
 import logging
 import os
+import re
 import selectors
 import signal
 import subprocess
@@ -45,6 +49,49 @@ _READ_CHUNK = 1 << 16
 _EXIT_GRACE_SEC = 0.3
 
 
+_JSON_RECORD = re.compile(r'^(\d+)\^done,json="')
+_C_ESCAPE = re.compile(r'\\(["\\nt]|[0-7]{3})')
+_C_SIMPLE = {'"': '"', "\\": "\\", "n": "\n", "t": "\t"}
+
+
+def _unescape(match: re.Match[str]) -> str:
+    code = match.group(1)
+    return _C_SIMPLE.get(code) or chr(int(code, 8))
+
+
+def decode_json_record(line: str) -> tuple[int, Any] | None:
+    """Decode ``<token>^done,json="<c-string>"``; ``None`` for any other record.
+
+    The extension emits ASCII-only JSON, so GDB's c-string quoting adds only ``\\``,
+    ``\"``, ``\n``, ``\t`` and octal escapes. A truncated or undecodable record is a
+    :class:`GdbProcessError`: it means the channel to GDB is broken.
+    """
+    head = _JSON_RECORD.match(line)
+    if head is None:
+        return None
+    body = line[head.end() :]
+    if not body.endswith('"') or not _closed(body):
+        raise GdbProcessError(f"truncated extension reply for token {head.group(1)}")
+    try:
+        raw = _C_ESCAPE.sub(_unescape, body[:-1])
+        if "\x00" in raw:
+            raise ValueError("NUL in reply")
+        # Octal escapes stand for UTF-8 bytes; the extension's ASCII JSON never needs them.
+        if any(ord(c) > 127 for c in raw):
+            raw = raw.encode("latin-1").decode("utf-8")
+        return int(head.group(1)), json.loads(raw)
+    except (ValueError, UnicodeError) as exc:
+        raise GdbProcessError(
+            f"malformed extension reply for token {head.group(1)}: {exc}"
+        ) from exc
+
+
+def _closed(body: str) -> bool:
+    """Whether the final ``"`` of ``body`` is unescaped (an even run of backslashes)."""
+    backslashes = len(body) - 1 - len(body[:-1].rstrip("\\"))
+    return backslashes % 2 == 0
+
+
 def mi_quote(text: str) -> str:
     """Quote ``text`` as an MI c-string argument."""
     escaped = text.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
@@ -58,6 +105,8 @@ class MiResult:
     """``done``, ``running``, ``connected``, ``error`` or ``exit``."""
     payload: dict[str, Any] = field(default_factory=dict)
     console: list[str] = field(default_factory=list)
+    json: Any | None = None
+    """The decoded reply of an extension command (``payload`` is then empty)."""
 
     @property
     def ok(self) -> bool:
@@ -212,6 +261,10 @@ class MiTransport:
             text = raw.decode("utf-8", errors="replace").rstrip("\r")
             if not text or text.startswith("(gdb)"):
                 continue
+            decoded = decode_json_record(text)
+            if decoded is not None:
+                self._store_result(decoded[0], "done", {}, decoded[1])
+                continue
             try:
                 record = parse_response(text)
             except Exception:  # malformed line: never fatal
@@ -227,14 +280,8 @@ class MiTransport:
             token = record.get("token")
             if token is None:
                 return
-            tok = int(token)
-            with contextlib.suppress(ValueError):
-                self._pending.remove(tok)
-            self._results[tok] = MiResult(
-                token=tok,
-                cls=str(message),
-                payload=payload if isinstance(payload, dict) else {},
-                console=self._console.pop(tok, []),
+            self._store_result(
+                int(token), str(message), payload if isinstance(payload, dict) else {}
             )
         elif kind == "notify":
             if message == "stopped":
@@ -248,6 +295,19 @@ class MiTransport:
             self._console.setdefault(self._pending[0], []).append(payload)
         elif kind in {"output", "target", "log"}:
             logger.debug("gdb %s: %s", kind, payload)
+
+    def _store_result(
+        self, token: int, cls: str, payload: dict[str, Any], decoded: Any | None = None
+    ) -> None:
+        with contextlib.suppress(ValueError):
+            self._pending.remove(token)
+        self._results[token] = MiResult(
+            token=token,
+            cls=cls,
+            payload=payload,
+            console=self._console.pop(token, []),
+            json=decoded,
+        )
 
     @property
     def threads_spawned(self) -> bool:
