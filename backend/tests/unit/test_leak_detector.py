@@ -1012,6 +1012,36 @@ def test_exit_report_counts_leaked_blocks_lost_and_needs_an_exact_ledger() -> No
     assert h.detector.exit_report() is None
 
 
+def test_pinned_block_is_never_leaked_and_is_still_reachable_at_exit() -> None:
+    """``putenv(p); p = NULL;``: libc keeps A, and A keeps B through its words."""
+    h = Harness()
+    h.track(A)
+    h.track(B)
+    h.ins.heap.pin(hex(A), "putenv() may keep it")
+    assert h.block(A).pinned == "putenv() may keep it"
+    assert h.block(B).pinned is None
+    decoded = {A: DecodedBlock([1, B], True), B: DecodedBlock([2], True)}
+
+    report = h.stop(1, line=DROP, decoded=decoded)
+    assert report.stats.leak_check == "complete"
+    assert report.warnings == []
+    assert h.evaluator.reads == []  # pinned roots decide on the fast path
+
+    exit_report = h.detector.exit_report()
+    assert exit_report is not None
+    assert (exit_report.still_reachable_blocks, exit_report.lost_blocks) == (2, 0)
+
+
+def test_pin_ignores_untracked_and_released_addresses() -> None:
+    h = Harness()
+    h.track(A)
+    h.ins.heap.mark_freed(hex(A), 1, freed_by="p", via="free")
+    h.ins.heap.pin(hex(A), "late")
+    h.ins.heap.pin(hex(C), "unknown")
+    assert h.block(A).pinned is None
+    assert h.ins.heap.get(hex(C)) is None
+
+
 # ---------------------------------------------------------------------- leaked cards
 def test_leaked_graph_caps_and_replays_fields() -> None:
     h = Harness()

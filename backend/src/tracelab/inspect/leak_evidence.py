@@ -209,6 +209,8 @@ def collect_evidence(
             evidence.typed.append((word, array.element_type))
 
     for start, block in live_blocks(ins.heap).items():
+        if block.pinned is not None:  # a library may hold it: a root, never judged
+            evidence.root(start, block.pinned)
         if not completely_decoded(block, decoded.get(start), type_sizes):
             evidence.opaque.add(start)
     return evidence

@@ -398,7 +398,7 @@ class LeakDetector:
             live,
             index,
             zone=self._zone(layout),
-            globals_words=globals_words,
+            globals_words=[*globals_words, *(s for s, b in live.items() if b.pinned)],
             contents={s: [*contents.get(s, ()), *fresh.get(s, ())] for s in live},
             opaque=opaque,
             field_suspects=field_suspects,

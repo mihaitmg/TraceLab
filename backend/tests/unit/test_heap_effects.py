@@ -4,15 +4,15 @@ import pytest
 
 from tracelab.analysis.heap_effects import (
     NEVER_RELEASES,
+    NEVER_RETAINS,
     READ_ONLY_LIBC,
     THREAD_SPAWNING_CALLS,
-    HandedValue,
     calls_through_expression,
     count_calls,
     declares_thread_locals,
-    enclosing_callee,
-    handed_to_library_calls,
     may_mutate_heap,
+    retained_by_library,
+    retaining_functions,
 )
 from tracelab.contracts.protocol import TraceMode
 
@@ -73,35 +73,64 @@ def test_read_only_libc_lists_no_allocator_or_writer() -> None:
     assert not {"malloc", "calloc", "realloc", "free", "strcpy", "memset"} & READ_ONLY_LIBC
 
 
-@pytest.mark.parametrize(
-    ("line", "marker", "expected"),
-    [
-        ("getline(&line, &cap, f);", "&cap", "getline"),
-        ("x = f(g(a), b);", "b", "f"),
-        ("x = f(g(a), b);", "a", "g"),
-        ("x = a + b;", "b", None),
-        ("if (check(&p)) n++;", "&p", "check"),
-        ("x = f((char *)&p);", "&p", "f"),
-        ("(*fp)(a);", "a", ""),
-        ("ops[i](a);", "a", ""),
-    ],
-)
-def test_enclosing_callee(line: str, marker: str, expected: str | None) -> None:
-    assert enclosing_callee(line, line.index(marker)) == expected
+def _retained(line: str, users: frozenset[str] = frozenset()) -> list[tuple[str, str, bool]]:
+    return [(r.callee, r.expression, r.computed) for r in retained_by_library(line, users)]
 
 
-def test_handed_to_library_calls_skips_user_calls_members_and_binary_and() -> None:
-    line = "tdestroy(root, release); use(&line, s->next, a && b, m & k);"
-    assert handed_to_library_calls(line, frozenset({"use", "release"})) == [
-        HandedValue("tdestroy", "root", address_of=False),
-        HandedValue("tdestroy", "release", address_of=False),
+def test_retained_by_library_lists_putenv_setvbuf_tsearch_args_not_printf() -> None:
+    assert _retained("putenv(s);") == [("putenv", "s", False)]
+    assert _retained("setvbuf(stdout, cfg->buf, _IOFBF, BUFSIZ);") == [
+        ("setvbuf", "stdout", False),
+        ("setvbuf", "cfg->buf", False),
+        ("setvbuf", "_IOFBF", False),
+        ("setvbuf", "BUFSIZ", False),
     ]
-    assert handed_to_library_calls("getline(&line, &cap, f);", frozenset()) == [
-        HandedValue("getline", "line", address_of=True),
-        HandedValue("getline", "cap", address_of=True),
-        HandedValue("getline", "f", address_of=False),
+    assert _retained("tsearch(strdup(keys[i]), &root, compare);", frozenset({"compare"})) == [
+        ("tsearch", "strdup(keys[i])", True),
+        ("tsearch", "keys", False),
+        ("tsearch", "i", False),
+        ("tsearch", "&root", False),
+        ("tsearch", "compare", False),
     ]
-    assert handed_to_library_calls("n = a & b;", frozenset()) == []
+    assert _retained('printf("%s", s); free(s); q = strdup(s); memcpy(d, s, n);') == []
+    assert _retained("n = strlen(s) + sizeof(int);") == []
+
+
+def test_retained_by_library_skips_user_calls_casts_and_literals() -> None:
+    assert _retained("keep(p); x = (int)(y);", frozenset({"keep"})) == []
+    assert _retained('putenv((char *)p); setenv("K", "", 0);') == [("putenv", "(char *)p", False)]
+    assert _retained("(*fp)(node, 3);") == [("", "node", False)]
+
+
+def test_retained_by_library_reads_calls_split_over_lines() -> None:
+    assert _retained("setvbuf(stdout,") == []
+    assert _retained("setvbuf(stdout,\nbuf, _IOFBF, n);") == [
+        ("setvbuf", "stdout", False),
+        ("setvbuf", "buf", False),
+        ("setvbuf", "_IOFBF", False),
+        ("setvbuf", "n", False),
+    ]
+
+
+def test_side_effecting_arguments_list_the_names_they_read() -> None:
+    assert _retained("putenv(p++); setbuf(f, q = s->buf);") == [
+        ("putenv", "p", False),
+        ("setbuf", "f", False),
+        ("setbuf", "q", False),
+        ("setbuf", "s->buf", False),
+    ]
+
+
+def test_retaining_functions_follow_user_calls() -> None:
+    bodies = {
+        "export": "{ char *c = strdup(s); putenv(c); }",
+        "wrap": "{ export(s); }",
+        "show": '{ printf("%s", s); free(s); }',
+        "indirect": "{ (*fn)(p); }",
+    }
+    assert retaining_functions(bodies) == {"export", "wrap", "indirect"}
+    del bodies["export"], bodies["wrap"]
+    assert retaining_functions(bodies) == set()  # nothing a function pointer could reach
 
 
 @pytest.mark.parametrize(
@@ -118,6 +147,8 @@ def test_declares_thread_locals(source: str, expected: bool) -> None:
     assert declares_thread_locals(source) is expected
 
 
-def test_thread_and_release_lists_are_consistent() -> None:
-    assert THREAD_SPAWNING_CALLS.isdisjoint(NEVER_RELEASES)
-    assert READ_ONLY_LIBC <= NEVER_RELEASES
+def test_thread_release_and_retention_lists_are_consistent() -> None:
+    assert THREAD_SPAWNING_CALLS.isdisjoint(NEVER_RETAINS)
+    assert READ_ONLY_LIBC <= NEVER_RELEASES <= NEVER_RETAINS
+    assert {"free", "realloc", "strdup", "getline", "qsort"} <= NEVER_RETAINS
+    assert not {"putenv", "setvbuf", "setbuf", "tsearch", "argz_add", "envz_add"} & NEVER_RETAINS

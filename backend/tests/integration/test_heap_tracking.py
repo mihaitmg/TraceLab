@@ -274,8 +274,8 @@ def test_one_line_function_with_a_second_user_call_stays_exact(settings: Setting
         ("untraced_loop_allocs.c", {"complete"}),
         ("untraced_reallocarray.c", {"complete"}),
         ("untraced_getline.c", {"complete"}),
-        # The keys sit in libc's tsearch nodes, which no scan reads.
-        ("untraced_callback.c", {"complete", "inconclusive"}),
+        # The keys sit in libc's tsearch nodes: pinned when handed to tsearch.
+        ("untraced_callback.c", {"complete"}),
     ],
 )
 def test_journal_keeps_ledger_exact(settings: Settings, name: str, verdicts: set[str]) -> None:
@@ -325,4 +325,31 @@ def test_thread_spawned_by_a_helper_hides_roots(settings: Settings, mode: TraceM
     assert run.heap(after[0]).leak_check == "inconclusive"
     last = run.heap(run.snapshots[-1])
     assert (last.total_allocs, last.total_frees, last.live_bytes) == (1, 1, 0)
+    assert run.completed.heap_exit is None
+
+
+# --------------------------------------------------------------------------- library-retained
+def test_library_retained_blocks_never_leak(settings: Settings) -> None:
+    """``putenv``, ``setvbuf`` and ``tsearch`` keep the blocks they are handed: dropping the
+    program's own pointer is no leak, and the blocks are still reachable at exit."""
+    run = heap_trace("journal_library_retained.c", settings)
+    assert run.completed.exit_code == 0
+    assert run.leaks == []
+    assert {run.heap(s).leak_check for s in run.snapshots} == {"complete"}
+    report = run.exit_report()
+    assert (report.lost_blocks, report.possibly_lost_blocks) == (0, 0)
+    assert report.still_reachable_blocks == 6
+    assert report.still_reachable_bytes == 13 + 8192 + 3 * 2 + 13
+
+
+def test_library_retention_inside_a_stepped_over_helper_hides_roots(settings: Settings) -> None:
+    """In ``over`` mode ``export_setting`` hands its copy to ``putenv`` out of sight: no
+    leak, and no verdict from that call on."""
+    run = heap_trace("journal_library_retained.c", settings, mode="over")
+    assert run.completed.exit_code == 0
+    assert run.leaks == []
+    call = run.line('export_setting("TRACELAB_B=2");')
+    first = next(i for i, s in enumerate(run.snapshots) if s.line == call)
+    assert {run.heap(s).leak_check for s in run.snapshots[: first + 1]} == {"complete"}
+    assert {run.heap(s).leak_check for s in run.snapshots[first + 1 :]} == {"inconclusive"}
     assert run.completed.heap_exit is None

@@ -84,6 +84,8 @@ class HeapBlock:
     """Expression that referenced the block when it was last proven reachable."""
     last_reachable_step: int | None = None
     release_via: FreedVia | None = None
+    pinned: str | None = None
+    """Why a library may hold the block (``putenv``, ``setvbuf``): never judged lost."""
 
     @property
     def is_released(self) -> bool:
@@ -144,6 +146,13 @@ class HeapLedger:
 
     def leaked_blocks(self) -> list[HeapBlock]:
         return [b for b in self._blocks.values() if b.state is BlockState.LEAKED]
+
+    def pin(self, address: str, reason: str) -> None:
+        """A library may keep ``address`` (a tracked live block's start): it counts as
+        reached from now on. The first reason is kept; other addresses are ignored."""
+        block = self._blocks.get(address)
+        if block is not None and block.state is BlockState.ALLOCATED and block.pinned is None:
+            block.pinned = reason
 
     # ------------------------------------------------------------------ exactness
     @property
