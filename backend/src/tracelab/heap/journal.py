@@ -10,7 +10,8 @@ Header (64 bytes, little-endian)::
 
     0 magic[8]  8 version:u32  12 record_size:u32  16 capacity:u64
     24 reserved:u64 (next slot, shim)  32 lost:u32 (shim)  36 attached:u32 (shim)
-    40 byte_order:u32  44 pointer_size:u32 (shim)  48..63 zero
+    40 byte_order:u32  44 pointer_size:u32 (shim)
+    48 inflight:u32 (shim: wrapper calls between entry and return)  52..63 zero
 
 Record (40 bytes)::
 
@@ -34,7 +35,7 @@ HEADER_SIZE = 64
 RECORD_SIZE = 40
 BYTE_ORDER_MARK = 0x01020304
 
-_HEADER = struct.Struct("<8sIIQQIIII16x")
+_HEADER = struct.Struct("<8sIIQQIIIII12x")
 _RECORD = struct.Struct("<IBBHQQQQ")
 _FLAG_FAILED = 0x1
 
@@ -93,6 +94,9 @@ class JournalBatch:
     attached: bool
     lost: LostFlag
     corrupt: str | None
+    in_flight: bool = False
+    """A wrapper call was between entry and return at this stop (a signal handler or
+    a library callback interrupted it): the ledger may lag the real heap."""
 
 
 def create_journal(path: Path, capacity: int) -> None:
@@ -102,7 +106,7 @@ def create_journal(path: Path, capacity: int) -> None:
     """
     if capacity <= 0:
         raise ValueError(f"journal capacity must be positive, got {capacity}")
-    header = _HEADER.pack(MAGIC, VERSION, RECORD_SIZE, capacity, 0, 0, 0, BYTE_ORDER_MARK, 0)
+    header = _HEADER.pack(MAGIC, VERSION, RECORD_SIZE, capacity, 0, 0, 0, BYTE_ORDER_MARK, 0, 0)
     fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_TRUNC, 0o600)
     try:
         os.ftruncate(fd, HEADER_SIZE + RECORD_SIZE * capacity)
@@ -121,6 +125,7 @@ class JournalReader:
         self._next = 0
         self._last_reserved = 0
         self._corrupt: str | None = None
+        self._in_flight = False
 
     def __enter__(self) -> JournalReader:
         return self
@@ -145,7 +150,8 @@ class JournalReader:
         view = self._open()
         if view is None:
             return self._batch((), False, LostFlag(0))
-        _, _, _, _, reserved, lost_bits, attached, _, _ = _HEADER.unpack_from(view, 0)
+        _, _, _, _, reserved, lost_bits, attached, _, _, inflight = _HEADER.unpack_from(view, 0)
+        self._in_flight = inflight != 0
         lost = LostFlag(lost_bits & 0xF)
         if reserved < self._last_reserved:
             self._corrupt = (
@@ -181,7 +187,13 @@ class JournalReader:
     def _batch(
         self, events: tuple[JournalEvent, ...], attached: bool, lost: LostFlag
     ) -> JournalBatch:
-        return JournalBatch(events=events, attached=attached, lost=lost, corrupt=self._corrupt)
+        return JournalBatch(
+            events=events,
+            attached=attached,
+            lost=lost,
+            corrupt=self._corrupt,
+            in_flight=self._in_flight,
+        )
 
     def _open(self) -> mmap.mmap | None:
         if self._map is not None:
@@ -196,7 +208,7 @@ class JournalReader:
         except OSError as exc:
             self._corrupt = f"journal file unreadable: {exc.strerror or exc}"
             return None
-        magic, version, record_size, capacity, _, _, _, order, _ = _HEADER.unpack_from(view, 0)
+        magic, version, record_size, capacity, _, _, _, order, _, _ = _HEADER.unpack_from(view, 0)
         problem = None
         if magic != MAGIC or version != VERSION or order != BYTE_ORDER_MARK:
             problem = "journal header has a bad magic, version or byte order"

@@ -14,11 +14,12 @@ from tracelab.heap.journal import (
     create_journal,
 )
 
-_HEADER = struct.Struct("<8sIIQQIIII16x")
+_HEADER = struct.Struct("<8sIIQQIIIII12x")
 _RECORD = struct.Struct("<IBBHQQQQ")
 _RESERVED_OFFSET = 24
 _LOST_OFFSET = 32
 _ATTACHED_OFFSET = 36
+_INFLIGHT_OFFSET = 48
 
 
 def _journal(tmp_path: Path, capacity: int = 8) -> Path:
@@ -63,14 +64,14 @@ def test_create_journal_writes_header_and_size(tmp_path: Path) -> None:
     path = _journal(tmp_path, capacity=10)
     data = path.read_bytes()
     assert len(data) == 64 + 40 * 10
-    magic, version, record_size, capacity, reserved, lost, attached, order, _ = _HEADER.unpack_from(
-        data
+    magic, version, record_size, capacity, reserved, lost, attached, order, _, inflight = (
+        _HEADER.unpack_from(data)
     )
     assert magic == MAGIC == b"TLJRNL1\0"
     assert version == VERSION == 1
     assert record_size == RECORD_SIZE == 40
     assert capacity == 10
-    assert (reserved, lost, attached) == (0, 0, 0)
+    assert (reserved, lost, attached, inflight) == (0, 0, 0, 0)
     assert order == 0x01020304
 
 
@@ -176,3 +177,14 @@ def test_failed_flag_decodes(tmp_path: Path) -> None:
 def test_missing_file_is_corrupt(tmp_path: Path) -> None:
     with JournalReader(tmp_path / "absent") as reader:
         assert reader.read_new().corrupt is not None
+
+
+def test_call_in_flight_at_a_stop_is_reported(tmp_path: Path) -> None:
+    path = _journal(tmp_path)
+    _reserve(path, 0)
+    with JournalReader(path) as reader:
+        assert not reader.read_new().in_flight
+        _set(path, _INFLIGHT_OFFSET, "<I", 1)
+        assert reader.read_new().in_flight
+        _set(path, _INFLIGHT_OFFSET, "<I", 0)
+        assert not reader.read_new().in_flight

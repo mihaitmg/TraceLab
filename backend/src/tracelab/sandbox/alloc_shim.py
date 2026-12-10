@@ -17,6 +17,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+from collections.abc import Collection
 from importlib import resources
 from pathlib import Path
 
@@ -41,6 +42,10 @@ WRAPPED_SYMBOLS: tuple[str, ...] = (
     "vasprintf",
     "realpath",
 )
+ALLOCATOR_SYMBOLS = frozenset(
+    {"malloc", "calloc", "realloc", "reallocarray", "free", "aligned_alloc", "posix_memalign"}
+)
+"""The allocator itself: a program that defines one of these replaces the allocator."""
 JOURNAL_ENV = "TRACELAB_ALLOC_JOURNAL"
 JOURNAL_NAME = "alloc.journal"
 SHIM_CFLAGS: tuple[str, ...] = (
@@ -64,21 +69,41 @@ def shim_source() -> bytes:
     return resources.files("tracelab.sandbox").joinpath("shim/alloc_journal.c").read_bytes()
 
 
-def shim_link_flags() -> list[str]:
-    return ["-Wl," + ",".join(f"--wrap={symbol}" for symbol in WRAPPED_SYMBOLS)]
+def shim_link_flags(unwrapped: Collection[str] = ()) -> list[str]:
+    """``-Wl,--wrap=…`` for every wrapped symbol except ``unwrapped``."""
+    return [
+        "-Wl,"
+        + ",".join(f"--wrap={symbol}" for symbol in WRAPPED_SYMBOLS if symbol not in unwrapped)
+    ]
+
+
+def _defines(defined: frozenset[str], symbol: str) -> bool:
+    return bool({symbol, f"__wrap_{symbol}", f"__real_{symbol}"} & defined)
 
 
 def defines_wrapped_symbol(source: CSourceIndex) -> str | None:
-    """The first wrapped symbol the user's program defines itself, if any.
+    """The first allocator symbol the user's program defines itself, if any.
 
-    Such a program replaces the allocator (or part of it); wrapping would redirect its
-    own definition, so it is compiled uninstrumented.
+    Such a program replaces the allocator; wrapping would redirect its own definition,
+    so it is compiled uninstrumented.
     """
     defined = source.defined_functions
     for symbol in WRAPPED_SYMBOLS:
-        if symbol in defined or f"__wrap_{symbol}" in defined or f"__real_{symbol}" in defined:
+        if symbol in ALLOCATOR_SYMBOLS and _defines(defined, symbol):
             return symbol
     return None
+
+
+def user_defined_wrappers(source: CSourceIndex) -> frozenset[str]:
+    """Ownership-transfer symbols (``strdup``, ``getline``, …) the program defines itself.
+
+    Only their ``--wrap`` is dropped: the user's own version allocates through the
+    wrapped ``malloc``, so tracking stays exact.
+    """
+    defined = source.defined_functions
+    return frozenset(
+        s for s in WRAPPED_SYMBOLS if s not in ALLOCATOR_SYMBOLS and _defines(defined, s)
+    )
 
 
 def build_shim_object(dest: Path) -> None:
@@ -109,12 +134,16 @@ def shim_object(settings: Settings) -> Path | None:
             return configured
         logger.warning("allocator shim object %s is missing; tracing uninstrumented", configured)
         return None
-    digest = hashlib.sha256(shim_source()).hexdigest()[:12]
+    try:
+        digest = hashlib.sha256(shim_source()).hexdigest()[:12]
+    except OSError:
+        logger.exception("allocator shim source unreadable; tracing uninstrumented")
+        return None
     dest = settings.workspace_root / ".alloc-shim" / f"alloc_journal-{digest}.o"
     with _build_lock:
-        if dest in _built:
-            cached = _built[dest]
-            return cached if cached is not None and cached.is_file() else None
+        if dest in _built and (_built[dest] is None or dest.is_file()):
+            return _built[dest]
+        # First use, or the cached object was deleted (a cleaned workspace): build it.
         result: Path | None = dest
         if not dest.is_file():
             try:
