@@ -10,7 +10,7 @@ UV       := uv --directory $(BACKEND)
 .PHONY: help setup be-setup fe-setup \
         be-lint be-format be-type be-test-unit be-test-int be-test \
         fe-lint fe-type fe-test fe-build \
-        demo-recordings fe-build-demo fe-preview-demo \
+        demo-recordings audit-fixtures fe-build-demo fe-preview-demo \
         contracts contracts-check docker-test docker-test-int docker-build docker-run \
         docker-stop docker-save docker-smoke dev-check dev-setup dev ci
 
@@ -68,6 +68,9 @@ contracts: ## Regenerate frontend TS types from backend Pydantic models
 
 contracts-check: contracts ## Fail if generated contracts drifted
 	git diff --exit-code -- $(FRONTEND)/src/api/contracts.gen.ts
+
+audit-fixtures: ## Re-record frontend audit fixtures from real Memcheck runs (needs gcc + valgrind)
+	$(UV) run python scripts/record_audit_fixtures.py $(CURDIR)/$(FRONTEND)/src/test/fixtures/auditResponses.json
 
 # ---------------------------------------------------------------- static demo
 # SOURCE_DATE_EPOCH (the last commit touching the presets) stamps created_at on a new or

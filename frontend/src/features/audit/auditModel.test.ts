@@ -6,6 +6,7 @@ import {
   errorCount,
   formatBytes,
   heapBalance,
+  heapSiteRows,
   kindLabel,
   leakCategories,
   leakRecordCount,
@@ -32,10 +33,16 @@ describe("formatting", () => {
 
 describe("verdict", () => {
   it("passes a program that freed everything", () => {
-    const verdict = verdictOf(auditResponse("clean"));
+    const clean = auditResponse("clean");
+    clean.heap_summary = { ...clean.heap_summary, total_allocs: 2, total_frees: 2, total_bytes_allocated: 32 };
+    const verdict = verdictOf(clean);
     expect(verdict).toMatchObject({ tone: "clean", title: "No memory errors or leaks" });
     expect(verdict.detail).toContain("All 2 allocations were freed.");
     expect(verdict.detail).toContain("exited with code 0");
+  });
+
+  it("says when a clean program allocated nothing", () => {
+    expect(verdictOf(auditResponse("clean")).detail).toBe("The program made no heap allocations. The program exited with code 0.");
   });
 
   it("summarises errors, lost and still reachable bytes", () => {
@@ -151,5 +158,30 @@ describe("source locations", () => {
       [10, "warning"],
       [17, "error"],
     ]);
+  });
+});
+
+describe("heapSiteRows", () => {
+  it("heapSiteRows formats bytes, blocks, freed and in use at exit", () => {
+    const rows = heapSiteRows(auditResponse("categories").heap_sites);
+    const byLine = new Map(rows.map((row) => [row.line, row]));
+    expect(byLine.get(13)).toEqual({
+      key: "target.c:13",
+      line: 13,
+      file: "target.c",
+      fn: "make_link",
+      allocs: "3",
+      allocated: "48 B",
+      freed: "—",
+      inUseAtExit: "48 B (3 blocks)",
+      callees: "malloc",
+    });
+    expect(byLine.get(36)).toMatchObject({ allocs: "0", allocated: "0 B", freed: "16 B (1 block)", inUseAtExit: "—", callees: "free" });
+    expect(byLine.get(38)).toMatchObject({ allocated: "4,096 B", inUseAtExit: "—", callees: "printf" });
+  });
+
+  it("keeps the backend order", () => {
+    const sites = auditResponse("categories").heap_sites;
+    expect(heapSiteRows(sites).map((row) => row.line)).toEqual(sites.map((site) => site.line));
   });
 });

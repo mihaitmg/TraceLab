@@ -1,56 +1,21 @@
 /**
  * Memory Audit tab: runs the program once under Valgrind Memcheck (`POST /api/audit`)
- * and shows the verdict, leak and heap summary cards, diagnostics grouped by category
- * with their stack traces (user frames jump to the line in the editor), and the raw
- * Memcheck report in a collapsible drawer.
+ * and shows the verdict, leak and heap summary cards, the allocation sites table,
+ * diagnostics grouped by category with their stack traces and aux stacks (user frames
+ * jump to the line in the editor), and the raw Memcheck report in a collapsible drawer.
  */
 import { AlertTriangle, ChevronDown, ChevronRight, Loader2, Play, ShieldAlert, ShieldCheck, ShieldX, Square, Terminal, TimerOff } from "lucide-react";
 import { useState } from "react";
-import type { AuditResponse, ValgrindDiagnostic } from "../../api/contracts";
+import type { AuditResponse } from "../../api/contracts";
 import { EmptyState } from "../../components/EmptyState";
 import { IconButton } from "../../components/IconButton";
 import { cn } from "../../lib/cn";
 import { auditStore, isStale, useAudit } from "../../session/auditStore";
-import { editorStore } from "../../session/editorStore";
 import { useWorkspace } from "../../session/workspaceStore";
-import {
-  type DiagnosticCategory,
-  type Tone,
-  categorize,
-  errorCount,
-  formatBytes,
-  formatCount,
-  heapBalance,
-  isLeak,
-  isUserFrame,
-  kindLabel,
-  leakCategories,
-  plural,
-  userLocation,
-  verdictOf,
-} from "./auditModel";
-
-const TONE_CARD: Readonly<Record<Tone, string>> = {
-  rose: "border-rose-500/60 bg-rose-950/40 text-rose-200",
-  orange: "border-orange-500/60 bg-orange-950/40 text-orange-200",
-  amber: "border-amber-500/60 bg-amber-950/40 text-amber-200",
-  sky: "border-sky-500/60 bg-sky-950/40 text-sky-200",
-  emerald: "border-emerald-500/50 bg-emerald-950/30 text-emerald-200",
-  slate: "border-line bg-panel text-slate-300",
-};
-
-const TONE_TEXT: Readonly<Record<Tone, string>> = {
-  rose: "text-rose-300",
-  orange: "text-orange-300",
-  amber: "text-amber-300",
-  sky: "text-sky-300",
-  emerald: "text-emerald-300",
-  slate: "text-slate-300",
-};
-
-function jumpTo(line: number, leak: boolean) {
-  editorStore.getState().revealLine(line, leak ? "warning" : "error");
-}
+import { type DiagnosticCategory, categorize, errorCount, formatBytes, formatCount, heapBalance, leakCategories, plural, verdictOf } from "./auditModel";
+import { DiagnosticCard } from "./DiagnosticCard";
+import { HeapSitesTable } from "./HeapSitesTable";
+import { TONE_CARD, TONE_TEXT } from "./tones";
 
 export function AuditPanel() {
   const status = useAudit((s) => s.status);
@@ -127,6 +92,7 @@ export function AuditReport({ result }: { result: AuditResponse }) {
         <pre className="overflow-x-auto whitespace-pre-wrap rounded-lg border border-rose-500/40 bg-canvas p-3 font-mono text-xs text-rose-200">{result.compile_error}</pre>
       )}
       {completed && <SummaryCards result={result} />}
+      {completed && <HeapSitesTable sites={result.heap_sites} />}
       {completed && <DiagnosticList categories={categorize(result.errors)} />}
       <OutputDrawer title="Program output (stdout)" text={result.stdout} />
       {result.stderr.trim() !== "" && <OutputDrawer title="Program errors (stderr)" text={result.stderr} />}
@@ -216,75 +182,6 @@ function DiagnosticList({ categories }: { categories: DiagnosticCategory[] }) {
         </div>
       ))}
     </section>
-  );
-}
-
-function DiagnosticCard({ diagnostic, tone }: { diagnostic: ValgrindDiagnostic; tone: Tone }) {
-  const leak = isLeak(diagnostic);
-  const location = userLocation(diagnostic);
-  return (
-    <article aria-label={`${kindLabel(diagnostic.kind)} diagnostic`} className="rounded-lg border border-line bg-panel/90 p-3 shadow-md">
-      <header className="mb-2 flex flex-wrap items-center gap-2">
-        <span className={cn("rounded border px-1.5 py-0.5 font-mono text-[11px] font-bold", TONE_CARD[tone])}>{kindLabel(diagnostic.kind)}</span>
-        {diagnostic.occurrences > 1 && <span className="font-mono text-[11px] text-slate-400">× {formatCount(diagnostic.occurrences)}</span>}
-        {location && (
-          <button
-            type="button"
-            onClick={() => {
-              jumpTo(location.line, leak);
-            }}
-            className="cursor-pointer rounded border border-sky-500/40 bg-sky-500/10 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-sky-300 transition-colors hover:bg-sky-500/25"
-            title={`Show line ${String(location.line)} in the editor`}
-          >
-            {location.file}:{location.line}
-            {location.fn && <span className="text-sky-400/70"> in {location.fn}()</span>}
-          </button>
-        )}
-        {leak && diagnostic.bytes_leaked > 0 && (
-          <span className="ml-auto rounded-full border border-line bg-canvas px-2 py-0.5 font-mono text-[11px] text-slate-300">
-            {formatBytes(diagnostic.bytes_leaked)} in {plural(diagnostic.blocks_leaked, "block")}
-          </span>
-        )}
-      </header>
-      <p className="font-mono text-xs font-semibold text-slate-100">{diagnostic.what}</p>
-      {diagnostic.aux.map((aux, i) => (
-        <p key={i} className="mt-1 border-l-2 border-amber-500/50 pl-2 font-mono text-[11px] text-amber-200/90">
-          {aux.text}
-        </p>
-      ))}
-      {diagnostic.stack.length > 0 && (
-        <ol aria-label="Stack trace" className="mt-2 space-y-0.5 rounded-md border border-line bg-canvas p-1.5 font-mono text-[11px]">
-          {diagnostic.stack.map((frame, i) => {
-            const user = isUserFrame(frame);
-            const where = frame.file ? `${frame.file}${frame.line > 0 ? `:${String(frame.line)}` : ""}` : frame.ip;
-            return (
-              <li key={`${frame.ip}:${String(i)}`}>
-                {user ? (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      jumpTo(frame.line, leak);
-                    }}
-                    className="flex w-full cursor-pointer items-center gap-2 rounded px-1.5 py-0.5 text-left text-sky-200 transition-colors hover:bg-sky-900/40"
-                    title={`Show line ${String(frame.line)} in the editor`}
-                  >
-                    <span className="w-6 shrink-0 text-slate-500">#{i}</span>
-                    <span className="font-bold text-emerald-300">{frame.fn}</span>
-                    <span className="ml-auto truncate underline decoration-dotted underline-offset-2">{where}</span>
-                  </button>
-                ) : (
-                  <div className="flex items-center gap-2 px-1.5 py-0.5 text-slate-500">
-                    <span className="w-6 shrink-0">#{i}</span>
-                    <span>{frame.fn}</span>
-                    <span className="ml-auto truncate">{where}</span>
-                  </div>
-                )}
-              </li>
-            );
-          })}
-        </ol>
-      )}
-    </article>
   );
 }
 

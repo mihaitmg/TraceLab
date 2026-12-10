@@ -3,7 +3,7 @@
  * diagnostics grouped by category, and the source lines they point at. Pure, so the
  * panel only renders what this module derives from the backend's `AuditResponse`.
  */
-import type { AuditResponse, LeakSummary, ValgrindDiagnostic, ValgrindFrame } from "../../api/contracts";
+import type { AuditResponse, HeapSiteCost, LeakSummary, ValgrindDiagnostic, ValgrindFrame } from "../../api/contracts";
 
 export type Tone = "rose" | "orange" | "amber" | "sky" | "emerald" | "slate";
 
@@ -98,7 +98,9 @@ export function verdictOf(result: AuditResponse): Verdict {
     return {
       tone: "clean",
       title: "No memory errors or leaks",
-      detail: [`All ${plural(heap.total_allocs, "allocation")} were freed.`, exit].filter(Boolean).join(" "),
+      detail: [heap.total_allocs === 0 ? "The program made no heap allocations." : `All ${plural(heap.total_allocs, "allocation")} were freed.`, exit]
+        .filter(Boolean)
+        .join(" "),
     };
   }
   const errors = errorCount(result.errors);
@@ -286,4 +288,36 @@ export function editorMarkers(errors: readonly ValgrindDiagnostic[]): EditorMark
     }
   }
   return [...byLine.values()].sort((a, b) => a.line - b.line);
+}
+
+// ------------------------------------------------------------------ allocation sites
+export interface HeapSiteRow {
+  key: string;
+  line: number;
+  file: string;
+  fn: string;
+  allocs: string;
+  allocated: string;
+  freed: string;
+  inUseAtExit: string;
+  callees: string;
+}
+
+function bytesInBlocks(bytes: number, blocks: number): string {
+  return bytes === 0 && blocks === 0 ? "—" : `${formatBytes(bytes)} (${plural(blocks, "block")})`;
+}
+
+/** One table row per allocation site, in the backend's order (most bytes allocated first). */
+export function heapSiteRows(sites: readonly HeapSiteCost[]): HeapSiteRow[] {
+  return sites.map((site) => ({
+    key: `${site.file}:${String(site.line)}`,
+    line: site.line,
+    file: site.file,
+    fn: site.function,
+    allocs: formatCount(site.total_blocks),
+    allocated: formatBytes(site.total_bytes),
+    freed: bytesInBlocks(site.freed_bytes, site.freed_blocks),
+    inUseAtExit: bytesInBlocks(site.cur_bytes, site.cur_blocks),
+    callees: site.callees.join(", "),
+  }));
 }

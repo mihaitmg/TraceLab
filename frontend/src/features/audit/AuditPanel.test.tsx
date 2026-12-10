@@ -63,7 +63,7 @@ describe("AuditPanel", () => {
     expect(within(list).getByText("Invalid memory access")).toBeInTheDocument();
     expect(within(list).getAllByRole("article")).toHaveLength(5);
     const write = within(list).getByRole("article", { name: "Invalid write diagnostic" });
-    expect(write).toHaveTextContent("Address 0x4ac61c0 is 0 bytes after a block of size 16 alloc'd");
+    expect(write).toHaveTextContent("Address 0x4bfd1c0 is 0 bytes after a block of size 16 alloc'd");
     const leak = within(list).getByRole("article", { name: "Indirectly lost diagnostic" });
     const frames = within(within(leak).getByRole("list", { name: "Stack trace" })).getAllByRole("listitem");
     expect(frames.map((f) => f.textContent)).toEqual(["#0mallocvg_replace_malloc.c:446", "#1make_linktarget.c:13", "#2maintarget.c:29"]);
@@ -85,6 +85,36 @@ describe("AuditPanel", () => {
     const leak = screen.getByRole("article", { name: "Indirectly lost diagnostic" });
     fireEvent.click(within(leak).getByTitle("Show line 29 in the editor"));
     expect(editorStore.getState().reveal).toMatchObject({ line: 29, tone: "warning" });
+  });
+
+  it("renders each aux note with its own clickable stack", () => {
+    showReport("leak_and_uaf");
+    render(<AuditPanel />);
+    const read = screen.getByRole("article", { name: "Invalid read diagnostic" });
+    const freed = within(read).getByRole("list", { name: /free'd$/ });
+    expect(within(freed).getAllByRole("listitem").map((f) => f.textContent)).toEqual(["#0freevg_replace_malloc.c:989", "#1maintarget.c:16"]);
+    const allocated = within(read).getByRole("list", { name: "Block was alloc'd at" });
+    // leak_and_uaf.c line 13: `struct Cell *gone = malloc(sizeof(struct Cell));`
+    fireEvent.click(within(allocated).getByTitle("Show line 13 in the editor"));
+    expect(editorStore.getState().reveal).toMatchObject({ line: 13, tone: "error" });
+  });
+
+  it("heap sites table lists sites by allocated bytes and jumps on click", () => {
+    showReport("categories");
+    render(<AuditPanel />);
+    const table = screen.getByRole("table", { name: "Allocation sites" });
+    const rows = within(table).getAllByRole("row").slice(1);
+    // printf's stdio buffer (4,096 B on line 38) outweighs every malloc of the program.
+    expect(rows.map((row) => within(row).getAllByRole("cell")[0]!.textContent)).toEqual(["38", "24", "13", "33", "36"]);
+    expect(rows[2]).toHaveTextContent("make_link348 B—48 B (3 blocks)malloc");
+    fireEvent.click(within(rows[2]!).getByTitle("Show line 13 in the editor"));
+    expect(editorStore.getState().reveal).toMatchObject({ line: 13 });
+  });
+
+  it("hides the heap sites table when heap_sites is empty", () => {
+    showReport("clean");
+    render(<AuditPanel />);
+    expect(screen.queryByRole("table", { name: "Allocation sites" })).toBeNull();
   });
 
   it("opens the raw Valgrind report in a drawer", () => {
