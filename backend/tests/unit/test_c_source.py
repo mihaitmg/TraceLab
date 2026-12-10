@@ -106,3 +106,16 @@ def test_lexicon_helpers() -> None:
     assert is_system_or_runtime_symbol("buf", "struct __pthread_unwind_buf_t")
     assert is_system_or_runtime_symbol("x@entry")
     assert not is_system_or_runtime_symbol("graph", "struct Graph *")
+
+
+def test_may_repeat_user_call_counts_call_sites_and_loops_not_the_own_header() -> None:
+    idx = CSourceIndex(
+        "int f(int n) { return n ? f(n - 1) : 0; }\n"
+        "int g(void) { return f(1) + f(2); }\n"
+        "void h(int n) { for (int i = 0; i < n; i++) f(i); }\n"
+        "int k(void) { return f(1) + abs(2); }\n"
+    )
+    assert not idx.may_repeat_user_call(1)
+    assert idx.may_repeat_user_call(2)
+    assert idx.may_repeat_user_call(3)
+    assert not idx.may_repeat_user_call(4)

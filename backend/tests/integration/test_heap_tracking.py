@@ -211,3 +211,30 @@ def test_blocks_held_by_untracked_tables_never_leak(settings: Settings) -> None:
     for snap in judged:
         assert run.heap(snap).leak_check in {"complete", "inconclusive"}
         assert run.heap(snap).leaked_blocks == 0
+
+
+# --------------------------------------------------------------------------- one-line helpers
+def test_one_line_helpers_neither_leak_nor_hide_later_calls(settings: Settings) -> None:
+    """A one-line function whose line calls a user function returns mid-line twice.
+
+    ``return wrap(value);`` keeps the block in flight at ``rewrap``'s closing brace, and
+    ``release(wrap(2))`` must still enter ``release`` after ``wrap`` returns: stepping it
+    over would free the block unseen.
+    """
+    run = heap_trace("one_line_helpers.c", settings)
+    assert run.completed.exit_code == 0
+    assert run.leaks == []
+    entered = {(s.call_stack[-1], s.line) for s in run.snapshots}
+    assert ("release", run.line("free(node);")) in entered
+    assert all(run.heap(s).leaked_blocks == 0 for s in run.snapshots)
+    assert run.heap(run.snapshots[-1]).leak_check == "complete"
+
+
+def test_one_line_function_with_a_second_user_call_disables_leak_check(settings: Settings) -> None:
+    """``touch(n)`` runs untraced once ``make_node`` returns into ``grab``'s only line."""
+    run = heap_trace("one_line_repeat.c", settings)
+    assert run.completed.exit_code == 0
+    assert run.leaks == []
+    after = [s for s in run.snapshots if s.line == run.line("free(kept);")]
+    assert after
+    assert run.heap(after[0]).leak_check == "untracked"

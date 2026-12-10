@@ -157,6 +157,8 @@ class TraceEngine:
                     builder.record_pending_frees(location.line, steps + 1)
                     prev_line = location.line
                     alive = stepper.step(frame.depth)
+                    if stepper.unseen is not None:
+                        builder.mark_inexact(stepper.unseen)
                 final = stepper.termination
                 # Only while main has returned and the process is still alive.
                 heap_exit = _exit_report(builder) if stepper.returned_from_main else None

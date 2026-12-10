@@ -15,7 +15,12 @@ with the stepping mode of the frame that started the command, so a plain step ou
 the callee would step *over* every later user call on that line (``use(make())``
 would never enter ``use``). In ``into`` mode, stepping off a function's closing brace
 therefore finishes the frame and re-issues the step from the caller's line, unless
-the return address already starts a new line. No stop is ever reported mid-line.
+the return address already starts a new line. When a user callee returns mid-way
+through a line that itself closes its function (a one-line function,
+``{ return make(x); }``), that frame is finished too, so the value it returns stays
+observable and the caller's line is stepped in the caller's own mode; if that line could
+still run another user call, the step reports it in :attr:`Stepper.unseen`. No stop is
+ever reported mid-line.
 """
 
 from __future__ import annotations
@@ -62,6 +67,9 @@ class Stepper:
         still in flight: the stop is the closing brace of the frame it returned into
         (``return f(x);``), so the value sits in the return register, shown by no
         variable."""
+        self.unseen: str | None = None
+        """Why user code may have run untraced during the last step (the heap ledger
+        cannot stay exact), or ``None``."""
 
     def is_user_location(self, loc: StopLocation | None) -> bool:
         if loc is None or loc.line <= 0:
@@ -89,20 +97,21 @@ class Stepper:
         origin = self.location
         self.scopes.mark_executed(depth, origin.line)
         self.transit = None
+        self.unseen = None
         returned: tuple[str, str] | None = None
 
         # ``anchor`` is the line being completed: a finish that lands back on it
         # (mid-line) re-issues ``command`` so the rest of the line runs.
+        # ``user_return``: the last finish left a user frame (not a foreign one).
         anchor = self._return_site(origin, depth)
         if anchor is not None:
             stop = self.session.execute("-exec-finish")
-            after_finish = True
-            if stop.reason == "function-finished" and stop.return_value:
-                returned = (origin.func, stop.return_value)
+            after_finish = user_return = True
+            returned = self._returned(origin.func, stop)
         else:
             anchor = origin
             stop = self.session.execute(self._command(origin.line))
-            after_finish = False
+            after_finish = user_return = False
         command = self._command(anchor.line)
 
         for _ in range(MAX_HOPS_PER_STEP):
@@ -112,18 +121,31 @@ class Stepper:
                 if after_finish:
                     return self._end(stop)
                 stop = self.session.execute("-exec-finish")
-                after_finish = True
+                after_finish, user_return = True, False
                 continue
             loc = stop.location
-            if origin.func == "main" and self._is_caller_of_main(loc):
+            if anchor.func == "main" and self._main_returned(stop):
                 self.returned_from_main = True
                 return self._end(None)
             if loc is None or loc.func in SYSTEM_ENTRY_FUNCTIONS:
                 return self._end(None)
             if self.is_user_location(loc):
                 if after_finish and loc.func == anchor.func and loc.line == anchor.line:
+                    outer = self._outer_site(anchor) if user_return else None
+                    if outer is not None:
+                        # A user callee returned into a line that closes its own
+                        # function: finish that frame too, then step the caller's line.
+                        if self.source.may_repeat_user_call(anchor.line):
+                            self.unseen = (
+                                f"{anchor.func} line {anchor.line} may run another user call "
+                                "after a callee returned into it"
+                            )
+                        stop = self.session.execute("-exec-finish")
+                        returned = self._returned(anchor.func, stop)
+                        anchor, command = outer, self._command(outer.line)
+                        continue
                     stop = self.session.execute(command)
-                    after_finish = False
+                    after_finish = user_return = False
                     continue
                 if returned and loc.func == anchor.func and self._closes_function(loc):
                     self.transit = returned
@@ -131,8 +153,15 @@ class Stepper:
                 self.steps += 1
                 return True
             stop = self.session.execute("-exec-finish")
-            after_finish = True
+            after_finish, user_return = True, False
         return self._end(None)
+
+    @staticmethod
+    def _returned(callee: str, stop: StopEvent) -> tuple[str, str] | None:
+        """``(callee, value)`` when ``stop`` finished ``callee`` with a return value."""
+        if stop.reason == "function-finished" and stop.return_value:
+            return (callee, stop.return_value)
+        return None
 
     def _command(self, line: int) -> str:
         into = self.mode == "into" and self.source.has_user_call(line)
@@ -147,7 +176,11 @@ class Stepper:
         """
         if self.mode != "into" or depth < 1 or self.source.has_user_call(origin.line):
             return None
-        if not self._closes_function(origin):
+        return self._outer_site(origin)
+
+    def _outer_site(self, loc: StopLocation) -> StopLocation | None:
+        """The user call site frame 0 returns to, when ``loc`` closes that frame's function."""
+        if not self._closes_function(loc):
             return None
         caller = self.session.caller_location()
         return caller if self.is_user_location(caller) else None
@@ -158,9 +191,14 @@ class Stepper:
         return span is not None and span.end_line == loc.line
 
     @staticmethod
-    def _is_caller_of_main(loc: StopLocation | None) -> bool:
-        """The C runtime frame ``main`` returns to, named or (stripped libc) unnamed."""
-        if loc is None:
+    def _main_returned(stop: StopEvent) -> bool:
+        """A step from ``main`` reached the C runtime frame it returns to.
+
+        That frame is named, or unnamed without a line on a stripped libc. A signal stop
+        is never a return: it can halt anywhere inside a library call made from ``main``.
+        """
+        loc = stop.location
+        if loc is None or stop.reason == "signal-received":
             return False
         if loc.func in RUNTIME_CALLERS_OF_MAIN:
             return True

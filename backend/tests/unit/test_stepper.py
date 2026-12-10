@@ -38,9 +38,16 @@ def stop(location: StopLocation | None, reason: str = "end-stepping-range") -> S
 
 
 class ScriptedSession:
-    def __init__(self, stops: list[StopEvent], caller: StopLocation | None = None) -> None:
+    def __init__(
+        self,
+        stops: list[StopEvent],
+        caller: StopLocation | None = None,
+        callers: list[StopLocation] | None = None,
+    ) -> None:
         self.stops = list(stops)
         self.caller = caller
+        self.callers = list(callers or [])
+        """Successive frame-1 locations (one per query); ``caller`` once they run out."""
         self.sent: list[str] = []
 
     def execute(self, command: str) -> StopEvent:
@@ -49,13 +56,16 @@ class ScriptedSession:
 
     def caller_location(self) -> StopLocation | None:
         self.sent.append("caller")
-        return self.caller
+        return self.callers.pop(0) if self.callers else self.caller
 
 
 def stepper_at(
-    session: ScriptedSession, location: StopLocation, mode: TraceMode = "into"
+    session: ScriptedSession,
+    location: StopLocation,
+    mode: TraceMode = "into",
+    source_text: str = SOURCE,
 ) -> Stepper:
-    source = CSourceIndex(SOURCE)
+    source = CSourceIndex(source_text)
     stepper = Stepper(
         cast(GdbSession, session),
         source,
@@ -188,3 +198,120 @@ def test_value_returned_into_a_later_line_is_not_in_transit() -> None:
     stepper = stepper_at(session, user("make", MAKE_END))
     assert stepper.step(1)
     assert stepper.transit is None
+
+
+# --------------------------------------------------------------------------- one-line functions
+ONE_LINERS = """\
+#include <stdlib.h>
+static int *make(void) {
+    return malloc(4);
+}
+static int *wrap(void) { return make(); }
+static int *twice(void) { make(); return make(); }
+static int *outer(void) {
+    return wrap();
+}
+static void use(int *p) {
+    free(p);
+}
+int main(void) {
+    use(wrap());
+    return 0;
+}
+"""
+ONE = {text.strip(): n for n, text in enumerate(ONE_LINERS.splitlines(), start=1)}
+
+
+def finished(location: StopLocation, value: str = "") -> StopEvent:
+    return StopEvent(reason="function-finished", location=location, return_value=value)
+
+
+def test_return_into_a_one_line_function_finishes_it_and_steps_the_caller_line() -> None:
+    # ``use(wrap())``: ``make`` returns mid-way through ``wrap``'s only line; stepping
+    # from there would step *over* ``use``.
+    wrap_line, call_line = ONE["static int *wrap(void) { return make(); }"], ONE["use(wrap());"]
+    session = ScriptedSession(
+        [
+            finished(user("wrap", wrap_line), "(int *) 0x4052a0"),
+            finished(user("main", call_line), "(int *) 0x4052a0"),
+            stop(user("use", ONE["free(p);"])),
+        ],
+        callers=[user("wrap", wrap_line), user("main", call_line)],
+    )
+    stepper = stepper_at(session, user("make", MAKE_END), source_text=ONE_LINERS)
+    assert stepper.step(2)
+    assert stepper.location == user("use", ONE["free(p);"])
+    assert session.sent == ["caller", "-exec-finish", "caller", "-exec-finish", "-exec-step"]
+    assert stepper.unseen is None
+    assert stepper.transit is None
+
+
+def test_value_returned_through_a_one_line_function_stays_in_transit() -> None:
+    wrap_line, outer_line = ONE["static int *wrap(void) { return make(); }"], ONE["return wrap();"]
+    outer_end = outer_line + 1
+    session = ScriptedSession(
+        [
+            finished(user("wrap", wrap_line), "(int *) 0x4052a0"),
+            finished(user("outer", outer_line), "(int *) 0x4052a0"),
+            stop(user("outer", outer_end)),
+        ],
+        callers=[user("wrap", wrap_line), user("outer", outer_line)],
+    )
+    stepper = stepper_at(session, user("make", MAKE_END), source_text=ONE_LINERS)
+    assert stepper.step(3)
+    assert stepper.location == user("outer", outer_end)
+    assert stepper.transit == ("wrap", "(int *) 0x4052a0")
+
+
+def test_one_line_function_with_another_user_call_reports_unseen_code() -> None:
+    twice_line = ONE["static int *twice(void) { make(); return make(); }"]
+    session = ScriptedSession(
+        [
+            finished(user("twice", twice_line), "(int *) 0x4052a0"),
+            finished(user("main", 99)),
+        ],
+        callers=[user("twice", twice_line), user("main", 98)],
+    )
+    stepper = stepper_at(session, user("make", MAKE_END), source_text=ONE_LINERS)
+    assert stepper.step(2)
+    assert stepper.unseen is not None
+    assert f"line {twice_line}" in stepper.unseen
+
+
+def test_one_line_function_returning_into_a_foreign_caller_steps_on() -> None:
+    wrap_line = ONE["static int *wrap(void) { return make(); }"]
+    foreign = StopLocation(func="qsort", file="", fullname="", line=0)
+    session = ScriptedSession(
+        [finished(user("wrap", wrap_line)), stop(user("main", 99))],
+        callers=[user("wrap", wrap_line), foreign],
+    )
+    stepper = stepper_at(session, user("make", MAKE_END), source_text=ONE_LINERS)
+    assert stepper.step(2)
+    assert session.sent == ["caller", "-exec-finish", "caller", "-exec-step"]
+
+
+def test_foreign_finish_into_a_one_line_function_is_not_a_user_return() -> None:
+    # ``make`` is entered fresh from ``wrap``'s line; a libc call finished back onto
+    # that line must re-step it, not finish ``wrap`` (``make`` has not run yet).
+    wrap_line = ONE["static int *wrap(void) { return make(); }"]
+    libc = StopLocation(func="malloc", file="malloc.c", fullname="/usr/src/malloc.c", line=3)
+    session = ScriptedSession(
+        [stop(libc), finished(user("wrap", wrap_line)), stop(user("make", 3))]
+    )
+    stepper = stepper_at(session, user("wrap", wrap_line), source_text=ONE_LINERS)
+    assert stepper.step(1)
+    assert stepper.location == user("make", 3)
+    assert session.sent == ["-exec-step", "-exec-finish", "-exec-step"]
+
+
+def test_signal_stop_in_an_unnamed_frame_is_not_main_returning() -> None:
+    unnamed = StopLocation(func="??", file="", fullname="", line=0)
+    session = ScriptedSession(
+        [
+            StopEvent(reason="signal-received", signal_name="SIGTRAP", location=unnamed),
+            stop(user("main", 10)),
+        ]
+    )
+    stepper = stepper_at(session, user("main", LINES["use(make());"]))
+    stepper.step(0)
+    assert not stepper.returned_from_main
