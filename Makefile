@@ -154,6 +154,11 @@ dev-check: ## Verify the tools local development needs
 	for tool in gcc gdb valgrind prlimit; do \
 		command -v $$tool >/dev/null 2>&1 || echo "dev-check: warning: '$$tool' not found; tracing and audits need gcc, gdb, valgrind and prlimit (util-linux)" >&2; \
 	done; \
+	if command -v gdb >/dev/null 2>&1 && ! gdb -nx -batch -iex 'set auto-load off' \
+		-ex 'python import gdb; assert hasattr(gdb, "MICommand")' >/dev/null 2>&1; then \
+		echo "dev-check: gdb must be built with Python and provide gdb.MICommand (GDB >= 13): tracing loads TraceLab's GDB extension" >&2; \
+		status=1; \
+	fi; \
 	exit $$status
 
 dev-setup: dev-check $(FRONTEND_INSTALLED) ## Sync backend deps; install frontend deps when missing or outdated

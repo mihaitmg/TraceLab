@@ -948,6 +948,7 @@ dev = [
     { name = "pytest-cov" },
     { name = "pytest-timeout" },
     { name = "ruff" },
+    { name = "types-gdb" },
     { name = "websockets" },
 ]
 
@@ -969,7 +970,17 @@ dev = [
     { name = "pytest-cov", specifier = ">=5.0" },
     { name = "pytest-timeout", specifier = ">=2.3" },
     { name = "ruff", specifier = ">=0.6" },
+    { name = "types-gdb", specifier = ">=12.1" },
     { name = "websockets", specifier = ">=13" },
+]
+
+[[package]]
+name = "types-gdb"
+version = "16.3.0.20261122"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/89/89/3c319db6ecc309e629421f975957e66bc3ea191176baf76a65e5e8488c41/types_gdb-16.3.0.20261122.tar.gz", hash = "sha256:6466b60a3fbef4db62892a096c9cdbad949ba6ec3151d5dd16d385b3e29dbe41", size = 26354, upload-time = "2026-11-22T08:58:05.142Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/84/0f/e592e1f574bee66988b87e247f520fba296ade9640b01cbd3888ebf77648/types_gdb-16.3.0.20261122-py3-none-any.whl", hash = "sha256:70355b74086a58a275db4284fda280b0e2396956577dcc5a9146fa2bc22ee8e1", size = 31608, upload-time = "2026-11-22T08:58:04.328Z" },
 ]
 
 [[package]]
