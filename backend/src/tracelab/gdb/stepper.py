@@ -67,6 +67,11 @@ class Stepper:
         still in flight: the stop is the closing brace of the frame it returned into
         (``return f(x);``), so the value sits in the return register, shown by no
         variable."""
+        self.returned: list[tuple[int, str, str]] = []
+        """``(level, callee, value)`` of every value a user callee returned during the last
+        step, ``level`` being the stack depth of the frame it returned into (``main`` is
+        0). Returned mid-line, it may sit in that frame's temporaries only, until the
+        line completes."""
 
     def is_user_location(self, loc: StopLocation | None) -> bool:
         if loc is None or loc.line <= 0:
@@ -94,6 +99,8 @@ class Stepper:
         origin = self.location
         self.scopes.mark_executed(depth, origin.line)
         self.transit = None
+        self.returned = []
+        level = depth
         returned: tuple[str, str] | None = None
 
         # ``anchor`` is the line being completed: a finish that lands back on it
@@ -104,6 +111,8 @@ class Stepper:
             stop = self.session.execute("-exec-finish")
             after_finish = user_return = True
             returned = self._returned(origin.func, stop)
+            level -= 1
+            self._record(level, returned)
         else:
             anchor = origin
             stop = self.session.execute(self._command(origin.line))
@@ -133,6 +142,8 @@ class Stepper:
                         # function: finish that frame too, then step the caller's line.
                         stop = self.session.execute("-exec-finish")
                         returned = self._returned(anchor.func, stop)
+                        level -= 1
+                        self._record(level, returned)
                         anchor, command = outer, self._command(outer.line)
                         continue
                     stop = self.session.execute(command)
@@ -146,6 +157,10 @@ class Stepper:
             stop = self.session.execute("-exec-finish")
             after_finish, user_return = True, False
         return self._end(None)
+
+    def _record(self, level: int, returned: tuple[str, str] | None) -> None:
+        if returned is not None:
+            self.returned.append((level, *returned))
 
     @staticmethod
     def _returned(callee: str, stop: StopEvent) -> tuple[str, str] | None:

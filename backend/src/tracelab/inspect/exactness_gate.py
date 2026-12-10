@@ -26,17 +26,21 @@ Hidden roots (:meth:`HeapLedger.hide_roots`, sticky ``inconclusive``):
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 
-from tracelab.analysis.c_lexicon import CALL_SITE_RE, IDENT
+from tracelab.analysis.c_lexicon import CALL_SITE_RE, IDENT, LOOP_KEYWORD_RE
 from tracelab.analysis.heap_effects import (
     THREAD_SPAWNING_CALLS,
     RetainedArgument,
     count_calls,
     declares_thread_locals,
     library_calls,
+    released_through_address,
     retained_by_library,
     retaining_functions,
+    transparent_macros,
 )
+from tracelab.analysis.memory_access import analyze_line
 from tracelab.gdb.frames import FrameSnapshot, FrameVar
 from tracelab.heap.address_space import is_null_or_invalid_address
 from tracelab.inspect.classifier import display_name
@@ -59,15 +63,28 @@ def _dereferences_null(expression: str, leaf: dict[str, FrameVar]) -> bool:
     return word is None or is_null_or_invalid_address(hex(word))
 
 
+def _loop_sets_what_it_hands(statement: str, named: dict[str, str]) -> bool:
+    """A one-line loop hands a library values that depend on names it assigns
+    (``for (int i = 0; i < n; i++) putenv(a[i]);``): no stop sees any of them."""
+    if not LOOP_KEYWORD_RE.search(statement):
+        return False
+    assigned = analyze_line(statement).assigned
+    return any(assigned.intersection(re.findall(IDENT, e)) for e in named)
+
+
 class ExactnessGate:
     def __init__(self, ins: Inspectors) -> None:
         self.ins = ins
         source = ins.source
         self._users = source.defined_functions
+        self._skipped = self._users | transparent_macros(source.function_macros, self._users)
+        """Names whose calls are no library calls: user functions and transparent macros."""
         self._spawners = THREAD_SPAWNING_CALLS - self._users
         self._retaining: frozenset[str] | None = None
         self._pending: tuple[str, int] | None = None
         """``(reason, depth)``: pin what is allocated until the frame at ``depth`` resumes."""
+        self._recheck: tuple[dict[str, str], tuple[str, ...]] | None = None
+        """Values handed to a library, read again once their frame resumes."""
         if declares_thread_locals(source.code_text):
             ins.heap.hide_roots("the program declares thread-local variables")
 
@@ -76,7 +93,8 @@ class ExactnessGate:
         """User functions that may hand memory to a retaining library (once per session)."""
         if self._retaining is None:
             source = self.ins.source
-            self._retaining = retaining_functions({f: source.function_body(f) for f in self._users})
+            bodies = {f: source.function_body(f) for f in self._users}
+            self._retaining = retaining_functions(bodies, self._skipped - self._users)
         return self._retaining
 
     def check(self, line: int, frame: FrameSnapshot) -> None:
@@ -87,21 +105,58 @@ class ExactnessGate:
             if count_calls(statement, callee):
                 heap.hide_roots(f"{callee}() started a thread at line {line}")
                 break
-        retained = retained_by_library(statement, self._users)
+        retained = retained_by_library(statement, self._skipped)
         leaf = {display_name(v.name): v for v in frame.variables if v.frame_level == 0}
         unseen = self._unseen_retainer(line, statement, retained, leaf)
         if unseen is not None:
             heap.hide_roots(f"{unseen} may hand memory to a library unseen at line {line}")
-        if retained:
-            self._pin(line, retained, leaf, len(frame.call_stack))
+        released = released_through_address(statement, self._skipped)
+        if not (retained or released):
+            return
+        depth = len(frame.call_stack)
+        named: dict[str, str] = {}
+        for arg in retained:
+            reason = f"{arg.callee or 'a function pointer'}() may keep it (line {line})"
+            var = leaf.get(arg.expression)
+            if arg.computed:
+                if self._pending is None:
+                    self._pending = (reason, depth)
+            elif arg.expression not in self._users and (var is None or "(*)" not in var.type):
+                named.setdefault(arg.expression, reason)  # a function is no heap block
+        if named and _loop_sets_what_it_hands(statement, named):
+            heap.hide_roots(f"a one-line loop hands a library values no stop shows at line {line}")
+        self._resolve(line, named, released, leaf)
+        if named:  # values the line itself computes are only in the frame once it ran
+            self._recheck = (named, frame.call_stack)
 
-    def settle(self, frame: FrameSnapshot, allocated: tuple[int, ...]) -> None:
-        """After a stop's journal replay: pin the blocks a computed argument may be."""
+    def settle(
+        self, frame: FrameSnapshot, allocated: Sequence[int], returned: Sequence[str] = ()
+    ) -> None:
+        """After a stop's journal replay: pin what the last gated line handed a library.
+
+        Named values are read again once their frame resumes (``s = strdup(x); putenv(s);``
+        holds the block only after the line ran). A computed argument may be any block
+        allocated, or returned by a user callee, until then.
+        """
+        if self._recheck is not None:
+            named, stack = self._recheck
+            if frame.call_stack == stack:
+                leaf = {display_name(v.name): v for v in frame.variables if v.frame_level == 0}
+                self._resolve(0, named, (), leaf)
+            if len(frame.call_stack) <= len(stack):
+                self._recheck = None
         if self._pending is None:
             return
         reason, depth = self._pending
+        heap = self.ins.heap
         for address in allocated:
-            self.ins.heap.pin(hex(address), reason)
+            heap.pin(hex(address), reason)
+        words = [w for v in returned if (w := scalar_word(v)) is not None]
+        live = live_blocks(heap) if words else {}
+        index = block_index(live)
+        for word in words:
+            if (hit := index.owner(word)) is not None:
+                heap.pin(live[hit[0]].address, reason)
         if len(frame.call_stack) <= depth:
             self._pending = None
 
@@ -126,36 +181,36 @@ class ExactnessGate:
         handed_pointer = any(
             (var := leaf.get(arg.expression)) is not None and "(*)" in var.type for arg in retained
         )
-        through = any(callee == "" for callee, _ in library_calls(statement, self._users))
+        through = any(callee == "" for callee, _ in library_calls(statement, self._skipped))
         if (handed_pointer or through) and self.retaining:
             return "a function pointer"
         return None
 
-    def _pin(
+    def _resolve(
         self,
         line: int,
-        retained: tuple[RetainedArgument, ...],
+        named: dict[str, str],
+        released: tuple[str, ...],
         leaf: dict[str, FrameVar],
-        depth: int,
     ) -> None:
-        reasons: dict[str, str] = {}
-        for arg in retained:
-            reason = f"{arg.callee or 'a function pointer'}() may keep it (line {line})"
-            if arg.computed:
-                if self._pending is None:
-                    self._pending = (reason, depth)
-                continue
-            var = leaf.get(arg.expression)
-            if arg.expression in self._users or (var is not None and "(*)" in var.type):
-                continue  # a function, never a heap block
-            if not _dereferences_null(arg.expression, leaf):
-                reasons.setdefault(arg.expression, reason)
+        """Pin the blocks ``named`` values point into (expression -> reason); a tracked block
+        handed by address to a call that may reallocate it inside libc (``released``)
+        ends exactness."""
+        reasons = {e: r for e, r in named.items() if not _dereferences_null(e, leaf)}
+        moved = [e for e in released if not _dereferences_null(e, leaf)]
         live = live_blocks(self.ins.heap)
-        if not reasons or not live:
+        if not (reasons or moved) or not live:
             return
         index = block_index(live)
-        for expression, value in known_values(self.ins, list(reasons), leaf).items():
+        values = known_values(self.ins, list(dict.fromkeys([*reasons, *moved])), leaf)
+        for expression, value in values.items():
             word = scalar_word(value)
             hit = index.owner(word) if word is not None else None
-            if hit is not None:
+            if hit is None:
+                continue
+            if expression in moved:
+                self.ins.heap.mark_inexact(
+                    f"a library may reallocate {expression} out of sight at line {line}"
+                )
+            if expression in reasons:
                 self.ins.heap.pin(live[hit[0]].address, reasons[expression])

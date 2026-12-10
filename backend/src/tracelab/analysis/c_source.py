@@ -26,6 +26,9 @@ from tracelab.analysis.c_lexicon import (
 )
 from tracelab.analysis.declarations import parse_parameter_names
 
+_FUNCTION_MACRO_RE = re.compile(
+    rf"^[ \t]*#[ \t]*define[ \t]+({IDENT})\(([^)]*)\)((?:[^\n]*\\\n)*[^\n]*)", re.MULTILINE
+)
 _MAX_CONTINUATION_LINES = 16
 """How far :meth:`CSourceIndex.statement_text` follows a call's open parenthesis."""
 _PREPROCESSOR_RE = re.compile(r"^[ \t]*#(?:[^\n]*\\\n)*[^\n]*", re.MULTILINE)
@@ -73,6 +76,11 @@ class CSourceIndex:
             tok for tok in C_IDENT_RE.findall(self.clean_text) if tok not in C_SYNTAX_KEYWORDS
         )
         self.functions: dict[str, FunctionSpan] = self._scan_functions()
+        self.function_macros: dict[str, str] = {
+            m.group(1): m.group(3).replace("\\\n", " ").strip()
+            for m in _FUNCTION_MACRO_RE.finditer(self.clean_text)
+        }
+        """Function-like macros (``#define MAX(a, b) …``): name -> replacement text."""
 
         self._free_exprs: dict[int, tuple[str, ...]] = {}
         self._user_call_lines: set[int] = set()

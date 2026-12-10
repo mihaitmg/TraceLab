@@ -22,8 +22,6 @@ lists those blocks so the leak pass roots them for that one stop.
 
 from __future__ import annotations
 
-import re
-
 from tracelab.contracts.snapshot import AllocationSite
 from tracelab.gdb.frames import FrameSnapshot
 from tracelab.heap.journal import (
@@ -34,8 +32,6 @@ from tracelab.heap.journal import (
     LostFlag,
 )
 from tracelab.inspect.context import Inspectors
-
-_RETURN_RE = re.compile(r"\breturn\b")
 
 
 def _lost_names(lost: LostFlag) -> str:
@@ -53,12 +49,16 @@ class AllocationJournal:
         self.ins = ins
         self._previous_stack: tuple[str, ...] | None = None
         self.returning: tuple[int, ...] = ()
-        """Blocks the ``return`` line just executed allocated, still in flight."""
+        """Blocks allocated since the previous stop when this stop is a closing brace: the
+        function returns next, so a block may sit in the return register only."""
         self.allocated: tuple[int, ...] = ()
         """Blocks the records replayed at this stop allocated."""
 
-    def apply(self, frame: FrameSnapshot, step: int, prev_line: int | None) -> None:
-        """Replay the records committed since the previous stop.
+    def apply(
+        self, frame: FrameSnapshot, step: int, prev_line: int | None, *, closing: bool = False
+    ) -> None:
+        """Replay the records committed since the previous stop (``closing``: this stop is
+        its function's closing brace).
 
         Must run before the frame is classified: the ledger replaces a released address
         handed out again, so the new block is not drawn as freed.
@@ -75,7 +75,7 @@ class AllocationJournal:
         )
         line = prev_line if previous == frame.call_stack else None
         self._replay(batch, step, line)
-        if line is not None and _RETURN_RE.search(self.ins.source.clean_line(line)):
+        if closing:  # ``return`` statements of any shape, split over lines too
             self.returning = self.allocated
 
     def drain(self, step: int) -> None:

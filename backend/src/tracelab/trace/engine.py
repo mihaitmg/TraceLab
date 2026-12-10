@@ -185,6 +185,7 @@ class TraceEngine:
                         prev_line=prev_line,
                         stdout_delta=session.take_program_output(),
                         transit=stepper.transit,
+                        returned=stepper.returned,
                     )
                     builder.record_pending_accesses()
                     prev_line = location.line

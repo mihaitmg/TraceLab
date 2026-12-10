@@ -11,8 +11,10 @@ from tracelab.analysis.heap_effects import (
     count_calls,
     declares_thread_locals,
     may_mutate_heap,
+    released_through_address,
     retained_by_library,
     retaining_functions,
+    transparent_macros,
 )
 from tracelab.contracts.protocol import TraceMode
 
@@ -96,6 +98,11 @@ def test_retained_by_library_lists_putenv_setvbuf_tsearch_args_not_printf() -> N
     assert _retained("n = strlen(s) + sizeof(int);") == []
 
 
+def test_compiler_extensions_are_no_calls() -> None:
+    line = "static void boot(void) __attribute__((constructor)); typeof(p) q;"
+    assert _retained(line, frozenset({"boot"})) == []
+
+
 def test_retained_by_library_skips_user_calls_casts_and_literals() -> None:
     assert _retained("keep(p); x = (int)(y);", frozenset({"keep"})) == []
     assert _retained('putenv((char *)p); setenv("K", "", 0);') == [("putenv", "(char *)p", False)]
@@ -110,6 +117,23 @@ def test_retained_by_library_reads_calls_split_over_lines() -> None:
         ("setvbuf", "_IOFBF", False),
         ("setvbuf", "n", False),
     ]
+
+
+def test_scalar_arguments_and_scalar_libc_calls_retain_nothing() -> None:
+    assert _retained("assert(p != NULL); srand(time(NULL)); d = sqrt(x * x + y * y);") == []
+    assert _retained("keep_flag(p == q, !done, sizeof *p, a < b);") == []
+    assert _retained("keep_ptr(p->next, a << 2);") == [
+        ("keep_ptr", "p->next", False),
+        ("keep_ptr", "a << 2", False),
+    ]
+
+
+def test_transparent_macros_expand_to_no_retaining_call() -> None:
+    macros = {"MAX": "((a) > (b) ? (a) : (b))", "SET": "putenv(k)", "WRAP": "SET(k)"}
+    assert transparent_macros(macros, frozenset()) == {"MAX"}  # WRAP expands to SET
+    skipped = transparent_macros(macros, frozenset())
+    assert _retained("h = 1 + MAX(height(l), height(r));", skipped | {"height"}) == []
+    assert _retained("SET(s);", skipped) == [("SET", "s", False)]
 
 
 def test_side_effecting_arguments_list_the_names_they_read() -> None:
@@ -152,3 +176,9 @@ def test_thread_release_and_retention_lists_are_consistent() -> None:
     assert READ_ONLY_LIBC <= NEVER_RELEASES <= NEVER_RETAINS
     assert {"free", "realloc", "strdup", "getline", "qsort"} <= NEVER_RETAINS
     assert not {"putenv", "setvbuf", "setbuf", "tsearch", "argz_add", "envz_add"} & NEVER_RETAINS
+
+
+def test_released_through_address_lists_pointers_handed_by_address_to_argz_envz() -> None:
+    line = "argz_add(&argz, &len, s); envz_strip(&env, &n); getline(&buf, &cap, f);"
+    assert released_through_address(line, frozenset()) == ("argz", "len", "env", "n")
+    assert released_through_address("argz_count(argz, len);", frozenset()) == ()
