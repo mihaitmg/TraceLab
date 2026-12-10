@@ -117,6 +117,10 @@ class TypeResolver:
         """Ordered ``{field: declared type}`` of a struct (empty when unknown)."""
         return self._layout(strip_qualifiers(struct_type)).fields
 
+    def struct_name(self, struct_type: str) -> str:
+        """The canonical name of a struct type (``Node`` -> ``struct Node``)."""
+        return self._layout(strip_qualifiers(struct_type)).name
+
     def deref_expr(self, struct_type: str, address: str) -> str:
         """``*((struct Node *)0x4052a0)`` using the canonical pointer cast."""
         layout = self._layout(strip_qualifiers(struct_type))

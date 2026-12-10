@@ -172,6 +172,7 @@ class TraceEngine:
             self.evaluator_factory(session),
             TypeResolver(_ptype_query(session)),
             mode=mode,
+            extension=session.extension if settings.gdb_extension_reads else None,
             journal=reader,
             lines=_line_lookup(session),
         )

@@ -7,7 +7,7 @@ carries what is specific to one stop of the program.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Collection, Iterable, Sequence
 from dataclasses import dataclass, field
 from typing import Protocol
 
@@ -20,6 +20,7 @@ from tracelab.analysis.scope_filter import ScopeFilter
 from tracelab.config import Settings
 from tracelab.contracts.protocol import TraceMode
 from tracelab.dwarf.type_resolver import TypeResolver
+from tracelab.gdb.extension import CrawlReply, CrawlRoot
 from tracelab.heap.address_space import is_valid_heap_or_data_address
 from tracelab.heap.journal import JournalBatch
 from tracelab.heap.lifecycle import HeapLedger
@@ -35,6 +36,19 @@ class Evaluator(Protocol):
     def read_memory_many(
         self, ranges: Sequence[tuple[int, int]]
     ) -> dict[tuple[int, int], bytes | None]: ...
+
+
+class StructCrawler(Protocol):
+    """The in-GDB struct closure (:meth:`tracelab.gdb.extension.GdbExtension.crawl`)."""
+
+    def crawl(
+        self,
+        roots: Sequence[CrawlRoot],
+        *,
+        skip: Collection[int],
+        max_nodes: int,
+        low_guard: int,
+    ) -> CrawlReply: ...
 
 
 class JournalSource(Protocol):
@@ -85,6 +99,8 @@ class Inspectors:
     bounds: BufferBoundsInferer
     matrices: MatrixAccessResolver
     trace_mode: TraceMode = "into"
+    extension: StructCrawler | None = None
+    """Reads struct closures inside GDB (``None``: the legacy MI path)."""
     journal: JournalSource | None = None
     """The allocator journal (``None``: the binary is not instrumented)."""
     lines: Callable[[int], int | None] = no_line

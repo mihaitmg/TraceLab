@@ -50,7 +50,14 @@ from tracelab.heap.lifecycle import HeapLedger
 from tracelab.inspect.allocation_journal import AllocationJournal
 from tracelab.inspect.arrays import ArrayInspector
 from tracelab.inspect.classifier import ClassifiedFrame, FrameClassifier, path_root
-from tracelab.inspect.context import Evaluator, Inspectors, JournalSource, StepFrame, no_line
+from tracelab.inspect.context import (
+    Evaluator,
+    Inspectors,
+    JournalSource,
+    StepFrame,
+    StructCrawler,
+    no_line,
+)
 from tracelab.inspect.exactness_gate import ExactnessGate
 from tracelab.inspect.leak_detector import LeakDetector, LeakReport, PreviousStop
 from tracelab.inspect.leak_evidence import StopEvidence
@@ -69,6 +76,7 @@ def build_inspectors(
     types: TypeResolver,
     *,
     mode: TraceMode = "into",
+    extension: StructCrawler | None = None,
     journal: JournalSource | None = None,
     lines: Callable[[int], int | None] = no_line,
 ) -> Inspectors:
@@ -89,6 +97,7 @@ def build_inspectors(
         ),
         matrices=MatrixAccessResolver(source, scopes, cursors),
         trace_mode=mode,
+        extension=extension,
         journal=journal,
         lines=lines,
     )

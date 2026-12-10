@@ -30,7 +30,6 @@ from tracelab.gdb.mi_values import (
     Scalar,
     format_scalar_val,
     parse_gdb_array,
-    parse_gdb_struct_body,
     parse_scalar,
 )
 from tracelab.heap.address_space import (
@@ -55,6 +54,7 @@ from tracelab.inspect.crawl_state import (
     Wave,
     WorkItem,
 )
+from tracelab.inspect.struct_reads import StructReads
 
 logger = logging.getLogger(__name__)
 
@@ -91,12 +91,13 @@ class PointerCrawler:
     # ------------------------------------------------------------------ entry
     def crawl(self, frame: ClassifiedFrame, step: StepFrame) -> CrawlResult:
         state = CrawlState()
+        reads = StructReads(self.ins)
         frontier = self._seed(frame, step, state)
         cap = self.ins.settings.max_graph_nodes
         while frontier and len(state.nodes) < cap:
             room = cap - len(state.nodes)
-            wave = Wave(frame, step, state)
-            self._expand(frontier[:room], wave)
+            wave = Wave(frame, step, state, reads)
+            self._expand(frontier[:room], wave, room)
             frontier = frontier[room:] + wave.frontier
 
         emitted = state.emitted
@@ -145,7 +146,7 @@ class PointerCrawler:
         return frontier
 
     # ------------------------------------------------------------------ one BFS level
-    def _expand(self, batch: list[WorkItem], wave: Wave) -> None:
+    def _expand(self, batch: list[WorkItem], wave: Wave, room: int) -> None:
         ins = self.ins
         candidates: list[WorkItem] = []
         for addr, struct_type, owner in batch:
@@ -158,14 +159,13 @@ class PointerCrawler:
         if not candidates:
             return
 
-        exprs = {addr: ins.types.deref_expr(stype, addr) for addr, stype, _ in candidates}
-        values = ins.evaluator.evaluate_many(exprs.values())
+        values = wave.reads.read(candidates, room)
         for addr, struct_type, owner in candidates:
-            raw = values.get(exprs[addr])
-            if not raw:
+            raw_fields = values.get(addr)
+            if not raw_fields:
                 continue
             try:
-                self._visit(addr, struct_type, owner, raw, wave)
+                self._visit(addr, struct_type, owner, raw_fields, wave)
             except TraceAbort:
                 raise
             except Exception:  # one unreadable node never aborts the crawl
@@ -194,11 +194,10 @@ class PointerCrawler:
             wave.state.add_edge(edge)
 
     # ------------------------------------------------------------------ one node
-    def _visit(self, addr: str, struct_type: str, owner: str, raw: str, wave: Wave) -> None:
+    def _visit(
+        self, addr: str, struct_type: str, owner: str, raw_fields: dict[str, str], wave: Wave
+    ) -> None:
         ins = self.ins
-        raw_fields = parse_gdb_struct_body(raw)
-        if not raw_fields:
-            return
         wave.state.emitted.add(addr)
         field_types = ins.types.struct_fields(struct_type)
         block = ins.heap.ensure(addr, struct_type, wave.step.step)
