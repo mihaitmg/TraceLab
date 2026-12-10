@@ -51,6 +51,11 @@ class HeapTrace:
     def verdicts(self) -> set[str]:
         return {self.heap(s).leak_check for s in self.snapshots}
 
+    @property
+    def stdout(self) -> str:
+        parts = [s.stdout_delta or "" for s in self.snapshots]
+        return "".join(parts) + (self.completed.stdout_delta or "")
+
     def line(self, text: str) -> int:
         return line_of(self.source, text)
 

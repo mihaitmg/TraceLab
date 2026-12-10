@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 
 import pytest
 
+from tracelab.analysis.c_source import CSourceIndex
 from tracelab.config import Settings
 from tracelab.contracts.snapshot import (
     ArraySnapshot,
@@ -172,6 +173,22 @@ def test_avl_24_node_trace_is_fast_and_never_dereferences_null(settings: Setting
         if s.heap is None or s.heap.leak_check != "complete"
     ] == []
     assert [w for s in run.snapshots for w in s.memory_warnings if w.kind == "leak"] == []
+    # The allocator journal reports sizes and frees: no allocation size or free() argument
+    # is ever evaluated (M14 sent one per allocating or freeing line).
+    source = CSourceIndex(fixture_source("avl_rotations.c"))
+    freed = {e for n in range(1, source.line_count + 1) for e in source.free_exprs(n)}
+    assert freed
+    assert not [e for e in evaluator.sent if "sizeof" in e or e in freed]
+
+
+def test_journal_trace_addresses_are_deterministic(settings: Settings) -> None:
+    def node_ids() -> list[list[str]]:
+        run = trace("journal_realloc.c", settings)
+        return [sorted(n.id for n in s.graph.nodes) for s in run.snapshots]
+
+    first = node_ids()
+    assert any(first)
+    assert node_ids() == first
 
 
 def test_avl_tree_shape_follows_rotations(settings: Settings) -> None:
