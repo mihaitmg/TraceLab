@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import logging
 import shlex
-import shutil
 import threading
 import time
 from collections.abc import Sequence
@@ -22,7 +21,7 @@ from tracelab.config import Settings
 from tracelab.gdb.errors import GdbProcessError, TraceCancelled, TraceTimeout
 from tracelab.gdb.inferior_tty import InferiorTerminal
 from tracelab.gdb.mi_transport import MiResult, MiTransport, mi_quote
-from tracelab.sandbox.limits import ProcessLimits
+from tracelab.sandbox.limits import ProcessLimits, prlimit_available
 
 logger = logging.getLogger(__name__)
 
@@ -179,7 +178,7 @@ class GdbSession:
 
     def _exec_wrapper(self) -> list[str]:
         """Strict inferior rlimits, applied by ``prlimit`` as gdb execs the program."""
-        if shutil.which("prlimit") is None:
+        if not prlimit_available():
             logger.warning("prlimit not found: inferior inherits the debugger's limits")
             return []
         argv = ProcessLimits.for_inferior(self.settings).prlimit_argv()

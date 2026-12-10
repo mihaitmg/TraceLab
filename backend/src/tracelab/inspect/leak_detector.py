@@ -64,6 +64,7 @@ from tracelab.inspect.leak_evidence import (
     unreadable_container_reached,
 )
 from tracelab.inspect.leak_exit import categorise_exit, exit_report_of, leaked_cards
+from tracelab.sandbox.limits import inferior_address_space_bytes
 
 logger = logging.getLogger(__name__)
 
@@ -127,6 +128,8 @@ class LeakDetector:
         self._type_sizes: dict[str, int] = {}
         self._measured: set[str] = set()
         self._last: StopEvidence | None = None
+        self._brk_span = inferior_address_space_bytes(ins.settings)
+        """How far the brk heap can grow above ``.bss``: the program's ``RLIMIT_AS``."""
         """The last stop with a crawl: the exit report reuses its decoded words."""
 
     # ------------------------------------------------------------------ per step
@@ -274,7 +277,7 @@ class LeakDetector:
         return self._layout, bool(pending)
 
     def _zone(self, layout: InferiorLayout) -> ContainerZone:
-        return ContainerZone(layout.data_end, self.ins.settings.inferior_address_space_bytes)
+        return ContainerZone(layout.data_end, self._brk_span)
 
     def _read_raw(
         self, layout: InferiorLayout, blocks: Mapping[int, int]
