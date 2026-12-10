@@ -58,6 +58,10 @@ class Settings(BaseSettings):
 
     # ---------------------------------------------------------- tracing budgets
     max_steps: int = 5000
+    max_stack_frames: int = Field(default=12_000, ge=64)
+    """Frames one stop may walk (any kind): deeper stacks are cut, outermost first."""
+    gdb_extension_reads: bool = True
+    """Read frames and DWARF symbols through the GDB extension (legacy MI path: False)."""
     session_timeout_sec: float = 60.0
     step_inactivity_timeout_sec: float = 3.0
     pipe_poll_sec: float = 0.0015

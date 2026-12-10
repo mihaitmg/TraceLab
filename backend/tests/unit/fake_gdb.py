@@ -30,6 +30,18 @@ TYPE_CODE_VOID = 10
 TYPE_CODE_TYPEDEF = 22
 TYPE_CODE_BOOL = 20
 TYPE_CODE_CHAR = 21
+TYPE_CODE_REF = 16
+
+# gdb.SYMBOL_LOC_* values.
+SYMBOL_LOC_STATIC = 4
+SYMBOL_LOC_REGISTER = 5
+SYMBOL_LOC_ARG = 6
+SYMBOL_LOC_REF_ARG = 7
+SYMBOL_LOC_REGPARM_ADDR = 8
+SYMBOL_LOC_LOCAL = 9
+SYMBOL_LOC_TYPEDEF = 10
+SYMBOL_LOC_BLOCK = 12
+SYMBOL_LOC_COMPUTED = 18
 
 
 class FakeError(RuntimeError):
@@ -131,11 +143,20 @@ class FakeSymbol:
     type: FakeType
     line: int
     is_argument: bool = False
-    is_variable: bool = True
+    addr_class: int = SYMBOL_LOC_COMPUTED
     print_name: str = ""
 
     def __post_init__(self) -> None:
         self.print_name = self.print_name or self.name
+
+    @property
+    def is_variable(self) -> bool:
+        return not self.is_argument and self.addr_class in {
+            SYMBOL_LOC_LOCAL,
+            SYMBOL_LOC_STATIC,
+            SYMBOL_LOC_REGISTER,
+            SYMBOL_LOC_COMPUTED,
+        }
 
 
 @dataclass(eq=False)
@@ -143,6 +164,8 @@ class FakeBlock:
     symbols: list[FakeSymbol]
     function: FakeSymbol | None = None
     superblock: FakeBlock | None = None
+    is_global: bool = False
+    is_static: bool = False
 
     def __iter__(self) -> Iterator[FakeSymbol]:
         return iter(self.symbols)
@@ -320,6 +343,17 @@ def make_fake_gdb(version: str = "15.1") -> FakeGdb:
         "TYPE_CODE_TYPEDEF": TYPE_CODE_TYPEDEF,
         "TYPE_CODE_BOOL": TYPE_CODE_BOOL,
         "TYPE_CODE_CHAR": TYPE_CODE_CHAR,
+        "TYPE_CODE_REF": TYPE_CODE_REF,
+        "TYPE_CODE_RVALUE_REF": 17,
+        "SYMBOL_LOC_STATIC": SYMBOL_LOC_STATIC,
+        "SYMBOL_LOC_REGISTER": SYMBOL_LOC_REGISTER,
+        "SYMBOL_LOC_ARG": SYMBOL_LOC_ARG,
+        "SYMBOL_LOC_REF_ARG": SYMBOL_LOC_REF_ARG,
+        "SYMBOL_LOC_REGPARM_ADDR": SYMBOL_LOC_REGPARM_ADDR,
+        "SYMBOL_LOC_LOCAL": SYMBOL_LOC_LOCAL,
+        "SYMBOL_LOC_TYPEDEF": SYMBOL_LOC_TYPEDEF,
+        "SYMBOL_LOC_BLOCK": SYMBOL_LOC_BLOCK,
+        "SYMBOL_LOC_COMPUTED": SYMBOL_LOC_COMPUTED,
     }
     for key, value in attrs.items():
         setattr(module, key, value)
