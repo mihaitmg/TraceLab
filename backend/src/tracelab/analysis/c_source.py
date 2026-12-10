@@ -26,6 +26,8 @@ from tracelab.analysis.c_lexicon import (
 )
 from tracelab.analysis.declarations import parse_parameter_names
 
+_MAX_CONTINUATION_LINES = 16
+"""How far :meth:`CSourceIndex.statement_text` follows a call's open parenthesis."""
 _PREPROCESSOR_RE = re.compile(r"^[ \t]*#(?:[^\n]*\\\n)*[^\n]*", re.MULTILINE)
 
 
@@ -82,6 +84,7 @@ class CSourceIndex:
             if "(" in line and self._line_has_user_call(line):
                 self._user_call_lines.add(line_no)
 
+        self._statements: dict[int, str] = {}
         self._valid_symbol_cache: dict[tuple[str, str], bool] = {}
         self._body_cache: dict[str, str] = {}
 
@@ -95,6 +98,21 @@ class CSourceIndex:
 
     def clean_line(self, line: int) -> str:
         return self.clean_lines[line] if 0 < line < len(self.clean_lines) else ""
+
+    def statement_text(self, line: int) -> str:
+        """``line``, joined with the lines a call it leaves open continues on."""
+        cached = self._statements.get(line)
+        if cached is None:
+            parts = [self.clean_line(line)]
+            depth = parts[0].count("(") - parts[0].count(")")
+            last = min(line + _MAX_CONTINUATION_LINES, len(self.clean_lines) - 1)
+            for more in self.clean_lines[line + 1 : last + 1] if depth > 0 else ():
+                parts.append(more)
+                depth += more.count("(") - more.count(")")
+                if depth <= 0:
+                    break
+            cached = self._statements[line] = "\n".join(parts)
+        return cached
 
     def free_exprs(self, line: int) -> tuple[str, ...]:
         return self._free_exprs.get(line, ())

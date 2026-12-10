@@ -54,6 +54,8 @@ class AllocationJournal:
         self._previous_stack: tuple[str, ...] | None = None
         self.returning: tuple[int, ...] = ()
         """Blocks the ``return`` line just executed allocated, still in flight."""
+        self.allocated: tuple[int, ...] = ()
+        """Blocks the records replayed at this stop allocated."""
 
     def apply(self, frame: FrameSnapshot, step: int, prev_line: int | None) -> None:
         """Replay the records committed since the previous stop.
@@ -62,18 +64,19 @@ class AllocationJournal:
         handed out again, so the new block is not drawn as freed.
         """
         previous, self._previous_stack = self._previous_stack, frame.call_stack
-        self.returning = ()
+        self.returning = self.allocated = ()
         batch = self._read()
         if batch is None:
             return
+        self.allocated = tuple(
+            e.result
+            for e in batch.events
+            if e.kind is not EventKind.FREE and not e.failed and e.result
+        )
         line = prev_line if previous == frame.call_stack else None
         self._replay(batch, step, line)
         if line is not None and _RETURN_RE.search(self.ins.source.clean_line(line)):
-            self.returning = tuple(
-                e.result
-                for e in batch.events
-                if e.kind is not EventKind.FREE and not e.failed and e.result
-            )
+            self.returning = self.allocated
 
     def drain(self, step: int) -> None:
         """At the end of the trace: replay what is left; an uncommitted record is lost."""

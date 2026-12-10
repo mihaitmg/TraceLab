@@ -166,6 +166,7 @@ class SnapshotBuilder:
 
         # Not guarded: a failed replay would leave the ledger silently behind the heap.
         self.allocations.apply(frame, step, prev_line)
+        self.gate.settle(frame, self.allocations.allocated)
         classified = self._guard(lambda: self.classifier.classify(frame, step_frame), None)
         if classified is None:
             classified = ClassifiedFrame()

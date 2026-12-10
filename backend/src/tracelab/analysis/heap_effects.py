@@ -11,6 +11,7 @@ raw block contents are dropped.
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
 from functools import lru_cache
 
@@ -40,6 +41,19 @@ NEVER_RELEASES = READ_ONLY_LIBC | frozenset(
     }
 )  # fmt: skip
 """libc calls that never free or reallocate memory they are handed (directly or via ``&p``)."""
+
+NEVER_RETAINS = NEVER_RELEASES | frozenset(
+    {
+        "free", "realloc", "reallocarray", "aligned_alloc", "posix_memalign", "strdup",
+        "strndup", "getline", "getdelim", "asprintf", "vasprintf", "realpath", "fputs",
+        "fputc", "putc", "fflush", "qsort", "bsearch", "memchr", "strtok_r", "setenv",
+        "getenv", "fopen", "fclose", "fgetc", "getc", "feof", "ferror", "perror", "strspn",
+        "strcspn", "strpbrk", "exit", "abort",
+    }
+)  # fmt: skip
+"""The closed list of libc calls known never to keep a pointer they are handed after
+they return. Any other library call may (``putenv``, ``setvbuf``, ``tsearch``,
+``argz_*``, ``envz_*``): the blocks it is handed are pinned, never judged."""
 
 _PAREN_CALLEE_RE = re.compile(r"\(([^()]*)\)\s*\(")
 _SUBSCRIPT_CALLEE_RE = re.compile(r"\]\s*\(")
@@ -113,71 +127,151 @@ def may_mutate_heap(line_text: str, user_functions: frozenset[str], mode: TraceM
     return False
 
 
-def enclosing_callee(line_text: str, pos: int) -> str | None:
-    """Name of the call whose argument list holds position ``pos``.
-
-    ``None`` outside any call; ``""`` for a call through an expression (``(*fp)(x)``).
-    Grouping parentheses, casts and ``if`` / ``while`` conditions are looked through.
-    """
-    depth = 0
-    for i in range(pos - 1, -1, -1):
-        char = line_text[i]
-        if char == ")":
-            depth += 1
-        elif char == "(":
-            if depth:
-                depth -= 1
-                continue
-            before = line_text[:i].rstrip()
-            if before.endswith((")", "]")):
-                return ""
-            match = re.search(rf"({IDENT})$", before)
-            if match is None:
-                continue
-            name = match.group(1)
-            if name in C_CONTROL_KEYWORDS or name in C_SYNTAX_KEYWORDS:
-                continue
-            return name
-    return None
-
-
 @dataclass(frozen=True, slots=True)
-class HandedValue:
-    """An identifier passed into a call the trace does not step through."""
+class RetainedArgument:
+    """An argument handed to a library call that may keep it after returning."""
 
     callee: str
     """The receiving call (``""``: a call through an expression)."""
-    name: str
-    address_of: bool
-    """Passed as ``&name`` (the callee may store a new pointer into it)."""
+    expression: str
+    """The argument as written, or a name it reads when the argument has side effects."""
+    computed: bool
+    """The value is a call result (``tsearch(strdup(k), ...)``): it has no name to read."""
 
 
-_UNARY_CONTEXT = frozenset("(,=!?:;{")
+_LITERAL_RE = re.compile(r"^(?:[0-9][\w.]*|''|\"\"|NULL)$")
+_SIDE_EFFECT_RE = re.compile(r"\+\+|--|(?<![=!<>])=(?!=)")
+_NAME_PATH_RE = re.compile(rf"{IDENT}(?:\s*(?:->|\.)\s*{IDENT})*")
 
 
-def handed_to_library_calls(line_text: str, user_functions: frozenset[str]) -> list[HandedValue]:
-    """Bare identifiers (not themselves called) in the arguments of non-user calls.
+def _arguments(text: str, open_paren: int) -> list[str] | None:
+    """Top-level arguments of the call whose ``(`` is at ``open_paren`` (``None``: unclosed)."""
+    depth, start, args = 0, open_paren + 1, []
+    for i in range(open_paren, len(text)):
+        char = text[i]
+        if char in "([{":
+            depth += 1
+        elif char in ")]}":
+            depth -= 1
+            if depth == 0:
+                args.append(text[start:i].strip())
+                return [a for a in args if a]
+        elif char == "," and depth == 1:
+            args.append(text[start:i].strip())
+            start = i + 1
+    return None
 
-    ``tdestroy(root, release)`` hands ``root`` and ``release``; ``getline(&line, &cap, f)``
-    hands ``&line``, ``&cap`` and ``f``. Calls into user functions are stepped through
-    and handed nothing here.
-    """
-    handed: list[HandedValue] = []
-    for match in re.finditer(IDENT, line_text):
-        name, start, end = match.group(0), match.start(), match.end()
-        if name in C_SYNTAX_KEYWORDS or name in C_CONTROL_KEYWORDS:
+
+def _group_start(text: str, close: int) -> int | None:
+    """Index of the ``(`` matching the ``)`` at ``close``."""
+    depth = 0
+    for i in range(close, -1, -1):
+        if text[i] == ")":
+            depth += 1
+        elif text[i] == "(":
+            depth -= 1
+            if depth == 0:
+                return i
+    return None
+
+
+def _callee_at(text: str, open_paren: int) -> str | None:
+    """The callee of the ``(`` at ``open_paren``: a name, ``""`` for an expression,
+    ``None`` when the parenthesis groups, casts or belongs to a keyword."""
+    before = text[:open_paren].rstrip()
+    match = re.search(rf"({IDENT})$", before)
+    if match is not None:
+        name = match.group(1)
+        return None if name in C_CONTROL_KEYWORDS or name in C_SYNTAX_KEYWORDS else name
+    if before.endswith("]"):
+        return ""
+    if before.endswith(")"):
+        start = _group_start(before, len(before) - 1)
+        if start is None or _is_cast(before[start + 1 : -1]):
+            return None
+        return "" if _callee_at(before, start) is None else None
+    return None
+
+
+def library_calls(text: str, user_functions: frozenset[str]) -> list[tuple[str, list[str]]]:
+    """``(callee, arguments)`` of every closed call in ``text`` that is not a user function."""
+    calls: list[tuple[str, list[str]]] = []
+    for i, char in enumerate(text):
+        if char != "(":
             continue
-        if line_text[end:].lstrip().startswith("("):
-            continue  # a call, not a value
-        prefix = line_text[:start].rstrip()
-        if prefix.endswith((".", "->")):
-            continue  # a member name
-        callee = enclosing_callee(line_text, start)
+        callee = _callee_at(text, i)
         if callee is None or callee in user_functions:
             continue
-        address_of = prefix.endswith("&") and not prefix.endswith("&&")
-        if address_of:
-            operand = prefix[:-1].rstrip()
-            address_of = not operand or operand[-1] in _UNARY_CONTEXT
-        handed.append(HandedValue(callee, name, address_of))
-    return handed
+        args = _arguments(text, i)
+        if args is not None:
+            calls.append((callee, args))
+    return calls
+
+
+def _read_paths(arg: str) -> list[str]:
+    """Name paths ``arg`` reads (``p``, ``s->buf``), called functions and keywords skipped."""
+    paths: list[str] = []
+    for match in _NAME_PATH_RE.finditer(arg):
+        root = re.match(IDENT, match.group(0))
+        if root is None or root.group(0) in C_SYNTAX_KEYWORDS | C_CONTROL_KEYWORDS:
+            continue
+        if not arg[match.end() :].lstrip().startswith("("):
+            paths.append(re.sub(r"\s+", "", match.group(0)))
+    return paths
+
+
+def _has_call(arg: str) -> bool:
+    return any(_callee_at(arg, m.end() - 1) is not None for m in CALL_SITE_RE.finditer(arg))
+
+
+@lru_cache(maxsize=4096)
+def retained_by_library(text: str, user_functions: frozenset[str]) -> tuple[RetainedArgument, ...]:
+    """Arguments of library calls outside :data:`NEVER_RETAINS` (literals skipped).
+
+    ``putenv(s)`` retains ``s``; ``tsearch(strdup(k), &root, cmp)`` retains a computed
+    value (plus the names it reads), ``&root`` and ``cmp``. An argument with side
+    effects (``p++``) is never evaluated: the names it reads are listed instead.
+    """
+    retained: list[RetainedArgument] = []
+    for callee, args in library_calls(text, user_functions):
+        if callee in NEVER_RETAINS:
+            continue
+        for arg in args:
+            if _LITERAL_RE.match(arg):
+                continue
+            computed = _has_call(arg)
+            if computed:
+                retained.append(RetainedArgument(callee, arg, computed=True))
+            if computed or _SIDE_EFFECT_RE.search(arg):
+                retained.extend(
+                    RetainedArgument(callee, p, computed=False) for p in _read_paths(arg)
+                )
+            else:
+                retained.append(RetainedArgument(callee, arg, computed=False))
+    return tuple(retained)
+
+
+def retaining_functions(bodies: Mapping[str, str]) -> frozenset[str]:
+    """User functions that may hand memory to a library that keeps it, directly or
+    through other user functions (named as calls or handed as callbacks).
+
+    A call through an expression counts only once some user function retains: it may
+    land there.
+    """
+    users = frozenset(bodies)
+    names = {f: set(re.findall(IDENT, body)) for f, body in bodies.items()}
+    retaining = {
+        f
+        for f, body in bodies.items()
+        if any(r.callee and r.expression not in users for r in retained_by_library(body, users))
+    }
+    if retaining:
+        retaining |= {f for f, body in bodies.items() if calls_through_expression(body)}
+    changed = True
+    while changed:
+        changed = False
+        for function in users - retaining:
+            if names[function] & retaining:
+                retaining.add(function)
+                changed = True
+    return frozenset(retaining)
