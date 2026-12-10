@@ -266,11 +266,20 @@ records by default, `TRACELAB_ALLOC_JOURNAL_CAPACITY`). GDB passes its path in t
 once in a constructor, then only writes into the mapping: the program never extends the
 file, so `RLIMIT_FSIZE` cannot trigger, and a full journal sets an overflow bit instead
 of growing. It uses no syscall the program could not already make (`open`, `lseek`,
-`mmap`, `close`, `sched_yield`), so the seccomp profile is unchanged. The backend reads
-the file through its own read-only mapping at each stop, bounds every read by the
-capacity in the header and treats a malformed header or an unknown record as a lost
-journal (the leak check turns off). A program can forge records in its own mapping, but
-that only falsifies its own trace. Memcheck audits compile the source without the shim,
+`mmap`, `munmap`, `close`, `sched_yield`), so the seccomp profile is unchanged.
+
+The journal's path is in the program's environment and the file belongs to the same
+user, so the program can open, shrink or replace it. The backend therefore never maps
+the file and never reopens it by path. It opens the file once, before the program runs
+(`O_RDONLY | O_NOFOLLOW | O_NONBLOCK`, regular files only), keeps that descriptor for
+the whole trace, and reads it with bounded `pread` calls. A program that truncates the
+journal cannot fault the server (a mapping read past a shrunk end would raise SIGBUS in
+the server process); the short read marks the journal lost and the leak check turns
+off. A program that unlinks the path and leaves a FIFO there cannot block the server,
+because that path is never opened again. Every read is bounded by the capacity in the
+header, and a malformed header or an unknown record is treated as a lost journal too.
+A program can forge records in the journal, but that only falsifies its own trace
+(`journal_truncated.c` and `journal_swapped_for_fifo.c` pin both attacks). Memcheck audits compile the source without the shim,
 so Valgrind still sees the program exactly as written.
 
 The image links the read-only prebuilt object `/usr/lib/tracelab/alloc_journal.o`
@@ -363,6 +372,9 @@ The allocator journal shim shifts `.text` and `.bss` by a fixed amount, so heap
 addresses stay identical from run to run. Its constructor runs before `main` and sizes the
 journal with `lseek` rather than `fstat`, so it leaves no inode or timestamp bytes on the
 stack: a program that reads uninitialised locals prints the same values on every run.
+One per-run value is visible to the program: `TRACELAB_ALLOC_JOURNAL` in its environment
+holds the session workspace path, so a program that prints its environment (or reads
+that variable) gets different output on every run.
 
 Both affect only the untrusted program, which already runs arbitrary code with the same
 privileges these mitigations would protect. The server, GDB and Valgrind keep the
