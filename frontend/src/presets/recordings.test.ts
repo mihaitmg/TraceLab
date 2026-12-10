@@ -8,6 +8,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { gzipSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
+import { SCHEMA_VERSION } from "../api/contracts";
 import { parseRecording, type TraceRecording } from "../api/recording";
 import { DEFAULT_SOURCE_NAME } from "../session/sourceFiles";
 import { PRESETS } from ".";
@@ -80,6 +81,14 @@ describe("bundled preset recordings", () => {
   it("the hazard preset carries a live leak", () => {
     const frames = recording("leak-and-uaf").frames;
     expect(frames.some((f) => f.memory_warnings.some((w) => w.kind === "leak"))).toBe(true);
-    expect(frames.every((f) => f.schema_version === 5 && f.heap !== null)).toBe(true);
+    expect(frames.every((f) => f.heap !== null)).toBe(true);
+  });
+
+  it("every recording was made with the current wire schema, not upgraded on import", () => {
+    for (const name of files) {
+      const payload = JSON.parse(readFileSync(new URL(name, RECORDINGS_DIR), "utf8")) as { schema_version: unknown; frames: { schema_version: unknown }[] };
+      expect(payload.schema_version, name).toBe(SCHEMA_VERSION);
+      expect(payload.frames.every((f) => f.schema_version === SCHEMA_VERSION), name).toBe(true);
+    }
   });
 });
