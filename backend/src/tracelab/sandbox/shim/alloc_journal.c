@@ -24,7 +24,6 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
-#include <sys/stat.h>
 #include <sys/types.h>
 #include <unistd.h>
 
@@ -232,22 +231,24 @@ __attribute__((constructor(101))) static void journal_attach(void) {
     if (fd < 0) {
         goto done;
     }
-    struct stat st;
-    if (fstat(fd, &st) != 0 || st.st_size < (off_t)sizeof(struct journal_header)) {
+    /* lseek, not fstat: a struct stat (inode, timestamps) left on the stack would show up,
+       different on every run, in the program's uninitialised locals. */
+    off_t size = lseek(fd, 0, SEEK_END);
+    if (size < (off_t)sizeof(struct journal_header)) {
         goto done;
     }
-    void *base = mmap(NULL, (size_t)st.st_size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    void *base = mmap(NULL, (size_t)size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
     if (base == MAP_FAILED) {
         goto done;
     }
     hdr = base;
     uint64_t max_records =
-        ((uint64_t)st.st_size - sizeof(struct journal_header)) / sizeof(struct journal_record);
+        ((uint64_t)size - sizeof(struct journal_header)) / sizeof(struct journal_record);
     if (memcmp(hdr->magic, "TLJRNL1\0", 8) != 0 || hdr->version != JOURNAL_VERSION ||
         hdr->record_size != sizeof(struct journal_record) ||
         hdr->byte_order != BYTE_ORDER_MARK || hdr->capacity == 0 ||
         hdr->capacity > max_records) {
-        munmap(base, (size_t)st.st_size);
+        munmap(base, (size_t)size);
         hdr = NULL;
         goto done;
     }
