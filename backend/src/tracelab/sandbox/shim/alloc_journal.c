@@ -104,14 +104,28 @@ ssize_t __real_getdelim(char **lineptr, size_t *n, int delim, FILE *stream);
 int __real_vasprintf(char **strp, const char *fmt, va_list ap);
 char *__real_realpath(const char *path, char *resolved);
 
-static struct journal_header *journal;
-static struct journal_record *records;
+/*
+ * The mapping's address is kept bit-inverted. The leak detector scans the program's
+ * globals ([&__data_start, &_end), which includes this object's .bss) for words that
+ * reference memory; a plain pointer to the journal mapping would look like a global
+ * holding an unreadable container and make every leak check inconclusive. The
+ * inverted word is a kernel-half value that never matches a user address.
+ */
+static uintptr_t journal_word;
 static uint64_t capacity;
 static int attach_done;
 static int missed_before_attach;
 static atomic_flag lock = ATOMIC_FLAG_INIT;
 static __thread int depth;
 static __thread struct journal_header *counted;
+
+static struct journal_header *journal_get(void) {
+    return journal_word != 0 ? (struct journal_header *)~journal_word : NULL;
+}
+
+static void journal_set(struct journal_header *hdr) {
+    journal_word = hdr != NULL ? ~(uintptr_t)hdr : 0;
+}
 
 /* ------------------------------------------------------------------ locking */
 
@@ -139,7 +153,7 @@ static void lock_release(void) {
  * a stdio cookie callback) knows the journal may lag the real heap.
  */
 static int enter(void) {
-    struct journal_header *hdr = journal;
+    struct journal_header *hdr = journal_get();
     if (depth++ == 0) {
         if (hdr != NULL) {
             atomic_fetch_add_explicit(&hdr->inflight, 1, memory_order_relaxed);
@@ -164,7 +178,7 @@ static void leave(void) {
 
 static void journal_append(uint8_t kind, uint8_t flags, uintptr_t result, uintptr_t arg,
                            uint64_t size, uintptr_t caller) {
-    struct journal_header *hdr = journal;
+    struct journal_header *hdr = journal_get();
     if (hdr == NULL) {
         if (!attach_done) {
             missed_before_attach = 1;
@@ -176,7 +190,7 @@ static void journal_append(uint8_t kind, uint8_t flags, uintptr_t result, uintpt
         atomic_fetch_or_explicit(&hdr->lost, LOST_OVERFLOW, memory_order_relaxed);
         return;
     }
-    struct journal_record *rec = &records[slot];
+    struct journal_record *rec = (struct journal_record *)(hdr + 1) + slot;
     rec->kind = kind;
     rec->flags = flags;
     rec->pad = 0;
@@ -204,8 +218,7 @@ static uint8_t failed_if(int failed) {
 static void detach_in_child(void) {
     atomic_flag_clear_explicit(&lock, memory_order_relaxed);
     counted = NULL;
-    journal = NULL;
-    records = NULL;
+    journal_set(NULL);
 }
 
 __attribute__((constructor(101))) static void journal_attach(void) {
@@ -239,13 +252,12 @@ __attribute__((constructor(101))) static void journal_attach(void) {
         goto done;
     }
     capacity = hdr->capacity;
-    records = (struct journal_record *)((char *)base + sizeof(struct journal_header));
     hdr->pointer_size = (uint32_t)sizeof(void *);
     if (missed_before_attach) {
         atomic_fetch_or_explicit(&hdr->lost, LOST_BEFORE_ATTACH, memory_order_relaxed);
     }
     pthread_atfork(NULL, NULL, detach_in_child);
-    journal = hdr;
+    journal_set(hdr);
     atomic_store_explicit(&hdr->attached, 1, memory_order_release);
 done:
     if (fd >= 0) {

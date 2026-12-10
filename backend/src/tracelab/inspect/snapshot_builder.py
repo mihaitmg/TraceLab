@@ -1,6 +1,6 @@
 """Assemble one :class:`ExecutionSnapshot` by running the inspection passes in order.
 
-1. resolve the allocations captured on the line just executed;
+1. replay the allocator journal (allocations, frees, reallocs since the last stop);
 2. classify frame variables (null-guarded, scope-filtered);
 3. read struct tables, arrays and matrices;
 4. crawl the struct pointer graph through the heap ledger;
@@ -24,7 +24,6 @@ from tracelab.analysis.c_source import CSourceIndex
 from tracelab.analysis.context import StopContext
 from tracelab.analysis.index_cursors import IndexCursorAnalyzer
 from tracelab.analysis.matrix_access import MatrixAccessResolver
-from tracelab.analysis.memory_access import analyze_line
 from tracelab.analysis.scope_filter import ScopeFilter
 from tracelab.analysis.value_origins import find_origin_candidates, resolve_value_origins
 from tracelab.config import Settings
@@ -47,12 +46,11 @@ from tracelab.dwarf.type_resolver import TypeResolver
 from tracelab.gdb.errors import TraceAbort
 from tracelab.gdb.frames import FrameSnapshot
 from tracelab.gdb.session import StopLocation
-from tracelab.heap.address_space import extract_hex_address, is_valid_heap_or_data_address
 from tracelab.heap.lifecycle import HeapLedger
-from tracelab.inspect.allocation_tracker import AllocationTracker
+from tracelab.inspect.allocation_journal import AllocationJournal
 from tracelab.inspect.arrays import ArrayInspector
 from tracelab.inspect.classifier import ClassifiedFrame, FrameClassifier, path_root
-from tracelab.inspect.context import Evaluator, Inspectors, StepFrame
+from tracelab.inspect.context import Evaluator, Inspectors, JournalSource, StepFrame, no_line
 from tracelab.inspect.exactness_gate import ExactnessGate
 from tracelab.inspect.leak_detector import LeakDetector, LeakReport, PreviousStop
 from tracelab.inspect.leak_evidence import StopEvidence
@@ -71,6 +69,8 @@ def build_inspectors(
     types: TypeResolver,
     *,
     mode: TraceMode = "into",
+    journal: JournalSource | None = None,
+    lines: Callable[[int], int | None] = no_line,
 ) -> Inspectors:
     cursors = IndexCursorAnalyzer(source)
     return Inspectors(
@@ -89,6 +89,8 @@ def build_inspectors(
         ),
         matrices=MatrixAccessResolver(source, scopes, cursors),
         trace_mode=mode,
+        journal=journal,
+        lines=lines,
     )
 
 
@@ -126,7 +128,7 @@ class SnapshotBuilder:
         self.crawler = PointerCrawler(ins)
         self.logical = LogicalGraphBuilder(ins)
         self.safety = MemorySafetyMonitor(ins)
-        self.allocations = AllocationTracker(ins)
+        self.allocations = AllocationJournal(ins)
         self.leaks = LeakDetector(ins)
         self.gate = ExactnessGate(ins)
         self._last_stop: tuple[FrameSnapshot, StopContext] | None = None
@@ -135,49 +137,13 @@ class SnapshotBuilder:
     def record_pending_accesses(self) -> None:
         """Before stepping over the line of the last snapshot: judge its memory accesses.
 
-        Runs before :meth:`record_pending_frees` so the line's own ``free()`` calls do
-        not affect the accesses it makes first; the verdicts are reported by the next
-        snapshot, once the line has executed.
+        The verdicts are reported by the next snapshot, once the line has executed.
         """
         if self._last_stop is None:
             return
         frame, ctx = self._last_stop
         self.gate.check(ctx.line, frame)
         self._guard(lambda: self.safety.prepare(frame, ctx), None)
-        allocations = (
-            analyze_line(self.ins.source.clean_line(ctx.line)).allocations
-            if self.gate.captures_allocations(ctx.line)
-            else []
-        )
-        self.allocations.capture(frame, ctx, allocations)
-
-    # ------------------------------------------------------------------ free tracking
-    def record_pending_frees(self, line: int, next_step: int) -> None:
-        """Before stepping over ``line``: remember which blocks its ``free()`` calls release.
-
-        Must run while the program is still stopped *before* the free, because the
-        pointer expression is evaluated now; the block is shown ``[FREED]`` on
-        snapshot ``next_step``.
-        """
-        exprs = self.ins.source.free_exprs(line)
-        if not exprs:
-            return
-        try:
-            values = self.ins.evaluator.evaluate_many(exprs)
-        except TraceAbort:
-            raise
-        except Exception:
-            logger.warning("cannot evaluate free() arguments at line %s", line, exc_info=True)
-            self.ins.heap.mark_inexact(f"free() argument not evaluated: {', '.join(exprs)}")
-            return
-        for expr, raw in values.items():
-            if raw is None:
-                self.ins.heap.mark_inexact(f"free() argument not evaluated: {expr}")
-                continue
-            addr = extract_hex_address(raw)
-            if addr and is_valid_heap_or_data_address(addr):
-                self.ins.heap.mark_freed(addr, next_step, freed_by=expr)
-                self.ins.bounds.forget(addr)
 
     # ------------------------------------------------------------------ snapshot
     def build(
@@ -194,12 +160,12 @@ class SnapshotBuilder:
         """One snapshot; ``transit`` is ``(callee, value)`` still in flight (see
         :attr:`~tracelab.gdb.stepper.Stepper.transit`)."""
         ctx = StopContext(func=location.func, line=location.line, call_stack=frame.call_stack)
-        prev_text = self.ins.source.clean_line(prev_line) if prev_line else ""
-        step_frame = StepFrame(ctx=ctx, step=step, prev_line_text=prev_text)
+        step_frame = StepFrame(ctx=ctx, step=step)
         previous = PreviousStop(*self._last_stop) if self._last_stop is not None else None
         self._last_stop = (frame, ctx)
 
-        self._guard(lambda: self.allocations.resolve(frame, step), None)
+        # Not guarded: a failed replay would leave the ledger silently behind the heap.
+        self.allocations.apply(frame, step, prev_line)
         classified = self._guard(lambda: self.classifier.classify(frame, step_frame), None)
         if classified is None:
             classified = ClassifiedFrame()
@@ -219,7 +185,9 @@ class SnapshotBuilder:
                 embedded.frame_depth = max(0, ctx.depth - level)
                 arrays.append(embedded)
 
-        evidence = StopEvidence(frame, classified, inspected, crawl, transit)
+        evidence = StopEvidence(
+            frame, classified, inspected, crawl, transit, self.allocations.returning
+        )
         leaks = self._guard(lambda: self.leaks.judge(evidence, step_frame, previous), None)
         if leaks is None:
             leaks = LeakReport([], self.ins.heap.stats("inconclusive"), [])
@@ -276,8 +244,12 @@ class SnapshotBuilder:
         """Code ran that the trace could not observe: no leak verdict from now on."""
         self.ins.heap.mark_inexact(reason)
 
-    def exit_report(self) -> HeapExitReport | None:
-        """The heap report of the blocks alive when ``main`` returned (``None``: unknown)."""
+    def exit_report(self, step: int) -> HeapExitReport | None:
+        """The heap report of the blocks alive when ``main`` returned (``None``: unknown).
+
+        The journal is drained first: frees on the last lines stepped are only seen now.
+        """
+        self.allocations.drain(step)
         return self.leaks.exit_report()
 
     @staticmethod

@@ -9,13 +9,11 @@ import pytest
 
 from tracelab.analysis.c_source import CSourceIndex
 from tracelab.analysis.context import StopContext
-from tracelab.analysis.memory_access import analyze_line
 from tracelab.analysis.scope_filter import ScopeFilter
 from tracelab.config import Settings
 from tracelab.contracts.snapshot import AllocationSite
 from tracelab.dwarf.type_resolver import TypeResolver
 from tracelab.gdb.frames import CallerScope, FrameSnapshot, FrameVar
-from tracelab.inspect.allocation_tracker import AllocationTracker
 from tracelab.inspect.context import Inspectors
 from tracelab.inspect.memory_safety import (
     MemorySafetyMonitor,
@@ -185,16 +183,14 @@ def test_tcache_released_blocks_and_suspended_callers_are_reported() -> None:
 
 
 def test_a_released_address_handed_out_again_is_live() -> None:
-    ins, _ = make({"n * sizeof(int)": "16"})
+    ins, _ = make()
     ins.heap.mark_freed(A, 1, freed_by="old")
     monitor = MemorySafetyMonitor(ins)
-    tracker = AllocationTracker(ins)
-    before = frame(var("n", "int", "4"))
-    tracker.capture(
-        before, ctx(ALLOC_LINE), analyze_line(ins.source.clean_line(ALLOC_LINE)).allocations
-    )
     reused = frame(var("n", "int", "4"), var("buf", "int *", A))
-    tracker.resolve(reused, 2)
+    # The allocator journal reports the reuse: a fresh, tracked lifecycle.
+    ins.heap.record_allocation(
+        A, 16, AllocationSite(line=ALLOC_LINE, function="main", size=16, step=2)
+    )
     block = ins.heap.get(A)
     assert block is not None
     assert not block.is_released
@@ -226,18 +222,17 @@ def test_fixed_array_subscripts_are_checked_against_dwarf_bounds(k: int, flagged
     assert gdb.sent == []
 
 
-def test_heap_subscripts_are_checked_against_the_captured_allocation_size() -> None:
-    ins, gdb = make({"n * sizeof(int)": "12", "sizeof(int)": "4"})
+def test_heap_subscripts_are_checked_against_the_journaled_allocation_size() -> None:
+    ins, gdb = make({"sizeof(int)": "4"})
     monitor = MemorySafetyMonitor(ins)
-    tracker = AllocationTracker(ins)
     n = var("n", "int", "3")
-    tracker.capture(
-        frame(n), ctx(ALLOC_LINE), analyze_line(ins.source.clean_line(ALLOC_LINE)).allocations
+    # The allocator journal reports the exact requested size: no size evaluation.
+    ins.heap.record_allocation(
+        B, 12, AllocationSite(line=ALLOC_LINE, function="main", size=12, step=2)
     )
-    assert gdb.sent == ["n * sizeof(int)"]  # evaluated before the allocation runs
+    assert gdb.sent == []
 
     allocated = frame(n, var("buf", "int *", B))
-    tracker.resolve(allocated, 2)
     monitor.observe(allocated, ctx(HEAP_LINE))
     monitor.prepare(allocated, ctx(HEAP_LINE))  # buf[3] = 1;
     (warning,) = monitor.observe(allocated, ctx(DEEP_LINE)).warnings

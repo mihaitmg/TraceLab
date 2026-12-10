@@ -38,9 +38,9 @@ from tracelab.dwarf.type_resolver import TypeKind
 from tracelab.gdb.frames import FrameSnapshot, FrameVar
 from tracelab.gdb.mi_values import parse_scalar
 from tracelab.heap.address_space import extract_hex_address
-from tracelab.inspect.allocation_tracker import known_values
 from tracelab.inspect.classifier import display_name
 from tracelab.inspect.context import Inspectors
+from tracelab.inspect.frame_values import known_values
 
 FrameKey = tuple[int, str]
 """``(call-stack depth, function)`` of one activation."""

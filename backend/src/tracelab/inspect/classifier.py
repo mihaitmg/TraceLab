@@ -270,9 +270,6 @@ class FrameClassifier:
             elif info.kind is TypeKind.STRUCT_PTR:
                 if not is_valid_heap_or_data_address(addr):
                     return
-                ins.heap.revive_if_reallocated(
-                    addr, name, info.target, step.step, step.prev_line_text
-                )
                 out.struct_roots[var.name] = (addr, info.target)
                 out.root_levels.setdefault(name, var.frame_level)
                 ins.heap.ensure(addr, info.target, step.step)

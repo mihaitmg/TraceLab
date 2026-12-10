@@ -154,6 +154,8 @@ class LeakDetector:
             self._last = stop
         if not heap.exact:
             return "untracked", [], []
+        if heap.lagging:
+            return "inconclusive", [], []  # an allocator call is still in progress
         if crawl is None or crawl.truncated:
             return "truncated", [], []
 

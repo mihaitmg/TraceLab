@@ -49,6 +49,8 @@ class StopEvidence:
     crawl: CrawlResult | None
     transit: tuple[str, str] | None = None
     """``(callee, value)`` returned by a user callee and still in flight at this stop."""
+    returning: tuple[int, ...] = ()
+    """Blocks a ``return`` line just allocated: held only by the return register."""
 
 
 TRANSIT_TYPE = "void *"
@@ -168,6 +170,10 @@ def collect_evidence(
         elif (word := scalar_word(value)) is not None:
             evidence.root(word, f"{callee}()")
             evidence.typed.append((word, TRANSIT_TYPE))
+
+    for word in stop.returning:
+        evidence.root(word, f"{stop.frame.call_stack[-1] if stop.frame.call_stack else ''}()")
+        evidence.typed.append((word, TRANSIT_TYPE))
 
     crawl = stop.crawl
     if crawl is not None:

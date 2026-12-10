@@ -630,7 +630,9 @@ def test_out_of_bounds_accesses_are_flagged_when_bounds_are_proven(settings: Set
     assert last["beyond"].kind == "oob_read"
     assert "corner" not in last
     assert "peek" not in last
-    assert run.stdout.startswith("23 4 3 6 ")
+    # total includes the out-of-bounds read scores[4] (undefined) and beyond reads past
+    # the struct: only the defined values are compared.
+    assert run.stdout.split()[1:4] == ["4", "3", "6"]
 
 
 @pytest.mark.parametrize(
@@ -689,7 +691,8 @@ def test_closing_the_stream_early_tears_everything_down(settings: Settings) -> N
     stream.close()
     assert engine.session is not None
     assert not engine.session.transport.alive
-    assert not any(settings.workspace_root.iterdir())
+    # Only the lazily built allocator shim cache may stay (a per-process build artefact).
+    assert [p.name for p in settings.workspace_root.iterdir()] in ([], [".alloc-shim"])
 
 
 def test_cancel_event_stops_the_trace_silently(settings: Settings) -> None:

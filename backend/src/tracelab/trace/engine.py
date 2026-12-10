@@ -7,6 +7,7 @@ and delete the per-session workspace.
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import threading
 from collections.abc import Callable, Generator
@@ -28,10 +29,13 @@ from tracelab.dwarf.type_resolver import TypeResolver
 from tracelab.gdb.errors import TraceAbort, TraceCancelled
 from tracelab.gdb.evaluator import ExpressionEvaluator
 from tracelab.gdb.frames import FrameInspector
+from tracelab.gdb.line_table import LineTable, load_line_table
 from tracelab.gdb.session import GdbSession, StopEvent
 from tracelab.gdb.stepper import Stepper
+from tracelab.heap.journal import JournalReader, create_journal
 from tracelab.inspect.context import Evaluator
 from tracelab.inspect.snapshot_builder import SnapshotBuilder, build_inspectors
+from tracelab.sandbox.alloc_shim import JOURNAL_ENV, JOURNAL_NAME
 from tracelab.sandbox.compiler import SOURCE_NAME, compile_c
 from tracelab.sandbox.workspace import session_workspace
 
@@ -45,6 +49,19 @@ def _ptype_query(session: GdbSession) -> Callable[[str], str]:
         return "".join(session.console(f"ptype {type_name}"))
 
     return query
+
+
+def _line_lookup(session: GdbSession) -> Callable[[int], int | None]:
+    """Return address -> source line, loading the line table on first use."""
+    table: LineTable | None = None
+
+    def lookup(address: int) -> int | None:
+        nonlocal table
+        if table is None:
+            table = load_line_table(session, SOURCE_NAME)
+        return table.line_for_return_address(address)
+
+    return lookup
 
 
 def _completion(
@@ -67,10 +84,10 @@ def _completion(
     )
 
 
-def _exit_report(builder: SnapshotBuilder) -> HeapExitReport | None:
+def _exit_report(builder: SnapshotBuilder, step: int) -> HeapExitReport | None:
     """The exit heap report, or ``None`` (logged) when building it failed."""
     try:
-        return builder.exit_report()
+        return builder.exit_report(step)
     except TraceAbort:
         raise
     except Exception:
@@ -96,7 +113,7 @@ class TraceEngine:
         self, code: str, stdin: str | None = None, mode: TraceMode = "into"
     ) -> Generator[TraceEvent]:
         with session_workspace(self.settings.workspace_root) as workdir:
-            compiled = compile_c(code, workdir, self.settings)
+            compiled = compile_c(code, workdir, self.settings, instrument=True)
             if not compiled.ok:
                 yield CompileErrorEvent(stderr=compiled.diagnostics)
                 return
@@ -104,15 +121,28 @@ class TraceEngine:
             if stdin:
                 stdin_path = workdir / "stdin.txt"
                 stdin_path.write_text(stdin, encoding="utf-8")
-            yield from self._trace(code, compiled.binary_path, stdin_path, mode)
+            journal_path: Path | None = None
+            if compiled.instrumented:
+                journal_path = workdir / JOURNAL_NAME
+                create_journal(journal_path, self.settings.alloc_journal_capacity)
+            yield from self._trace(code, compiled.binary_path, stdin_path, mode, journal_path)
 
     def _trace(
-        self, code: str, binary: Path, stdin_path: Path | None, mode: TraceMode
+        self,
+        code: str,
+        binary: Path,
+        stdin_path: Path | None,
+        mode: TraceMode,
+        journal_path: Path | None,
     ) -> Generator[TraceEvent]:
         settings = self.settings
         source = CSourceIndex(code)
         session = GdbSession(
-            binary, settings, stdin_path=stdin_path, cancel_event=self.cancel_event
+            binary,
+            settings,
+            stdin_path=stdin_path,
+            cancel_event=self.cancel_event,
+            environment={JOURNAL_ENV: str(journal_path)} if journal_path else None,
         )
         self.session = session
         scopes = ScopeFilter(source, DwarfSymbolLines(session))
@@ -125,6 +155,7 @@ class TraceEngine:
             mode=mode,
             max_steps=settings.max_steps,
         )
+        reader = JournalReader(journal_path) if journal_path is not None else None
         inspectors = build_inspectors(
             settings,
             source,
@@ -132,11 +163,13 @@ class TraceEngine:
             self.evaluator_factory(session),
             TypeResolver(_ptype_query(session)),
             mode=mode,
+            journal=reader,
+            lines=_line_lookup(session),
         )
         builder = SnapshotBuilder(inspectors)
 
         steps = 0
-        with session:
+        with session, reader if reader is not None else contextlib.nullcontext():
             try:
                 alive = stepper.begin(session.start())
                 prev_line: int | None = None
@@ -154,14 +187,13 @@ class TraceEngine:
                         transit=stepper.transit,
                     )
                     builder.record_pending_accesses()
-                    builder.record_pending_frees(location.line, steps + 1)
                     prev_line = location.line
                     alive = stepper.step(frame.depth)
                     if stepper.unseen is not None:
                         builder.mark_inexact(stepper.unseen)
                 final = stepper.termination
                 # Only while main has returned and the process is still alive.
-                heap_exit = _exit_report(builder) if stepper.returned_from_main else None
+                heap_exit = _exit_report(builder, steps + 1) if stepper.returned_from_main else None
                 if final is None or not final.terminal:
                     final = session.run_to_exit()
                 output = session.take_program_output()

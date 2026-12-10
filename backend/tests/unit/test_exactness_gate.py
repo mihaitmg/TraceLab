@@ -134,12 +134,6 @@ def test_releasing_functions_follow_user_calls_but_skip_comparators() -> None:
     assert _gate().releasing == {"release", "forward", "worker"}
 
 
-def test_allocations_in_a_one_line_loop_are_not_captured() -> None:
-    gate = _gate()
-    assert not gate.captures_allocations(LINES["for (int i = 0; i < 3; i++) rows[i] = malloc(16);"])
-    assert gate.captures_allocations(LINES["char *line = malloc(4);"])
-
-
 def test_allocator_returning_a_live_tracked_block_makes_the_ledger_inexact() -> None:
     heap = _gate().ins.heap
     site = AllocationSite(line=13, function="main", size=4, step=2)
