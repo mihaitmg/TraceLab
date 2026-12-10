@@ -17,7 +17,8 @@ static void *worker(void *arg) {
 int main(void) {
     pthread_t threads[THREADS];
     for (size_t t = 0; t < THREADS; t++) {
-        pthread_create(&threads[t], NULL, worker, (void *)(t * 16));
+        if (pthread_create(&threads[t], NULL, worker, (void *)(t * 16)) != 0)
+            return 2; /* no thread to join: report it instead of crashing */
     }
     for (int t = 0; t < THREADS; t++) {
         pthread_join(threads[t], NULL);

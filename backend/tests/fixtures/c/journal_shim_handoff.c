@@ -28,7 +28,8 @@ static void *consumer(void *arg) {
 
 int main(void) {
     pthread_t t;
-    pthread_create(&t, NULL, consumer, NULL);
+    if (pthread_create(&t, NULL, consumer, NULL) != 0)
+        return 2;
     for (int i = 0; i < ROUNDS; i++) {
         char *p = malloc(24);
         p[0] = 1;
