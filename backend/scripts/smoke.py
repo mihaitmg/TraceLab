@@ -4,8 +4,9 @@ Checks the health probe, the bundled frontend (index.html and every asset it
 loads), a full WebSocket trace of the 24-node AVL fixture, deterministic heap
 addresses across runs (GDB's ASLR switch works under the seccomp profile), a live
 leak on its exact line with the exit heap report, a Memcheck audit (aux stacks and
-allocation sites), and, when a compose file is given, the container hardening and
-that no gdb/valgrind processes outlive their sessions.
+allocation sites, from the uninstrumented binary), and, when a compose file is given,
+the prebuilt allocator journal shim, the container hardening and that no
+gdb/valgrind processes outlive their sessions.
 
 Usage: python scripts/smoke.py [--url http://127.0.0.1:8080] [--compose-file FILE]
 (``SMOKE_URL`` / ``SMOKE_COMPOSE_FILE`` work too.)
@@ -29,6 +30,9 @@ from websockets.sync.client import connect
 FIXTURES = Path(__file__).resolve().parents[1] / "tests" / "fixtures" / "c"
 SECCOMP_PROFILE = Path(__file__).resolve().parents[2] / "docker" / "seccomp" / "tracelab.json"
 BUNDLED_PROFILE = "/usr/share/tracelab/seccomp.json"
+SHIM_OBJECT = "/usr/lib/tracelab/alloc_journal.o"
+AUDIT_HEAP_SITES = 4
+"""Allocation sites Memcheck reports for leak_and_uaf.c: the audit binary is never instrumented."""
 SERVICE = "tracelab"
 DEBUG_PROCESSES = ("gdb", "valgrind", "memcheck", "target")
 ASSET_RE = re.compile(r'(?:src|href)="(/assets/[^"]+)"')
@@ -149,8 +153,17 @@ def step_audit(base: str) -> None:
         any(aux["stack"] for e in result["errors"] for aux in e["aux"]),
         "audit: no aux note kept its stack",
     )
-    check(bool(result["heap_sites"]), "audit: no allocation sites")
+    sites = len(result["heap_sites"])
+    check(sites == AUDIT_HEAP_SITES, f"audit: {sites} allocation sites, not {AUDIT_HEAP_SITES}")
     print(f"ok  memcheck audit: {sorted(kinds)}, {len(result['heap_sites'])} allocation sites")
+
+
+def step_shim_object(compose_file: str) -> None:
+    probe = compose(compose_file, "exec", "-T", SERVICE, "sh", "-c", f"test -s {SHIM_OBJECT}")
+    check(probe.returncode == 0, f"allocator journal shim missing at {SHIM_OBJECT}")
+    env = compose(compose_file, "exec", "-T", SERVICE, "printenv", "TRACELAB_ALLOC_SHIM_OBJECT")
+    check(env.stdout.strip() == SHIM_OBJECT, f"shim not configured: {env.stdout.strip()!r}")
+    print(f"ok  allocator journal shim prebuilt at {SHIM_OBJECT}")
 
 
 def step_hardening(compose_file: str) -> None:
@@ -205,6 +218,7 @@ def main() -> int:
         step_leak_trace(base)
         step_audit(base)
         if args.compose_file:
+            step_shim_object(args.compose_file)
             step_hardening(args.compose_file)
             step_no_leftovers(args.compose_file)
     except (SmokeFailure, OSError) as exc:
