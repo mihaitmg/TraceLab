@@ -251,3 +251,25 @@ def test_probe_layout_reads_word_size_and_data_region_in_one_batch() -> None:
 def test_probe_layout_returns_none_when_symbols_missing(changes: dict[str, str | None]) -> None:
     answers = {k: v for k, v in {**LAYOUT, **changes}.items() if v is not None}
     assert probe_layout(LayoutEvaluator(answers)) is None
+
+
+def test_session_setup_sets_environment_before_run(tmp_path: Path) -> None:
+    from tracelab.config import Settings
+
+    settings = Settings(workspace_root=tmp_path)
+    session = GdbSession(
+        tmp_path / "target", settings, environment={"TRACELAB_ALLOC_JOURNAL": "/w/alloc.journal"}
+    )
+    try:
+        setup = session.setup_commands(Path("/dev/null"))
+    finally:
+        session.close()
+    assert "-gdb-set environment TRACELAB_ALLOC_JOURNAL=/w/alloc.journal" in setup
+    assert not any(command.startswith("-exec-run") for command in setup)
+
+
+def test_session_rejects_environment_values_with_newlines(tmp_path: Path) -> None:
+    from tracelab.config import Settings
+
+    with pytest.raises(ValueError, match="environment entry"):
+        GdbSession(tmp_path / "t", Settings(workspace_root=tmp_path), environment={"K": "a\nb"})

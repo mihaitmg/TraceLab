@@ -12,7 +12,7 @@ import logging
 import shlex
 import threading
 import time
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -115,7 +115,12 @@ class GdbSession:
         *,
         stdin_path: Path | None = None,
         cancel_event: threading.Event | None = None,
+        environment: Mapping[str, str] | None = None,
     ) -> None:
+        self.environment = dict(environment or {})
+        for key, value in self.environment.items():
+            if not key.isidentifier() or "\n" in value or "\r" in value:
+                raise ValueError(f"invalid inferior environment entry {key!r}")
         self.binary_path = binary_path
         self.settings = settings
         self.stdin_path = stdin_path
@@ -151,7 +156,18 @@ class GdbSession:
         self.transport.start()
         self.transport.add_reader(self.terminal.fd, self.terminal.drain)
         stdin = self.stdin_path if self.stdin_path is not None else Path("/dev/null")
-        setup = [
+        setup = self.setup_commands(stdin)
+        results = self.commands(setup)
+        for command, result in zip(setup, results, strict=True):
+            if not result.ok and command.startswith(
+                ("-break-insert", "-inferior-tty-set", "-gdb-set environment")
+            ):
+                raise GdbProcessError(f"{command} failed: {result.error_message}")
+        return self.execute("-exec-run")
+
+    def setup_commands(self, stdin: Path) -> list[str]:
+        """The configuration batch sent before ``-exec-run``."""
+        return [
             "-gdb-set confirm off",
             "-gdb-set pagination off",
             "-gdb-set width 0",
@@ -166,15 +182,12 @@ class GdbSession:
             "-gdb-set print repeats unlimited",
             f"-inferior-tty-set {self.terminal.path}",
             *self._exec_wrapper(),
+            # The inferior inherits these (the allocator journal path, for instance).
+            *(f"-gdb-set environment {key}={value}" for key, value in self.environment.items()),
             # Always redirect stdin: an unredirected read would block on the pty.
             f"-exec-arguments < {shlex.quote(str(stdin))}",
             "-break-insert -t main",
         ]
-        results = self.commands(setup)
-        for command, result in zip(setup, results, strict=True):
-            if not result.ok and command.startswith(("-break-insert", "-inferior-tty-set")):
-                raise GdbProcessError(f"{command} failed: {result.error_message}")
-        return self.execute("-exec-run")
 
     def _exec_wrapper(self) -> list[str]:
         """Strict inferior rlimits, applied by ``prlimit`` as gdb execs the program."""
