@@ -1,4 +1,8 @@
-"""Compile user C source with full debug information."""
+"""Compile user C source with full debug information.
+
+Trace binaries are *instrumented*: linked with the allocator journal shim (see
+:mod:`tracelab.sandbox.alloc_shim`). Valgrind audits compile the same source plain.
+"""
 
 from __future__ import annotations
 
@@ -6,7 +10,9 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
+from tracelab.analysis.c_source import CSourceIndex
 from tracelab.config import Settings
+from tracelab.sandbox.alloc_shim import defines_wrapped_symbol, shim_link_flags, shim_object
 from tracelab.sandbox.limits import ProcessLimits, apply_limits, terminate_process
 
 SOURCE_NAME = "target.c"
@@ -21,27 +27,47 @@ class CompileResult:
     binary_path: Path
     diagnostics: str
     """gcc stderr with the workspace directory stripped from file paths."""
+    instrumented: bool
+    """Linked with the allocator journal shim."""
 
 
-def gcc_command(source_path: Path, binary_path: Path, settings: Settings) -> list[str]:
+def gcc_command(
+    source_path: Path, binary_path: Path, settings: Settings, *, shim: Path | None = None
+) -> list[str]:
+    instrumentation = [str(shim), *shim_link_flags()] if shim is not None else []
     return [
         "gcc",
         *settings.gcc_flags,
         "-o",
         str(binary_path),
         str(source_path),
+        *instrumentation,
         *settings.gcc_link_flags,
     ]
 
 
-def compile_c(source_code: str, workdir: Path, settings: Settings) -> CompileResult:
+def instrumentation_object(
+    source_code: str, settings: Settings, *, instrument: bool
+) -> Path | None:
+    """The shim object to link, or ``None`` to compile the program plain."""
+    if not instrument:
+        return None
+    if defines_wrapped_symbol(CSourceIndex(source_code)) is not None:
+        return None
+    return shim_object(settings)
+
+
+def compile_c(
+    source_code: str, workdir: Path, settings: Settings, *, instrument: bool = False
+) -> CompileResult:
     source_path = workdir / SOURCE_NAME
     binary_path = workdir / BINARY_NAME
     binary_path.unlink(missing_ok=True)
     source_path.write_text(source_code, encoding="utf-8")
+    shim = instrumentation_object(source_code, settings, instrument=instrument)
 
     proc = subprocess.Popen(
-        gcc_command(source_path, binary_path, settings),
+        gcc_command(source_path, binary_path, settings, shim=shim),
         cwd=workdir,
         stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
@@ -66,10 +92,11 @@ def compile_c(source_code: str, workdir: Path, settings: Settings) -> CompileRes
             source_path,
             binary_path,
             f"Compilation exceeded {settings.compile_timeout_sec:g}s and was stopped.",
+            False,
         )
     finally:
         terminate_process(proc)
 
     diagnostics = stderr.replace(f"{workdir}/", "")
     ok = proc.returncode == 0 and binary_path.exists()
-    return CompileResult(ok, source_path, binary_path, diagnostics)
+    return CompileResult(ok, source_path, binary_path, diagnostics, shim is not None)

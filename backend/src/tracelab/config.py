@@ -49,6 +49,10 @@ class Settings(BaseSettings):
     )
     gcc_link_flags: tuple[str, ...] = ("-lm",)
     """Libraries passed after the source file, since the linker resolves them left to right."""
+    alloc_shim_object: Path | None = None
+    """Prebuilt allocator journal shim (the image sets it); unset builds it lazily."""
+    alloc_journal_capacity: int = Field(default=65536, ge=64)
+    """Allocator journal records per trace; more events mark the heap ledger inexact."""
 
     # ---------------------------------------------------------- tracing budgets
     max_steps: int = 5000

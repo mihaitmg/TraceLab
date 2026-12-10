@@ -200,7 +200,8 @@ def run_memcheck(code: str, stdin: str | None, settings: Settings) -> AuditRespo
         return AuditResponse(status="compile_error", compile_error=EMPTY_SOURCE_MESSAGE)
     try:
         with session_workspace(settings.workspace_root, prefix="audit-") as workdir:
-            compiled = compile_c(code, workdir, settings)
+            # Memcheck must see the program as written: never link the journal shim.
+            compiled = compile_c(code, workdir, settings, instrument=False)
             if not compiled.ok:
                 return AuditResponse(status="compile_error", compile_error=compiled.diagnostics)
             return _execute(compiled.binary_path, workdir, stdin, settings, code=code)
