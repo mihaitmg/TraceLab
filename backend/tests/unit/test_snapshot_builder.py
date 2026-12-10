@@ -127,41 +127,23 @@ def _step_over(builder: SnapshotBuilder, text: str) -> str | None:
     return builder.ins.heap.inexact_reason
 
 
-# --------------------------------------------------------------------------- D2 gates
-def test_over_mode_user_call_makes_the_ledger_inexact() -> None:
-    builder, _ = _builder(mode="over")
-    reason = _step_over(builder, "drop(p);")
-    assert reason == f"over mode stepped over a user call at line {LINES['drop(p);']}"
-
-
-def test_into_mode_user_call_keeps_the_ledger_exact() -> None:
-    builder, _ = _builder(mode="into")
-    assert _step_over(builder, "drop(p);") is None
-
-
-def test_call_through_an_expression_makes_the_ledger_inexact() -> None:
-    builder, _ = _builder()
-    reason = _step_over(builder, "(*hook)(p);")
-    assert reason == f"call through an expression at line {LINES['(*hook)(p);']}"
-
-
-def test_unrecognised_free_argument_makes_the_ledger_inexact() -> None:
-    builder, _ = _builder()
-    reason = _step_over(builder, "free(pick(p));")
-    assert reason == f"free() argument not recognised at line {LINES['free(pick(p));']}"
-
-
-def test_uncaptured_realloc_makes_the_ledger_inexact() -> None:
-    builder, _ = _builder()
-    reason = _step_over(builder, "pick(realloc(p, 8));")
-    assert reason == f"realloc result not captured at line {LINES['pick(realloc(p, 8));']}"
-
-
-def test_captured_realloc_and_plain_free_keep_the_ledger_exact() -> None:
-    builder, evaluator = _builder()
-    evaluator.values["p"] = f"(int *) {BLOCK}"
-    assert _step_over(builder, "p = realloc(p, 16);") is None
-    assert _step_over(builder, "free(p);") is None
+# --------------------------------------------------------------------------- lifted gates
+@pytest.mark.parametrize(
+    ("mode", "text"),
+    [
+        ("over", "drop(p);"),
+        ("into", "drop(p);"),
+        ("into", "(*hook)(p);"),
+        ("into", "free(pick(p));"),
+        ("into", "pick(realloc(p, 8));"),
+        ("into", "p = realloc(p, 16);"),
+        ("into", "free(p);"),
+    ],
+)
+def test_journal_covered_lines_keep_the_ledger_exact(mode: TraceMode, text: str) -> None:
+    builder, _ = _builder(mode=mode)
+    assert _step_over(builder, text) is None
+    assert builder.ins.heap.roots_hidden_reason is None
 
 
 # --------------------------------------------------------------------------- journal replay

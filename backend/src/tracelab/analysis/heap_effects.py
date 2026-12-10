@@ -1,15 +1,16 @@
 """Pure per-line facts about heap effects the trace cannot see coming.
 
-The heap ledger stays exact only while every ``free`` and ``realloc`` of the
-program is observed. These helpers recognise source lines that may run
-allocator calls out of sight, so the ledger can stop claiming exactness, and
-lines that may write heap memory, so cached raw block contents are dropped.
+The allocator journal observes every ``malloc`` / ``free`` the program makes, so
+the ledger's accounting needs no source analysis. What the trace still cannot see
+is *where* pointers are kept: these helpers recognise lines that start a thread
+(whose stack is never inspected), sources that declare thread-local variables,
+values handed to library calls, and lines that may write heap memory, so cached
+raw block contents are dropped.
 """
 
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
 from dataclasses import dataclass
 from functools import lru_cache
 
@@ -18,7 +19,6 @@ from tracelab.analysis.c_lexicon import (
     C_SYNTAX_KEYWORDS,
     CALL_SITE_RE,
     IDENT,
-    LOOP_KEYWORD_RE,
 )
 from tracelab.analysis.memory_access import analyze_line
 from tracelab.contracts.protocol import TraceMode
@@ -28,9 +28,8 @@ READ_ONLY_LIBC = frozenset(
 )
 """libc calls that never write user memory (``c_lexicon`` lists no ``<math.h>`` function)."""
 
-ALLOCATOR_CALLS = frozenset({"malloc", "calloc", "realloc", "reallocarray", "free"})
-RELEASING_CALLS = frozenset({"free", "realloc", "reallocarray"})
-"""libc calls that release or move a block they are given."""
+THREAD_SPAWNING_CALLS = frozenset({"pthread_create", "thrd_create"})
+"""libc calls that start a thread: its stack may hold the only pointer to a block."""
 NEVER_RELEASES = READ_ONLY_LIBC | frozenset(
     {
         "malloc", "calloc", "memcpy", "memmove", "memset", "strcpy", "strncpy", "strcat",
@@ -74,6 +73,18 @@ def calls_through_expression(line_text: str) -> bool:
     return bool(_SUBSCRIPT_CALLEE_RE.search(line_text) or _MEMBER_CALLEE_RE.search(line_text))
 
 
+_THREAD_LOCAL_RE = re.compile(r"\b(?:_Thread_local|__thread|thread_local)\b")
+
+
+def declares_thread_locals(clean_source: str) -> bool:
+    """The source (comments and literals blanked) declares a thread-local variable.
+
+    Thread-local storage lives outside ``.data`` / ``.bss`` and the frames, so a
+    pointer kept there is a root no scan reads.
+    """
+    return bool(_THREAD_LOCAL_RE.search(clean_source))
+
+
 def count_calls(line_text: str, function: str) -> int:
     """How many times ``function`` is called by name on the line."""
     return len(re.findall(rf"\b{re.escape(function)}\s*\(", line_text))
@@ -100,17 +111,6 @@ def may_mutate_heap(line_text: str, user_functions: frozenset[str], mode: TraceM
             continue
         return True
     return False
-
-
-def repeats_heap_calls(line_text: str) -> bool:
-    """A loop on one line around allocator calls: ``for (...) free(rows[i]);``.
-
-    The trace sees the line once, but its ``free`` / ``malloc`` calls run an unknown
-    number of times, so their arguments and results cannot be captured.
-    """
-    if not LOOP_KEYWORD_RE.search(line_text):
-        return False
-    return any(m.group(1) in ALLOCATOR_CALLS for m in CALL_SITE_RE.finditer(line_text))
 
 
 def enclosing_callee(line_text: str, pos: int) -> str | None:
@@ -155,7 +155,7 @@ class HandedValue:
 _UNARY_CONTEXT = frozenset("(,=!?:;{")
 
 
-def handed_to_untraced_calls(line_text: str, user_functions: frozenset[str]) -> list[HandedValue]:
+def handed_to_library_calls(line_text: str, user_functions: frozenset[str]) -> list[HandedValue]:
     """Bare identifiers (not themselves called) in the arguments of non-user calls.
 
     ``tdestroy(root, release)`` hands ``root`` and ``release``; ``getline(&line, &cap, f)``
@@ -181,35 +181,3 @@ def handed_to_untraced_calls(line_text: str, user_functions: frozenset[str]) -> 
             address_of = not operand or operand[-1] in _UNARY_CONTEXT
         handed.append(HandedValue(callee, name, address_of))
     return handed
-
-
-def releasing_functions(bodies: Mapping[str, str]) -> frozenset[str]:
-    """User functions whose body may free or move a block, directly or through calls.
-
-    A body releases when it calls (or names as a value) ``free`` / ``realloc``, calls
-    through an expression, calls a library function outside :data:`NEVER_RELEASES`, or
-    names a user function that releases. Comparators that only read stay out, so a
-    ``qsort`` callback keeps the ledger exact.
-    """
-    users = frozenset(bodies)
-    names = {f: set(re.findall(IDENT, body)) for f, body in bodies.items()}
-    releasing: set[str] = set()
-    for function, body in bodies.items():
-        if names[function] & RELEASING_CALLS or calls_through_expression(body):
-            releasing.add(function)
-            continue
-        for match in CALL_SITE_RE.finditer(body):
-            callee = match.group(1)
-            if callee in users or callee in C_CONTROL_KEYWORDS or callee in C_SYNTAX_KEYWORDS:
-                continue
-            if callee not in NEVER_RELEASES:
-                releasing.add(function)
-                break
-    changed = True
-    while changed:
-        changed = False
-        for function in users - releasing:
-            if names[function] & releasing:
-                releasing.add(function)
-                changed = True
-    return frozenset(releasing)

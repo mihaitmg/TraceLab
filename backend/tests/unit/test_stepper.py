@@ -242,7 +242,6 @@ def test_return_into_a_one_line_function_finishes_it_and_steps_the_caller_line()
     assert stepper.step(2)
     assert stepper.location == user("use", ONE["free(p);"])
     assert session.sent == ["caller", "-exec-finish", "caller", "-exec-finish", "-exec-step"]
-    assert stepper.unseen is None
     assert stepper.transit is None
 
 
@@ -263,7 +262,7 @@ def test_value_returned_through_a_one_line_function_stays_in_transit() -> None:
     assert stepper.transit == ("wrap", "(int *) 0x4052a0")
 
 
-def test_one_line_function_with_another_user_call_reports_unseen_code() -> None:
+def test_one_line_function_with_another_user_call_finishes_into_the_caller() -> None:
     twice_line = ONE["static int *twice(void) { make(); return make(); }"]
     session = ScriptedSession(
         [
@@ -274,8 +273,8 @@ def test_one_line_function_with_another_user_call_reports_unseen_code() -> None:
     )
     stepper = stepper_at(session, user("make", MAKE_END), source_text=ONE_LINERS)
     assert stepper.step(2)
-    assert stepper.unseen is not None
-    assert f"line {twice_line}" in stepper.unseen
+    assert stepper.location == user("main", 99)
+    assert session.sent == ["caller", "-exec-finish", "caller", "-exec-finish"]
 
 
 def test_one_line_function_returning_into_a_foreign_caller_steps_on() -> None:

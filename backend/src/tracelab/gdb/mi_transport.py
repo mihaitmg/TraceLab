@@ -93,6 +93,7 @@ class MiTransport:
         self._results: dict[int, MiResult] = {}
         self._stops: deque[dict[str, Any]] = deque()
         self.inferior_pid: int | None = None
+        self._threads_created = 0
         self._close_lock = threading.Lock()
         self._closed = False
 
@@ -241,10 +242,17 @@ class MiTransport:
             elif message == "thread-group-started" and isinstance(payload, dict):
                 with contextlib.suppress(KeyError, TypeError, ValueError):
                     self.inferior_pid = int(payload["pid"])
+            elif message == "thread-created":
+                self._threads_created += 1
         elif kind == "console" and self._pending and isinstance(payload, str):
             self._console.setdefault(self._pending[0], []).append(payload)
         elif kind in {"output", "target", "log"}:
             logger.debug("gdb %s: %s", kind, payload)
+
+    @property
+    def threads_spawned(self) -> bool:
+        """The inferior started a thread besides its main one (sticky)."""
+        return self._threads_created > 1
 
     # ------------------------------------------------------------- waiting
     def _tick(self, deadline: float, what: str) -> None:

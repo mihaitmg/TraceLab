@@ -149,6 +149,11 @@ class GdbSession:
     def inferior_pid(self) -> int | None:
         return self.transport.inferior_pid
 
+    @property
+    def threads_spawned(self) -> bool:
+        """The program started a second thread (GDB's ``=thread-created``)."""
+        return self.transport.threads_spawned
+
     # ------------------------------------------------------------- lifecycle
     def start(self) -> StopEvent:
         """Launch gdb, configure it, and run the inferior to the top of ``main``."""

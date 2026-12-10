@@ -154,6 +154,8 @@ class LeakDetector:
             self._last = stop
         if not heap.exact:
             return "untracked", [], []
+        if heap.roots_hidden_reason is not None:
+            return "inconclusive", [], []  # another thread or TLS may hold a pointer
         if heap.lagging:
             return "inconclusive", [], []  # an allocator call is still in progress
         if crawl is None or crawl.truncated:
@@ -361,7 +363,8 @@ class LeakDetector:
 
     # ------------------------------------------------------------------ end of trace
     def exit_report(self) -> HeapExitReport | None:
-        """Categorise the tracked blocks alive when ``main`` returned (``None``: inexact).
+        """Categorise the tracked blocks alive when ``main`` returned (``None``: inexact
+        ledger or hidden roots).
 
         Roots are the globals and statics only; contents are the last stop's decoded
         words plus fresh raw words of every tracked block they do not cover (see
@@ -369,7 +372,7 @@ class LeakDetector:
         scan fails or exceeds its budget.
         """
         heap = self.ins.heap
-        if not heap.exact:
+        if not heap.exact or heap.roots_hidden_reason is not None:
             return None
         live = live_blocks(heap)
         if not live:  # nothing to categorise: no read at all

@@ -162,14 +162,34 @@ def test_leak_patterns_into_mode(settings: Settings) -> None:
     assert {n.id for n in run.snapshots[-1].graph.nodes if n.status == "leaked"} == leaked
 
 
-def test_leak_patterns_over_mode_disables_leak_check(settings: Settings) -> None:
-    run = heap_trace("leak_patterns.c", settings, mode="over")
-    assert run.leaks == []
-    first = run.line("struct Node *list = make_node(1);")
-    (at,) = [s.step for s in run.snapshots if s.line == first]
-    after = [s for s in run.snapshots if s.step > at]
-    assert after
-    assert {run.heap(s).leak_check for s in after} == {"untracked"}
+def test_leak_patterns_over_mode_reports_the_same_leaks(settings: Settings) -> None:
+    """Frees inside stepped-over calls are journaled: ``over`` mode stays exact, and each
+    loss is reported on the ``main`` line whose call dropped the block."""
+    into = heap_trace("leak_patterns.c", settings)
+    over = heap_trace("leak_patterns.c", settings, mode="over")
+    assert over.completed.exit_code == 0
+    assert sorted(w.line for w in over.leaks) == sorted(w.line for w in into.leaks)
+    assert {w.leak_kind for w in over.leaks} == {"definite"}
+    assert {over.heap(s).leak_check for s in over.snapshots} == {"complete"}
+    assert over.heap(over.snapshots[-1]) == into.heap(into.snapshots[-1])
+    unstepped = {"blocks": {"__all__": {"allocation": {"step"}}}}  # fewer stops in over mode
+    assert over.exit_report().model_dump(exclude=unstepped) == into.exit_report().model_dump(
+        exclude=unstepped
+    )
+
+
+def test_over_mode_reports_leak_on_call_line(settings: Settings) -> None:
+    run = heap_trace("journal_over_mode.c", settings, mode="over")
+    assert run.completed.exit_code == 0
+    (leak,) = run.leaks
+    assert leak.line == run.line("helper();")
+    assert leak.leak_kind == "definite"
+    assert leak.allocation is not None
+    assert leak.allocation.line == run.line("int *lost = malloc")
+    assert {run.heap(s).leak_check for s in run.snapshots} == {"complete"}
+    stats = run.heap(run.snapshots[-1])
+    assert (stats.total_allocs, stats.total_frees) == (3, 2)
+    assert run.exit_report().lost_blocks == 1
 
 
 def test_truncated_graph_pauses_leak_check(settings: Settings) -> None:
@@ -198,10 +218,11 @@ def test_completed_event_has_no_exit_report_after_a_crash(settings: Settings) ->
     assert run.completed.heap_exit is None
 
 
-# --------------------------------------------------------------------------- untracked tables
-def test_blocks_held_by_untracked_tables_never_leak(settings: Settings) -> None:
-    """Helper-returned ``calloc`` tables (brk and mmap'd, local and global) stay untracked;
-    a tracked block they hold must never be reported lost after ``a = NULL;``."""
+# --------------------------------------------------------------------------- journaled tables
+def test_blocks_held_by_helper_tables_never_leak(settings: Settings) -> None:
+    """Helper-returned ``calloc`` tables (brk and mmap'd, local and global) are journaled
+    with their exact size; a block they hold must never be reported lost after
+    ``a = NULL;`` (``inconclusive`` is allowed where a table exceeds the scan budget)."""
     run = heap_trace("untracked_tables.c", settings)
     assert run.completed.exit_code == 0
     assert run.leaks == []
@@ -211,6 +232,11 @@ def test_blocks_held_by_untracked_tables_never_leak(settings: Settings) -> None:
     for snap in judged:
         assert run.heap(snap).leak_check in {"complete", "inconclusive"}
         assert run.heap(snap).leaked_blocks == 0
+        assert run.heap(snap).untracked_blocks == 0
+    last = run.heap(run.snapshots[-1])
+    assert (last.total_allocs, last.total_frees) == (8, 8)
+    assert last.live_bytes == 0
+    assert run.exit_report().lost_blocks == 0
 
 
 # --------------------------------------------------------------------------- one-line helpers
@@ -227,43 +253,76 @@ def test_one_line_helpers_neither_leak_nor_hide_later_calls(settings: Settings) 
     entered = {(s.call_stack[-1], s.line) for s in run.snapshots}
     assert ("release", run.line("free(node);")) in entered
     assert all(run.heap(s).leaked_blocks == 0 for s in run.snapshots)
-    assert run.heap(run.snapshots[-1]).leak_check == "complete"
+    assert {run.heap(s).leak_check for s in run.snapshots} == {"complete"}
 
 
-def test_one_line_function_with_a_second_user_call_disables_leak_check(settings: Settings) -> None:
-    """``touch(n)`` runs untraced once ``make_node`` returns into ``grab``'s only line."""
+def test_one_line_function_with_a_second_user_call_stays_exact(settings: Settings) -> None:
+    """``touch(n)`` runs untraced once ``make_node`` returns into ``grab``'s only line;
+    the journal still sees every allocation and free, so the leak check stays on."""
     run = heap_trace("one_line_repeat.c", settings)
     assert run.completed.exit_code == 0
     assert run.leaks == []
-    after = [s for s in run.snapshots if s.line == run.line("free(kept);")]
-    assert after
-    assert run.heap(after[0]).leak_check == "untracked"
+    assert {run.heap(s).leak_check for s in run.snapshots} == {"complete"}
+    assert run.exit_report().lost_blocks == 0
 
 
-# --------------------------------------------------------------------------- untraced releases
+# --------------------------------------------------------------------------- journaled releases
 @pytest.mark.parametrize(
-    ("name", "gate_line"),
+    ("name", "verdicts"),
     [
-        ("untraced_loop_frees.c", "for (int i = 0; i < 3; i++) free(bufs[i]);"),
-        ("untraced_loop_allocs.c", "for (i = 0; i < 3; i++) rows[i] = malloc(16);"),
-        ("untraced_reallocarray.c", "p = reallocarray(p, 100, sizeof *p);"),
-        ("untraced_getline.c", "getline(&line, &cap, f);"),
-        ("untraced_callback.c", "tdestroy(root, release);"),
-        ("untraced_thread.c", "pthread_create(&thread, NULL, worker, arg);"),
+        ("untraced_loop_frees.c", {"complete"}),
+        ("untraced_loop_allocs.c", {"complete"}),
+        ("untraced_reallocarray.c", {"complete"}),
+        ("untraced_getline.c", {"complete"}),
+        # The keys sit in libc's tsearch nodes, which no scan reads.
+        ("untraced_callback.c", {"complete", "inconclusive"}),
     ],
 )
-def test_frees_the_trace_cannot_see_disable_leak_check(
-    settings: Settings, name: str, gate_line: str
-) -> None:
-    """Each program releases tracked blocks out of sight (a one-line loop, a libc call
-    that reallocates, a callback or a thread). None may be reported leaked: from the
-    step after ``gate_line`` on, leak checks are off and no exit report is claimed."""
+def test_journal_keeps_ledger_exact(settings: Settings, name: str, verdicts: set[str]) -> None:
+    """Each program releases tracked blocks where no stop sees the call (a one-line loop,
+    a libc call that reallocates, a freeing callback). The journal records every one, so
+    leak checks stay on, nothing leaks and the exit report holds no live byte."""
     run = heap_trace(name, settings)
     assert run.completed.exit_code == 0
     assert run.leaks == []
-    gate = run.line(gate_line)
-    after = [s for i, s in enumerate(run.snapshots) if i and run.snapshots[i - 1].line == gate]
-    assert after, f"no stop after line {gate}"
-    assert run.heap(after[0]).leak_check == "untracked"
-    assert run.heap(run.snapshots[-1]).leak_check == "untracked"
+    unjudged = [(s.step, s.line, run.heap(s).leak_check) for s in run.snapshots]
+    assert [u for u in unjudged if u[2] not in verdicts] == []
+    last = run.heap(run.snapshots[-1])
+    assert last.live_bytes == 0
+    assert last.total_allocs == last.total_frees
+    report = run.exit_report()
+    assert report.lost_blocks == 0
+    assert report.still_reachable_bytes == 0
+
+
+def test_thread_spawn_hides_roots(settings: Settings) -> None:
+    """A worker thread holds (then frees) the only pointer to its block: accounting stays
+    exact, but from the ``pthread_create`` line on no verdict is claimed."""
+    run = heap_trace("untraced_thread.c", settings)
+    assert run.completed.exit_code == 0
+    assert run.leaks == []
+    spawn = run.line("pthread_create(&thread, NULL, worker, arg);")
+    first = next(i for i, s in enumerate(run.snapshots) if s.line == spawn)
+    assert {run.heap(s).leak_check for s in run.snapshots[: first + 1]} == {"complete"}
+    assert {run.heap(s).leak_check for s in run.snapshots[first + 1 :]} == {"inconclusive"}
+    last = run.heap(run.snapshots[-1])
+    assert (last.total_allocs, last.total_frees) == (2, 2)
+    assert (last.total_allocated_bytes, last.total_freed_bytes) == (8, 8)
+    assert last.live_bytes == 0
+    assert run.completed.heap_exit is None
+
+
+@pytest.mark.parametrize("mode", ["into", "over"])
+def test_thread_spawned_by_a_helper_hides_roots(settings: Settings, mode: TraceMode) -> None:
+    """In ``over`` mode no stepped line shows ``pthread_create``: GDB's thread notification
+    must still hide roots before ``value = NULL;`` leaves the worker the only pointer."""
+    run = heap_trace("journal_thread_helper.c", settings, mode=mode)
+    assert run.completed.exit_code == 0
+    assert run.leaks == []
+    drop = run.line("value = NULL;")
+    after = [s for i, s in enumerate(run.snapshots) if i and run.snapshots[i - 1].line == drop]
+    assert after
+    assert run.heap(after[0]).leak_check == "inconclusive"
+    last = run.heap(run.snapshots[-1])
+    assert (last.total_allocs, last.total_frees, last.live_bytes) == (1, 1, 0)
     assert run.completed.heap_exit is None

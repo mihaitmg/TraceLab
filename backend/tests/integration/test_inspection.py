@@ -30,6 +30,7 @@ from tracelab.inspect.context import StepFrame
 from tracelab.inspect.crawl_state import CrawlResult
 from tracelab.inspect.inferior_layout import InferiorLayout, probe_layout
 from tracelab.inspect.pointer_crawler import PointerCrawler
+from tracelab.sandbox.alloc_shim import SHIM_CACHE_DIR
 from tracelab.trace.engine import TraceEngine
 
 from .conftest import fixture_source
@@ -692,7 +693,7 @@ def test_closing_the_stream_early_tears_everything_down(settings: Settings) -> N
     assert engine.session is not None
     assert not engine.session.transport.alive
     # Only the lazily built allocator shim cache may stay (a per-process build artefact).
-    assert [p.name for p in settings.workspace_root.iterdir()] in ([], [".alloc-shim"])
+    assert [p.name for p in settings.workspace_root.iterdir()] in ([], [SHIM_CACHE_DIR])
 
 
 def test_cancel_event_stops_the_trace_silently(settings: Settings) -> None:

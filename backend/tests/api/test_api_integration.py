@@ -15,6 +15,7 @@ from starlette.websockets import WebSocketDisconnect
 
 from tracelab.api.app import create_app
 from tracelab.config import Settings
+from tracelab.sandbox.alloc_shim import SHIM_CACHE_DIR
 
 from .conftest import registry_of, wait_until
 
@@ -51,7 +52,8 @@ def client(tmp_path: Path) -> Iterator[TestClient]:
     with TestClient(create_app(settings)) as test_client:
         yield test_client
     assert wait_until(lambda: not _children()), f"leftover processes: {_children()}"
-    assert list((tmp_path / "workspace").glob("*")) == []
+    leftovers = [p.name for p in (tmp_path / "workspace").iterdir()]
+    assert leftovers in ([], [SHIM_CACHE_DIR])  # the dev shim cache outlives sessions
 
 
 def start(ws: WebSocketTestSession, fixture: str, **extra: object) -> None:

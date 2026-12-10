@@ -18,9 +18,9 @@ therefore finishes the frame and re-issues the step from the caller's line, unle
 the return address already starts a new line. When a user callee returns mid-way
 through a line that itself closes its function (a one-line function,
 ``{ return make(x); }``), that frame is finished too, so the value it returns stays
-observable and the caller's line is stepped in the caller's own mode; if that line could
-still run another user call, the step reports it in :attr:`Stepper.unseen`. No stop is
-ever reported mid-line.
+observable and the caller's line is stepped in the caller's own mode (another user call
+left on that line runs unstopped; the allocator journal still sees its heap effects).
+No stop is ever reported mid-line.
 """
 
 from __future__ import annotations
@@ -67,9 +67,6 @@ class Stepper:
         still in flight: the stop is the closing brace of the frame it returned into
         (``return f(x);``), so the value sits in the return register, shown by no
         variable."""
-        self.unseen: str | None = None
-        """Why user code may have run untraced during the last step (the heap ledger
-        cannot stay exact), or ``None``."""
 
     def is_user_location(self, loc: StopLocation | None) -> bool:
         if loc is None or loc.line <= 0:
@@ -97,7 +94,6 @@ class Stepper:
         origin = self.location
         self.scopes.mark_executed(depth, origin.line)
         self.transit = None
-        self.unseen = None
         returned: tuple[str, str] | None = None
 
         # ``anchor`` is the line being completed: a finish that lands back on it
@@ -135,11 +131,6 @@ class Stepper:
                     if outer is not None:
                         # A user callee returned into a line that closes its own
                         # function: finish that frame too, then step the caller's line.
-                        if self.source.may_repeat_user_call(anchor.line):
-                            self.unseen = (
-                                f"{anchor.func} line {anchor.line} may run another user call "
-                                "after a callee returned into it"
-                            )
                         stop = self.session.execute("-exec-finish")
                         returned = self._returned(anchor.func, stop)
                         anchor, command = outer, self._command(outer.line)

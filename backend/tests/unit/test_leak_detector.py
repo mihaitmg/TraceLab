@@ -440,6 +440,23 @@ def test_inexact_ledger_reports_untracked() -> None:
     assert h.block(A).state is BlockState.ALLOCATED
 
 
+def test_hidden_roots_report_inconclusive_and_no_exit_report() -> None:
+    """Another thread's stack may hold the only pointer: no verdict, accounting kept."""
+    h = Harness()
+    h.track(A)
+    h.ins.heap.hide_roots("pthread_create() started a thread at line 9")
+
+    report = h.stop(1, line=DROP)
+
+    assert report.stats.leak_check == "inconclusive"
+    assert report.warnings == []
+    assert report.stats.live_bytes == 16
+    assert h.evaluator.batches == []
+    assert h.evaluator.reads == []
+    assert h.block(A).state is BlockState.ALLOCATED
+    assert h.detector.exit_report() is None
+
+
 def test_hidden_stack_pointer_is_inconclusive() -> None:
     h = Harness()
     h.track(A)

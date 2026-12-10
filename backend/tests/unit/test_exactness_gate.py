@@ -1,4 +1,4 @@
-"""The heap ledger's exactness gate over source lines that may free or move blocks unseen."""
+"""The hidden-roots gate: journal-covered lines stay exact, threads hide stack roots."""
 
 from __future__ import annotations
 
@@ -22,10 +22,12 @@ SOURCE = """\
 #include <search.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <threads.h>
 static int cmp(const void *a, const void *b) { return *(const int *)a - *(const int *)b; }
 static void release(void *p) { free(p); }
 static void forward(void *p) { release(p); }
 static void *worker(void *arg) { free(arg); return NULL; }
+static int spawn(void *arg) { free(arg); return 0; }
 int main(void) {
     int *rows[3];
     int n = 0;
@@ -48,6 +50,8 @@ int main(void) {
     tdestroy(root, free);
     tdestroy(root, hook);
     pthread_create(&t, NULL, worker, line);
+    thrd_create(&t, spawn, line);
+    (*hook)(line);
     qsort(rows, 3, sizeof rows[0], cmp);
     printf("%d\\n", n);
     forward(line);
@@ -67,12 +71,12 @@ VARIABLES = {
 }
 
 
-def _gate(mode: TraceMode = "into") -> ExactnessGate:
-    source = CSourceIndex(SOURCE)
+def _gate(mode: TraceMode = "into", source: str = SOURCE) -> ExactnessGate:
+    index = CSourceIndex(source)
     ins = build_inspectors(
         Settings(workspace_root=Path("/nonexistent")),
-        source,
-        ScopeFilter(source),
+        index,
+        ScopeFilter(index),
         evaluator=None,  # type: ignore[arg-type]  # the gate sends no debugger command
         types=TypeResolver(lambda _: ""),
         mode=mode,
@@ -85,53 +89,91 @@ def _frame() -> FrameSnapshot:
     return FrameSnapshot(call_stack=("main",), variables=variables)
 
 
-def _reason(text: str, mode: TraceMode = "into") -> str | None:
-    gate = _gate(mode)
+def _check(text: str, mode: TraceMode = "into", source: str = SOURCE) -> ExactnessGate:
+    gate = _gate(mode, source)
     gate.check(LINES[text], _frame())
-    return gate.ins.heap.inexact_reason
-
-
-@pytest.mark.parametrize(
-    ("text", "expected"),
-    [
-        ("for (int i = 0; i < 3; i++) rows[i] = malloc(16);", "allocator calls run in a loop"),
-        ("for (int i = 0; i < 3; i++) free(rows[i]);", "allocator calls run in a loop"),
-        ("while (line) { free(line); line = NULL; }", "allocator calls run in a loop"),
-        ("line = reallocarray(line, 8, 2);", "realloc result not captured"),
-        ("getline(&line, &cap, stdin);", "getline() may replace the pointer in &line"),
-        ("tdestroy(root, release);", "tdestroy() may run release unseen"),
-        ("tdestroy(root, forward);", "tdestroy() may run forward unseen"),
-        ("tdestroy(root, free);", "tdestroy() may run free unseen"),
-        ("tdestroy(root, hook);", "tdestroy() may run the function in hook unseen"),
-        ("pthread_create(&t, NULL, worker, line);", "pthread_create() may run worker unseen"),
-    ],
-)
-def test_lines_that_may_release_blocks_unseen_make_the_ledger_inexact(
-    text: str, expected: str
-) -> None:
-    reason = _reason(text)
-    assert reason is not None
-    assert reason.startswith(expected)
-    assert reason.endswith(f"at line {LINES[text]}")
+    return gate
 
 
 @pytest.mark.parametrize(
     "text",
     [
-        "for (int i = 0; i < 3; i++) {",
+        "for (int i = 0; i < 3; i++) rows[i] = malloc(16);",
+        "for (int i = 0; i < 3; i++) free(rows[i]);",
+        "while (line) { free(line); line = NULL; }",
+        "line = reallocarray(line, 8, 2);",
+        "getline(&line, &cap, stdin);",
         'scanf("%d", &n);',
-        "n = strtol(line, &end, 10);",
+        "tdestroy(root, release);",
+        "tdestroy(root, forward);",
+        "tdestroy(root, free);",
+        "tdestroy(root, hook);",
         "qsort(rows, 3, sizeof rows[0], cmp);",
-        'printf("%d\\n", n);',
         "forward(line);",
     ],
 )
-def test_lines_whose_releases_are_observed_keep_the_ledger_exact(text: str) -> None:
-    assert _reason(text) is None
+def test_journal_covered_lines_keep_the_ledger_exact_and_roots_visible(text: str) -> None:
+    heap = _check(text).ins.heap
+    assert heap.exact
+    assert heap.roots_hidden_reason is None
 
 
-def test_releasing_functions_follow_user_calls_but_skip_comparators() -> None:
-    assert _gate().releasing == {"release", "forward", "worker"}
+def test_over_mode_user_call_no_longer_marks_inexact() -> None:
+    heap = _check("forward(line);", mode="over").ins.heap
+    assert heap.exact
+    assert heap.roots_hidden_reason is None
+
+
+def test_call_through_expression_no_longer_marks_inexact() -> None:
+    heap = _check("(*hook)(line);").ins.heap
+    assert heap.exact
+    assert heap.roots_hidden_reason is None
+
+
+@pytest.mark.parametrize(
+    ("text", "callee"),
+    [
+        ("pthread_create(&t, NULL, worker, line);", "pthread_create"),
+        ("thrd_create(&t, spawn, line);", "thrd_create"),
+    ],
+)
+def test_pthread_create_hides_roots_but_keeps_exact(text: str, callee: str) -> None:
+    heap = _check(text).ins.heap
+    assert heap.exact
+    first = f"{callee}() started a thread at line {LINES[text]}"
+    assert heap.roots_hidden_reason == first
+    heap.hide_roots("a later reason")
+    assert heap.roots_hidden_reason == first  # sticky: the first reason is kept
+
+
+def test_a_user_function_named_like_a_thread_call_hides_nothing() -> None:
+    source = SOURCE.replace(
+        "static void *worker",
+        "static int thrd_create(void *a, void *b, void *c) { return 0; }\nstatic void *worker",
+    )
+    lines = {t.strip(): n for n, t in enumerate(source.splitlines(), start=1)}
+    gate = _gate(source=source)
+    gate.check(lines["thrd_create(&t, spawn, line);"], _frame())
+    assert gate.ins.heap.roots_hidden_reason is None
+
+
+@pytest.mark.parametrize(
+    "declaration",
+    [
+        "static _Thread_local char *slot;",
+        "static __thread char *slot;",
+        "thread_local char *slot;",
+    ],
+)
+def test_thread_local_source_hides_roots_from_first_step(declaration: str) -> None:
+    gate = _gate(source=SOURCE.replace("int main(void) {", f"{declaration}\nint main(void) {{"))
+    assert gate.ins.heap.exact
+    assert gate.ins.heap.roots_hidden_reason == "the program declares thread-local variables"
+
+
+def test_thread_local_words_in_comments_or_strings_hide_nothing() -> None:
+    gate = _gate(source=SOURCE.replace("int main(void) {", "/* __thread */\nint main(void) {"))
+    assert gate.ins.heap.roots_hidden_reason is None
 
 
 def test_allocator_returning_a_live_tracked_block_makes_the_ledger_inexact() -> None:
