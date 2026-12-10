@@ -140,6 +140,24 @@ def step_leak_trace(base: str) -> None:
     print(f"ok  live leak on line {drop}, {exit_report['lost_bytes']} B lost at exit")
 
 
+def step_journal_trace(base: str) -> None:
+    """The allocator journal tracks libc-owned blocks (``strdup``) inside the image."""
+    messages = trace(base, "journal_library_retained.c")
+    snapshots = [m for m in messages if m["event"] == "snapshot"]
+    tracked = max(s["heap"]["live_blocks"] for s in snapshots)
+    check(tracked >= 1, "journal trace: the strdup block is never tracked")
+    leaks = [w for s in snapshots for w in s["memory_warnings"] if w["kind"] == "leak"]
+    check(not leaks, f"journal trace: {len(leaks)} leak warnings on library-held blocks")
+    checks = {s["heap"]["leak_check"] for s in snapshots}
+    check(checks == {"complete"}, f"journal trace: leak checks {checks}")
+    exit_report: dict[str, Any] | None = messages[-1].get("heap_exit")
+    if exit_report is None:
+        raise SmokeFailure("journal trace: no exit heap report")
+    kept = exit_report["still_reachable_blocks"]
+    check(kept == 6 and exit_report["lost_blocks"] == 0, f"journal trace: exit {exit_report}")
+    print(f"ok  allocator journal: {tracked} tracked blocks, {kept} held by libc at exit")
+
+
 def step_audit(base: str) -> None:
     code = (FIXTURES / "leak_and_uaf.c").read_text()
     result = http_json(f"{base}/api/audit", {"code": code})
@@ -213,6 +231,7 @@ def main() -> int:
         step_avl_trace(base)
         step_deterministic_addresses(base)
         step_leak_trace(base)
+        step_journal_trace(base)
         step_audit(base)
         if args.compose_file:
             step_shim_object(args.compose_file)
