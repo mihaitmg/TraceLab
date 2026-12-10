@@ -937,15 +937,25 @@ data are still keyed by `(source_file, line)` so multi-file support stays possib
   and reads it with bounded `pread`; a short read marks the journal lost.
   `journal_truncated.c` (the program then faults on its own write, which ends only its
   trace) and `journal_swapped_for_fifo.c` failed before the fix, as did three unit tests.
-- Verified (M15): `make ci` (ruff, `mypy --strict`, 1,047 backend tests at 94 % coverage;
+- Arm64 CI (M15). The first PR run failed only on the arm64 leg, which cannot run
+  locally. arm64 gcc evaluates call arguments left to right, so
+  `both(strdup("x"), make("third"))` ran `strdup` and then stepped into `make` while
+  the block sat in `main`'s temporaries only: a false leak that amd64's right-to-left
+  order hid. Blocks replayed at a stop deeper than the deepest frame it shares with the
+  previous stop were allocated on that frame's unfinished line, and now stay roots until
+  a stop returns there (`journal_library_arg_before_call.c` covers both argument orders
+  and still reports a dropped `strdup`; it failed on amd64 before the fix). The same run
+  showed that arm64 glibc's `crt1.o` defines a local `__wrap_main`, so the
+  uninstrumented-binary check now looks only for the shim's own wrappers.
+- Verified (M15): `make ci` (ruff, `mypy --strict`, 1,049 backend tests at 94 % coverage;
   ESLint, `tsc`, 750 Vitest tests in 82 files, the normal and demo Vite builds, no contract
-  drift, wire schema v5); `make docker-test` (907 unit tests in the image build, 128
+  drift, wire schema v5); `make docker-test` (908 unit tests in the image build, 129
   integration tests in the hardened sandbox; the preset regression is skipped there
   because the frontend presets are not in the image, and runs natively);
   `DOCKER_CONTEXT=default make docker-smoke TRACELAB_PORT=18080` (UI, AVL trace of 2,490
   steps, deterministic addresses, a live leak with 16 B lost at exit, the journal
   tracking a `strdup` block held by libc, an audit with 4 allocation sites, the prebuilt
   shim, hardening, no leftover processes); and the browser checks above. Every gate was
-  rerun after the final-review fix. The docker-test
+  rerun after the final-review and arm64 fixes. The docker-test
   gate caught two lazy-shim unit tests that read the image's `TRACELAB_ALLOC_SHIM_OBJECT`;
   they now pass `alloc_shim_object=None` explicitly.
