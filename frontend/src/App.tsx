@@ -12,8 +12,7 @@ import { DemoBadge } from "./features/demo/DemoBadge";
 import { loadDemoPreset } from "./features/demo/demoLoader";
 import { type ShortcutAction, useGlobalShortcuts } from "./features/controls/shortcuts";
 import { CodeEditor } from "./features/editor/CodeEditor";
-import { HeatModeToggle } from "./features/editor/HeatModeToggle";
-import { ReplayLock } from "./features/editor/ReplayLock";
+import { EditorCorner } from "./features/editor/EditorCorner";
 import { useEditorOverlays } from "./features/editor/useEditorOverlays";
 import { Inspector } from "./features/inspector/Inspector";
 import { IoDrawer } from "./features/io/IoDrawer";
@@ -183,11 +182,11 @@ export function App() {
               auditMarkers={auditMarkers}
               safetyMarkers={liveMarkers}
             />
-            <div className="absolute right-4 top-2 z-10">
-              <HeatModeToggle allocationsAvailable={allocationsAvailable} unavailableReason={heatReason} />
-            </div>
+            <EditorCorner
+              heat={{ allocationsAvailable, unavailableReason: heatReason }}
+              replay={hasTrace ? { live, onEdit: () => { traceStore.getState().reset(); } } : null}
+            />
             <MemoryWarningBanner />
-            {hasTrace && <ReplayLock live={live} onEdit={() => { traceStore.getState().reset(); }} />}
           </div>
           <IoDrawer />
         </section>
