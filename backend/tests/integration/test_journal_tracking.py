@@ -248,3 +248,10 @@ def test_presets_still_trace_cleanly(settings: Settings, preset: str) -> None:
     expected = sorted((kind, run.line(text)) for kind, text in PRESET_WARNINGS.get(preset, []))
     assert found == expected
     assert run.verdicts() <= {"complete", "inconclusive"}
+
+
+def test_uninitialised_stack_bytes_are_the_same_every_run(settings: Settings) -> None:
+    """The shim's constructor runs before ``main``: whatever it leaves on the stack must not
+    vary between runs (a ``struct stat`` would bring the journal file's timestamps)."""
+    outputs = {heap_trace("journal_uninitialised.c", settings).stdout for _ in range(3)}
+    assert len(outputs) == 1
