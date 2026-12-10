@@ -43,12 +43,12 @@ hijacking).
 **Trust boundaries.**
 
 ```text
- browser ──HTTP/WS (127.0.0.1)──▶ uvicorn + FastAPI (uid 1001) ──spawn──▶ gcc / gdb / valgrind
-                                     trusted code                           trusted binaries
-                                                                                 │ exec via prlimit
-                                                                                 ▼
-                                                                        submitted program
-                                                                        UNTRUSTED code
+ browser ──HTTP/WS (127.0.0.1)──▶ uvicorn + FastAPI (uid 10001) ──spawn──▶ gcc / gdb / valgrind
+                                     trusted code                            trusted binaries
+                                                                                  │ exec via prlimit
+                                                                                  ▼
+                                                                         submitted program
+                                                                         UNTRUSTED code
  ════════════════════════ container boundary: seccomp, no capabilities, read-only root ════
                                               host kernel
 ```
@@ -70,7 +70,7 @@ to loopback by default.
 | Time budgets | Compile 5 s, trace 60 s, single step 3 s, audit 8 s | Infinite loops, hangs, slow compiles |
 | Teardown | Process groups, SIGTERM then SIGKILL sweeps, `tini` as PID 1, workspace removal | Zombie or orphaned GDB, Valgrind and program processes; leftover files |
 | Filesystem | Read-only root; workspace tmpfs `nosuid,nodev` with a size cap; `/tmp` `noexec` | Tampering with the image, setuid binaries, device nodes, disk exhaustion |
-| Privileges | Non-root uid 1001, `cap_drop: ALL`, `no-new-privileges` | Privilege escalation inside the container |
+| Privileges | Non-root uid 10001, `cap_drop: ALL`, `no-new-privileges` | Privilege escalation inside the container |
 | Kernel attack surface | Docker's default seccomp allow-list plus one `personality` value | Dangerous syscalls (`mount`, `bpf`, `kexec_load`, module loading, …) |
 | Container resources | `pids_limit: 256`, 2 GiB memory without swap, 2 CPUs, `nofile` 4096 | Host-level exhaustion when everything else fails |
 
@@ -86,7 +86,7 @@ together form the sandbox. The same settings ship in the portable archive
   `libc6-dev`, `gdb`, `valgrind`, `libc6-dbg`), `python3`, `tini`, `util-linux`
   (`prlimit`), the locked virtualenv and the static frontend. No `uv`, `npm`, compilers
   for other languages, tests or dev tools.
-- **Non-root user.** `tracelab` (uid/gid 1001) has no home directory (`/nonexistent`) and
+- **Non-root user.** `tracelab` (uid/gid 10001) has no home directory (`/nonexistent`) and
   a `nologin` shell; `HOME=/tmp`. The image's `USER` is `tracelab:tracelab`.
 - **`tini -g` as PID 1.** It reaps orphaned processes (a crashed GDB's inferior, for
   example) and forwards signals to the whole process group, so container shutdown takes
@@ -109,7 +109,7 @@ together form the sandbox. The same settings ship in the portable archive
 | --- | --- | --- |
 | `ports` | `127.0.0.1:${TRACELAB_PORT:-8080}:8080` | Never listen on external interfaces |
 | `read_only` | `true` | The image (code, venv, toolchain) cannot be modified |
-| `tmpfs /sandbox/workspace` | `size=512m,mode=0770,uid=1001,gid=1001,exec,nosuid,nodev` | The only writable location where binaries may run; no setuid, no devices, size-capped |
+| `tmpfs /sandbox/workspace` | `size=512m,mode=0770,uid=10001,gid=10001,exec,nosuid,nodev` | The only writable location where binaries may run; no setuid, no devices, size-capped |
 | `tmpfs /tmp` | `size=64m,mode=1777,noexec,nosuid,nodev` | Scratch space that can never hold an executable |
 | `cap_drop` | `ALL` | No capabilities at all: no `CAP_SYS_PTRACE`, `CAP_NET_RAW`, `CAP_CHOWN`, … |
 | `security_opt` | `no-new-privileges:true`, `seccomp=./seccomp/tracelab.json` | Block setuid escalation; restrict syscalls |
@@ -235,7 +235,14 @@ depending on whether the code is trusted:
 `RLIMIT_NPROC` counts every task (thread) the UID owns, so the budget is computed as
 "tasks this UID owns right now, plus N" (`_uid_task_count()` scans `/proc`). A fork bomb
 in the program stops at its own budget, and `pids_limit: 256` stops the container as a
-whole. Limits applied from the parent are clamped to any lower hard limit already in
+whole. Inside a container, `/proc` lists only the container's tasks, while the kernel
+counts every task the UID owns on the host (Docker does not remap UIDs by default). A
+host account with the container's UID would therefore use up the "+ N" headroom unseen,
+and the program's `pthread_create` or `fork` would fail. The image runs as uid 10001 for
+that reason: GitHub's runner user (and the first desktop users) are uid 1000–1001, and
+the M15 arm64 CI leg failed thread tests while the image used 1001. If you run the image
+under a UID that host processes also use, raise `TRACELAB_INFERIOR_MAX_PROCS` or
+pick another UID. Limits applied from the parent are clamped to any lower hard limit already in
 place. All of them are configurable through the `TRACELAB_INFERIOR_*`,
 `TRACELAB_DEBUGGER_*` and `TRACELAB_VALGRIND_*` settings
 (`backend/src/tracelab/config.py`).
@@ -400,7 +407,7 @@ machine, with the port on loopback.
   open network connections. Where that matters, attach the service to a network without
   external egress (an `internal: true` Docker network behind a reverse proxy) or enforce
   an egress firewall on the host.
-- **No isolation between concurrent sessions.** All sessions run as uid 1001 in one
+- **No isolation between concurrent sessions.** All sessions run as uid 10001 in one
   container. A malicious program can signal processes of the same UID, `ptrace` them
   when the host's Yama `ptrace_scope` is 0, read other sessions' workspaces, fill the
   shared workspace tmpfs, or kill the server (`restart: unless-stopped` brings it back). For mutually untrusted
@@ -451,7 +458,7 @@ The controls are tested, not only configured:
   - a live leak: tracing `leak_and_uaf.c` reports one `leak` warning on the `kept = NULL;`
     line with `leak_check: "complete"`, and the exit report counts 16 lost bytes;
   - a Memcheck audit with an auxiliary stack and a non-empty allocation-sites table;
-  - the hardening: uid 1001, a write to the root filesystem fails, `CapEff` is all zeros,
+  - the hardening: uid 10001, a write to the root filesystem fails, `CapEff` is all zeros,
     `NoNewPrivs: 1`, `Seccomp: 2`, `setarch -R` succeeds (only the TraceLab profile allows
     it), and the bundled profile matches `docker/seccomp/tracelab.json`;
   - that no `gdb`, `valgrind`, `memcheck` or program process remains after the sessions

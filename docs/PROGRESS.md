@@ -947,6 +947,18 @@ data are still keyed by `(source_file, line)` so multi-file support stays possib
   and still reports a dropped `strdup`; it failed on amd64 before the fix). The same run
   showed that arm64 glibc's `crt1.o` defines a local `__wrap_main`, so the
   uninstrumented-binary check now looks only for the shim's own wrappers.
+- Container UID (M15). After that fix, the arm64 leg failed every thread test: workers
+  never ran (their frees were missing) and the shim thread fixture crashed in
+  `pthread_join`: `pthread_create` was failing (run as uid 1000, the hardened fixture
+  exits with its create-failed code). `RLIMIT_NPROC` is "tasks
+  this UID owns + 64", counted through `/proc`, which inside the container lists only the
+  container's tasks; the kernel counts the UID's tasks on the whole host, and GitHub's
+  `runner` user is uid 1001, the image's UID until then. Running the test image locally
+  as uid 1000 (about 1,400 host threads) reproduced the five failures, and uid 10001
+  passed them. The image now runs as uid/gid 10001 (Dockerfile, the compose tmpfs owner,
+  the smoke check, the docs), and the shim thread fixtures return 2 when
+  `pthread_create` fails instead of joining an unset thread. The bug predates M15; its
+  thread fixtures are the first to spawn enough threads to hit it.
 - Verified (M15): `make ci` (ruff, `mypy --strict`, 1,049 backend tests at 94 % coverage;
   ESLint, `tsc`, 750 Vitest tests in 82 files, the normal and demo Vite builds, no contract
   drift, wire schema v5); `make docker-test` (908 unit tests in the image build, 129

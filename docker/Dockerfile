@@ -45,8 +45,8 @@ RUN apt-get update \
         gcc libc6-dev gdb valgrind libc6-dbg \
         python3 tini util-linux ca-certificates \
     && rm -rf /var/lib/apt/lists/* \
-    && groupadd --gid 1001 tracelab \
-    && useradd --uid 1001 --gid 1001 --no-create-home --home-dir /nonexistent \
+    && groupadd --gid 10001 tracelab \
+    && useradd --uid 10001 --gid 10001 --no-create-home --home-dir /nonexistent \
         --shell /usr/sbin/nologin tracelab
 
 # ------------------------------------------------------------------ deps

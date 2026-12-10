@@ -183,7 +183,7 @@ def step_shim_object(compose_file: str) -> None:
 
 def step_hardening(compose_file: str) -> None:
     uid = compose(compose_file, "exec", "-T", SERVICE, "id", "-u")
-    check(uid.stdout.strip() == "1001", f"container runs as uid {uid.stdout.strip()!r}")
+    check(uid.stdout.strip() == "10001", f"container runs as uid {uid.stdout.strip()!r}")
     write = compose(compose_file, "exec", "-T", SERVICE, "sh", "-c", "touch /app/probe")
     check(write.returncode != 0, "root filesystem is writable")
     caps = compose(compose_file, "exec", "-T", SERVICE, "grep", "^CapEff", "/proc/self/status")
@@ -200,7 +200,7 @@ def step_hardening(compose_file: str) -> None:
     same = json.loads(bundled.stdout) == json.loads(SECCOMP_PROFILE.read_text())
     check(same, f"{BUNDLED_PROFILE} differs from docker/seccomp/tracelab.json")
     print(
-        "ok  hardening: uid 1001, read-only rootfs, no capabilities, no-new-privs, "
+        "ok  hardening: uid 10001, read-only rootfs, no capabilities, no-new-privs, "
         "TraceLab seccomp profile"
     )
 
