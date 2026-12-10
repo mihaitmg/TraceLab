@@ -255,3 +255,22 @@ def test_uninitialised_stack_bytes_are_the_same_every_run(settings: Settings) ->
     vary between runs (a ``struct stat`` would bring the journal file's timestamps)."""
     outputs = {heap_trace("journal_uninitialised.c", settings).stdout for _ in range(3)}
     assert len(outputs) == 1
+
+
+def test_program_truncating_the_journal_cannot_crash_the_backend(settings: Settings) -> None:
+    """A short journal is read with ``pread``, never through a mapping past its end (which
+    raised SIGBUS in the server process): the trace completes with leak checks off. The
+    program's own next journal write faults in its own process, which only ends its trace."""
+    run = heap_trace("journal_truncated.c", settings)
+    assert run.completed.signal == "SIGBUS"
+    assert "untracked" in run.verdicts()
+    assert not run.leaks
+
+
+def test_program_swapping_the_journal_path_cannot_block_the_backend(settings: Settings) -> None:
+    """The backend opens the journal before the program runs and keeps that descriptor, so
+    a FIFO left at its path is never opened (which blocked the trace forever)."""
+    run = heap_trace("journal_swapped_for_fifo.c", settings)
+    assert run.completed.exit_code == 0
+    assert run.verdicts() == {"complete"}
+    assert run.heap(run.snapshots[-1]).total_allocs == 1

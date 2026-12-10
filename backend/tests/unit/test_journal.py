@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import struct
 from pathlib import Path
 
@@ -191,3 +192,43 @@ def test_call_in_flight_at_a_stop_is_reported(tmp_path: Path) -> None:
         assert reader.read_new().in_flight
         _set(path, _INFLIGHT_OFFSET, "<I", 0)
         assert not reader.read_new().in_flight
+
+
+def test_journal_truncated_under_the_reader_is_corrupt_not_a_crash(tmp_path: Path) -> None:
+    """The traced program can open its journal: shrinking it must never fault the reader."""
+    path = _journal(tmp_path)
+    _reserve(path, 1)
+    _write(path, 0)
+    with JournalReader(path) as reader:
+        assert len(reader.read_new().events) == 1
+        _reserve(path, 2)
+        _write(path, 1)
+        os.truncate(path, 0)
+        assert reader.read_new().corrupt is not None
+
+
+def test_journal_path_swapped_after_open_is_never_reopened(tmp_path: Path) -> None:
+    """The descriptor opened before the program ran is the only one ever read: a FIFO (or
+    any other file) put at the path later is ignored instead of blocking the reader."""
+    path = _journal(tmp_path)
+    _reserve(path, 1)
+    _write(path, 0)
+    with JournalReader(path) as reader:
+        replaced = tmp_path / "original"
+        path.rename(replaced)
+        os.mkfifo(path)
+        batch = reader.read_new()
+        assert batch.corrupt is None
+        assert len(batch.events) == 1
+
+
+def test_journal_that_is_not_a_regular_file_is_corrupt(tmp_path: Path) -> None:
+    target = _journal(tmp_path)
+    link = tmp_path / "link.journal"
+    link.symlink_to(target)
+    with JournalReader(link) as reader:
+        assert reader.read_new().corrupt is not None
+    fifo = tmp_path / "fifo.journal"
+    os.mkfifo(fifo)
+    with JournalReader(fifo) as reader:
+        assert reader.read_new().corrupt is not None
