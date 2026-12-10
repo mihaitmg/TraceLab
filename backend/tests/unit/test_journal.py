@@ -87,6 +87,7 @@ def test_read_new_returns_committed_records_in_slot_order_once(tmp_path: Path) -
         assert batch.attached
         assert batch.lost == LostFlag(0)
         assert batch.corrupt is None
+        assert not batch.stalled
         assert reader.read_new().events == ()
 
 
@@ -97,7 +98,9 @@ def test_read_new_stops_at_first_uncommitted_record(tmp_path: Path) -> None:
     _write(path, 2, size=3)
     _reserve(path, 3)
     with JournalReader(path) as reader:
-        assert [e.size for e in reader.read_new().events] == [1]
+        first = reader.read_new()
+        assert [e.size for e in first.events] == [1]
+        assert first.stalled
         _write(path, 1, size=2)
         assert [e.size for e in reader.read_new().events] == [2, 3]
 

@@ -7,7 +7,7 @@ carries what is specific to one stop of the program.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from typing import Protocol
 
@@ -21,6 +21,7 @@ from tracelab.config import Settings
 from tracelab.contracts.protocol import TraceMode
 from tracelab.dwarf.type_resolver import TypeResolver
 from tracelab.heap.address_space import is_valid_heap_or_data_address
+from tracelab.heap.journal import JournalBatch
 from tracelab.heap.lifecycle import HeapLedger
 
 
@@ -34,6 +35,16 @@ class Evaluator(Protocol):
     def read_memory_many(
         self, ranges: Sequence[tuple[int, int]]
     ) -> dict[tuple[int, int], bytes | None]: ...
+
+
+class JournalSource(Protocol):
+    """The allocator journal records committed since the previous read."""
+
+    def read_new(self) -> JournalBatch: ...
+
+
+def no_line(_address: int) -> int | None:
+    return None
 
 
 @dataclass(slots=True)
@@ -74,6 +85,10 @@ class Inspectors:
     bounds: BufferBoundsInferer
     matrices: MatrixAccessResolver
     trace_mode: TraceMode = "into"
+    journal: JournalSource | None = None
+    """The allocator journal (``None``: the binary is not instrumented)."""
+    lines: Callable[[int], int | None] = no_line
+    """Source line of the call returning to an address (allocation sites)."""
     containers: ContainerRegistry = field(default_factory=ContainerRegistry)
     stack_addresses: dict[tuple[int, str, str], str] = field(default_factory=dict)
     """``(absolute depth, function, array) -> &array[0]`` captured while the frame was the leaf."""
@@ -86,5 +101,3 @@ class Inspectors:
 class StepFrame:
     ctx: StopContext
     step: int
-    prev_line_text: str = ""
-    """Source text of the line that executed just before this stop."""

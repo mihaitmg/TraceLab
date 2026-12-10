@@ -6,7 +6,7 @@ from collections.abc import Callable
 import pytest
 
 from tracelab.contracts.snapshot import AllocationSite, LeakSite
-from tracelab.heap.lifecycle import BlockState, HeapLedger, assigns_allocation
+from tracelab.heap.lifecycle import BlockState, HeapLedger
 from tracelab.heap.tcache import looks_tcache_poisoned
 
 ADDR = "0x4052a0"
@@ -53,35 +53,34 @@ def test_free_of_unknown_address_creates_freed_block() -> None:
     assert ledger.mark_freed("0x0", step=2) is None
 
 
-def test_reallocation_on_previous_line_starts_new_lifecycle() -> None:
+def test_allocation_at_a_freed_address_starts_new_lifecycle() -> None:
     ledger = HeapLedger()
     ledger.ensure(ADDR, "struct Item", step=1)
     ledger.mark_freed(ADDR, step=2)
-    assert not ledger.revive_if_reallocated(ADDR, "p", "struct Item", 3, "p->next = q;")
-    assert ledger.revive_if_reallocated(
-        ADDR, "main#0:p", "struct Item", 3, "Item *p = (Item *)malloc(sizeof(Item));"
-    )
+    ledger.record_allocation(ADDR, 24, _site(24, 3))
     block = ledger.get(ADDR)
     assert block is not None
     assert block.state is BlockState.ALLOCATED
     assert block.allocated_at_step == 3
     assert not block.observed_clean
+    assert ledger.exact
 
 
-@pytest.mark.parametrize(
-    ("line", "lvalue", "expected"),
-    [
-        ("n = malloc(sizeof *n);", "n", True),
-        ("Node *n = (Node *)calloc(1, sizeof(Node));", "n", True),
-        ("g->adj[i] = malloc(4 * sizeof(int));", "g->adj", True),
-        ("list->head = realloc(list->head, 8);", "list->head", True),
-        ("n == malloc(4);", "n", False),
-        ("m = xmalloc(4);", "m", False),
-        ("other = malloc(4);", "n", False),
-    ],
-)
-def test_assigns_allocation(line: str, lvalue: str, expected: bool) -> None:
-    assert assigns_allocation(line, lvalue) is expected
+def test_journaled_free_without_a_name_is_via_free_not_tcache() -> None:
+    ledger = HeapLedger()
+    ledger.record_allocation(ADDR, 16, _site(16))
+    block = ledger.mark_freed(ADDR, step=2, via="free")
+    assert block is not None
+    assert block.freed_by_expr is None
+    assert block.freed_via == "free"
+
+
+def test_zero_byte_block_is_tracked_and_counted() -> None:
+    ledger = HeapLedger()
+    ledger.record_allocation(ADDR, 0, _site(0))
+    stats = ledger.stats("complete")
+    assert (stats.live_blocks, stats.live_bytes, stats.total_allocs) == (1, 0, 1)
+    assert ledger.proven_size(ADDR) == 0
 
 
 def test_orphan_retention_window() -> None:

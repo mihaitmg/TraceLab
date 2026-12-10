@@ -7,9 +7,8 @@
   pointer still references it (``[FREED · DANGLING]``).
 * A freed block that nothing references any more, on a later step, is ``PURGED``:
   it is no longer drawn but is remembered so stale addresses are not re-read.
-* A freed or purged address that a pointer receives from ``malloc`` /
-  ``calloc`` / ``realloc`` on the line that just executed starts a new
-  ``ALLOCATED`` lifecycle (allocator address reuse).
+* A freed or purged address an allocator hands out again (the allocator journal
+  records it) starts a new ``ALLOCATED`` lifecycle (allocator address reuse).
 
 Allocated blocks no longer reached from any root are kept on the canvas for a
 few steps (function epilogues briefly drop the only reference) and then simply
@@ -18,18 +17,17 @@ stop being crawled.
 The ledger is also the single owner of proven block sizes, allocation sites and
 the heap counters (:class:`~tracelab.heap.accounting.HeapCounters`). A block is
 *tracked* once :meth:`HeapLedger.record_allocation` saw the size an allocator was
-asked for; a block the crawler merely reached is *untracked*: it is drawn, never
-counted in bytes. ``LEAKED`` is a terminal state set by the leak detector; the
-only way out is an observed ``free()``, which proves that verdict wrong.
+asked for (the allocator journal reports every allocation the user's code makes); a
+block the crawler merely reached is *untracked*: it is drawn, never counted in bytes.
+``LEAKED`` is a terminal state set by the leak detector; the only way out is an
+observed ``free()``, which proves that verdict wrong.
 """
 
 from __future__ import annotations
 
 import logging
-import re
 from dataclasses import dataclass, field
 from enum import StrEnum
-from functools import lru_cache
 from typing import Any
 
 from tracelab.analysis.c_lexicon import leaf_name
@@ -99,25 +97,14 @@ class HeapBlock:
         return "free" if self.freed_by_expr else "tcache"
 
 
-@lru_cache(maxsize=1024)
-def _allocation_re(lvalue_leaf: str) -> re.Pattern[str]:
-    esc = re.escape(lvalue_leaf)
-    return re.compile(
-        rf"\b{esc}\s*(?:\[[^\]]*\]\s*)*=(?!=)\s*(?:\([^()]*\)\s*)?(?:malloc|calloc|realloc)\s*\("
-    )
-
-
-def assigns_allocation(line_text: str, lvalue: str) -> bool:
-    """True when ``line_text`` stores an allocator result into ``lvalue``'s leaf."""
-    leaf = leaf_name(lvalue)
-    return bool(leaf and line_text and _allocation_re(leaf).search(line_text))
-
-
 class HeapLedger:
     def __init__(self) -> None:
         self._blocks: dict[str, HeapBlock] = {}
         self._counters = HeapCounters()
         self._inexact_reason: str | None = None
+        self.lagging = False
+        """At this stop an allocator call is still in progress (a signal handler or library
+        callback interrupted it): the ledger may lag the heap until it returns."""
 
     # ------------------------------------------------------------------ queries
     def get(self, address: str) -> HeapBlock | None:
@@ -273,15 +260,6 @@ class HeapLedger:
         block.state = BlockState.LEAKED
         block.leak = site
         block.holder = site.holder
-
-    def revive_if_reallocated(
-        self, address: str, lvalue: str, type_name: str, step: int, prev_line_text: str
-    ) -> bool:
-        """Reallocate a released block when the line just executed allocated into ``lvalue``."""
-        if not self.is_released(address) or not assigns_allocation(prev_line_text, lvalue):
-            return False
-        self.reallocate(address, type_name, step)
-        return True
 
     def mark_freed(
         self,

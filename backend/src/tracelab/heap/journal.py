@@ -97,6 +97,8 @@ class JournalBatch:
     in_flight: bool = False
     """A wrapper call was between entry and return at this stop (a signal handler or
     a library callback interrupted it): the ledger may lag the real heap."""
+    stalled: bool = False
+    """A reserved record is not committed yet (its thread halted mid-write)."""
 
 
 def create_journal(path: Path, capacity: int) -> None:
@@ -182,10 +184,15 @@ class JournalReader:
                 )
             )
             self._next += 1
-        return self._batch(tuple(events), bool(attached), lost)
+        return self._batch(tuple(events), bool(attached), lost, stalled=self._next < end)
 
     def _batch(
-        self, events: tuple[JournalEvent, ...], attached: bool, lost: LostFlag
+        self,
+        events: tuple[JournalEvent, ...],
+        attached: bool,
+        lost: LostFlag,
+        *,
+        stalled: bool = False,
     ) -> JournalBatch:
         return JournalBatch(
             events=events,
@@ -193,6 +200,7 @@ class JournalReader:
             lost=lost,
             corrupt=self._corrupt,
             in_flight=self._in_flight,
+            stalled=stalled,
         )
 
     def _open(self) -> mmap.mmap | None:

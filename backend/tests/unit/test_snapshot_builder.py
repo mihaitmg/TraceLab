@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import logging
 from collections.abc import Iterable, Sequence
 from pathlib import Path
 from typing import Literal
@@ -26,6 +25,7 @@ from tracelab.dwarf.type_resolver import TypeResolver
 from tracelab.gdb.errors import TraceCancelled
 from tracelab.gdb.frames import FrameSnapshot
 from tracelab.gdb.session import StopLocation
+from tracelab.heap.journal import EventKind, JournalBatch, JournalEvent, LostFlag
 from tracelab.inspect.context import StepFrame
 from tracelab.inspect.leak_detector import LeakReport, PreviousStop
 from tracelab.inspect.leak_evidence import StopEvidence
@@ -83,7 +83,23 @@ class FakeEvaluator:
         return dict.fromkeys(ranges)
 
 
-def _builder(mode: TraceMode = "into") -> tuple[SnapshotBuilder, FakeEvaluator]:
+class QuietJournal:
+    """An attached allocator journal; tests queue the events of the next read."""
+
+    def __init__(self) -> None:
+        self.pending: list[JournalEvent] = []
+
+    def read_new(self) -> JournalBatch:
+        events, self.pending = tuple(self.pending), []
+        return JournalBatch(events=events, attached=True, lost=LostFlag(0), corrupt=None)
+
+
+_DEFAULT = QuietJournal()
+
+
+def _builder(
+    mode: TraceMode = "into", journal: QuietJournal | None = _DEFAULT
+) -> tuple[SnapshotBuilder, FakeEvaluator]:
     source = CSourceIndex(SOURCE)
     evaluator = FakeEvaluator()
     ins = build_inspectors(
@@ -93,6 +109,7 @@ def _builder(mode: TraceMode = "into") -> tuple[SnapshotBuilder, FakeEvaluator]:
         evaluator,
         TypeResolver(lambda _: ""),
         mode=mode,
+        journal=QuietJournal() if journal is _DEFAULT else journal,
     )
     return SnapshotBuilder(ins), evaluator
 
@@ -147,39 +164,47 @@ def test_captured_realloc_and_plain_free_keep_the_ledger_exact() -> None:
     assert _step_over(builder, "free(p);") is None
 
 
-# --------------------------------------------------------------------------- free tracking
-def test_free_argument_without_a_value_makes_the_ledger_inexact() -> None:
-    builder, _ = _builder()
-    builder.record_pending_frees(LINES["free(p);"], 2)
-    assert builder.ins.heap.inexact_reason == "free() argument not evaluated: p"
-
-
-def test_free_argument_evaluation_failure_is_logged_and_makes_the_ledger_inexact(
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    builder, evaluator = _builder()
-    evaluator.error = RuntimeError("mi transport hiccup")
-    with caplog.at_level(logging.WARNING, logger="tracelab.inspect.snapshot_builder"):
-        builder.record_pending_frees(LINES["free(p);"], 2)
-    assert builder.ins.heap.inexact_reason == "free() argument not evaluated: p"
-    assert any("cannot evaluate free() arguments" in r.message for r in caplog.records)
-
-
-def test_free_argument_evaluation_abort_propagates() -> None:
-    builder, evaluator = _builder()
-    evaluator.error = TraceCancelled("client went away")
-    with pytest.raises(TraceCancelled):
-        builder.record_pending_frees(LINES["free(p);"], 2)
-    assert builder.ins.heap.exact
-
-
-def test_evaluated_free_argument_marks_the_block_freed() -> None:
-    builder, evaluator = _builder()
-    builder.ins.heap.ensure(BLOCK, "int", 1)
-    evaluator.values["p"] = f"(int *) {BLOCK}"
-    builder.record_pending_frees(LINES["free(p);"], 2)
+# --------------------------------------------------------------------------- journal replay
+def test_journaled_free_marks_the_block_freed_without_any_evaluation() -> None:
+    journal = QuietJournal()
+    builder, evaluator = _builder(journal=journal)
+    site = AllocationSite(line=6, function="main", size=4, step=1)
+    builder.ins.heap.record_allocation(BLOCK, 4, site)
+    _stop_at(builder, "free(p);", step=1)
+    journal.pending = [
+        JournalEvent(
+            kind=EventKind.FREE, failed=False, result=0, arg=int(BLOCK, 16), size=0, caller=0
+        )
+    ]
+    _stop_at(builder, "return 0;", step=2)
     assert builder.ins.heap.is_released(BLOCK)
     assert builder.ins.heap.exact
+    assert "p" not in evaluator.sent  # the free() argument is never evaluated
+
+
+def test_uninstrumented_trace_reports_untracked() -> None:
+    builder, _ = _builder(journal=None)
+    snap = _stop_at(builder, "drop(p);")
+    assert snap.heap is not None
+    assert snap.heap.leak_check == "untracked"
+    assert builder.ins.heap.inexact_reason == "allocation journal unavailable"
+
+
+def test_exit_report_drains_the_journal_first() -> None:
+    journal = QuietJournal()
+    builder, _ = _builder(journal=journal)
+    builder.ins.heap.record_allocation(
+        BLOCK, 16, AllocationSite(line=6, function="main", size=16, step=1)
+    )
+    journal.pending = [
+        JournalEvent(
+            kind=EventKind.FREE, failed=False, result=0, arg=int(BLOCK, 16), size=0, caller=0
+        )
+    ]
+    report = builder.exit_report(step=3)
+    assert report is not None
+    assert report.lost_blocks == 0
+    assert builder.ins.heap.is_released(BLOCK)
 
 
 # --------------------------------------------------------------------------- leak pass
@@ -235,7 +260,7 @@ def test_exit_report_without_live_blocks_reads_nothing() -> None:
     site = AllocationSite(line=6, function="main", size=16, step=1)
     builder.ins.heap.record_allocation(BLOCK, 16, site)
     builder.ins.heap.mark_leaked(BLOCK, LeakSite(line=7, function="main", step=2, kind="definite"))
-    report = builder.exit_report()
+    report = builder.exit_report(step=3)
     assert report is not None
     assert (report.lost_bytes, report.lost_blocks, report.still_reachable_blocks) == (16, 1, 0)
     assert (evaluator.sent, evaluator.reads) == ([], [])
@@ -244,7 +269,7 @@ def test_exit_report_without_live_blocks_reads_nothing() -> None:
 def test_exit_report_needs_an_exact_ledger() -> None:
     builder, _ = _builder()
     builder.ins.heap.mark_inexact("test")
-    assert builder.exit_report() is None
+    assert builder.exit_report(step=3) is None
 
 
 # --------------------------------------------------------------------------- leaked cards

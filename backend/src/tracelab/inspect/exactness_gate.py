@@ -64,10 +64,6 @@ class ExactnessGate:
             self._releasing = releasing_functions(bodies)
         return self._releasing
 
-    def captures_allocations(self, line: int) -> bool:
-        """``line``'s allocations run once: their sizes and results can be captured."""
-        return not repeats_heap_calls(self.ins.source.clean_line(line))
-
     def check(self, line: int, frame: FrameSnapshot) -> None:
         """Mark the ledger inexact when stepping over ``line`` may release blocks unseen."""
         reason = self._reason(line, frame)
