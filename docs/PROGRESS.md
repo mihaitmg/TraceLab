@@ -1,7 +1,7 @@
 # TraceLab Rebuild — Progress Log
 
-**Status: rebuild complete (M0–M12.1), M13, M13.2, M13.5 and M14 done; M15–M16 planned.**
-Every milestone from M0 to M14 is done and verified; the locked roadmap for what follows is
+**Status: rebuild complete (M0–M12.1), M13, M13.2, M13.5, M14 and M15 done; M15.5–M16 planned.**
+Every milestone from M0 to M15 is done and verified; the locked roadmap for what follows is
 [below](#roadmap).
 The user-facing documentation is [README.md](../README.md), [architecture.md](architecture.md)
 and [security.md](security.md); this log keeps the engineering notes behind each decision.
@@ -33,7 +33,8 @@ and [security.md](security.md); this log keeps the engineering notes behind each
 | M13.2 | C IntelliSense (frontend only, wire schema unchanged): offline scope-aware completions for members, locals, user symbols, a 447-symbol libc catalog (ISO C99/C11, POSIX `<strings.h>` and string/I/O extensions), keywords, snippets, directives and headers; signature help; static declaration hovers behind runtime values | ✅ |
 | M13.5 | Static demo for GitHub Pages (wire schema unchanged): a `VITE_DEMO_MODE` build under a configurable base path that replays committed, engine-generated recordings of every preset through the M13 import path, with every backend action disabled and explained; a multi-structure showcase preset (graph, freed queue nodes, DP matrix, recursion) proven by trace and Memcheck tests; a deterministic recording generator; a Pages workflow | ✅ |
 | M14 | Live leak detection & heap accounting (wire schema v5): a `leak` warning on the line that drops the last reference to a tracked block, leaked cards, per-step `HeapStats` with a timeline heap strip and readout, a Memcheck-style exit report, Valgrind aux stacks, a Callgrind reader and an allocation-sites table with an editor *Allocations* heat, v4 recordings upgraded on import | ✅ |
-| M15 | In-GDB Python extension & recording windows (wire schema v6) | ⏳ |
+| M15 | Exact allocation tracking (wire schema v5): a link-time allocator journal shim records every allocation, free and ownership-transfer call the user's code makes with its exact size and site line, read at each stop with no GDB round trip; M14's syntactic capture and line-level exactness gates removed; blocks a library may retain pinned, threads and thread-locals give sticky `inconclusive` | ✅ |
+| M15.5 | In-GDB Python extension & recording windows (wire schema v6) | ⏳ |
 | M16 | Callgrind deterministic profiler | ⏳ |
 
 ## Roadmap
@@ -45,7 +46,10 @@ M13.2's in [§5.9](architecture.md#59-c-intellisense), M13.5's in
 [§5.10](architecture.md#510-static-demo-mode), M14's in
 [§3.8](architecture.md#38-heap-lifecycle), [§3.10](architecture.md#310-live-leak-detection),
 [§3.11](architecture.md#311-valgrind-memcheck-pipeline) and [§4](architecture.md#4-wire-contract-v5),
-and their decisions in the engineering notes below.
+M15's in [§3.3](architecture.md#33-execution-pipeline), [§3.8](architecture.md#38-heap-lifecycle)
+and [§3.10](architecture.md#310-live-leak-detection), and their decisions in the
+engineering notes below. On 2026-12-10 M15 was re-scoped to the allocator journal alone
+(wire schema v5); the In-GDB Python extension and recording windows moved to M15.5.
 
 **M13 — Debugger-grade editor & navigation** (frontend only, no schema change)
 
@@ -89,16 +93,29 @@ preset with the real engine, and a Pages workflow that forks can reuse as is.
   audit already writes.
 - Valgrind auxiliary stacks (`allocated at` / `freed at`) parsed into frames.
 - Out-of-bounds verdicts stay strictly on *proven* sizes: glibc chunk-header usable sizes
-  are **not** used. Exact sizes for blocks allocated before a recording window arrive in
-  M15 through silent allocator breakpoints.
+  are **not** used. Exact sizes come from M15's allocator journal.
 
-**M15 — In-GDB Python extension & recording windows** (wire schema v6)
+**M15 — Exact allocation tracking** ✅ (done; wire schema v5)
+
+- A small C shim linked into trace binaries with `-Wl,--wrap` (never into the Memcheck
+  binary) journals the user's allocator and ownership-transfer calls into a presized,
+  `MAP_SHARED` file; the backend replays it at each stop through its own read-only
+  `mmap`, with zero MI commands.
+- Exact requested sizes and call-site lines for every block the user's code allocates,
+  including `strdup`, `getline`, `asprintf`, `realpath`, `return malloc(...)` and
+  allocations passed as arguments; libc-internal allocations are never seen.
+- M14's syntactic capture (`AllocationTracker`, `record_pending_frees`) and its
+  line-level exactness gates are removed; blocks a library may retain are pinned, and
+  threads or thread-locals make leak checks `inconclusive` instead of off.
+
+**M15.5 — In-GDB Python extension & recording windows** (wire schema v6)
 
 - A stdlib-only `gdb.MICommand` extension driven through the existing tokenized MI
   transport: caller-frame variables without `--frame N`, a one-call pointer crawl,
   typed struct fields.
-- Server-side recording windows: run natively to a breakpoint, then record, with a
-  silent `malloc` / `calloc` / `realloc` / `free` journal keeping the heap ledger exact.
+- Server-side recording windows: run natively to a breakpoint, then record; the M15
+  journal already keeps the heap ledger exact for allocations made before the window
+  (its records are replayed at the first recorded stop).
 - `union` and bitfield support, `*(p + i)` accesses in `memory_access.py`.
 - A unified byte view (struct layout, padding, raw bytes) delivered once per type through
   a session-scoped `session` event.
@@ -122,7 +139,8 @@ data are still keyed by `(source_file, line)` so multi-file support stays possib
 - A one-line infinite loop (`for (;;) n++;`) never completes an `-exec-next`; it surfaces as
   the step inactivity timeout rather than the step budget.
 - `ScopeFilter.sync_call_stack()` runs once per user-visible stop (in `FrameInspector.collect`).
-  `TraceEngine` calls `SnapshotBuilder.record_pending_frees()` before `Stepper.step()`.
+  `TraceEngine` calls `SnapshotBuilder.record_pending_accesses()` before `Stepper.step()`;
+  frees are replayed from the allocator journal at the next stop (M15).
 - `TraceEngine.run()` is a synchronous generator. Closing it early (client disconnect)
   kills GDB and the inferior and removes the workspace; setting `cancel_event` makes the
   stream end silently. M6 must drive it from a worker thread and close it on disconnect.
@@ -832,3 +850,91 @@ data are still keyed by `(source_file, line)` so multi-file support stays possib
   with 16 B lost at exit, an audit with aux stacks and 4 allocation sites, hardening, no
   leftover processes); `make fe-build-demo` under `/TraceLab/`; regenerated demo
   recordings identical after the final-review fixes; and the browser checks above.
+- Exact allocation tracking (M15). The design was fixed up front as five decisions. D1:
+  capture through a link-time `-Wl,--wrap` shim rather than `LD_PRELOAD` (which sees
+  libc's own allocations and needs caller classification) or silent GDB breakpoints
+  (two ptrace stops and MI round trips per call); the linker redirects only the user's
+  object file, so the user/libc split is free and exact. D2: journal ABI v1, a 64-byte
+  header plus 40-byte records in a `MAP_SHARED` file the backend presizes (the program
+  never grows it), one process-wide spinlock for causal order across threads, `free`
+  recorded before the real call, a commit word stored last so a thread halted mid-write
+  is read at the next stop, and `lost` bits for overflow, re-entrant calls, allocations
+  before attach and forked children. D3: `HeapLedger.exact` now means "journal attached,
+  nothing lost"; reachability uncertainty is separate and sticky (`roots_hidden_reason`,
+  `inconclusive`), and blocks a library may retain are pinned. D4: site lines from the
+  wrapper's return address and one lazy `-symbol-list-lines` per session (line 0 when
+  libc ran the call). D5: wire schema stays v5; no contract changed.
+- Open questions (M15), answered on 2026-12-10: M15 is the journal alone on v5, and the
+  In-GDB Python extension and recording windows move to M15.5 (Callgrind stays M16); no
+  `AllocationSite.via` field (it would need v6); a sticky `inconclusive` from
+  `pthread_create` on, rather than inspecting every thread's frames; dev builds the shim
+  lazily under `<workspace_root>/.alloc-shim/` while the image ships a read-only
+  prebuilt object per architecture; the implementation plan stays local.
+- Ownership-transfer sizes (M15) are exact by contract, never read from glibc chunk
+  headers: `strlen(result) + 1` for `strdup` / `strndup` / `realpath`, the return value
+  + 1 for `asprintf` / `vasprintf`, the new `*n` for `getline` / `getdelim`. A changed
+  `*lineptr` is a realloc (one free plus one allocation, as Memcheck counts it). These
+  wrappers do not hold the journal lock across the real call (blocking input under a
+  spinlock could deadlock); a reorder only trips the live-address backstop. A program
+  that defines `malloc` / `free` itself is compiled plain (`untracked`); one that defines
+  `strdup` or `getline` only drops that wrap. gcc folds `realloc(NULL, n)` into
+  `malloc(n)` even at `-O0`.
+- No false positives (M15). Tracking `strdup` blocks for the first time made pinning
+  mandatory: `putenv(s)`, `setvbuf(f, buf, …)` and `tsearch(key, …)` keep the only
+  reference in libc memory. Two reviews reproduced and closed, each with a fixture that
+  failed before its fix: a wrapper call in flight at a stop (the ledger is `lagging`, that
+  stop `inconclusive`); an allocation before the shim attached; `s = strdup(t);
+  putenv(s);` on one line and one-line loops handing values they set; a block returned by
+  a function whose `return` spans lines, held only by the return register on the closing
+  brace; values returned mid-line into a pending call (`both(make(a), make(b))`); stale
+  sizes after journal loss (`proven_size` is `None` while inexact); `argz_*` / `envz_*`
+  reallocating a block by address; one-line loop indices judged before the line set them;
+  and over-mode helpers that pass only scalars, which no longer hide roots. The shim
+  stores its own mapping pointer bit-inverted, since a plain pointer in the program's
+  `.bss` made every leak check `inconclusive` (an unreadable container reached from the
+  globals). A determinism check found the shim's constructor leaving a `struct stat`
+  on the stack, so programs reading uninitialised locals printed different values on
+  every run; it now sizes the journal with `lseek` (`journal_uninitialised.c`).
+- Threads (M15). A thread spawn is detected both syntactically (`pthread_create`,
+  `thrd_create` on the stepped line) and from GDB's `=thread-created`, which catches
+  spawns inside stepped-over helpers or libraries at no MI cost. Accounting stays exact;
+  leak checks stay `inconclusive` from that line on.
+- AVL timing (M15), median of five local runs without coverage: 2,490 stops in 5.92 s
+  (M14: 5.88 s), 5,628 `evaluate_many` batches (5,676 before M15, since the per-line
+  size and `free()` argument evaluations are gone). The journal adds no MI command per
+  stop.
+- Known limits (M15): ownership-transfer calls the shim does not wrap (`scandir`,
+  `open_memstream`, `getcwd(NULL, 0)`, …) leave their blocks untracked (drawn, never
+  judged), and their later `free()` changes no tracked state. Threads and thread-local
+  variables give `inconclusive`. A struct passed by value to a retaining API
+  (`hsearch(e, ENTER)`) is pinned only through its first pointer word. Encoded pointers
+  are not followed. `exit()`, a crash or a timeout gives no exit report. Heap counters
+  keep counting after the journal is lost, but `untracked` already marks them unproven.
+  On arm64, return addresses are masked to 48 bits before the line lookup (pointer
+  authentication); the arm64 image is proven by the CI leg only (QEMU cannot `ptrace`).
+- Bundle and recordings (M15): the normal `index-*.js` is 515,227 B (+373 B against M14,
+  the unknown-line wording); `monaco-*.js` is unchanged. `dist/` is 5.22 MB and
+  `dist-demo/` 17.03 MB. The recordings were regenerated with the shim (heap addresses
+  shift deterministically by the shim's `.text` and `.bss`): 11.81 MB raw, 141 KB with
+  `gzip -9`, inside the 16 MiB / 384 KiB budget, identical across two runs. No dependency
+  was added; `package-lock.json` and `uv.lock` are unchanged.
+- Browser verification (M15), `playwright-core` with the installed Chromium (headless,
+  1440×900, a fresh context per section). `make dev` (`:5173`): `leak-and-uaf` stepped
+  with *Step over* and scrubbed over all 24 steps shows the use-after-free on line 19 at
+  step 9, the leak of `kept` (16 B allocated at line 11) on line 23 at step 12, the heap
+  strip with one leak tick, and "0 B still reachable · 0 B possibly lost · 16 B lost" at
+  exit; a custom program with `strdup("hello")` and `strdup("tracelab!")` shows exactly
+  6 B, then 16 B in 2 blocks, back to 0 B after both frees, with no leak and nothing lost
+  at exit. Static demo (`:4173/TraceLab/`): the same `leak-and-uaf` readouts on the
+  replay. No console or page error and no response of 400 or more on either target.
+- Verified (M15): `make ci` (ruff, `mypy --strict`, 1,042 backend tests at 94 % coverage;
+  ESLint, `tsc`, 750 Vitest tests in 82 files, the normal and demo Vite builds, no contract
+  drift, wire schema v5); `make docker-test` (904 unit tests in the image build, 126
+  integration tests in the hardened sandbox; the preset regression is skipped there
+  because the frontend presets are not in the image, and runs natively);
+  `DOCKER_CONTEXT=default make docker-smoke TRACELAB_PORT=18080` (UI, AVL trace of 2,490
+  steps, deterministic addresses, a live leak with 16 B lost at exit, the journal
+  tracking a `strdup` block held by libc, an audit with 4 allocation sites, the prebuilt
+  shim, hardening, no leftover processes); and the browser checks above. The docker-test
+  gate caught two lazy-shim unit tests that read the image's `TRACELAB_ALLOC_SHIM_OBJECT`;
+  they now pass `alloc_shim_object=None` explicitly.

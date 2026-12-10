@@ -56,8 +56,13 @@ one that calls it `AVLNode`.
   The lost block stays on the canvas as a `[LEAKED]` card, and blocks reachable only from
   it are tagged `indirect`. A block kept alive only by a global, a function-scope
   `static` or an interior pointer is never reported.
-- **Heap accounting.** Every step carries the tracked live bytes, the peak, the leaked
-  bytes and the alloc/free totals: a heap readout in the execution bar and a heap track
+- **Exact heap accounting.** The traced binary is linked with a tiny allocator journal:
+  every `malloc` / `calloc` / `realloc` / `free` your code makes, plus `strdup`,
+  `getline`, `asprintf` and `realpath`, is recorded with its exact requested size and
+  call-site line, whether it runs in a stepped line, a stepped-over helper, a one-line
+  loop or a library callback. libc's own buffers (`printf`, `fopen`) are never counted.
+  Every step carries the tracked live bytes, the peak, the leaked bytes and the
+  alloc/free totals: a heap readout in the execution bar and a heap track
   under the timeline (live in emerald, leaked in orange, a tick per leak). When `main`
   returns, the run ends with a Memcheck-style split: still reachable, possibly lost, lost.
 - **Two graph views.**
@@ -282,8 +287,8 @@ heap and bounds state it will actually see. The verdict arrives with the next st
 | Signal | Meaning | Where it shows |
 | --- | --- | --- |
 | **Use-after-free** (error) | A dereference (`p->f`, `*p`, `p[i]`) through a pointer whose block was released by an observed `free()`, or whose bytes carry glibc tcache metadata | Banner at the bottom of the editor (click to jump), rose gutter marker |
-| **Out-of-bounds** (warning) | A subscript outside `[0, length)` when the length is *proven*: DWARF dimensions of a fixed array, or the byte size captured when the heap block was allocated | Banner, amber gutter marker |
-| **Memory leak** (orange) | The line just executed dropped the last reference to a *tracked* heap block (one whose `malloc` / `calloc` / `realloc` size was captured). `indirect` when the block is reachable only from another block lost on the same step | Banner, orange gutter marker, `[LEAKED]` card, timeline tick |
+| **Out-of-bounds** (warning) | A subscript outside `[0, length)` when the length is *proven*: DWARF dimensions of a fixed array, or the exact byte size journaled when the heap block was allocated | Banner, amber gutter marker |
+| **Memory leak** (orange) | The line just executed dropped the last reference to a *tracked* heap block (one your code allocated through a journaled call: the allocator family, `strdup`, `getline`, `asprintf`, `realpath`). `indirect` when the block is reachable only from another block lost on the same step | Banner, orange gutter marker, `[LEAKED]` card, timeline tick |
 | `dangling` | A local that holds the address of a freed or purged block | Hazard tag on the local in *Locals* |
 | `uaf_read` / `oob_read` | A local that received a value read from freed or out-of-bounds memory. The tag stays until the variable is assigned again or its frame returns | Hazard tag on the local in *Locals* |
 
@@ -300,8 +305,12 @@ Leak verdicts are just as conservative. The heap readout says when a step gave n
 | --- | --- |
 | `complete` | Every tracked block was judged; leaks on this step are reported |
 | `truncated` | The pointer graph went past the node cap, so verdicts pause |
-| `inconclusive` | A word that could hide a pointer could not be read (an untracked container, a struct value in flight, a scan over budget) |
-| `untracked` | Code ran that may free memory out of the trace's sight (an `over`-mode call, `(*fp)(p)`, an unrecognised `free(...)` or `realloc`, `free` / `malloc` in a loop on one line, `getline(&line, …)`, a freeing callback or thread handed to a library call, a one-line function with two calls), so leak checks stop for the rest of the trace |
+| `inconclusive` | Some references cannot be inspected: a word that could hide a pointer could not be read (an untracked container, a struct value in flight, a scan over budget), an allocator call is still in progress, or, from that line on, the program started a thread, declares thread-local variables, or ran user code out of sight that may hand memory to a library |
+| `untracked` | The allocation journal is incomplete (it overflowed, a signal handler or a constructor allocated before it attached, the program defines its own `malloc` / `free`) or a backstop proved a free out of sight, so leak checks stop for the rest of the trace |
+
+A block handed to a library call that may keep it (`putenv(s)`, `setvbuf(f, buf, …)`,
+`tsearch(key, …)`) is *pinned*: it stays drawn and counted but is never reported as
+leaked, since the library may still hold it.
 
 ## Keyboard shortcuts
 
@@ -423,6 +432,8 @@ The backend reads `TRACELAB_*` environment variables
 | `TRACELAB_VALGRIND_TIMEOUT_SEC` | `8` | Wall-clock budget of one audit |
 | `TRACELAB_LEAK_SCAN_MAX_BYTES` | `262144` | Raw bytes one step may read to confirm a leak (globals plus blocks the crawl could not decode); over it the step is `inconclusive` |
 | `TRACELAB_MAX_LEAKED_CARDS` | `8` | Newest leaked blocks drawn on the canvas |
+| `TRACELAB_ALLOC_JOURNAL_CAPACITY` | `65536` | Allocator journal records per trace; more allocator calls turn leak checks off (`untracked`) |
+| `TRACELAB_ALLOC_SHIM_OBJECT` | unset (image: `/usr/lib/tracelab/alloc_journal.o`) | Prebuilt journal shim; unset builds it once under `<workspace_root>/.alloc-shim/` |
 | `TRACELAB_ALLOWED_ORIGINS` | `[]` | Extra browser origins as a JSON list (same-origin is always allowed) |
 | `TRACELAB_STATIC_DIR` | unset | Serve the built frontend at `/` (set in the image) |
 
@@ -441,12 +452,14 @@ Docker and `make` variables: `TRACELAB_PORT` (host port, default `8080`),
   (`*(p + i)`), interior pointers and casts of expressions are not followed.
 - Inspection is capped to keep traces responsive: 256 array elements, 16×16 matrices,
   48 graph nodes, 5,000 steps.
-- Live leak detection covers *tracked* blocks only: an allocation whose size is a call
-  (`malloc(strlen(s) + 1)`), `return malloc(...)`, `strdup` and allocations passed as
-  arguments are drawn but neither counted in bytes nor judged (the allocator journal is
-  M15). `over` mode turns leak checks off after the first stepped-over user call, and
-  `exit()`, a crash or a timeout gives no exit heap report. The heap bytes count only
-  tracked blocks; the readout's `untracked` blocks are not in them.
+- Live leak detection covers *tracked* blocks only. Ownership-transfer calls the journal
+  does not wrap (`scandir`, `open_memstream`, `getcwd(NULL, 0)`, …) leave their blocks
+  drawn but neither counted in bytes nor judged, and a block passed to
+  `hsearch`-style APIs inside a struct value may be pinned only through its first word.
+  A started thread makes leak checks `inconclusive` for the rest of the trace (other
+  threads' stacks are not inspected), and encoded pointers (an XOR-linked list) are not
+  followed. `exit()`, a crash or a timeout gives no exit heap report. The heap bytes
+  count only tracked blocks; the readout's `untracked` blocks are not in them.
 - C types are not part of the recording, so the bit inspector's width is your choice.
   It warns when the value does not fit that width or is an integer beyond 2^53 (already
   rounded on the wire). Values recorded as `∞` cannot be inspected.

@@ -103,12 +103,12 @@ the MI grammar parser (`pygdbmi.gdbmiparser`) is used. Tooling: `uv`, `ruff`,
 
 | Package | Responsibility | Key modules |
 | --- | --- | --- |
-| `sandbox/` | Workspaces, compilation, rlimits, process-group teardown | `workspace.py`, `compiler.py`, `limits.py` |
-| `gdb/` | MI transport, value parsing, session budgets, stepping, frames | `mi_transport.py`, `mi_values.py`, `session.py`, `stepper.py`, `frames.py`, `evaluator.py`, `inferior_tty.py` |
+| `sandbox/` | Workspaces, compilation, rlimits, process-group teardown, the allocator journal shim (C source and build) | `workspace.py`, `compiler.py`, `limits.py`, `alloc_shim.py`, `shim/alloc_journal.c` |
+| `gdb/` | MI transport, value parsing, session budgets, stepping, frames | `mi_transport.py`, `mi_values.py`, `session.py`, `stepper.py`, `frames.py`, `evaluator.py`, `inferior_tty.py`, `line_table.py` |
 | `dwarf/` | Type and symbol queries through GDB | `type_resolver.py`, `ptype_parser.py`, `symbols.py` |
 | `analysis/` | Pure syntactic analysis of the C source (no GDB) | `c_source.py`, `declarations.py`, `scope_filter.py`, `index_cursors.py`, `matrix_access.py`, `buffer_bounds.py`, `value_origins.py`, `index_forest.py`, `memory_access.py`, `pointer_usage.py`, `heap_effects.py` |
-| `heap/` | Null guards, address windows, heap ledger and counters, tcache detection, pure reachability | `address_space.py`, `lifecycle.py`, `accounting.py`, `tcache.py`, `reachability.py` |
-| `inspect/` | Snapshot passes over one stop | `classifier.py`, `arrays.py`, `pointer_crawler.py` (`crawl_state.py`, `crawl_reads.py`), `logical_graph.py`, `graph_semantics.py`, `memory_safety.py`, `allocation_tracker.py`, `exactness_gate.py`, `inferior_layout.py`, `leak_evidence.py`, `leak_detector.py`, `leak_exit.py`, `snapshot_builder.py` |
+| `heap/` | Null guards, address windows, heap ledger and counters, the allocator journal ABI and reader, tcache detection, pure reachability | `address_space.py`, `lifecycle.py`, `accounting.py`, `journal.py`, `tcache.py`, `reachability.py` |
+| `inspect/` | Snapshot passes over one stop | `classifier.py`, `arrays.py`, `pointer_crawler.py` (`crawl_state.py`, `crawl_reads.py`), `logical_graph.py`, `graph_semantics.py`, `memory_safety.py`, `allocation_journal.py`, `exactness_gate.py`, `frame_values.py`, `inferior_layout.py`, `leak_evidence.py`, `leak_detector.py`, `leak_exit.py`, `snapshot_builder.py` |
 | `valgrind/` | Memcheck runner and parsers | `runner.py`, `xml_parser.py`, `text_summary.py`, `callgrind.py`, `xtree_memory.py`, `report.py` |
 | `trace/` | Engine, async bridge, session registry | `engine.py`, `runner.py`, `registry.py` |
 | `contracts/` | Wire models and JSON Schema export | `snapshot.py`, `protocol.py`, `audit.py`, `schema.py` |
@@ -162,9 +162,14 @@ event and its processes; nothing ever reaches into another session.
 
 1. **Workspace.** `session_workspace()` creates `<workspace_root>/trace-XXXX` with mode
    0700 and removes it however the block exits.
-2. **Compile.** `compile_c()` writes `target.c` and runs
-   `gcc -g3 -O0 -fno-inline -fno-omit-frame-pointer -no-pie -Wall -o target target.c -lm`
-   in its own process group with rlimits and a 5 s timeout. Libraries
+2. **Compile.** `compile_c(..., instrument=True)` writes `target.c` and runs
+   `gcc -g3 -O0 -fno-inline -fno-omit-frame-pointer -no-pie -Wall -o target target.c
+   alloc_journal.o -Wl,--wrap=malloc … -lm` in its own process group with rlimits and a
+   5 s timeout. The shim object and its `--wrap` flags make the binary *instrumented*
+   ([§3.8](#38-heap-lifecycle)); a program that defines an allocator symbol itself
+   (`malloc`, `free`, …) is compiled plain, and one that defines an ownership-transfer
+   symbol (`strdup`, `getline`, …) only drops that wrap. The engine then creates the
+   presized journal file `alloc.journal` in the workspace. Libraries
    (`Settings.gcc_link_flags`, default `-lm`) come after the source file because the
    linker resolves them left to right; that is what lets `<math.h>` calls on runtime
    values (`sqrt`, `pow`, `atan2`) link. Failure yields a `CompileErrorEvent` whose
@@ -181,17 +186,21 @@ event and its processes; nothing ever reaches into another session.
    -gdb-set print elements <max_array_elements> / repeats unlimited
    -inferior-tty-set <pty>
    -gdb-set exec-wrapper prlimit --core=0 --as=… --cpu=… --fsize=… --nproc=… --
+   -gdb-set environment TRACELAB_ALLOC_JOURNAL=<workdir>/alloc.journal
    -exec-arguments < stdin.txt            # or /dev/null: a read never blocks
    -break-insert -t main
    -exec-run
    ```
 
 4. **Step loop.** For every user-visible stop:
-   `FrameInspector.collect()` → `SnapshotBuilder.build()` → yield the snapshot →
-   `record_pending_accesses()` → `record_pending_frees()` → `Stepper.step()`.
-   The two `record_pending_*` calls run while the program is still stopped *before* the
-   line executes; that is what lets a freed block be drawn `[FREED]` on the very step
-   its `free()` ran, and lets memory accesses be judged against the state they will see.
+   `FrameInspector.collect()` → `SnapshotBuilder.build()` (which first replays the
+   journal records committed since the previous stop) → yield the snapshot →
+   `record_pending_accesses()` → `Stepper.step()`. `record_pending_accesses()` runs while
+   the program is still stopped *before* the line executes, so memory accesses are judged
+   against the state they will see. A `free()` is replayed at the stop right after its
+   line ran, so the block is drawn `[FREED]` on that step. After each step, GDB's
+   `=thread-created` notification hides roots ([§3.10](#310-live-leak-detection)) for a
+   thread no stepped line showed.
 5. **Completion.** When the stepper reports termination (or `main` returned into libc),
    `run_to_exit()` deletes breakpoints and continues so final output is flushed; the
    engine yields `CompletedEvent(total_steps, exit_code, signal, stdout_delta,
@@ -252,9 +261,11 @@ with a `selectors` loop over non-blocking pipes:
   is kept as `Stepper.transit` while it is still in flight at the caller's closing brace
   (`return f(x);`), because it then lives only in the return register; the leak detector
   treats it as a root. A one-line function whose line holds a user call
-  (`{ return make(x); }`) is finished as well, and if that line could still run another
-  user call, `Stepper.unseen` says so and the heap ledger turns inexact. No stop is ever
-  reported mid-line.
+  (`{ return make(x); }`) is finished as well; a further user call that line runs is not
+  stopped in, but the allocator journal still records every allocation and free it
+  makes. Values a callee returns mid-line into a pending call are kept as
+  `Stepper.returned` while the stop is deeper than that call. No stop is ever reported
+  mid-line.
 - `returned_from_main` is set when a step from `main` reaches the C runtime frame it
   returns to (named, or unnamed without a line on a stripped libc; never a
   `signal-received` stop).
@@ -301,7 +312,7 @@ pass is wrapped in a guard: an exception drops only that pass's output, while
 
 | Pass | Module | Output |
 | --- | --- | --- |
-| 0. Allocation results | `allocation_tracker.py` | Proven byte sizes and allocation sites of blocks allocated (or moved by `realloc`) by the line just executed, recorded in the heap ledger |
+| 0. Journal replay | `allocation_journal.py`, `exactness_gate.py` | Allocations (exact size and site line), frees and reallocs journaled since the previous stop, replayed into the heap ledger; blocks a library may retain pinned ([§3.8](#38-heap-lifecycle), [§3.10](#310-live-leak-detection)) |
 | 1. Classify | `classifier.py` | Scope-filtered locals sorted by type shape; pointers null-guarded; stack addresses of fixed arrays and structs resolved in one batch; caller locals |
 | 2. Arrays | `arrays.py` | 1D arrays, compound (struct) arrays, fixed `T[R][C]` matrices, `T **` row-pointer matrices, struct pointer tables; each with `active_indices`, `access` and `frame_depth` |
 | 3. Pointer crawl | `pointer_crawler.py` | BFS over the struct graph, one batched round trip per level; freed blocks replayed from the ledger, never dereferenced; buffers owned by structs (`s->data`) |
@@ -375,16 +386,16 @@ ALLOCATED ──free() observed──▶ FREED ──no longer referenced, later
   └─last reference dropped─▶ LEAKED ──free() observed (verdict was wrong)
 ```
 
-- `record_pending_frees()` evaluates each `free(expr)` argument on the line about to run
-  (`CSourceIndex.free_exprs`), so the block becomes `FREED` on exactly the next step and
-  remembers the expression (`freed_by`).
+- A journaled `free` makes the block `FREED` at the stop right after its line ran. When
+  the line's `free(expr)` calls (`CSourceIndex.free_exprs`) pair one-to-one with the
+  journaled frees, the block remembers the expression (`freed_by`).
 - A `FREED` block stays drawn on its free step, and on every later step while any
   pointer still references it (`[FREED · DANGLING]`). Its last observed fields and edges
   are replayed; it is never dereferenced again.
 - `heap/tcache.py` detects glibc tcache metadata (a safe-linked next pointer
   `(chunk >> 12) ^ next` in the first word, the per-process key in the second) in a block
-  previously observed clean. That marks blocks released by a path source-level tracking
-  missed (`freed_via: "tcache"`).
+  previously observed clean. That marks a block released out of the journal's sight
+  (`freed_via: "tcache"`), a backstop that turns the ledger inexact.
 - When an allocator hands a released address out again, the old entry is dropped
   (`forget`) or restarted (`reallocate`), so the new owner is not reported as dangling.
 - Allocated blocks no longer reached from any root are kept on the canvas for
@@ -395,46 +406,68 @@ ALLOCATED ──free() observed──▶ FREED ──no longer referenced, later
   proves the verdict wrong: the block becomes `FREED`, its bytes leave `leaked_bytes`
   and a `logger.warning` records the event.
 
-**Accounting.** The ledger is the single owner of proven block sizes, allocation sites
-and the heap counters (`heap/accounting.py`). `AllocationTracker`
-(`inspect/allocation_tracker.py`) evaluates, before a line runs, the byte size of every
-`lvalue = malloc / calloc / realloc (...)` whose size is side-effect free (and the old
-pointer of a `realloc`), in one batch; at the next stop it reads the pointers the line
-stored and calls `record_allocation(address, size, AllocationSite)`. Such a block is
-*tracked*. A block the crawler merely reaches (an allocation whose size is a call, a
-`return malloc(...)`, `strdup`) is *untracked*: it is drawn, never counted in bytes and
-never judged. Out-of-bounds checks read proven sizes from the ledger
-(`proven_size`), so there is one store of sizes.
+**Allocator journal** (`sandbox/shim/alloc_journal.c`, `heap/journal.py`,
+`inspect/allocation_journal.py`). Trace binaries are linked with a small C object through
+`-Wl,--wrap=<sym>` for `malloc`, `calloc`, `realloc`, `reallocarray`, `free`,
+`aligned_alloc`, `posix_memalign` and the ownership-transfer calls `strdup`, `strndup`,
+`getline`, `getdelim`, `asprintf`, `vasprintf` and `realpath`. The linker redirects only
+references from the user's object file, so every call the user's code makes (including
+`&free` handed to `tdestroy`) goes through a wrapper, while libc's own allocations
+(stdio buffers, locale data) never do. Each wrapper calls the real function and appends
+one 40-byte record (kind, result, old pointer, requested size, return address) to a
+`MAP_SHARED` file the backend presized; a process-wide spinlock keeps cross-thread
+address reuse in causal order, and `free` is recorded before the real call. The sizes
+are exact by contract: the requested size, `nmemb * size`, `strlen(result) + 1` for
+`strdup` / `strndup` / `realpath`, the return value + 1 for `asprintf`, and the new `*n`
+for `getline`. glibc chunk headers are never read.
 
-- `realloc` counts as one free plus one allocation, as Memcheck counts it: the old block
-  becomes `FREED` (`freed_via: "realloc"`) and the returned address starts a fresh
-  lifecycle, even when it did not move.
-- `stats(leak_check)` builds the `HeapStats` sent on every snapshot: live bytes and
-  blocks (leaked blocks are still allocated memory, so they count there and in
-  `leaked_bytes`), totals of allocations and frees, the peak (measured at stop
-  granularity) and `untracked_blocks`, the number of drawn blocks missing from every byte
-  counter.
+At each stop (GDB runs all-stop, so every thread is halted) `AllocationJournal.apply()`
+reads the records committed since the previous stop through the backend's own
+read-only `mmap`, with **zero** MI commands, and replays them into the ledger:
 
-**Exactness gate.** `HeapLedger.exact` starts `True` and turns `False` for the rest of the
-session, keeping the first reason, as soon as code runs that the trace cannot observe,
-because a `free` may then be missing:
+- an allocation records a *tracked* block with its exact size and an `AllocationSite`
+  whose line is the line-table entry of the wrapper's return address
+  (`gdb/line_table.py`, one lazy `-symbol-list-lines` per session; addresses are masked
+  to 48 bits for arm64 pointer authentication). A caller outside the user's text (libc
+  running a user callback) gives line 0, shown as an unknown line;
+- `free` releases the block; `realloc`, `reallocarray` and `getline` growth count as one
+  free plus one allocation, as Memcheck counts them (`freed_via: "realloc"`), even when
+  the block did not move; a failed call changes nothing;
+- blocks allocated by a function's last line (`return calloc(n, size);`) are listed as
+  `returning`, held only by the return register on the closing-brace stop, and rooted for
+  that stop;
+- a record reserved but not yet committed (a wrapper in flight, or a thread halted
+  mid-write) is read at the next stop; while a wrapper is in flight the ledger is
+  `lagging` and that one stop is `inconclusive`.
+
+Out-of-bounds checks read proven sizes from the ledger (`proven_size`, `None` while the
+ledger is inexact), so there is one store of sizes. A block the crawler reaches that no
+record created (allocated by an unwrapped call such as `scandir` or `open_memstream`) is
+*untracked*: drawn, never counted in bytes and never judged.
+
+`stats(leak_check)` builds the `HeapStats` sent on every snapshot: live bytes and blocks
+(leaked blocks are still allocated memory, so they count there and in `leaked_bytes`),
+totals of allocations and frees, the peak (measured at stop granularity) and
+`untracked_blocks`, the number of drawn blocks missing from every byte counter.
+
+**Exactness.** `HeapLedger.exact` means "the journal is attached and nothing was lost".
+It turns `False` for the rest of the session, keeping the first reason, and every later
+step reports `leak_check: "untracked"`, when:
 
 | Cause | Detected by |
 | --- | --- |
-| `over` mode steps over a line with a user call | `CSourceIndex.has_user_call` |
-| A line calls through an expression, `)(`, as in `(*fp)(p)` | `analysis/heap_effects.calls_through_expression` |
-| A `free(...)` argument could not be evaluated, or a `free` / `realloc` / `reallocarray` call the capture does not recognise | `record_pending_frees`, `ExactnessGate` |
-| A `realloc` whose old pointer could not be captured, or whose result was not observed or could not be resolved | `AllocationTracker` |
-| Allocator calls inside a loop on one line (`for (...) free(rows[i]);`): they run an unknown number of times in one step, so their allocations are not captured either | `heap_effects.repeats_heap_calls` |
-| A callback that may free (a user function whose body, through its user calls, frees, reallocates, calls through an expression or calls a library function outside `NEVER_RELEASES`), `free` itself, or a function pointer variable, handed to library code that runs it unseen: `tdestroy(root, release)`, `pthread_create(&t, NULL, worker, arg)`. Read-only `qsort` comparators keep the ledger exact | `heap_effects.handed_to_untraced_calls`, `releasing_functions` |
-| `&p` of a variable whose type is not a plain scalar (or is unknown, such as a global) handed to a library call outside `NEVER_RELEASES`, which may replace the pointer: `getline(&line, &cap, f)` | `ExactnessGate` (frame variable types) |
+| No shim object, a plain compile (the program defines an allocator symbol), or a journal never attached | `AllocationJournal.apply` |
+| The journal lost events: overflow (`TRACELAB_ALLOC_JOURNAL_CAPACITY`), a re-entrant call from a signal handler, an allocation before the shim attached (a user constructor) | header `lost` bits |
+| A corrupt header or record, or a record still uncommitted at the exit report | `JournalReader`, `AllocationJournal` |
+| A tracked block handed by address to `argz_*` / `envz_*`, which reallocate it inside libc | `ExactnessGate` (`released_through_address`) |
 | A tracked block carries tcache metadata (freed out of sight) | `pointer_crawler.py` |
-| An allocator returns an address the ledger still holds as a live tracked block, which proves a missed free (a backstop for any gap above) | `HeapLedger.record_allocation` |
-| A one-line function's line may run another user call after a callee returned into it | `Stepper.unseen` |
+| An allocator returns an address the ledger holds as a live tracked block (a missed free) | `HeapLedger.record_allocation` |
 
-The line-level checks live in `inspect/exactness_gate.py` and run before each step,
-together with the allocation capture. While the ledger is inexact, accounting continues on the observed events, every step
-reports `leak_check: "untracked"` and no leak is reported.
+Every M14 line-level gate (`over` mode, calls through expressions, unrecognised `free`
+arguments, uncaptured `realloc`, allocator calls in a one-line loop, freeing callbacks,
+`getline(&line, …)`, one-line functions with two calls) is gone: the journal sees those
+calls wherever they run. What remains uncertain is *reachability*, handled by hidden
+roots and pinning ([§3.10](#310-live-leak-detection)).
 
 ### 3.9 Real-time memory-safety analyzer
 
@@ -455,7 +488,8 @@ source line into `LineEffects`:
   ```
 
 - the plain variables the line assigns (a later write clears a taint);
-- heap allocations whose byte size is side-effect free and can be evaluated beforehand.
+- heap allocations written on the line (only used to invalidate cached raw words,
+  [§3.10](#310-live-leak-detection); sizes come from the allocator journal).
 
 `sizeof` operands are never evaluated and `&p->f` / `&a[i]` only compute addresses, so
 neither counts as an access. Shapes it cannot follow (casts of expressions, calls
@@ -471,11 +505,9 @@ sequenceDiagram
   Note over B: snapshot N yielded (stopped before line L runs)
   B->>M: prepare(frame, ctx): judge accesses of L
   M->>G: evaluate nested bases level by level (only through valid pointers)
-  M->>G: evaluate allocation sizes on L
-  B->>B: record_pending_frees(L)
   B->>G: step over L
   Note over B: stop N+1
-  B->>M: resolve_allocations(): store proven extents of blocks L returned
+  B->>B: replay the allocator journal (allocations, frees of L)
   B->>M: observe(): warnings of L, taints, dangling locals
   M-->>B: memory warnings and local hazards
 ```
@@ -484,9 +516,11 @@ sequenceDiagram
   (an observed `free()`, or tcache metadata).
 - **Out-of-bounds**: a subscript outside `[0, length)` where the length is *proven*:
   DWARF dimensions of stack, global or struct-member arrays and matrix rows (through
-  `->` / `.` paths typed by the `TypeResolver`), or the byte size captured when the
-  block was allocated. Inferred buffer lengths never produce a verdict.
-- Accesses are judged before the line's own `free()` calls are recorded, so the line's
+  `->` / `.` paths typed by the `TypeResolver`), or the exact requested size the
+  allocator journal recorded for the block. Inferred buffer lengths, and sizes while the
+  ledger is inexact, never produce a verdict. A subscript whose index the line itself
+  assigns (`for (int i = 0; …) a[i]`) is not judged; `a[i++]` still is.
+- Accesses are judged before the line's own `free()` calls are replayed, so the line's
   first accesses see the pre-free state.
 - Verdicts surface on the *next* snapshot as `MemoryWarning`s (`line` is the access
   line, not the stop's line). The local that received a value from freed or
@@ -518,6 +552,8 @@ first failing state and emits no leak:
 | `leak_check` | Condition that fails |
 | --- | --- |
 | `untracked` | The ledger is exact ([§3.8](#38-heap-lifecycle)) |
+| `inconclusive` | No roots are hidden (sticky, see *Hidden roots*) |
+| `inconclusive` | No journaled allocator call is still in progress at this stop (`HeapLedger.lagging`, this stop only) |
 | `truncated` | The crawl was not cut by `max_graph_nodes` |
 | `inconclusive` | No visible stack aggregate hides a pointer behind a nested struct or union member, or a type whose layout `ptype` could not resolve (`TypeResolver.pointer_nesting`) |
 | `inconclusive` | The raw scan fits `leak_scan_max_bytes` (256 KiB) and every range reads |
@@ -526,11 +562,35 @@ first failing state and emits no leak:
 
 Only `complete` steps emit leaks and advance each block's `last_reachable_step`.
 
+**Hidden roots and pinned blocks** (`inspect/exactness_gate.py`). With exact accounting
+from the journal, the only remaining uncertainty is where pointers may live that no scan
+reads. Before a line is stepped, `ExactnessGate.check` looks for two cases:
+
+- *Pinned blocks* (`HeapLedger.pin`). A value handed to a library call outside
+  `NEVER_RETAINS` (`putenv(s)`, `setvbuf(f, buf, …)`, `tsearch(key, …)`) may be kept in
+  library memory, so every tracked block it points into is a root from then on and is
+  never judged. A computed argument (`tsearch(strdup(k), …)`) has no name to read:
+  every block allocated until the line's frame resumes is pinned (`settle`). Named
+  values are read again when the frame resumes, so `s = strdup(t); putenv(s);` on one
+  line pins the new block. Function-like macros that only wrap user code are looked
+  through; a macro that reaches a retaining call stays a call. Pinned blocks are roots in
+  the live scan and globals in the exit report; the library's memory is never read.
+- *Hidden roots* (`HeapLedger.hide_roots`, sticky `inconclusive`): a line that starts a
+  thread (`pthread_create`, `thrd_create`; GDB's `=thread-created` backs this up for
+  spawns no stepped line shows), since other threads' stacks are never inspected; a
+  one-line loop handing a library values the loop itself sets; user code that may reach
+  a retaining library call while no stop sees it (a helper stepped over in `over` mode,
+  a callback handed to a library, a call through an expression); and a source that
+  declares `_Thread_local` / `__thread` variables, from the first step.
+
+A tracked block handed by address to `argz_*` / `envz_*` (which reallocate it inside
+libc) turns the ledger inexact instead ([§3.8](#38-heap-lifecycle)).
+
 **Evidence tiers, cheapest first** (`inspect/leak_evidence.py`, `heap/reachability.py`):
 
 | Tier | Source | Cost |
 | --- | --- | --- |
-| E1 | Scalar and pointer values of every visible variable, leaf and cached callers, plus a value in flight from a returning callee (`Stepper.transit`) | None: already in `FrameSnapshot` |
+| E1 | Scalar and pointer values of every visible variable, leaf and cached callers, plus values in flight: from a returning callee (`Stepper.transit`), returned mid-line by a callee into a pending call (`both(make(a), make(b))`, `Stepper.returned`), and blocks allocated by a function's last line, held by the return register on its closing brace | None: already in `FrameSnapshot` |
 | E2 | Words the pointer crawl decoded per container: pointer and integer fields, table slots, pointer-array items, each container with a `complete` flag. Words of a tracked live block are its *contents*; words of any other container (a stack or data struct, an untracked block) are roots | None: already in `CrawlResult.decoded` |
 | E3 | Address-like elements of the inspected arrays | None: already in `ArraySnapshot` |
 | E4 | Raw words of `[&__data_start, &_end)`: `.data` then `.bss`, every global and function-scope `static` | Raw read, candidate steps only |
@@ -596,8 +656,9 @@ categorises the tracked blocks still allocated the way Memcheck does. Roots are 
 one batch under the same budget. A block reached from a start pointer is
 `still_reachable`, one reached only through interior pointers is `possibly_lost`, and the
 rest, together with every block already reported leaked, is `lost`. `exit()`, a crash, a
-timeout, an inexact ledger, a failed or over-budget scan, or a suspect landing in
-undecoded memory give `heap_exit: null`.
+timeout, an inexact ledger, hidden roots, a failed or over-budget scan, or a suspect
+landing in undecoded memory give `heap_exit: null`. The journal is drained first, so frees
+on the last lines stepped count.
 
 **Cost.** Gathering E1 to E3 only re-reads the stop's own results. The pass adds at most
 one MI batch per step, and none on steps whose typed evidence reaches every block;
@@ -1355,12 +1416,12 @@ visualizers, the inspector, Export and Import are unchanged. All demo copy lives
 
 | Layer | Tooling | What it covers |
 | --- | --- | --- |
-| Backend unit | `pytest -m "not integration"` | Parsers (MI values, `ptype`, declarations, scopes, memory accesses, Valgrind XML and text, Callgrind and xtree reports captured from real runs), heap ledger, accounting and exactness gates, pure reachability and leak kinds, the leak detector over fake sessions (budget, gates, suspects, attribution), address windows, frame inspector and graph semantics with fakes |
-| Backend integration | `pytest -m integration`, real gcc, gdb and valgrind | C fixtures traced end to end: the showcase (every visualizer, no warning, clean Memcheck), AVL rotations (speed, NULL guards), Dijkstra, DSU array and node table, DP and `int **` matrices, lists, quicksort, `<math.h>` calls linked against libm, out-parameters, out-of-bounds, leaks, use-after-free, segfault, infinite loop, stdin; live leaks and heap counters (`leak_patterns.c` in both modes, `untracked_tables.c`, `one_line_helpers.c`, `one_line_repeat.c`, the AVL trace sending no memory read); Memcheck aux stacks and heap sites |
+| Backend unit | `pytest -m "not integration"` | Parsers (MI values, `ptype`, declarations, scopes, memory accesses, Valgrind XML and text, Callgrind and xtree reports captured from real runs), the allocator journal ABI and reader (uncommitted records, overflow, lost bits, corrupt headers and records), the line table, the shim's link flags and lazy build, heap ledger, accounting, pinning and hidden roots, pure reachability and leak kinds, the leak detector over fake sessions (budget, gates, suspects, attribution), address windows, frame inspector and graph semantics with fakes |
+| Backend integration | `pytest -m integration`, real gcc, gdb and valgrind | C fixtures traced end to end: the showcase (every visualizer, no warning, clean Memcheck), AVL rotations (speed, NULL guards), Dijkstra, DSU array and node table, DP and `int **` matrices, lists, quicksort, `<math.h>` calls linked against libm, out-parameters, out-of-bounds, leaks, use-after-free, segfault, infinite loop, stdin; live leaks and heap counters (`leak_patterns.c` in both modes, `untracked_tables.c`, `one_line_helpers.c`, `one_line_repeat.c`, the AVL trace sending no memory read); the allocator shim against real binaries (every wrapped call, cross-thread ordering, overflow, constructors, forks) and the `journal_*.c` fixtures traced end to end (`strdup`, `getline`, `asprintf`, `realpath`, stdio-only programs, library-retained and computed arguments, threads, `over` mode helpers, exact out-of-bounds on journaled sizes, journal overflow, deterministic uninitialised stack bytes); Memcheck aux stacks and heap sites |
 | API | FastAPI `TestClient`, fake engines and auditors, plus real-toolchain API tests | Protocol, close codes, origin policy, body limits, registry, schema export |
 | Frontend | Vitest, jsdom, Testing Library | Every pure model, including the C IntelliSense engine over inline C sources; Monaco adapters against a real jsdom editor; stores with fake sockets and timers; components, with demo-mode variants in `*.demo.test.tsx` files that mock `lib/demoMode`; fixtures recorded from real preset traces (`src/test/fixtures/*.json`); the committed demo recordings (strict parse, freshness against each preset, size budget) |
 | Contracts | `make contracts-check` | Generated TypeScript matches the Pydantic models |
-| Container | `make docker-test`, `make docker-smoke` | Integration tests under the runtime sandbox flags; a booted stack checked for UI assets, a full AVL trace, deterministic addresses, a live leak with its exit report, an audit with aux stacks and heap sites, hardening and leftover processes |
+| Container | `make docker-test`, `make docker-smoke` | Integration tests under the runtime sandbox flags; a booted stack checked for UI assets, a full AVL trace, deterministic addresses, a live leak with its exit report, a `strdup` block tracked through the prebuilt journal shim, an audit with aux stacks and heap sites, hardening and leftover processes |
 
 CI ([`.github/workflows/ci.yml`](../.github/workflows/ci.yml)) runs on every push to
 `main` and on pull requests. The backend, frontend and Docker jobs start in parallel; the
