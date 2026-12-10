@@ -422,8 +422,10 @@ are exact by contract: the requested size, `nmemb * size`, `strlen(result) + 1` 
 for `getline`. glibc chunk headers are never read.
 
 At each stop (GDB runs all-stop, so every thread is halted) `AllocationJournal.apply()`
-reads the records committed since the previous stop through the backend's own
-read-only `mmap`, with **zero** MI commands, and replays them into the ledger:
+reads the records committed since the previous stop with `pread` on a descriptor
+the backend opened before the program ran (never a mapping, never reopened by path: the
+program can shrink or replace the file, [security.md §5](security.md#5-process-isolation-with-prlimit)),
+with **zero** MI commands, and replays them into the ledger:
 
 - an allocation records a *tracked* block with its exact size and an `AllocationSite`
   whose line is the line-table entry of the wrapper's return address

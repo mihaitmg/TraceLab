@@ -99,8 +99,8 @@ preset with the real engine, and a Pages workflow that forks can reuse as is.
 
 - A small C shim linked into trace binaries with `-Wl,--wrap` (never into the Memcheck
   binary) journals the user's allocator and ownership-transfer calls into a presized,
-  `MAP_SHARED` file; the backend replays it at each stop through its own read-only
-  `mmap`, with zero MI commands.
+  `MAP_SHARED` file; the backend replays it at each stop with `pread` on a descriptor
+  it opened before the program ran, with zero MI commands.
 - Exact requested sizes and call-site lines for every block the user's code allocates,
   including `strdup`, `getline`, `asprintf`, `realpath`, `return malloc(...)` and
   allocations passed as arguments; libc-internal allocations are never seen.
@@ -858,8 +858,9 @@ data are still keyed by `(source_file, line)` so multi-file support stays possib
   header plus 40-byte records in a `MAP_SHARED` file the backend presizes (the program
   never grows it), one process-wide spinlock for causal order across threads, `free`
   recorded before the real call, a commit word stored last so a thread halted mid-write
-  is read at the next stop, and `lost` bits for overflow, re-entrant calls, allocations
-  before attach and forked children. D3: `HeapLedger.exact` now means "journal attached,
+  is read at the next stop, and `lost` bits for overflow, re-entrant calls and
+  allocations before attach (a fourth bit, for forked children, is reserved and never
+  set: the child detaches instead). D3: `HeapLedger.exact` now means "journal attached,
   nothing lost"; reachability uncertainty is separate and sticky (`roots_hidden_reason`,
   `inconclusive`), and blocks a library may retain are pinned. D4: site lines from the
   wrapper's return address and one lazy `-symbol-list-lines` per session (line 0 when
@@ -927,14 +928,24 @@ data are still keyed by `(source_file, line)` so multi-file support stays possib
   6 B, then 16 B in 2 blocks, back to 0 B after both frees, with no leak and nothing lost
   at exit. Static demo (`:4173/TraceLab/`): the same `leak-and-uaf` readouts on the
   replay. No console or page error and no response of 400 or more on either target.
-- Verified (M15): `make ci` (ruff, `mypy --strict`, 1,042 backend tests at 94 % coverage;
+- Journal reader hardening (M15, final review). The traced program can open its own
+  journal (the path is in its environment), and the first reader mapped it lazily by
+  path: a program that truncated the file killed the whole server with SIGBUS at the next
+  stop, and one that left a FIFO at the path from a constructor blocked the trace forever,
+  holding a session slot and never reaping GDB. The reader now opens the file once before
+  the program runs (`O_NOFOLLOW | O_NONBLOCK`, regular files only), keeps the descriptor
+  and reads it with bounded `pread`; a short read marks the journal lost.
+  `journal_truncated.c` (the program then faults on its own write, which ends only its
+  trace) and `journal_swapped_for_fifo.c` failed before the fix, as did three unit tests.
+- Verified (M15): `make ci` (ruff, `mypy --strict`, 1,047 backend tests at 94 % coverage;
   ESLint, `tsc`, 750 Vitest tests in 82 files, the normal and demo Vite builds, no contract
-  drift, wire schema v5); `make docker-test` (904 unit tests in the image build, 126
+  drift, wire schema v5); `make docker-test` (907 unit tests in the image build, 128
   integration tests in the hardened sandbox; the preset regression is skipped there
   because the frontend presets are not in the image, and runs natively);
   `DOCKER_CONTEXT=default make docker-smoke TRACELAB_PORT=18080` (UI, AVL trace of 2,490
   steps, deterministic addresses, a live leak with 16 B lost at exit, the journal
   tracking a `strdup` block held by libc, an audit with 4 allocation sites, the prebuilt
-  shim, hardening, no leftover processes); and the browser checks above. The docker-test
+  shim, hardening, no leftover processes); and the browser checks above. Every gate was
+  rerun after the final-review fix. The docker-test
   gate caught two lazy-shim unit tests that read the image's `TRACELAB_ALLOC_SHIM_OBJECT`;
   they now pass `alloc_shim_object=None` explicitly.
