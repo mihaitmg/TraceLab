@@ -45,13 +45,9 @@ class GdbExtension:
         result = self._session.command(text)
         if not result.ok:
             raise GdbProcessError(f"{command} failed: {result.error_message}")
-        text_reply = result.payload.get("json")
-        if not isinstance(text_reply, str):
+        if result.json is None:
             raise GdbProcessError(f"{command} returned no JSON reply")
-        try:
-            return json.loads(text_reply)
-        except ValueError as exc:
-            raise GdbProcessError(f"{command} returned malformed JSON: {exc}") from exc
+        return result.json
 
     def hello(self) -> ExtensionInfo:
         reply = self.call("-tracelab-hello")
