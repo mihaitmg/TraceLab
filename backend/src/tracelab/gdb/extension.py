@@ -28,6 +28,29 @@ class ExtensionInfo:
     little_endian: bool
 
 
+@dataclass(frozen=True, slots=True)
+class RawVar:
+    """One argument or local as ``-stack-list-variables --simple-values`` reports it."""
+
+    name: str
+    type: str
+    value: str | None
+    """``None`` for arrays, structs and unions."""
+    is_argument: bool
+    decl_line: int
+
+
+@dataclass(frozen=True, slots=True)
+class RawFrame:
+    level: int
+    """GDB's frame number (0 = newest), counting foreign frames too."""
+    func: str
+    file: str
+    fullname: str
+    line: int
+    variables: tuple[RawVar, ...]
+
+
 def _field[T](payload: dict[str, Any], key: str, kind: type[T]) -> T:
     value = payload.get(key)
     if not isinstance(value, kind) or (kind is int and isinstance(value, bool)):
@@ -60,3 +83,59 @@ class GdbExtension:
             pointer_size=_field(reply, "pointer_size", int),
             little_endian=_field(reply, "little_endian", bool),
         )
+
+    def frames(self, source_name: str, max_frames: int) -> tuple[RawFrame, ...]:
+        """Every frame of ``source_name``, leaf first, with its variables read live."""
+        reply = self.call("-tracelab-frames", {"source": source_name, "max_frames": max_frames})
+        raw_frames = reply.get("frames") if isinstance(reply, dict) else None
+        if not isinstance(raw_frames, list):
+            raise GdbProcessError("-tracelab-frames reply has no frame list")
+        return tuple(_frame(entry) for entry in raw_frames)
+
+    def symbols(self) -> tuple[str, dict[str, tuple[int, bool]]]:
+        """Frame 0's function and ``{local: (decl_line, is_argument)}``, innermost first."""
+        reply = self.call("-tracelab-symbols")
+        if not isinstance(reply, dict):
+            raise GdbProcessError("-tracelab-symbols reply is not an object")
+        function = _field(reply, "function", str)
+        raw = _field(reply, "symbols", dict)
+        symbols: dict[str, tuple[int, bool]] = {}
+        for name, pair in raw.items():
+            if (
+                not isinstance(pair, list)
+                or len(pair) != 2
+                or not isinstance(pair[0], int)
+                or not isinstance(pair[1], bool)
+            ):
+                raise GdbProcessError(f"-tracelab-symbols has a malformed entry for {name!r}")
+            symbols[str(name)] = (pair[0], pair[1])
+        return function, symbols
+
+
+def _frame(entry: object) -> RawFrame:
+    if not isinstance(entry, dict):
+        raise GdbProcessError("-tracelab-frames has a malformed frame")
+    raw_vars = _field(entry, "variables", list)
+    return RawFrame(
+        level=_field(entry, "level", int),
+        func=_field(entry, "func", str),
+        file=_field(entry, "file", str),
+        fullname=_field(entry, "fullname", str),
+        line=_field(entry, "line", int),
+        variables=tuple(_var(item) for item in raw_vars),
+    )
+
+
+def _var(entry: object) -> RawVar:
+    if not isinstance(entry, dict):
+        raise GdbProcessError("-tracelab-frames has a malformed variable")
+    value = entry.get("value")
+    if value is not None and not isinstance(value, str):
+        raise GdbProcessError("-tracelab-frames has a malformed variable value")
+    return RawVar(
+        name=_field(entry, "name", str),
+        type=_field(entry, "type", str),
+        value=value,
+        is_argument=_field(entry, "is_argument", bool),
+        decl_line=_field(entry, "decl_line", int),
+    )

@@ -1,4 +1,4 @@
-"""Caller frames from the depth cache, refreshed by address without leaving frame 0."""
+"""Frame reads: the legacy MI depth cache and the extension's live caller reads."""
 
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ from typing import Any, cast
 
 from tracelab.analysis.c_source import CSourceIndex
 from tracelab.analysis.scope_filter import ScopeFilter
+from tracelab.gdb.extension import RawFrame, RawVar
 from tracelab.gdb.frames import FrameInspector
 from tracelab.gdb.mi_transport import MiResult
 from tracelab.gdb.session import GdbSession, StopLocation
@@ -75,7 +76,9 @@ def _variable(name: str, value: str, vtype: str = "int") -> dict[str, Any]:
 def test_address_taken_caller_locals_are_reread_through_their_address() -> None:
     source = CSourceIndex(SOURCE)
     session = FakeSession()
-    inspector = FrameInspector(cast(GdbSession, session), source, ScopeFilter(source), "main.c")
+    inspector = FrameInspector(
+        cast(GdbSession, session), source, ScopeFilter(source), "main.c", extension_reads=False
+    )
 
     # main is the leaf on the call line: ``&x`` and ``&y`` are captured once.
     session.stack = [{"func": "main", "file": "main.c", "line": "10"}]
@@ -115,7 +118,9 @@ def test_address_taken_caller_locals_are_reread_through_their_address() -> None:
 def test_a_dead_frame_never_keeps_its_addresses() -> None:
     source = CSourceIndex(SOURCE)
     session = FakeSession()
-    inspector = FrameInspector(cast(GdbSession, session), source, ScopeFilter(source), "main.c")
+    inspector = FrameInspector(
+        cast(GdbSession, session), source, ScopeFilter(source), "main.c", extension_reads=False
+    )
 
     session.stack = [{"func": "main", "file": "main.c", "line": "10"}]
     session.variables = [_variable("x", "1"), _variable("y", "2")]
@@ -130,3 +135,83 @@ def test_a_dead_frame_never_keeps_its_addresses() -> None:
     session.addresses["x"] = "0x7ffe0020"
     inspector.collect(_at("main", 10))
     assert _evaluated(session) == ["&x"]
+
+
+# ------------------------------------------------------------ extension reads
+FOR_SOURCE = """\
+int next(int i) {
+    return i + 1;
+}
+int main(void) {
+    int total = 0;
+    for (int i = next(0); i < 3; i++) {
+        total += i;
+    }
+    return total;
+}
+"""
+
+
+class FakeExtension:
+    def __init__(self) -> None:
+        self.frames_reply: tuple[RawFrame, ...] = ()
+        self.calls = 0
+
+    def frames(self, source_name: str, max_frames: int) -> tuple[RawFrame, ...]:
+        self.calls += 1
+        return self.frames_reply
+
+
+class ExtensionSession:
+    def __init__(self) -> None:
+        self.extension = FakeExtension()
+
+    def commands(self, cmds: list[str]) -> list[MiResult]:
+        raise AssertionError(f"no MI reads expected, got {cmds}")
+
+
+def _raw_var(name: str, value: str | None, vtype: str = "int", line: int = 0) -> RawVar:
+    return RawVar(name=name, type=vtype, value=value, is_argument=False, decl_line=line)
+
+
+def _raw_frame(level: int, func: str, line: int, *variables: RawVar) -> RawFrame:
+    return RawFrame(level, func, "main.c", "/w/main.c", line, tuple(variables))
+
+
+def test_extension_callers_are_read_live_with_frozen_visibility() -> None:
+    source = CSourceIndex(FOR_SOURCE)
+    session = ExtensionSession()
+    scopes = ScopeFilter(source)
+    inspector = FrameInspector(cast(GdbSession, session), source, scopes, "main.c")
+
+    # main on the ``for`` header, first visit: ``i`` is not initialised yet.
+    session.extension.frames_reply = (
+        _raw_frame(0, "main", 6, _raw_var("total", "0", line=5), _raw_var("i", "-99", line=6)),
+    )
+    first = inspector.collect(_at("main", 6))
+    assert [v.name for v in first.variables] == ["total"]
+    scopes.mark_executed(0, 6)  # the stepper marks the line before stepping into next()
+
+    # Inside next(): main is suspended on line 6, now marked executed. Its visible set
+    # is the one it had as the leaf, while values are read live.
+    session.extension.frames_reply = (
+        _raw_frame(0, "next", 2, RawVar("i", "0", "int", True, 1)),
+        _raw_frame(1, "main", 6, _raw_var("total", "7", line=5), _raw_var("i", "-99", line=6)),
+    )
+    inside = inspector.collect(_at("next", 2))
+    (caller,) = inside.callers
+    assert {v.name: v.value for v in caller.variables} == {"total": "7"}
+    assert session.extension.calls == 2
+
+
+def test_extension_caller_never_seen_as_leaf_uses_its_suspended_line() -> None:
+    source = CSourceIndex(FOR_SOURCE)
+    session = ExtensionSession()
+    inspector = FrameInspector(cast(GdbSession, session), source, ScopeFilter(source), "main.c")
+    session.extension.frames_reply = (
+        _raw_frame(0, "next", 2, RawVar("i", "0", "int", True, 1)),
+        _raw_frame(1, "main", 6, _raw_var("total", "3", line=5), _raw_var("i", "-99", line=6)),
+    )
+    inside = inspector.collect(_at("next", 2))
+    (caller,) = inside.callers
+    assert {v.name: v.value for v in caller.variables} == {"total": "3"}

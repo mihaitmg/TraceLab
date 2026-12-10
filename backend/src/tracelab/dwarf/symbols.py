@@ -1,5 +1,6 @@
 """Declaration lines of a function's local symbols, read from DWARF via GDB's Python API.
 
+Read through the GDB extension's ``-tracelab-symbols`` (legacy: a console ``python exec``).
 Used as the fallback of the scope filter for variables the source parser could
 not attribute (macro-generated declarations, unusual syntax). The query walks
 the lexical blocks of the *selected* frame, which is always frame 0, so it only
@@ -33,10 +34,16 @@ _SCRIPT = (
 class DwarfSymbolLines:
     """Callable ``func -> {symbol: (decl_line, is_argument)}`` for the scope filter."""
 
-    def __init__(self, session: GdbSession) -> None:
+    def __init__(self, session: GdbSession, *, extension_reads: bool = True) -> None:
         self.session = session
+        self.extension_reads = extension_reads
 
     def __call__(self, func: str) -> Mapping[str, tuple[int, bool]]:
+        if self.extension_reads:
+            frame_func, symbols = self.session.extension.symbols()
+            if frame_func != func:
+                raise LookupError(f"frame 0 is not {func}")
+            return symbols
         command = f"python exec({json.dumps(_SCRIPT)})"
         for chunk in self.session.console(command):
             if _MARKER not in chunk:

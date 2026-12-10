@@ -145,8 +145,17 @@ class TraceEngine:
             environment={JOURNAL_ENV: str(journal_path)} if journal_path else None,
         )
         self.session = session
-        scopes = ScopeFilter(source, DwarfSymbolLines(session))
-        frames = FrameInspector(session, source, scopes, SOURCE_NAME)
+        scopes = ScopeFilter(
+            source, DwarfSymbolLines(session, extension_reads=settings.gdb_extension_reads)
+        )
+        frames = FrameInspector(
+            session,
+            source,
+            scopes,
+            SOURCE_NAME,
+            extension_reads=settings.gdb_extension_reads,
+            max_frames=settings.max_stack_frames,
+        )
         stepper = Stepper(
             session,
             source,
