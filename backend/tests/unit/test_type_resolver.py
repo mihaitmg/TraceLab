@@ -4,6 +4,7 @@ import pytest
 
 from tracelab.dwarf.ptype_parser import parse_ptype_fields, ptype_tail, strip_qualifiers
 from tracelab.dwarf.type_resolver import UNKNOWN_NESTING, TypeKind, TypeResolver
+from tracelab.gdb.errors import TraceCancelled
 
 PTYPES = {
     "struct Item": "type = struct Item {\n    int id;\n    double score;\n}",
@@ -229,3 +230,18 @@ def test_points_at_pointers_queries_each_spelling_once(
     assert ptype.calls.count("Handle") == 1
     assert ptype.calls.count("Lost") == 1
     assert ptype.calls.count("Score") == 1
+
+
+def test_ptype_abort_propagates() -> None:
+    def aborting(_type_name: str) -> str:
+        raise TraceCancelled("cancelled")
+
+    with pytest.raises(TraceCancelled):
+        TypeResolver(aborting).pointer_nesting("struct Holder")
+
+
+def test_failed_ptype_degrades_the_type_to_unknown_nesting() -> None:
+    def failing(_type_name: str) -> str:
+        raise RuntimeError("bad console record")
+
+    assert TypeResolver(failing).pointer_nesting("struct Holder") == UNKNOWN_NESTING

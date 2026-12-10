@@ -14,6 +14,7 @@ that may hide a pointer anywhere: unknown never reads as "holds no pointer".
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from enum import StrEnum
@@ -28,7 +29,10 @@ from tracelab.dwarf.ptype_parser import (
     ptype_tail,
     strip_qualifiers,
 )
+from tracelab.gdb.errors import TraceAbort
 from tracelab.heap.address_space import extract_hex_address
+
+logger = logging.getLogger(__name__)
 
 PtypeQuery = Callable[[str], str]
 """Runs ``ptype <type>`` and returns its console text (``""`` on failure)."""
@@ -283,7 +287,10 @@ class TypeResolver:
         if cached is None:
             try:
                 cached = self._ptype(type_name).strip()
+            except TraceAbort:
+                raise
             except Exception:  # a failed ptype only degrades this type to "other"
+                logger.debug("ptype %s failed", type_name, exc_info=True)
                 cached = ""
             self._ptype_cache[type_name] = cached
         return cached
