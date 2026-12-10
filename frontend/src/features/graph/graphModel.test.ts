@@ -9,6 +9,7 @@ import {
   edgeSlot,
   frameShape,
   labelOffset,
+  leakOf,
   logicalPayload,
   memoryCard,
   neighbourShapes,
@@ -126,6 +127,24 @@ describe("freed blocks", () => {
     const node = heapNode("0x9", { is_freed: true, status: "freed", freed_via: "tcache" });
     expect(memoryCard(node, { release: "tcache", retained: false, dangling: false, pointers: [] }).tone).toBe("tcache");
     expect(memoryCard(node, { release: "free", retained: false, dangling: true, pointers: [] })).toMatchObject({ tone: "freed", dangling: true, title: "0x9" });
+  });
+});
+
+describe("leaked blocks", () => {
+  const site = { line: 30, function: "main", step: 12, kind: "indirect" as const, holder: "chain->next" };
+
+  it("reads the loss site of leaked nodes only", () => {
+    expect(leakOf({ status: "leaked", leak: site })).toEqual(site);
+    expect(leakOf({ status: "active", leak: site })).toBeNull();
+    expect(leakOf({ status: "leaked", leak: null })).toBeNull();
+  });
+
+  it("draws leaked nodes with the leaked tone, tagged indirect from their loss site", () => {
+    const state = { release: null, retained: false, dangling: false, pointers: [] };
+    expect(memoryCard(heapNode("0x4052a0", { status: "leaked", leak: site }), state)).toMatchObject({ tone: "leaked", indirect: true });
+    expect(memoryCard(heapNode("0x4052a0", { status: "leaked", leak: { ...site, kind: "definite" } }), state)).toMatchObject({ tone: "leaked", indirect: false });
+    const graph = buildViewGraph({ frame: snapshot(1, { graph: { nodes: [heapNode("0x4052a0", { status: "leaked", leak: site })], edges: [], logical_graph: null } }), history: [], requested: "physical" });
+    expect(graph.nodes[0]).toMatchObject({ leaked: true, leak: site });
   });
 });
 

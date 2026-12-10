@@ -7,7 +7,7 @@
  * (dangling = freed but still referenced), and smooths transient epilogue drops with a
  * short grace window computed from the recording itself.
  */
-import type { ExecutionSnapshot, GraphEdge, GraphNode, LogicalGraphPayload } from "../../api/contracts";
+import type { ExecutionSnapshot, GraphEdge, GraphNode, LeakSite, LogicalGraphPayload } from "../../api/contracts";
 import { classifyValue, hashName, shortAddress } from "../../lib/format";
 import { fieldRows } from "./fieldRows";
 import { chooseStrategy, type LayoutEdge, type LayoutMode, type LayoutNode, type Strategy } from "./layouts";
@@ -33,6 +33,10 @@ export interface ViewNode {
   release: Release;
   dangling: boolean;
   retained: boolean;
+  /** Proven unreachable while still allocated (a live leak). */
+  leaked: boolean;
+  /** Where and when it was lost, for a leaked block. */
+  leak: LeakSite | null;
   image: NodeImage;
 }
 
@@ -90,6 +94,11 @@ export function nodeKind(node: Pick<GraphNode, "type">): NodeKind {
 export function releaseOf(node: Pick<GraphNode, "is_freed" | "status" | "freed_via">): Release {
   if (!node.is_freed && node.status !== "freed") return null;
   return node.freed_via === "tcache" ? "tcache" : "free";
+}
+
+/** The loss site of a leaked block; `null` for any other node. */
+export function leakOf(node: Pick<GraphNode, "status" | "leak">): LeakSite | null {
+  return node.status === "leaked" ? node.leak : null;
 }
 
 export function isNullAddress(value: unknown): boolean {
@@ -174,7 +183,8 @@ export function vertexCard(node: GraphNode, pointers: readonly string[]): Vertex
 
 export function memoryCard(node: GraphNode, state: { release: Release; retained: boolean; dangling: boolean; pointers: readonly string[] }): MemoryCard {
   let tone: CardTone = "live";
-  if (state.release) tone = state.release === "tcache" ? "tcache" : "freed";
+  if (node.status === "leaked") tone = "leaked";
+  else if (state.release) tone = state.release === "tcache" ? "tcache" : "freed";
   else if (state.retained) tone = "retained";
   else if (state.pointers.length > 0) tone = "pointed";
   const kind = nodeKind(node);
@@ -184,6 +194,7 @@ export function memoryCard(node: GraphNode, state: { release: Release; retained:
     rows: fieldRows(node.fields),
     tone,
     dangling: state.dangling,
+    indirect: leakOf(node)?.kind === "indirect",
   };
 }
 
@@ -251,7 +262,7 @@ export function buildViewGraph({ frame, history, requested }: GraphInput): ViewG
     const pointers = raw.pointers;
     const dangling = release !== null && (pointers.length > 0 || referencedFromLive.has(raw.id));
     const image = kind === "vertex" ? vertexSvg(vertexCard(raw, pointers)) : memoryCardSvg(memoryCard(raw, { release, retained, dangling, pointers }));
-    return { ...topoNode(raw), raw, release, dangling, retained, image };
+    return { ...topoNode(raw), raw, release, dangling, retained, leaked: raw.status === "leaked", leak: leakOf(raw), image };
   });
 
   const occurrences = new Map<string, number>();

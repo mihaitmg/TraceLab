@@ -19,7 +19,7 @@ import { Fragment, useState } from "react";
 import type { ExecutionSnapshot, LocalHazard, Scalar } from "../../api/contracts";
 import { ValueText } from "../../components/ValueText";
 import { cn } from "../../lib/cn";
-import { hazardBadge, type SafetyTone } from "../safety/memorySafety";
+import { hazardBadge, type HazardTone } from "../safety/memorySafety";
 import { type FrameScope, frameScopes, previousLocals, scopeAt } from "../../session/frames";
 import { selectCurrentFrame, selectInspectedDepth, selectPreviousFrame, useTrace } from "../../session/traceStore";
 import { BitInspector } from "./BitInspector";
@@ -184,22 +184,22 @@ function Locals({ frame, previous, scope }: { frame: ExecutionSnapshot | null; p
   );
 }
 
-const HAZARD_ROW: Record<SafetyTone, string> = {
+const HAZARD_ROW: Record<HazardTone, string> = {
   error: "bg-rose-950/30",
   warning: "bg-amber-950/25",
 };
 
-const HAZARD_VALUE: Record<SafetyTone, string> = {
+const HAZARD_VALUE: Record<HazardTone, string> = {
   error: "text-rose-300",
   warning: "text-amber-300",
 };
 
-const HAZARD_TAG: Record<SafetyTone, string> = {
+const HAZARD_TAG: Record<HazardTone, string> = {
   error: "border-rose-500/50 bg-rose-950/60 text-rose-200",
   warning: "border-amber-500/50 bg-amber-950/60 text-amber-200",
 };
 
-function hazardTone(hazard: LocalHazard): SafetyTone {
+function hazardTone(hazard: LocalHazard): HazardTone {
   return hazardBadge("", hazard).tone;
 }
 

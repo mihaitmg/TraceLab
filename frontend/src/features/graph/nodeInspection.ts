@@ -8,7 +8,13 @@ import { fieldRows, type FieldRow } from "./fieldRows";
 import type { ViewGraph, ViewNode } from "./graphModel";
 import { statusText } from "./graphText";
 
-export type Lifecycle = "LIVE" | "FREED" | "DANGLING" | "TCACHE";
+export type Lifecycle = "LIVE" | "FREED" | "DANGLING" | "TCACHE" | "LEAKED";
+
+/** A source site the inspector links to (it reveals `line` in the editor). */
+export interface SiteLink {
+  text: string;
+  line: number;
+}
 
 export interface IncomingReference {
   /** Node id of the referencing block or vertex (selectable). */
@@ -38,6 +44,10 @@ export interface NodeInspection {
   /** Stack variables and table slots pointing here (`head`, `nodes[3]`, `e→`). */
   locals: readonly string[];
   incoming: IncomingReference[];
+  /** Where a tracked block was allocated. */
+  origin: SiteLink | null;
+  /** Where a leaked block lost its last reference. */
+  loss: SiteLink | null;
 }
 
 const HEX = /^0x[0-9a-f]+$/i;
@@ -46,7 +56,8 @@ function canonical(address: string): string {
   return HEX.test(address) ? `0x${BigInt(address).toString(16)}` : address;
 }
 
-export function lifecycleOf(node: Pick<ViewNode, "release" | "dangling">): Lifecycle[] {
+export function lifecycleOf(node: Pick<ViewNode, "release" | "dangling"> & Partial<Pick<ViewNode, "leaked">>): Lifecycle[] {
+  if (node.leaked) return ["LEAKED"];
   const states: Lifecycle[] = [node.release === null ? "LIVE" : node.release === "tcache" ? "TCACHE" : "FREED"];
   if (node.dangling) states.push("DANGLING");
   return states;
@@ -68,6 +79,19 @@ function typeLabel(node: ViewNode): string {
   if (node.kind === "vertex") return "logical vertex";
   if (node.kind === "index") return "index slot";
   return node.raw.c_type || node.raw.type || "struct";
+}
+
+function originOf(node: ViewNode): SiteLink | null {
+  const a = node.raw.allocation;
+  if (!a) return null;
+  return { text: `Allocated at line ${String(a.line)} in ${a.function}() · ${String(a.size)} B · step ${String(a.step)}`, line: a.line };
+}
+
+function lossOf(node: ViewNode): SiteLink | null {
+  const leak = node.leak;
+  if (!leak) return null;
+  const holder = leak.holder ? ` · last held by ${leak.holder}` : "";
+  return { text: `Lost at line ${String(leak.line)} in ${leak.function}() · step ${String(leak.step)}${holder}`, line: leak.line };
 }
 
 export function inspectNode(node: ViewNode, graph: Pick<ViewGraph, "nodes" | "edges">): NodeInspection {
@@ -93,5 +117,7 @@ export function inspectNode(node: ViewNode, graph: Pick<ViewGraph, "nodes" | "ed
     fields,
     locals: node.pointers,
     incoming,
+    origin: originOf(node),
+    loss: lossOf(node),
   };
 }

@@ -18,6 +18,24 @@ function channels(d: monaco.editor.IModelDeltaDecoration): string[] {
 const { Left, Center, Right } = monaco.editor.GlyphMarginLane;
 const R = monaco.editor.OverviewRulerLane;
 
+describe("safety layer tones", () => {
+  it("safetyLayer maps leak markers to tl-safety-leak classes", () => {
+    const [leak, uaf, oob] = safetyLayer(
+      [
+        { line: 2, tone: "leak", messages: ["Memory leak: chain"] },
+        { line: 3, tone: "error", messages: ["x"] },
+        { line: 4, tone: "warning", messages: ["y"] },
+      ],
+      10,
+    );
+    expect(leak!.options.className).toBe("tl-safety-leak-line");
+    expect(leak!.options.glyphMarginClassName).toBe("tl-safety-leak-glyph");
+    expect(leak!.options.overviewRuler?.color).toBe("#fb923c");
+    expect(uaf!.options.className).toBe("tl-safety-uaf-line");
+    expect(oob!.options.className).toBe("tl-safety-oob-line");
+  });
+});
+
 describe("decoration layers", () => {
   it("execution owns background, the right lane and the full ruler", () => {
     expect(channels(executionLayer(4, null, 10)[0]!)).toEqual(["background", `glyph:${String(Right)}`, `ruler:${String(R.Full)}`].sort());

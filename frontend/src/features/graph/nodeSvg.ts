@@ -22,9 +22,10 @@ const VALUE_CHARS = 17;
  * - `freed`: released by an observed `free()` call;
  * - `tcache`: glibc tcache metadata found in its bytes (released by a path the
  *   source-level tracking missed);
- * - `retained`: missing from this stop but kept for the grace window (epilogue `}`).
+ * - `retained`: missing from this stop but kept for the grace window (epilogue `}`);
+ * - `leaked`: proven unreachable while still allocated (a live leak), replayed to the end.
  */
-export type CardTone = "live" | "pointed" | "freed" | "tcache" | "retained";
+export type CardTone = "live" | "pointed" | "freed" | "tcache" | "retained" | "leaked";
 
 export interface MemoryCard {
   /** Header title: the block address, or the backend label for non-address nodes. */
@@ -34,6 +35,8 @@ export interface MemoryCard {
   tone: CardTone;
   /** Freed but still referenced by a stack variable or a live block. */
   dangling: boolean;
+  /** A leaked block reachable only from another lost block. */
+  indirect?: boolean;
 }
 
 export type VertexTone = "idle" | "pointed" | "finite";
@@ -66,6 +69,7 @@ export const CARD_PALETTES: Readonly<Record<CardTone, Palette>> = {
   freed: { border: "#ef4444", header: "#450a0a", body: "#18181b", dot: "#f87171", key: "#f87171", tag: "#fecaca", dash: "6,4" },
   tcache: { border: "#d946ef", header: "#4a044e", body: "#18181b", dot: "#e879f9", key: "#f0abfc", tag: "#f5d0fe", dash: "2,3" },
   retained: { border: "#334155", header: "#111827", body: "#0b1120", dot: "#475569", key: "#64748b", tag: "#94a3b8", dash: "4,4" },
+  leaked: { border: "#f97316", header: "#431407", body: "#18181b", dot: "#fb923c", key: "#fdba74", tag: "#fed7aa", dash: "1,3" },
 };
 
 const VALUE_COLORS: Readonly<Record<FieldRow["kind"], string>> = {
@@ -104,7 +108,8 @@ export function displayValue(row: FieldRow): string {
   return truncate(row.value, VALUE_CHARS);
 }
 
-export function cardTag(card: Pick<MemoryCard, "tone" | "typeName">): string {
+export function cardTag(card: Pick<MemoryCard, "tone" | "typeName" | "indirect">): string {
+  if (card.tone === "leaked") return card.indirect ? "LEAKED · INDIRECT" : "LEAKED";
   if (card.tone === "freed") return "FREED";
   if (card.tone === "tcache") return "TCACHE";
   return truncate(card.typeName.replace(/^(const\s+)?struct\s+/, "").trim() || "struct", 14);
