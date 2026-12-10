@@ -24,7 +24,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 from functools import lru_cache
-from typing import Literal
+from typing import Literal, cast
 
 from tracelab.analysis.c_lexicon import C_SYNTAX_KEYWORDS, IDENT, is_side_effect_free
 from tracelab.analysis.declarations import parse_declaration, split_c_declarators
@@ -33,6 +33,7 @@ from tracelab.analysis.pointer_usage import is_unary_star
 AccessKind = Literal["member", "deref", "subscript"]
 AccessMode = Literal["read", "write"]
 StepOp = Literal["->", ".", "[]"]
+AllocKind = Literal["malloc", "calloc", "realloc"]
 
 _IDENT_RE = re.compile(IDENT)
 _PLAIN_IDENT_RE = re.compile(rf"^{IDENT}$")
@@ -84,7 +85,11 @@ class Allocation:
     lvalue: str
     """Where the allocator result is stored: ``buf``, ``g->adj``."""
     size_expr: str
-    """Byte count requested, as a C expression (``n * sizeof(int)``)."""
+    """Byte count requested, as a C expression (``n * sizeof(int)``); empty for a
+    ``realloc`` whose size cannot be evaluated without side effects."""
+    kind: AllocKind
+    source: str | None = None
+    """``realloc``'s first argument when it is side-effect-free (``None``: not capturable)."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -137,17 +142,24 @@ def find_allocations(line: str) -> tuple[Allocation, ...]:
         open_idx = match.end() - 1
         close = _matching(line, open_idx)
         args = split_c_declarators(line[open_idx + 1 : close])
-        func = match.group(2)
+        func = cast(AllocKind, match.group(2))
+        source: str | None = None
         if func == "malloc" and len(args) == 1:
             size = args[0]
         elif func == "calloc" and len(args) == 2:
             size = f"({args[0]}) * ({args[1]})"
         elif func == "realloc" and len(args) == 2:
             size = args[1]
+            if is_side_effect_free(_SIZEOF_RE.sub(" ", args[0])):
+                source = args[0].strip()
         else:
             continue
-        if is_side_effect_free(_SIZEOF_RE.sub(" ", size)):
-            found.append(Allocation(re.sub(r"\s+", "", match.group(1)), size.strip()))
+        if not is_side_effect_free(_SIZEOF_RE.sub(" ", size)):
+            if func != "realloc":
+                continue
+            size = ""  # the block still moves: the caller must not keep the old size
+        lvalue = re.sub(r"\s+", "", match.group(1))
+        found.append(Allocation(lvalue, size.strip(), func, source))
     return tuple(found)
 
 

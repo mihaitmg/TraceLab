@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { depthProfile } from "./depthProfile";
+import { depthProfile, peakBuckets } from "./depthProfile";
 
 describe("depthProfile", () => {
   it("is empty without frames", () => {
@@ -18,5 +18,20 @@ describe("depthProfile", () => {
     const points = depthProfile(depths, 100).split(" ");
     expect(points.length).toBeLessThanOrEqual(102);
     expect(points.some((p) => p.endsWith(",2.0"))).toBe(true);
+  });
+});
+
+describe("peakBuckets", () => {
+  it("peakBuckets keeps the maximum of each bucket", () => {
+    expect(peakBuckets([1, 5, 2, 2, 9, 0, 3], 3)).toEqual([
+      { index: 0, value: 5 },
+      { index: 3, value: 9 },
+      { index: 6, value: 3 },
+    ]);
+    expect(peakBuckets([4, 2], 10)).toEqual([
+      { index: 0, value: 4 },
+      { index: 1, value: 2 },
+    ]);
+    expect(peakBuckets([], 10)).toEqual([]);
   });
 });

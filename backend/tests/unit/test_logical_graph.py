@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -43,6 +43,11 @@ class NoEvaluator:
 
     def evaluate_int(self, expr: str) -> int | None:
         return None
+
+    def read_memory_many(
+        self, ranges: Sequence[tuple[int, int]]
+    ) -> dict[tuple[int, int], bytes | None]:
+        return dict.fromkeys(ranges)
 
 
 @pytest.fixture
@@ -149,6 +154,18 @@ def test_identity_field_tolerates_one_fresh_block() -> None:
     assert identity_field([initialised, fresh, third]) == "key"
     assert identity_field([(1, _block(B, size=4)), (2, _block(C, size=7))]) is None
     assert identity_field([]) is None
+
+
+def test_logical_graph_ignores_leaked_nodes(ins: Inspectors) -> None:
+    # A leaked card replayed from the ledger keeps its old address: even when a table
+    # slot still names it, it is not a vertex block and its edges are not topology.
+    leaked = _block(C, key=2, size=0, up=A).model_copy(update={"status": "leaked"})
+    blocks = [_block(A, key=0, size=0, up=A), _block(B, key=1, size=0, up=B), leaked]
+    stale = [GraphEdge(source=C, target=A, label="up", field_order_idx=2)]
+    payload = _project(ins, [A, B, C], blocks, stale)
+    assert _edges(payload) == {("vertex-0", "vertex-0", "up"), ("vertex-1", "vertex-1", "up")}
+    assert payload.nodes[2].fields == {"vertex": 2}
+    assert all(n.id != C for n in payload.nodes)
 
 
 # --------------------------------------------------------------------------- index forest

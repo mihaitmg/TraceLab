@@ -10,7 +10,7 @@
 export type TraceEventMessage = ExecutionSnapshot | CompletedEvent | ErrorEvent | CompileErrorEvent;
 
 /**
- * TraceLab wire contracts, schema version 4.
+ * TraceLab wire contracts, schema version 5.
  */
 export interface TraceLabContracts {
   traceEvent: TraceEventMessage;
@@ -21,7 +21,7 @@ export interface TraceLabContracts {
 }
 export interface ExecutionSnapshot {
   event: "snapshot";
-  schema_version: 4;
+  schema_version: 5;
   step: number;
   line: number;
   source_file: string;
@@ -34,6 +34,7 @@ export interface ExecutionSnapshot {
     [k: string]: ValueOrigin | undefined;
   };
   memory_warnings: MemoryWarning[];
+  heap: HeapStats | null;
   stdout_delta: string | null;
   status: "running";
 }
@@ -85,7 +86,7 @@ export interface GraphNode {
   type: string;
   c_type: string;
   label: string;
-  status: "active" | "freed";
+  status: "active" | "freed" | "leaked";
   fields: {
     [k: string]: unknown | undefined;
   };
@@ -94,8 +95,29 @@ export interface GraphNode {
   is_dangling: boolean;
   pointers: string[];
   self_ref_order: string[];
-  freed_via: ("free" | "tcache") | null;
+  freed_via: ("free" | "tcache" | "realloc") | null;
   freed_by: string | null;
+  allocation: AllocationSite | null;
+  leak: LeakSite | null;
+}
+/**
+ * Where a tracked heap block was allocated.
+ */
+export interface AllocationSite {
+  line: number;
+  function: string;
+  size: number;
+  step: number;
+}
+/**
+ * Where and when a tracked heap block was lost.
+ */
+export interface LeakSite {
+  line: number;
+  function: string;
+  step: number;
+  kind: "definite" | "indirect";
+  holder: string | null;
 }
 export interface GraphEdge {
   source: string;
@@ -131,7 +153,7 @@ export interface StackFrames {
 export interface LocalHazard {
   kind: "dangling" | "uaf_read" | "oob_read";
   address: string | null;
-  freed_via: ("free" | "tcache") | null;
+  freed_via: ("free" | "tcache" | "realloc") | null;
   line: number | null;
   expression: string | null;
 }
@@ -160,17 +182,36 @@ export interface ValueOrigin {
  * A memory-safety violation committed by the line executed just before this stop.
  */
 export interface MemoryWarning {
-  kind: "use_after_free" | "out_of_bounds";
-  access: "read" | "write";
+  kind: "use_after_free" | "out_of_bounds" | "leak";
+  access: ("read" | "write") | null;
   line: number;
   function: string;
   expression: string;
   pointer: string;
   address: string | null;
-  freed_via: ("free" | "tcache") | null;
+  freed_via: ("free" | "tcache" | "realloc") | null;
   index: number | null;
   length: number | null;
   target: string | null;
+  allocation: AllocationSite | null;
+  leak_kind: ("definite" | "indirect") | null;
+  last_reachable_step: number | null;
+}
+/**
+ * Running heap counters of tracked blocks, sent on every snapshot.
+ */
+export interface HeapStats {
+  live_bytes: number;
+  live_blocks: number;
+  total_allocated_bytes: number;
+  total_allocs: number;
+  total_freed_bytes: number;
+  total_frees: number;
+  leaked_bytes: number;
+  leaked_blocks: number;
+  peak_bytes: number;
+  untracked_blocks: number;
+  leak_check: "complete" | "truncated" | "inconclusive" | "untracked";
 }
 export interface CompletedEvent {
   event: "completed";
@@ -178,6 +219,28 @@ export interface CompletedEvent {
   exit_code: number | null;
   signal: string | null;
   stdout_delta: string | null;
+  heap_exit: HeapExitReport | null;
+}
+/**
+ * Categorised blocks alive at the normal exit of ``main``.
+ */
+export interface HeapExitReport {
+  still_reachable_bytes: number;
+  still_reachable_blocks: number;
+  possibly_lost_bytes: number;
+  possibly_lost_blocks: number;
+  lost_bytes: number;
+  lost_blocks: number;
+  blocks: ExitBlock[];
+}
+/**
+ * A tracked block still allocated when ``main`` returned.
+ */
+export interface ExitBlock {
+  address: string;
+  size: number;
+  allocation: AllocationSite;
+  state: "still_reachable" | "possibly_lost" | "lost";
 }
 export interface ErrorEvent {
   event: "error";
@@ -211,6 +274,7 @@ export interface AuditResponse {
   heap_summary: HeapSummary;
   leak_summary: LeakSummary;
   errors: ValgrindDiagnostic[];
+  heap_sites: HeapSiteCost[];
 }
 export interface HeapSummary {
   in_use_at_exit_bytes: number;
@@ -238,7 +302,7 @@ export interface ValgrindDiagnostic {
   id: string;
   kind: string;
   what: string;
-  auxwhat: string[];
+  aux: ValgrindAux[];
   bytes_leaked: number;
   blocks_leaked: number;
   file: string;
@@ -247,12 +311,34 @@ export interface ValgrindDiagnostic {
   occurrences: number;
   stack: ValgrindFrame[];
 }
+/**
+ * An auxiliary note of an error record and the stack that follows it, if any.
+ */
+export interface ValgrindAux {
+  text: string;
+  stack: ValgrindFrame[];
+}
 export interface ValgrindFrame {
   ip: string;
   fn: string;
   file: string;
   line: number;
   is_user_code: boolean;
+}
+/**
+ * Heap cost charged to one user-source line that calls into the allocator or other code.
+ */
+export interface HeapSiteCost {
+  file: string;
+  line: number;
+  function: string;
+  callees: string[];
+  cur_bytes: number;
+  cur_blocks: number;
+  total_bytes: number;
+  total_blocks: number;
+  freed_bytes: number;
+  freed_blocks: number;
 }
 export interface HealthResponse {
   status: "ok";

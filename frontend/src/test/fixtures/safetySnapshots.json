@@ -1,7 +1,7 @@
 {
  "uaf_before_free": {
   "event": "snapshot",
-  "schema_version": 4,
+  "schema_version": 5,
   "step": 7,
   "line": 18,
   "source_file": "target.c",
@@ -31,7 +31,14 @@
       "next"
      ],
      "freed_via": null,
-     "freed_by": null
+     "freed_by": null,
+     "allocation": {
+      "line": 11,
+      "function": "main",
+      "size": 16,
+      "step": 2
+     },
+     "leak": null
     },
     {
      "id": "0x405030",
@@ -53,7 +60,14 @@
       "next"
      ],
      "freed_via": null,
-     "freed_by": null
+     "freed_by": null,
+     "allocation": {
+      "line": 14,
+      "function": "main",
+      "size": 16,
+      "step": 5
+     },
+     "leak": null
     }
    ],
    "edges": [
@@ -80,12 +94,25 @@
   },
   "value_origins": {},
   "memory_warnings": [],
+  "heap": {
+   "live_bytes": 32,
+   "live_blocks": 2,
+   "total_allocated_bytes": 32,
+   "total_allocs": 2,
+   "total_freed_bytes": 0,
+   "total_frees": 0,
+   "leaked_bytes": 0,
+   "leaked_blocks": 0,
+   "peak_bytes": 32,
+   "untracked_blocks": 0,
+   "leak_check": "complete"
+  },
   "stdout_delta": null,
   "status": "running"
  },
  "uaf_after_free": {
   "event": "snapshot",
-  "schema_version": 4,
+  "schema_version": 5,
   "step": 8,
   "line": 19,
   "source_file": "target.c",
@@ -115,7 +142,9 @@
       "next"
      ],
      "freed_via": "free",
-     "freed_by": "gone"
+     "freed_by": "gone",
+     "allocation": null,
+     "leak": null
     },
     {
      "id": "0x405010",
@@ -137,7 +166,14 @@
       "next"
      ],
      "freed_via": null,
-     "freed_by": null
+     "freed_by": null,
+     "allocation": {
+      "line": 11,
+      "function": "main",
+      "size": 16,
+      "step": 2
+     },
+     "leak": null
     }
    ],
    "edges": [
@@ -172,12 +208,25 @@
   },
   "value_origins": {},
   "memory_warnings": [],
+  "heap": {
+   "live_bytes": 16,
+   "live_blocks": 1,
+   "total_allocated_bytes": 32,
+   "total_allocs": 2,
+   "total_freed_bytes": 16,
+   "total_frees": 1,
+   "leaked_bytes": 0,
+   "leaked_blocks": 0,
+   "peak_bytes": 32,
+   "untracked_blocks": 0,
+   "leak_check": "complete"
+  },
   "stdout_delta": null,
   "status": "running"
  },
  "uaf_read": {
   "event": "snapshot",
-  "schema_version": 4,
+  "schema_version": 5,
   "step": 9,
   "line": 20,
   "source_file": "target.c",
@@ -207,7 +256,9 @@
       "next"
      ],
      "freed_via": "free",
-     "freed_by": "gone"
+     "freed_by": "gone",
+     "allocation": null,
+     "leak": null
     },
     {
      "id": "0x405010",
@@ -229,7 +280,14 @@
       "next"
      ],
      "freed_via": null,
-     "freed_by": null
+     "freed_by": null,
+     "allocation": {
+      "line": 11,
+      "function": "main",
+      "size": 16,
+      "step": 2
+     },
+     "leak": null
     }
    ],
    "edges": [
@@ -283,15 +341,31 @@
     "freed_via": "free",
     "index": null,
     "length": null,
-    "target": "stale"
+    "target": "stale",
+    "allocation": null,
+    "leak_kind": null,
+    "last_reachable_step": null
    }
   ],
+  "heap": {
+   "live_bytes": 16,
+   "live_blocks": 1,
+   "total_allocated_bytes": 32,
+   "total_allocs": 2,
+   "total_freed_bytes": 16,
+   "total_frees": 1,
+   "leaked_bytes": 0,
+   "leaked_blocks": 0,
+   "peak_bytes": 32,
+   "untracked_blocks": 0,
+   "leak_check": "complete"
+  },
   "stdout_delta": null,
   "status": "running"
  },
  "oob_read": {
   "event": "snapshot",
-  "schema_version": 4,
+  "schema_version": 5,
   "step": 14,
   "line": 12,
   "source_file": "target.c",
@@ -354,15 +428,31 @@
     "freed_via": null,
     "index": 4,
     "length": 4,
-    "target": "total"
+    "target": "total",
+    "allocation": null,
+    "leak_kind": null,
+    "last_reachable_step": null
    }
   ],
+  "heap": {
+   "live_bytes": 0,
+   "live_blocks": 0,
+   "total_allocated_bytes": 0,
+   "total_allocs": 0,
+   "total_freed_bytes": 0,
+   "total_frees": 0,
+   "leaked_bytes": 0,
+   "leaked_blocks": 0,
+   "peak_bytes": 0,
+   "untracked_blocks": 0,
+   "leak_check": "complete"
+  },
   "stdout_delta": null,
   "status": "running"
  },
  "oob_write": {
   "event": "snapshot",
-  "schema_version": 4,
+  "schema_version": 5,
   "step": 24,
   "line": 19,
   "source_file": "target.c",
@@ -425,9 +515,25 @@
     "freed_via": null,
     "index": 3,
     "length": 3,
-    "target": null
+    "target": null,
+    "allocation": null,
+    "leak_kind": null,
+    "last_reachable_step": null
    }
   ],
+  "heap": {
+   "live_bytes": 12,
+   "live_blocks": 1,
+   "total_allocated_bytes": 12,
+   "total_allocs": 1,
+   "total_freed_bytes": 0,
+   "total_frees": 0,
+   "leaked_bytes": 0,
+   "leaked_blocks": 0,
+   "peak_bytes": 12,
+   "untracked_blocks": 0,
+   "leak_check": "complete"
+  },
   "stdout_delta": null,
   "status": "running"
  }

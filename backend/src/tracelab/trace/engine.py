@@ -20,6 +20,7 @@ from tracelab.contracts.snapshot import (
     CompileErrorEvent,
     CompletedEvent,
     ErrorEvent,
+    HeapExitReport,
     TraceEvent,
 )
 from tracelab.dwarf.symbols import DwarfSymbolLines
@@ -46,16 +47,35 @@ def _ptype_query(session: GdbSession) -> Callable[[str], str]:
     return query
 
 
-def _completion(steps: int, stop: StopEvent | None, output: str) -> CompletedEvent:
+def _completion(
+    steps: int, stop: StopEvent | None, output: str, *, heap_exit: HeapExitReport | None = None
+) -> CompletedEvent:
     signal = None
     exit_code = None
+    if stop is None or stop.crashed:
+        heap_exit = None  # a timeout or a crash after main returned: no clean exit
     if stop is not None:
         exit_code = stop.exit_code
         if stop.crashed:
             signal = stop.signal_name or "SIGNAL"
     return CompletedEvent(
-        total_steps=steps, exit_code=exit_code, signal=signal, stdout_delta=output or None
+        total_steps=steps,
+        exit_code=exit_code,
+        signal=signal,
+        stdout_delta=output or None,
+        heap_exit=heap_exit,
     )
+
+
+def _exit_report(builder: SnapshotBuilder) -> HeapExitReport | None:
+    """The exit heap report, or ``None`` (logged) when building it failed."""
+    try:
+        return builder.exit_report()
+    except TraceAbort:
+        raise
+    except Exception:
+        logger.warning("exit heap report failed", exc_info=True)
+        return None
 
 
 class TraceEngine:
@@ -111,6 +131,7 @@ class TraceEngine:
             scopes,
             self.evaluator_factory(session),
             TypeResolver(_ptype_query(session)),
+            mode=mode,
         )
         builder = SnapshotBuilder(inspectors)
 
@@ -130,15 +151,21 @@ class TraceEngine:
                         source_file=SOURCE_NAME,
                         prev_line=prev_line,
                         stdout_delta=session.take_program_output(),
+                        transit=stepper.transit,
                     )
                     builder.record_pending_accesses()
                     builder.record_pending_frees(location.line, steps + 1)
                     prev_line = location.line
                     alive = stepper.step(frame.depth)
+                    if stepper.unseen is not None:
+                        builder.mark_inexact(stepper.unseen)
                 final = stepper.termination
+                # Only while main has returned and the process is still alive.
+                heap_exit = _exit_report(builder) if stepper.returned_from_main else None
                 if final is None or not final.terminal:
                     final = session.run_to_exit()
-                yield _completion(steps, final, session.take_program_output())
+                output = session.take_program_output()
+                yield _completion(steps, final, output, heap_exit=heap_exit)
             except TraceCancelled:
                 return
             except TraceAbort as exc:

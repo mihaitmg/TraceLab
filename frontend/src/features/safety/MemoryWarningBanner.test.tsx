@@ -28,6 +28,9 @@ function oob(index: number): MemoryWarning {
     index,
     length: 2,
     target: null,
+    allocation: null,
+    leak_kind: null,
+    last_reachable_step: null,
   };
 }
 
@@ -39,6 +42,31 @@ afterEach(() => {
 });
 
 describe("MemoryWarningBanner", () => {
+  it("banner shows a leak and jumps to its line", () => {
+    const lost: MemoryWarning = {
+      ...oob(0),
+      kind: "leak",
+      access: null,
+      line: 30,
+      expression: "chain",
+      pointer: "chain",
+      address: "0x4052a0",
+      index: null,
+      length: null,
+      allocation: { line: 13, function: "make_link", size: 16, step: 4 },
+      leak_kind: "definite",
+      last_reachable_step: 11,
+    };
+    load(snapshot(12, { memory_warnings: [lost] }));
+    render(<MemoryWarningBanner />);
+    const shown = banner();
+    expect(shown).toHaveTextContent("Memory leak");
+    expect(shown).toHaveTextContent("16 B allocated at line 13 in make_link() · last held by chain");
+    expect(shown?.className).toContain("border-orange-500/60");
+    fireEvent.click(within(shown!).getByRole("button"));
+    expect(editorStore.getState().reveal).toMatchObject({ line: 30, tone: "warning" });
+  });
+
   it("stays hidden on steps without unsafe accesses, even while a pointer dangles", () => {
     load(safetyFrame("uaf_after_free"));
     render(<MemoryWarningBanner />);

@@ -20,7 +20,9 @@ def _frame(frame: ValgrindFrame, first: bool) -> str:
 def _diagnostic(diag: ValgrindDiagnostic) -> list[str]:
     lines = [diag.what]
     lines.extend(_frame(frame, i == 0) for i, frame in enumerate(diag.stack))
-    lines.extend(f" {aux}" for aux in diag.auxwhat)
+    for aux in diag.aux:
+        lines.append(f" {aux.text}")
+        lines.extend(_frame(frame, i == 0) for i, frame in enumerate(aux.stack))
     return lines
 
 

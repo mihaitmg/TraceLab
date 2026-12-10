@@ -72,6 +72,21 @@ describe("memory cards", () => {
   });
 });
 
+describe("leaked cards", () => {
+  it("leaked nodes render the leaked palette and LEAKED tag", () => {
+    const svg = decode(memoryCardSvg(card({ tone: "leaked" })).uri);
+    expect(svg).toContain("#f97316");
+    expect(svg).toContain('stroke-dasharray="1,3"');
+    expect(svg).toContain("[LEAKED]");
+    expect(cardTag({ tone: "leaked", typeName: "struct Node" })).toBe("LEAKED");
+  });
+
+  it("indirect leaks are tagged LEAKED · INDIRECT", () => {
+    expect(cardTag({ tone: "leaked", typeName: "struct Node", indirect: true })).toBe("LEAKED · INDIRECT");
+    expect(decode(memoryCardSvg(card({ tone: "leaked", indirect: true })).uri)).toContain("[LEAKED · INDIRECT]");
+  });
+});
+
 describe("vertex cards", () => {
   it("fits the logical vertex footprint and shows the metric", () => {
     const image = vertexSvg({ index: "3", metric: "dist: 9", tone: "pointed" });
@@ -121,7 +136,7 @@ describe("data URIs render in every browser", () => {
   it("is well-formed standalone SVG for every tone, even with markup characters in the data", () => {
     const hostile = fieldRows({ "a<b": "1 < 2 && 3 > 2", arrow: "p->next", lt: "60 '<'", amp: '"x&y"', apos: "39 '\\''" });
     const markup = { title: "<0x405010&>", typeName: "struct A<B>&C" };
-    const tones = ["live", "pointed", "freed", "tcache", "retained"] as const;
+    const tones = ["live", "pointed", "freed", "tcache", "retained", "leaked"] as const;
     const parse = (image: { uri: string; width: number; height: number }): string => {
       const doc = new DOMParser().parseFromString(decode(image.uri), "image/svg+xml");
       expect(doc.getElementsByTagName("parsererror")).toHaveLength(0);

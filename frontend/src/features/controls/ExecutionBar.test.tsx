@@ -31,6 +31,11 @@ describe("ExecutionBar breakpoint controls", () => {
     });
   });
 
+  it("shows the heap readout of the current step", () => {
+    render(<ExecutionBar onRun={vi.fn()} />);
+    expect(screen.getByRole("status", { name: "Heap usage" })).toHaveTextContent("Heap 0 B in 0 blocks · peak 0 B");
+  });
+
   it("disables continue and reverse continue without breakpoints", () => {
     render(<ExecutionBar onRun={vi.fn()} />);
     expect(button(/^Continue/)).toBeDisabled();

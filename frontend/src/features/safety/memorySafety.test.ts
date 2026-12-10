@@ -17,6 +17,9 @@ function warning(overrides: Partial<MemoryWarning> = {}): MemoryWarning {
     index: 4,
     length: 4,
     target: "total",
+    allocation: null,
+    leak_kind: null,
+    last_reachable_step: null,
     ...overrides,
   };
 }
@@ -64,6 +67,50 @@ describe("warning text", () => {
     const tcache = warning({ kind: "use_after_free", access: "write", address: "0x4052a0", freed_via: "tcache", index: null, length: null, target: null });
     expect(warningTitle(tcache)).toBe("Use-after-free write");
     expect(warningDetail(tcache)).toBe("freed block 0x4052a0 (released, found in the allocator's tcache)");
+  });
+});
+
+function leak(overrides: Partial<MemoryWarning> = {}): MemoryWarning {
+  return warning({
+    kind: "leak",
+    access: null,
+    line: 30,
+    expression: "chain",
+    pointer: "chain",
+    address: "0x4052a0",
+    index: null,
+    length: null,
+    target: null,
+    allocation: { line: 13, function: "make_link", size: 16, step: 4 },
+    leak_kind: "definite",
+    last_reachable_step: 11,
+    ...overrides,
+  });
+}
+
+describe("leak warnings", () => {
+  it("leak warnings use the leak tone and rank between use-after-free and out-of-bounds", () => {
+    expect(warningTone(leak())).toBe("leak");
+    const uaf = warning({ kind: "use_after_free", line: 30, expression: "p->v", address: "0x405010", index: null, length: null, target: null });
+    expect(safetyMarkers([warning({ line: 30 }), leak()]).map((m) => m.tone)).toEqual(["leak"]);
+    expect(safetyMarkers([leak(), uaf, warning({ line: 30 })]).map((m) => m.tone)).toEqual(["error"]);
+    expect(safetyMarkers([leak({ line: 31 })])[0]?.tone).toBe("leak");
+  });
+
+  it("warningDetail describes a leak with its allocation and holder", () => {
+    expect(warningTitle(leak())).toBe("Memory leak");
+    expect(warningTitle(leak({ leak_kind: "indirect" }))).toBe("Memory leak (indirect)");
+    expect(warningDetail(leak(), 12)).toBe("16 B allocated at line 13 in make_link() · last held by chain");
+    expect(warningDetail(leak({ leak_kind: "indirect", expression: "chain->next" }), 12)).toBe(
+      "16 B allocated at line 13 in make_link() · last held by chain->next · reachable only from another lost block",
+    );
+    expect(warningDetail(leak({ expression: "" }))).toBe("16 B allocated at line 13 in make_link()");
+  });
+
+  it("leak detail mentions an unjudged window", () => {
+    expect(warningDetail(leak({ last_reachable_step: 8 }), 12)).toBe("16 B allocated at line 13 in make_link() · last held by chain · last seen reachable at step 8");
+    expect(warningDetail(leak({ last_reachable_step: 8 }))).not.toContain("last seen reachable");
+    expect(warningDetail(leak({ last_reachable_step: null }), 12)).not.toContain("last seen reachable");
   });
 });
 

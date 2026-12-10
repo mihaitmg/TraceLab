@@ -18,6 +18,39 @@ function channels(d: monaco.editor.IModelDeltaDecoration): string[] {
 const { Left, Center, Right } = monaco.editor.GlyphMarginLane;
 const R = monaco.editor.OverviewRulerLane;
 
+describe("heat layer", () => {
+  it("heatLayer uses each cell's tooltip", () => {
+    const [cell, ...rest] = heatLayer(
+      [
+        { line: 2, level: 3, tooltip: "Line 2 · 3 allocs · 48 B allocated" },
+        { line: 99, level: 1, tooltip: "off the buffer" },
+      ],
+      10,
+    );
+    expect(rest).toEqual([]);
+    expect(cell!.options.linesDecorationsClassName).toBe("tl-heat-3");
+    expect(cell!.options.linesDecorationsTooltip).toBe("Line 2 · 3 allocs · 48 B allocated");
+  });
+});
+
+describe("safety layer tones", () => {
+  it("safetyLayer maps leak markers to tl-safety-leak classes", () => {
+    const [leak, uaf, oob] = safetyLayer(
+      [
+        { line: 2, tone: "leak", messages: ["Memory leak: chain"] },
+        { line: 3, tone: "error", messages: ["x"] },
+        { line: 4, tone: "warning", messages: ["y"] },
+      ],
+      10,
+    );
+    expect(leak!.options.className).toBe("tl-safety-leak-line");
+    expect(leak!.options.glyphMarginClassName).toBe("tl-safety-leak-glyph");
+    expect(leak!.options.overviewRuler?.color).toBe("#fb923c");
+    expect(uaf!.options.className).toBe("tl-safety-uaf-line");
+    expect(oob!.options.className).toBe("tl-safety-oob-line");
+  });
+});
+
 describe("decoration layers", () => {
   it("execution owns background, the right lane and the full ruler", () => {
     expect(channels(executionLayer(4, null, 10)[0]!)).toEqual(["background", `glyph:${String(Right)}`, `ruler:${String(R.Full)}`].sort());
@@ -72,10 +105,10 @@ describe("decoration layers", () => {
   });
 
   it("draws heat only in the line-decoration strip", () => {
-    const [heat] = heatLayer([{ line: 2, soFar: 1, total: 1, level: 3 }], 10);
+    const [heat] = heatLayer([{ line: 2, level: 3, tooltip: "Line 2 · 1 stop so far · 1 in the recording" }], 10);
     expect(channels(heat!)).toEqual(["lineBar"]);
     expect(heat!.options).toMatchObject({ linesDecorationsClassName: "tl-heat-3", linesDecorationsTooltip: "Line 2 · 1 stop so far · 1 in the recording" });
-    expect(heatLayer([{ line: 11, soFar: 1, total: 1, level: 3 }], 10)).toEqual([]);
+    expect(heatLayer([{ line: 11, level: 3, tooltip: "" }], 10)).toEqual([]);
   });
 
   it("dims unreached blocks through text opacity only", () => {

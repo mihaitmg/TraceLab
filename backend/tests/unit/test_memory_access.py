@@ -153,19 +153,36 @@ def test_the_assignment_target_is_never_misread_as_a_declaration() -> None:
 @pytest.mark.parametrize(
     ("line", "expected"),
     [
-        ("int *buf = (int *) malloc(n * sizeof(int));", [Allocation("buf", "n * sizeof(int)")]),
+        (
+            "int *buf = (int *) malloc(n * sizeof(int));",
+            [Allocation("buf", "n * sizeof(int)", "malloc")],
+        ),
         (
             "g->adj = calloc(g->V, sizeof *g->adj);",
-            [Allocation("g->adj", "(g->V) * (sizeof *g->adj)")],
+            [Allocation("g->adj", "(g->V) * (sizeof *g->adj)", "calloc")],
         ),
-        ("rows[r] = malloc(cols * sizeof(int));", [Allocation("rows[r]", "cols * sizeof(int)")]),
-        ("buf = realloc(buf, 2 * cap);", [Allocation("buf", "2 * cap")]),
+        (
+            "rows[r] = malloc(cols * sizeof(int));",
+            [Allocation("rows[r]", "cols * sizeof(int)", "malloc")],
+        ),
+        ("buf = realloc(buf, 2 * cap);", [Allocation("buf", "2 * cap", "realloc", "buf")]),
         ("p = malloc(next_size(n));", []),  # a call in the size has side effects
         ("if (malloc(4) == NULL) return 1;", []),
     ],
 )
 def test_allocations_with_capturable_sizes(line: str, expected: list[Allocation]) -> None:
     assert list(find_allocations(line)) == expected
+
+
+def test_find_allocations_reports_kind_and_realloc_source() -> None:
+    (grow,) = find_allocations("grow = realloc(grow, 64 * sizeof(int));")
+    assert (grow.kind, grow.source, grow.size_expr) == ("realloc", "grow", "64 * sizeof(int)")
+    (zeroed,) = find_allocations("v = calloc(n, 4);")
+    assert zeroed.kind == "calloc"
+    (hidden,) = find_allocations("p->buf = realloc(f(p), 8);")
+    assert (hidden.kind, hidden.source, hidden.size_expr) == ("realloc", None, "8")
+    (unsized,) = find_allocations("buf = realloc(buf, next(n));")
+    assert (unsized.kind, unsized.size_expr) == ("realloc", "")
 
 
 def test_sizeof_operands_are_blanked() -> None:

@@ -2,17 +2,20 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 
 import pytest
 
 from tracelab.analysis.c_source import CSourceIndex
 from tracelab.analysis.context import StopContext
+from tracelab.analysis.memory_access import analyze_line
 from tracelab.analysis.scope_filter import ScopeFilter
 from tracelab.config import Settings
+from tracelab.contracts.snapshot import AllocationSite
 from tracelab.dwarf.type_resolver import TypeResolver
 from tracelab.gdb.frames import CallerScope, FrameSnapshot, FrameVar
+from tracelab.inspect.allocation_tracker import AllocationTracker
 from tracelab.inspect.context import Inspectors
 from tracelab.inspect.memory_safety import (
     MemorySafetyMonitor,
@@ -60,6 +63,11 @@ class ScriptedEvaluator:
     def evaluate_int(self, expr: str) -> int | None:
         raw = self.evaluate(expr)
         return int(raw) if raw is not None and raw.lstrip("-").isdigit() else None
+
+    def read_memory_many(
+        self, ranges: Sequence[tuple[int, int]]
+    ) -> dict[tuple[int, int], bytes | None]:
+        return dict.fromkeys(ranges)
 
 
 def _ptype(name: str) -> str:
@@ -180,11 +188,17 @@ def test_a_released_address_handed_out_again_is_live() -> None:
     ins, _ = make({"n * sizeof(int)": "16"})
     ins.heap.mark_freed(A, 1, freed_by="old")
     monitor = MemorySafetyMonitor(ins)
-    monitor.prepare(frame(var("n", "int", "4")), ctx(ALLOC_LINE))
+    tracker = AllocationTracker(ins)
+    before = frame(var("n", "int", "4"))
+    tracker.capture(
+        before, ctx(ALLOC_LINE), analyze_line(ins.source.clean_line(ALLOC_LINE)).allocations
+    )
     reused = frame(var("n", "int", "4"), var("buf", "int *", A))
-    monitor.resolve_allocations(reused)
-    assert ins.heap.get(A) is None
-    assert ins.bounds.allocation_size(A) == 16
+    tracker.resolve(reused, 2)
+    block = ins.heap.get(A)
+    assert block is not None
+    assert not block.is_released
+    assert ins.heap.proven_size(A) == 16
     assert monitor.observe(reused, ctx(HEAP_LINE)).leaf == {}
 
 
@@ -215,12 +229,15 @@ def test_fixed_array_subscripts_are_checked_against_dwarf_bounds(k: int, flagged
 def test_heap_subscripts_are_checked_against_the_captured_allocation_size() -> None:
     ins, gdb = make({"n * sizeof(int)": "12", "sizeof(int)": "4"})
     monitor = MemorySafetyMonitor(ins)
+    tracker = AllocationTracker(ins)
     n = var("n", "int", "3")
-    monitor.prepare(frame(n), ctx(ALLOC_LINE))
+    tracker.capture(
+        frame(n), ctx(ALLOC_LINE), analyze_line(ins.source.clean_line(ALLOC_LINE)).allocations
+    )
     assert gdb.sent == ["n * sizeof(int)"]  # evaluated before the allocation runs
 
     allocated = frame(n, var("buf", "int *", B))
-    monitor.resolve_allocations(allocated)
+    tracker.resolve(allocated, 2)
     monitor.observe(allocated, ctx(HEAP_LINE))
     monitor.prepare(allocated, ctx(HEAP_LINE))  # buf[3] = 1;
     (warning,) = monitor.observe(allocated, ctx(DEEP_LINE)).warnings
@@ -230,6 +247,18 @@ def test_heap_subscripts_are_checked_against_the_captured_allocation_size() -> N
         "buf[3]",
     )
     assert (warning.index, warning.length, warning.target) == (3, 3, None)
+
+
+def test_oob_uses_ledger_proven_size() -> None:
+    ins, _ = make({"sizeof(int)": "4"})
+    ins.heap.record_allocation(
+        B, 12, AllocationSite(line=ALLOC_LINE, function="main", size=12, step=1)
+    )
+    monitor = MemorySafetyMonitor(ins)
+    allocated = frame(var("buf", "int *", B))
+    monitor.prepare(allocated, ctx(HEAP_LINE))  # buf[3] = 1;
+    (warning,) = monitor.observe(allocated, ctx(DEEP_LINE)).warnings
+    assert (warning.kind, warning.index, warning.length) == ("out_of_bounds", 3, 3)
 
 
 def test_a_heap_buffer_without_a_captured_size_is_never_judged() -> None:

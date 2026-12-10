@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from tracelab.config import Settings
-from tracelab.contracts.audit import HeapSummary, LeakSummary
+from tracelab.contracts.audit import HeapSummary, LeakSummary, ValgrindFrame
 from tracelab.valgrind.report import render_report
 from tracelab.valgrind.runner import (
     MEMCHECK_FLAGS,
@@ -19,12 +19,28 @@ from tracelab.valgrind.runner import (
 )
 from tracelab.valgrind.text_summary import (
     parse_text_summary,
-    parse_xtree_totals,
     strip_pid_prefixes,
 )
 from tracelab.valgrind.xml_parser import MAX_DIAGNOSTICS, parse_int, parse_memcheck_xml
+from tracelab.valgrind.xtree_memory import parse_xtree_memory
 
-SAMPLE = (Path(__file__).parent.parent / "fixtures" / "valgrind" / "memcheck.xml").read_text()
+VALGRIND_FIXTURES = Path(__file__).parent.parent / "fixtures" / "valgrind"
+SAMPLE = (VALGRIND_FIXTURES / "memcheck.xml").read_text()
+AUX_SAMPLE = (VALGRIND_FIXTURES / "memcheck_aux.xml").read_text()
+"""A real Memcheck run of ``leak_and_uaf.c`` (sandbox path prefix replaced by ``/w``)."""
+LEAK_AND_UAF = (VALGRIND_FIXTURES.parent / "c" / "leak_and_uaf.c").read_text()
+
+
+def line_of(source: str, text: str) -> int:
+    hits = [n for n, line in enumerate(source.splitlines(), start=1) if text in line]
+    assert len(hits) == 1, f"{text!r} found on lines {hits}"
+    return hits[0]
+
+
+def user_lines(frames: list[ValgrindFrame]) -> list[int]:
+    return [f.line for f in frames if f.is_user_code]
+
+
 SOURCE = "target.c"
 
 CLASSIC_LOG = """\
@@ -89,7 +105,7 @@ def test_invalid_read_fields_and_auxwhat() -> None:
     assert read.id == "0x0"
     assert read.what == "Invalid read of size 4"
     assert (read.file, read.line, read.function) == ("target.c", 17, "main")
-    assert read.auxwhat == [
+    assert [a.text for a in read.aux] == [
         "Address 0x4ac6090 is 0 bytes inside a block of size 16 free'd",
         "Block was alloc'd at",
     ]
@@ -102,7 +118,9 @@ def test_primary_location_is_first_user_frame_and_xauxwhat_is_read() -> None:
     assert write.kind == "InvalidWrite"
     assert [f.is_user_code for f in write.stack] == [False, True, True]
     assert (write.function, write.line) == ("fill", 35)
-    assert write.auxwhat == ["Address 0x4ac61c0 is 0 bytes after a block of size 16 alloc'd"]
+    assert [a.text for a in write.aux] == [
+        "Address 0x4ac61c0 is 0 bytes after a block of size 16 alloc'd"
+    ]
 
 
 def test_error_counts_become_occurrences() -> None:
@@ -147,6 +165,59 @@ def test_truncation_right_after_an_error_keeps_it() -> None:
     assert [d.kind for d in parsed.diagnostics] == ["InvalidRead"]
 
 
+def test_aux_notes_keep_their_stacks() -> None:
+    read = parse_memcheck_xml(AUX_SAMPLE, SOURCE).diagnostics[0]
+    assert read.kind == "InvalidRead"
+    freed, allocated = read.aux
+    assert freed.text.startswith("Address")
+    assert freed.text.endswith("free'd")
+    assert user_lines(freed.stack) == [line_of(LEAK_AND_UAF, "free(gone);")]
+    assert freed.stack[0].fn == "free"
+    assert allocated.text == "Block was alloc'd at"
+    assert user_lines(allocated.stack) == [line_of(LEAK_AND_UAF, "struct Cell *gone = malloc")]
+
+
+def test_primary_stack_unchanged() -> None:
+    read = parse_memcheck_xml(AUX_SAMPLE, SOURCE).diagnostics[0]
+    assert (read.function, read.line) == ("main", line_of(LEAK_AND_UAF, "gone->id;"))
+    assert [f.fn for f in read.stack] == ["main"]
+
+
+def test_aux_without_stack_has_empty_stack() -> None:
+    read = parse_memcheck_xml(SAMPLE, SOURCE).diagnostics[0]
+    assert [f.fn for f in read.aux[0].stack] == ["free"]
+    assert read.aux[-1].text == "Block was alloc'd at"
+    assert read.aux[-1].stack == []
+    write = parse_memcheck_xml(SAMPLE, SOURCE).diagnostics[1]
+    assert write.aux[0].stack == []  # an <xauxwhat> with no stack after it
+
+
+def test_truncated_xml_keeps_completed_aux() -> None:
+    # A complete UAF record followed by a copy cut inside its second aux <stack>.
+    start, end = AUX_SAMPLE.index("<error>"), AUX_SAMPLE.index("</error>") + len("</error>")
+    record = AUX_SAMPLE[start:end]
+    cut = record.index("<stack>", record.index("Block was alloc'd at")) + len("<stack><frame>")
+    truncated = AUX_SAMPLE[:end] + record.replace("0x0", "0x7")[:cut]
+    parsed = parse_memcheck_xml(truncated, SOURCE)
+    assert not parsed.complete
+    [read] = parsed.diagnostics
+    assert [len(a.stack) for a in read.aux] == [2, 2]
+
+
+def test_report_prints_each_aux_followed_by_its_frames() -> None:
+    parsed = parse_memcheck_xml(AUX_SAMPLE, SOURCE)
+    heap = HeapSummary(total_allocs=2, total_frees=1, total_bytes_allocated=32)
+    report = render_report(parsed.diagnostics, heap, parsed.leak_summary)
+    lines = report.splitlines()
+    freed = next(i for i, line in enumerate(lines) if line.endswith("free'd"))
+    assert lines[freed + 1].startswith("   at 0x488C9EF: free (vg_replace_malloc.c:989)")
+    assert lines[freed + 2].startswith("   by 0x4011B1: main (target.c:16)")
+    allocated = lines.index(" Block was alloc'd at")
+    assert lines[allocated + 1].startswith("   at 0x48898A8: malloc")
+    assert lines[allocated + 2].startswith("   by 0x40118B: main (target.c:13)")
+    assert parse_text_summary(report) == (heap, parsed.leak_summary)
+
+
 @pytest.mark.parametrize("raw", ["", "   \n", "not xml at all", "<valgrindoutput><err"])
 def test_empty_or_garbage_input_yields_nothing(raw: str) -> None:
     parsed = parse_memcheck_xml(raw, SOURCE)
@@ -179,35 +250,6 @@ def test_parse_int(raw: str | None, value: int) -> None:
 
 
 # ------------------------------------------------------------------ text parsers
-def test_xtree_totals_map_columns_by_event_name() -> None:
-    heap = parse_xtree_totals(XTREE)
-    assert heap == HeapSummary(
-        in_use_at_exit_bytes=112,
-        in_use_at_exit_blocks=4,
-        total_allocs=6,
-        total_frees=2,
-        total_bytes_allocated=4224,
-    )
-    reordered = XTREE.replace(
-        "events: curB  curBk  totB  totBk  totFdB  totFdBk\ntotals: 112 4 4,224 6 4112 2",
-        "events: totBk totFdBk curB curBk totB totFdB\ntotals: 6 2 112 4 4224 4112",
-    )
-    assert parse_xtree_totals(reordered) == heap
-
-
-@pytest.mark.parametrize(
-    "report",
-    [
-        "",
-        "events: curB curBk totB totBk totFdB totFdBk\n",  # killed before totals
-        "events: curB curBk\ntotals: 1 2\n",  # missing columns
-        "events: curB curBk totB totBk totFdB totFdBk\ntotals: 1 2 3\n",  # ragged
-    ],
-)
-def test_partial_xtree_reports_yield_none(report: str) -> None:
-    assert parse_xtree_totals(report) is None
-
-
 def test_classic_text_summary() -> None:
     heap, leaks = parse_text_summary(CLASSIC_LOG)
     assert heap == HeapSummary(
@@ -240,7 +282,7 @@ def test_strip_pid_prefixes() -> None:
 # ------------------------------------------------------------------ report
 def test_report_round_trips_through_the_text_parser() -> None:
     parsed = parse_memcheck_xml(SAMPLE, SOURCE)
-    heap = parse_xtree_totals(XTREE)
+    heap = parse_xtree_memory(XTREE, SOURCE).totals
     assert heap is not None
     report = render_report(parsed.diagnostics, heap, parsed.leak_summary, preamble="warn: x")
     assert report.startswith("warn: x\n")

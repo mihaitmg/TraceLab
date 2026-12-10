@@ -1,6 +1,7 @@
 /**
  * Run/stop, debugger stepping and breakpoint navigation over the recorded trace, recording
- * export / import, auto-play speed and the timeline scrubber with a call-depth strip.
+ * export / import, auto-play speed, the heap readout and the timeline scrubber with its
+ * call-depth and heap usage strips.
  */
 import {
   ArrowDownToLine,
@@ -33,6 +34,7 @@ import { DEMO_TRACE_MODE_HINT } from "../demo/demoCopy";
 import { DemoRunSlot } from "../demo/DemoRunSlot";
 import { RecordingMenu } from "../recording/RecordingMenu";
 import { continueToNextBreakpoint, reverseContinueToBreakpoint, runToCursor, runToCursorState, useBreakpointHits } from "./breakpointActions";
+import { HeapReadout } from "./HeapReadout";
 import { shortcutLabel } from "./shortcuts";
 import { Timeline } from "./Timeline";
 
@@ -218,6 +220,7 @@ export function ExecutionBar({ onRun }: ExecutionBarProps) {
           {live && <span className="ml-1 text-slate-500">(recording…)</span>}
         </span>
         <Timeline />
+        <HeapReadout />
       </div>
     </div>
   );

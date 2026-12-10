@@ -1,7 +1,8 @@
 /**
  * Execution coverage of the recording, for the editor: a scrub-synced per-line heat (stops
  * up to the cursor, levelled against the whole recording) and the blocks that have no
- * recorded stop at all. Both are keyed by buffer through a `FileMapper`.
+ * recorded stop at all. Both are keyed by buffer through a `FileMapper`. `HeatCell` is
+ * also the shape of the audit's allocation heat, which the same strip can show instead.
  */
 import type { LocatedFrame } from "../../session/navigation";
 import type { FileMapper } from "../../session/sourceFiles";
@@ -9,14 +10,25 @@ import { type CodeBlock, type LineRange, unreachedRanges } from "./codeBlocks";
 
 export const HEAT_LEVELS = 5;
 
-export interface LineHeat {
+/** One bar of the editor's heat strip (execution or allocation heat). */
+export interface HeatCell {
   line: number;
+  /** 1 … HEAT_LEVELS. */
+  level: number;
+  tooltip: string;
+}
+
+export interface LineHeat extends HeatCell {
   /** Stops on this line from the first recorded stop up to the cursor. */
   soFar: number;
   /** Stops on this line in the whole recording. */
   total: number;
-  /** 1 … HEAT_LEVELS, logarithmic in `soFar` against the hottest line of the recording. */
-  level: number;
+}
+
+/** 1 … HEAT_LEVELS, logarithmic in `value` against `hottest` (`Math.log1p` of the largest value). */
+export function heatLevel(value: number, hottest: number): number {
+  if (hottest <= 0) return 1;
+  return Math.max(1, Math.min(HEAT_LEVELS, Math.ceil((HEAT_LEVELS * Math.log1p(value)) / hottest)));
 }
 
 export function lineHeat(frames: readonly LocatedFrame[], cursor: number, file: string, toBuffer: FileMapper): LineHeat[] {
@@ -31,15 +43,13 @@ export function lineHeat(frames: readonly LocatedFrame[], cursor: number, file: 
   const hottest = Math.log1p(Math.max(0, ...total.values()));
   return [...soFar.entries()]
     .sort(([a], [b]) => a - b)
-    .map(([line, count]) => ({
-      line,
-      soFar: count,
-      total: total.get(line) ?? count,
-      level: Math.max(1, Math.min(HEAT_LEVELS, Math.ceil((HEAT_LEVELS * Math.log1p(count)) / hottest))),
-    }));
+    .map(([line, count]) => {
+      const cell = { line, soFar: count, total: total.get(line) ?? count };
+      return { ...cell, level: heatLevel(count, hottest), tooltip: heatTooltip(cell) };
+    });
 }
 
-export function heatTooltip(heat: LineHeat): string {
+export function heatTooltip(heat: Pick<LineHeat, "line" | "soFar" | "total">): string {
   return `Line ${heat.line} · ${heat.soFar} ${heat.soFar === 1 ? "stop" : "stops"} so far · ${heat.total} in the recording`;
 }
 

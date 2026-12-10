@@ -1,7 +1,7 @@
 # TraceLab Rebuild — Progress Log
 
-**Status: rebuild complete (M0–M12.1), M13, M13.2 and M13.5 done; M14–M16 planned.** Every
-milestone from M0 to M13.5 is done and verified; the locked roadmap for what follows is
+**Status: rebuild complete (M0–M12.1), M13, M13.2, M13.5 and M14 done; M15–M16 planned.**
+Every milestone from M0 to M14 is done and verified; the locked roadmap for what follows is
 [below](#roadmap).
 The user-facing documentation is [README.md](../README.md), [architecture.md](architecture.md)
 and [security.md](security.md); this log keeps the engineering notes behind each decision.
@@ -32,7 +32,7 @@ and [security.md](security.md); this log keeps the engineering notes behind each
 | M13 | Debugger-grade editor & navigation (frontend only, wire schema unchanged): complete C theme, gutter breakpoints with continue / reverse continue / run to cursor over the recording, scrub-synced heatmap and dimmed unreached blocks, inline and hover values, bitwise / IEEE 754 inspector in Locals, versioned export / import of recordings | ✅ |
 | M13.2 | C IntelliSense (frontend only, wire schema unchanged): offline scope-aware completions for members, locals, user symbols, a 447-symbol libc catalog (ISO C99/C11, POSIX `<strings.h>` and string/I/O extensions), keywords, snippets, directives and headers; signature help; static declaration hovers behind runtime values | ✅ |
 | M13.5 | Static demo for GitHub Pages (wire schema unchanged): a `VITE_DEMO_MODE` build under a configurable base path that replays committed, engine-generated recordings of every preset through the M13 import path, with every backend action disabled and explained; a multi-structure showcase preset (graph, freed queue nodes, DP matrix, recursion) proven by trace and Memcheck tests; a deterministic recording generator; a Pages workflow | ✅ |
-| M14 | Live leak detection & heap accounting (wire schema v5) | ⏳ |
+| M14 | Live leak detection & heap accounting (wire schema v5): a `leak` warning on the line that drops the last reference to a tracked block, leaked cards, per-step `HeapStats` with a timeline heap strip and readout, a Memcheck-style exit report, Valgrind aux stacks, a Callgrind reader and an allocation-sites table with an editor *Allocations* heat, v4 recordings upgraded on import | ✅ |
 | M15 | In-GDB Python extension & recording windows (wire schema v6) | ⏳ |
 | M16 | Callgrind deterministic profiler | ⏳ |
 
@@ -42,8 +42,10 @@ Locked on 2026-12-06 after the post-M12 architecture review. Each milestone ship
 own branch off `main` and is verified by `make ci` plus a Playwright MCP pass on
 `make dev`. M13's design is documented in [architecture.md §5.7–5.8](architecture.md#57-editor-overlays),
 M13.2's in [§5.9](architecture.md#59-c-intellisense), M13.5's in
-[§5.10](architecture.md#510-static-demo-mode), and their decisions in the engineering notes
-below.
+[§5.10](architecture.md#510-static-demo-mode), M14's in
+[§3.8](architecture.md#38-heap-lifecycle), [§3.10](architecture.md#310-live-leak-detection),
+[§3.11](architecture.md#311-valgrind-memcheck-pipeline) and [§4](architecture.md#4-wire-contract-v5),
+and their decisions in the engineering notes below.
 
 **M13 — Debugger-grade editor & navigation** (frontend only, no schema change)
 
@@ -78,7 +80,7 @@ M13 recording format and loader; kept out of M13 to keep that milestone small. S
 with a showcase preset that exercises every visualizer, a generator that records every
 preset with the real engine, and a Pages workflow that forks can reuse as is.
 
-**M14 — Live leak detection & heap accounting** (wire schema v5)
+**M14 — Live leak detection & heap accounting** ✅ (done; wire schema v5)
 
 - A real-time `leak` memory warning on the line that drops the last reference to a block,
   reported only when the pointer crawl was complete.
@@ -699,3 +701,134 @@ data are still keyed by `(source_file, line)` so multi-file support stays possib
   `DOCKER_CONTEXT=default make docker-smoke TRACELAB_PORT=18080` (UI, traces, audit,
   hardening, no leftover processes); the runtime image has no `/app/static/recordings`;
   and the Playwright checks above.
+- Live leak detection (M14). The design was fixed up front as thirteen binding decisions:
+  allocations stay syntactic (D1: a block is *tracked* only when `lvalue = malloc /
+  calloc / realloc(size)` with a side-effect-free size was seen; the exact allocator
+  journal is M15, and glibc chunk-header usable sizes are never used); a sticky
+  exactness gate (D2); five evidence tiers, cheapest first, with raw reads only on
+  candidate steps under a 256 KiB budget (D3); interior pointers keep blocks alive (D4);
+  three verdict gates (D5); attribution to the caller's call line after a return (D6);
+  `definite` / `indirect` kinds with cycle promotion (D7); terminal `LEAKED` blocks drawn
+  from the ledger (D8); tracked-bytes accounting with realloc as free plus alloc (D9);
+  a Memcheck-style exit report (D10); v4 recordings upgraded on import (D11); the
+  Valgrind aux stacks and Callgrind reader (D12); and an orange leak tone everywhere (D13).
+  [architecture.md §3.10](architecture.md#310-live-leak-detection) describes the result.
+- Open questions (M14), answered on 2026-12-08: untracked allocations
+  (`malloc(strlen(s) + 1)`, `return malloc(...)`, `strdup`, allocations passed as
+  arguments) stay drawn but unjudged until M15, rather than calling `strlen` in the
+  inferior; `over` mode turns leak checks off for the rest of the trace at the first
+  stepped-over user call, with heap accounting kept; leaked cards stay to the end of the
+  trace, capped at the 8 newest; v4 recordings are upgraded on import (they load with
+  "Heap not recorded") instead of being refused; and a loss caused by a return is
+  reported on the caller's call-site line (`make_node(4);`), not on the callee's `}`.
+- No false positives (M14). Every place where a word nobody read could hold the last
+  reference makes the step `inconclusive` instead of reporting a leak. Reviews of the
+  detector turned up and closed these holes, each with a regression test: an untracked
+  heap table held directly by a local, or by a global, and allocated big enough
+  (≥ 128 KiB) to be `mmap`ed outside the brk heap (`untracked_tables.c`); a stack pointer
+  array beyond the element cap; a struct field typed `void *` or with a typedef'd or
+  unresolvable pointer type; a type whose `ptype` failed (treated as possibly hiding a
+  pointer, `UNKNOWN_NESTING`); and a value in flight through `return f(x);`, which lives
+  only in the return register (now a root via `Stepper.transit`). A first version
+  bounded the brk heap with `&__curbrk`; GDB resolves that symbol to the dynamic loader's
+  stale private copy in this image, so the bound is the inferior's `RLIMIT_AS` above
+  `&_end` instead (with randomization off, the brk heap cannot grow beyond it), plus the
+  shared-library / `mmap` window. Words in the unmappable gap between them, such as text
+  read as a word, are never suspects; that keeps `leak_patterns.c`'s char-buffer leak
+  `complete`.
+- Missed frees (M14, final review). The other half of the no-false-positive rule is that
+  no `free` may happen out of sight while the ledger claims to be exact. The final review
+  reproduced six programs whose frees the first gates missed, each reported as a
+  `definite` leak: `for (...) free(bufs[i]);` on one line (one GDB `next` runs every
+  iteration, while the arguments were evaluated once), `while (p) { free(p); ... }`,
+  `reallocarray`, `getline(&line, &cap, f)` growing a tracked buffer,
+  `tdestroy(root, release)` with a freeing callback, and a `pthread_create` worker that
+  frees its argument. `inspect/exactness_gate.py` now turns the ledger inexact on allocator
+  calls in a one-line loop, on any uncaptured `realloc` / `reallocarray`, on a freeing
+  callback (computed transitively over the user functions' bodies, so read-only `qsort`
+  comparators stay exact), `free` or a function pointer handed to library code, and on
+  `&p` of a non-scalar handed to a library call outside a never-releases list. As a
+  backstop, an allocator returning an address the ledger holds as live proves a missed
+  free and turns the ledger inexact too. The six programs are integration fixtures
+  (`untraced_*.c`), and each one failed on the code before the fix. In the same pass,
+  `TypeResolver` stopped swallowing `TraceAbort` during `ptype`, a failed resolve with a
+  pending `realloc` turns the ledger inexact, and the brk-zone bound uses the program's
+  real `RLIMIT_AS` (the debugger's when `prlimit` is missing).
+- Stepping returns in `into` mode (M14). GDB finishes a line in the stepping mode of the
+  frame that started the command, so after a callee returned mid-line, a plain step
+  stepped *over* the caller's remaining calls: `use(make())` never entered `use`, and a
+  returned pointer passed straight into another call looked lost for a step (24 false
+  positives on the AVL trace before the fix). The stepper now finishes the frame from its
+  closing brace and re-steps the caller's line, keeping the returned value as a root
+  while it is in flight. A one-line function holding a user call (`{ return make(x); }`)
+  had the same hole one level up and produced a real false leak (`one_line_helpers.c`);
+  such frames are finished too, and if the line could run a second user call the ledger
+  turns inexact (`one_line_repeat.c`). The extra stops are visible: the AVL trace records
+  2,490 stops instead of 1,948.
+- AVL timing (M14), five runs each on the same machine with `TraceEngine` directly:
+  `main` 1,948 stops in 3.96 s median (2.03 ms per stop); M14 2,490 stops in 5.88 s
+  (2.36 ms per stop). The per-stop cost rose about 16 % (heap counters and the leak pass
+  on every stop, all from evidence already read; the trace sends no memory read and every
+  step is `complete`), and the stop count rose 28 % from the stepper change. Both stay far
+  under the 20 s budget (25 s on CI).
+- Valgrind (M14). Real xtree reports from Valgrind 3.25.1 hide Memcheck's replaced
+  allocators: `p = malloc(n)` is a *self* cost of the user line, with no `calls=` record
+  into `malloc`, so the reducer keeps both user→non-user calls and nonzero self costs on
+  user lines, naming the allocator calls written on that line. Sites sort by total bytes;
+  in `memcheck_categories.c` the 4,096-byte `printf` stream buffer charged to line 38
+  comes first. A Memcheck record cut off mid-write is dropped whole (the existing
+  invariant), so a timeout never shows a half-written stack. `make audit-fixtures`
+  re-records the frontend audit fixtures from real runs.
+- Frontend (M14). The heap strip colours were checked with the dataviz validator against
+  the panel surface `#0b1220`: emerald-500 `#10b981` (live) and orange-600 `#ea580c`
+  (leaked) pass every check, while the 400 shades fail the dark lightness band; leak
+  ticks use orange-400 as thin marks. Hazard tones exclude `leak`
+  (`HazardTone = Exclude<SafetyTone, "leak">`), since a local hazard is never a leak. A
+  program with no heap allocation now reads "The program made no heap allocations." in
+  the audit verdict instead of "All 0 allocations were freed.".
+- Bundle (M14), against M13.5's 500,724 B: the normal `index-*.js` is 514,854 B
+  (+14,130 B, +2.8 %; 159,058 B with `gzip -9`) for the leak UX, the heap strip and
+  readout, the audit components and the heat toggle. `monaco-*.js` is unchanged at
+  3,529,580 B. `dist/` is 5.22 MB; `dist-demo/` is 17.03 MB, of which 11.81 MB are the
+  recordings. No dependency was added; `package-lock.json` and `uv.lock` are unchanged.
+- Recordings (M14): regenerated for wire schema v5 with `make demo-recordings`; 11.81 MB
+  raw (9.61 MB before, mostly from the extra stops and the `heap` object on every frame),
+  141 KB with `gzip -9`, inside the 16 MiB / 384 KiB budget. `recordings.test.ts` now
+  checks the raw files' `schema_version`, since `parseRecording` upgrades v4 frames and
+  the parsed version alone cannot tell a stale recording.
+- Known limits (M14): only tracked blocks are counted and judged (see the open questions
+  above). Every exactness gate turns leak checks off (`untracked`) for the rest of the
+  trace, conservatively: `scanf("%d", &global_n)` does too, because a global's type is not
+  in the frame. A struct value in flight or an undecoded container makes a step
+  `inconclusive`. `exit()`, a crash or a timeout gives no exit report. Reachability cannot
+  follow encoded pointers (an XOR-linked list, a pointer kept as an offset outside its
+  block), which Memcheck reports as lost as well, nor pointers held only by `__thread`
+  variables. Read-only callbacks run from libc (a `qsort`
+  comparator) leave no stops. Peak bytes are measured at stop granularity.
+- Editor corner (M14): the browser pass found the *Heat: Steps | Allocations* toggle
+  hidden under the *Replay* / *Edit source* chips whenever a trace was loaded (both were
+  positioned at the editor's top-right corner on their own). `EditorCorner` lays them out
+  in one row; its test fails on the old layout.
+- Browser verification (M14), `playwright-core` 1.65.2 with the installed Chromium
+  (headless, 1440×900, a fresh context per section), two consecutive runs on each target.
+  `make dev` (`:5173`): 23 checks passed. They cover the live `leak-and-uaf` trace
+  (`Finished · 24 steps`); the orange banner and gutter marker on `kept = NULL;` (line 23)
+  at step 12; the heap strip, its leak tick and a readout matching the recorded
+  `HeapStats` (`Heap 16 B in 1 block · peak 32 B · leaked 16 B`), and the exit split on
+  the last step; the `[LEAKED]` card in Pointers & Graph and its inspector, whose
+  allocation (line 11) and loss (line 23) lines flash their lines when clicked; the Memory
+  audit with two aux stacks whose frames jump to their lines, a four-row allocation sites
+  table whose rows jump, and the *Allocations* heat (disabled with its hint before the
+  audit, drawn after it); and a v4 recording exported from `main` importing with "Heap
+  not recorded". Static demo (`:4173/TraceLab/`): 17 checks passed. They cover the same
+  leak, heap and inspector checks on the replay, the *Allocations* button disabled with
+  the demo reason, the audit tab without a backend action, and the v4 import. No console
+  or page error and no response of 400 or more on either target.
+- Verified (M14): `make ci` (ruff, `mypy --strict`, 940 backend tests at 93 % coverage;
+  ESLint, `tsc`, 749 Vitest tests in 82 files, the normal and demo Vite builds, no contract
+  drift, wire schema v5); `make docker-test` (851 unit tests in the image build, 89
+  integration tests in the hardened sandbox); `DOCKER_CONTEXT=default make docker-smoke
+  TRACELAB_PORT=18080` (UI, AVL trace of 2,490 steps, deterministic addresses, a live leak
+  with 16 B lost at exit, an audit with aux stacks and 4 allocation sites, hardening, no
+  leftover processes); `make fe-build-demo` under `/TraceLab/`; regenerated demo
+  recordings identical after the final-review fixes; and the browser checks above.

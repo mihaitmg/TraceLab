@@ -18,7 +18,7 @@ import type { SafetyMarker } from "../safety/memorySafety";
 import type { ShortcutAction } from "../controls/shortcuts";
 import { EDITOR_KEYBINDINGS } from "../controls/shortcuts";
 import type { LineRange } from "./codeBlocks";
-import type { LineHeat } from "./coverage";
+import type { HeatCell } from "./coverage";
 import { auditLayer, executionLayer, flashLayer, heatLayer, inlineValuesLayer, laneReservationLayer, safetyLayer, unreachedLayer } from "./decorations";
 import { editorOptions } from "./editorOptions";
 import type { HoverResolver } from "./hoverValues";
@@ -56,7 +56,7 @@ export interface CodeEditorProps {
   /** The caret moved to `line`. */
   onCursorLine: (line: number) => void;
   /** Stops per line up to the current step. */
-  heat: readonly LineHeat[];
+  heat: readonly HeatCell[];
   /** Blocks with no recorded stop (empty unless a finished recording of this code is loaded). */
   unreached: readonly LineRange[];
   /** Values of the variables the active line mentions, at the current stop. */

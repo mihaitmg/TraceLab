@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable
 
 import pytest
 
+from tracelab.contracts.snapshot import AllocationSite, LeakSite
 from tracelab.heap.lifecycle import BlockState, HeapLedger, assigns_allocation
 from tracelab.heap.tcache import looks_tcache_poisoned
 
@@ -118,3 +120,121 @@ def test_clean_struct_is_not_poisoned() -> None:
     fields = {"id": "3", "next": OTHER, "name": "0x402005"}
     types = {"id": "int", "next": "struct Item *", "name": "char *"}
     assert not looks_tcache_poisoned(ADDR, fields, types, _known({OTHER}))
+
+
+# --------------------------------------------------------------------------- accounting
+def _site(size: int, step: int = 1) -> AllocationSite:
+    return AllocationSite(line=7, function="main", size=size, step=step)
+
+
+def _ledger_with_two() -> HeapLedger:
+    ledger = HeapLedger()
+    ledger.record_allocation(ADDR, 16, _site(16))
+    ledger.record_allocation(OTHER, 64, _site(64))
+    return ledger
+
+
+def test_record_allocation_counts_bytes_and_blocks() -> None:
+    stats = _ledger_with_two().stats("complete")
+    assert (stats.total_allocs, stats.total_allocated_bytes) == (2, 80)
+    assert (stats.live_bytes, stats.live_blocks) == (80, 2)
+
+
+def test_free_of_tracked_block_updates_freed_totals() -> None:
+    ledger = _ledger_with_two()
+    ledger.mark_freed(ADDR, 3, freed_by="a")
+    stats = ledger.stats("complete")
+    assert (stats.total_frees, stats.total_freed_bytes, stats.live_bytes) == (1, 16, 64)
+
+
+def test_double_free_counts_once() -> None:
+    ledger = _ledger_with_two()
+    ledger.mark_freed(ADDR, 3, freed_by="a")
+    ledger.mark_freed(ADDR, 4, freed_by="a")
+    assert ledger.stats("complete").total_frees == 1
+
+
+def test_realloc_counts_free_plus_alloc() -> None:
+    ledger = _ledger_with_two()
+    old = ledger.release_by_realloc(ADDR, 3)
+    ledger.record_allocation("0x405400", 256, _site(256, 3))
+    stats = ledger.stats("complete")
+    assert (stats.total_allocs, stats.total_frees) == (3, 1)
+    assert old is not None
+    assert old.freed_via == "realloc"
+    assert ledger.proven_size("0x405400") == 256
+
+
+def test_realloc_in_place_restarts_lifecycle() -> None:
+    ledger = HeapLedger()
+    ledger.record_allocation(ADDR, 16, _site(16))
+    ledger.release_by_realloc(ADDR, 3)
+    block = ledger.record_allocation(ADDR, 256, _site(256, 3))
+    stats = ledger.stats("complete")
+    assert (stats.live_blocks, stats.total_allocs, stats.total_frees) == (1, 2, 1)
+    assert block.size == 256
+    assert ledger.get(ADDR) is block
+
+
+def test_peak_tracks_highest_live_bytes_at_stats() -> None:
+    ledger = HeapLedger()
+    ledger.record_allocation(ADDR, 100, _site(100))
+    assert ledger.stats("complete").peak_bytes == 100
+    ledger.mark_freed(ADDR, 2, freed_by="p")
+    ledger.record_allocation(OTHER, 50, _site(50))
+    assert ledger.stats("complete").peak_bytes == 100
+
+
+def test_mark_leaked_then_observed_free_moves_bytes_out_of_leaked(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    ledger = HeapLedger()
+    ledger.record_allocation(ADDR, 16, _site(16))
+    ledger.mark_leaked(ADDR, LeakSite(line=9, function="main", step=4, kind="definite"))
+    assert ledger.stats("complete").leaked_bytes == 16
+    assert ledger.proven_size(ADDR) == 16
+    assert not ledger.is_released(ADDR)
+    with caplog.at_level(logging.WARNING):
+        ledger.mark_freed(ADDR, 6, freed_by="p")
+    stats = ledger.stats("complete")
+    assert (stats.leaked_bytes, stats.total_frees) == (0, 1)
+    assert any(r.levelno == logging.WARNING for r in caplog.records)
+
+
+def test_leaked_blocks_stay_in_live_bytes_and_peak() -> None:
+    # Like Memcheck's "in use": a lost block is still allocated memory.
+    ledger = _ledger_with_two()
+    ledger.mark_leaked(ADDR, LeakSite(line=9, function="main", step=4, kind="definite"))
+    stats = ledger.stats("complete")
+    assert (stats.live_bytes, stats.live_blocks) == (80, 2)
+    assert (stats.leaked_bytes, stats.leaked_blocks) == (16, 1)
+    assert stats.peak_bytes == 80
+    assert [b.address for b in ledger.tracked_live()] == [OTHER]
+
+
+def test_untracked_block_from_crawl_not_counted() -> None:
+    ledger = HeapLedger()
+    ledger.ensure(ADDR, "struct Item", 1)
+    stats = ledger.stats("complete")
+    assert (stats.untracked_blocks, stats.live_bytes, stats.live_blocks) == (1, 0, 0)
+
+
+def test_mark_inexact_is_sticky_and_keeps_first_reason() -> None:
+    ledger = HeapLedger()
+    exact_before = ledger.exact
+    assert exact_before
+    assert ledger.inexact_reason is None
+    ledger.mark_inexact("first")
+    ledger.mark_inexact("second")
+    assert not ledger.exact
+    assert ledger.inexact_reason == "first"
+
+
+def test_proven_size_only_for_allocated_or_leaked() -> None:
+    ledger = _ledger_with_two()
+    ledger.ensure("0x405800", "struct Item", 1)
+    ledger.mark_freed(OTHER, 2, freed_by="b")
+    assert ledger.proven_size(ADDR) == 16
+    assert ledger.proven_size(OTHER) is None
+    assert ledger.proven_size("0x405800") is None
+    assert ledger.proven_size("0x999999") is None

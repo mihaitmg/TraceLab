@@ -240,6 +240,18 @@ trace (then `[output truncated]`). Audit stdout, stderr and the Valgrind log are
 64 KiB; the Memcheck XML is read up to 64 MiB, the xtree report up to 16 MiB, and at most
 500 diagnostics are kept.
 
+**Live leak scans.** Leak detection adds no process, no syscall and no sandbox surface.
+Its memory reads are bounded `-data-read-memory-bytes` commands sent through the trace's
+existing GDB session, which already `ptrace`s the program: at most one batch per step,
+only on steps where typed evidence leaves a block unreached, covering the program's own
+globals region (`[&__data_start, &_end)`) and tracked heap blocks of known size. A batch
+over `TRACELAB_LEAK_SCAN_MAX_BYTES` (256 KiB) is not sent at all; the step reports
+`inconclusive`. The scan reads only the traced program's memory, and its results stay in
+the session (the snapshot carries verdicts and counters, never the raw words). The
+Valgrind command line is unchanged: the allocation sites come from the
+`--xtree-memory-file` every audit already wrote, now parsed by a pure reader with the
+same 16 MiB cap.
+
 **Workspaces.** Each session compiles in its own `trace-XXXX` or `audit-XXXX` directory,
 created by `mkdtemp` with mode 0700 on the workspace tmpfs and removed in a `finally`
 block, however the session ends. Diagnostics shown to the user have the workspace path
@@ -320,6 +332,13 @@ Both affect only the untrusted program, which already runs arbitrary code with t
 privileges these mitigations would protect. The server, GDB and Valgrind keep the
 system's normal randomization.
 
+The live leak detector leans on the same two choices and on the program's `RLIMIT_AS`:
+with randomization off, the brk heap starts right after `.bss` and can grow at most
+`TRACELAB_INFERIOR_ADDRESS_SPACE_BYTES` above it, which bounds where an undecoded
+container may sit. If `prlimit` is missing (never in the image), the program inherits
+GDB's larger limit, the backend logs a warning and the detector widens that bound to the
+inherited limit.
+
 ## 10. Residual risks and deployment guidance
 
 These risks are known and accepted for the intended use: a single user on their own
@@ -381,7 +400,9 @@ The controls are tested, not only configured:
   - a full WebSocket trace of the 24-node AVL fixture;
   - identical heap addresses across two runs (proves `ADDR_NO_RANDOMIZE` works under the
     profile);
-  - a Memcheck audit;
+  - a live leak: tracing `leak_and_uaf.c` reports one `leak` warning on the `kept = NULL;`
+    line with `leak_check: "complete"`, and the exit report counts 16 lost bytes;
+  - a Memcheck audit with an auxiliary stack and a non-empty allocation-sites table;
   - the hardening: uid 1001, a write to the root filesystem fails, `CapEff` is all zeros,
     `NoNewPrivs: 1`, `Seccomp: 2`, `setarch -R` succeeds (only the TraceLab profile allows
     it), and the bundled profile matches `docker/seccomp/tracelab.json`;

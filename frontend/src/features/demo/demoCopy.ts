@@ -15,6 +15,8 @@ export const DEMO_AUDIT_TITLE = "Memory audit needs the TraceLab backend";
 export const DEMO_AUDIT_BODY =
   "Valgrind Memcheck runs your program natively on Linux, so a static page cannot run it. Start TraceLab with make docker-run or make dev to audit programs. The replay's live memory-safety warnings still work here: try “Leak & use-after-free”.";
 
+export const DEMO_AUDIT_UNAVAILABLE = "Allocation heat comes from a Memcheck audit, which needs the backend; this static demo has none";
+
 export const DEMO_LOAD_REPLAY_LABEL = "Load replay";
 export const DEMO_LOADING_LABEL = "Loading recording…";
 export const DEMO_REPLAY_LABEL = "Replay";

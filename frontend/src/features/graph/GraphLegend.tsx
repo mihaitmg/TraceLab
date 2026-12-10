@@ -5,6 +5,7 @@ const PHYSICAL = [
   { label: "pointed by a local", swatch: "border-2 border-sky-400" },
   { label: "freed", swatch: "border-2 border-dashed border-red-500" },
   { label: "tcache-poisoned", swatch: "border-2 border-dotted border-fuchsia-500" },
+  { label: "leaked (unreachable)", swatch: "border-2 border-dotted border-orange-500" },
   { label: "out of scope (grace)", swatch: "border-2 border-dashed border-slate-600 opacity-60" },
 ] as const;
 

@@ -1,39 +1,57 @@
 /**
- * Timeline scrubber drawn over a call-depth profile of the whole recording, with a red
- * tick at every stop that arrives at a breakpoint.
+ * Timeline scrubber drawn over two tracks of the whole recording: the call depth and,
+ * under it, the tracked heap usage (live bytes in emerald, leaked bytes in orange from the
+ * same baseline, a short orange tick at every step that reported a leak). A red tick
+ * crosses both tracks at every stop that arrives at a breakpoint.
  */
 import { useMemo } from "react";
 import { traceStore, useTrace } from "../../session/traceStore";
+import { formatBytes } from "../audit/auditModel";
 import { useBreakpointHits } from "./breakpointActions";
 import { depthProfile, STRIP_HEIGHT } from "./depthProfile";
-import { hitTicks } from "./timelineMarks";
+import { HEAP_STRIP_HEIGHT, heapProfile } from "./heapProfile";
+import { hitTicks, leakSteps } from "./timelineMarks";
+
+/** Live and leaked areas: emerald-500 / orange-600, a pair validated for CVD separation on the panel. */
+const LIVE_FILL = "#10b981";
+const LEAK_FILL = "#ea580c";
+const LEAK_TICK = 4;
 
 export function Timeline() {
   const frames = useTrace((s) => s.frames);
   const cursor = useTrace((s) => s.cursor);
   const profile = useMemo(() => depthProfile(frames.map((f) => f.call_stack.length)), [frames]);
+  const heap = useMemo(() => heapProfile(frames.map((f) => (f as { heap?: (typeof f)["heap"] }).heap ?? null)), [frames]);
+  const leakTicks = useMemo(() => hitTicks(leakSteps(frames), frames.length), [frames]);
   const hits = useBreakpointHits();
   const ticks = useMemo(() => hitTicks(hits, frames.length), [hits, frames.length]);
   const max = Math.max(0, frames.length - 1);
 
+  const breakpointTicks = (height: number) =>
+    ticks.map((x) => <line key={x} className="tl-bp-tick" x1={x} x2={x} y1={0} y2={height} stroke="#ef4444" strokeWidth="2" vectorEffect="non-scaling-stroke" />);
+
   return (
-    <div className="relative h-6 flex-1">
-      <svg
-        className="pointer-events-none absolute inset-x-0 top-1/2 -translate-y-1/2"
-        width="100%"
-        height={STRIP_HEIGHT}
-        viewBox={`0 0 1000 ${STRIP_HEIGHT}`}
-        preserveAspectRatio="none"
-        aria-hidden
-      >
-        {profile && <polygon points={profile} fill="rgb(56 189 248 / 0.16)" stroke="rgb(56 189 248 / 0.5)" strokeWidth="1" vectorEffect="non-scaling-stroke" />}
-        {ticks.map((x) => (
-          <line key={x} className="tl-bp-tick" x1={x} x2={x} y1={0} y2={STRIP_HEIGHT} stroke="#ef4444" strokeWidth="2" vectorEffect="non-scaling-stroke" />
-        ))}
-      </svg>
+    <div className="relative h-8 flex-1">
+      <div className="pointer-events-none absolute inset-x-0 top-0.5 flex flex-col">
+        <svg width="100%" height={STRIP_HEIGHT} viewBox={`0 0 1000 ${STRIP_HEIGHT}`} preserveAspectRatio="none" aria-hidden>
+          {profile && <polygon points={profile} fill="rgb(56 189 248 / 0.16)" stroke="rgb(56 189 248 / 0.5)" strokeWidth="1" vectorEffect="non-scaling-stroke" />}
+          {breakpointTicks(STRIP_HEIGHT)}
+        </svg>
+        {heap && (
+          <svg role="img" aria-label={`Heap usage, peak ${formatBytes(heap.peakBytes)}`} width="100%" height={HEAP_STRIP_HEIGHT} viewBox={`0 0 1000 ${HEAP_STRIP_HEIGHT}`} preserveAspectRatio="none">
+            <title>{`Tracked heap bytes per step (peak ${formatBytes(heap.peakBytes)}); orange: leaked`}</title>
+            <polygon points={heap.live} fill={LIVE_FILL} fillOpacity="0.35" stroke={LIVE_FILL} strokeOpacity="0.8" strokeWidth="1" vectorEffect="non-scaling-stroke" />
+            <polygon points={heap.leaked} fill={LEAK_FILL} fillOpacity="0.75" />
+            {leakTicks.map((x) => (
+              <line key={x} className="tl-leak-tick" x1={x} x2={x} y1={0} y2={LEAK_TICK} stroke="#fb923c" strokeWidth="2" vectorEffect="non-scaling-stroke" />
+            ))}
+            {breakpointTicks(HEAP_STRIP_HEIGHT)}
+          </svg>
+        )}
+      </div>
       <input
         type="range"
-        className="tl-timeline relative h-6 w-full cursor-pointer disabled:cursor-not-allowed"
+        className="tl-timeline relative h-8 w-full cursor-pointer disabled:cursor-not-allowed"
         aria-label="Timeline: recorded step"
         min={0}
         max={max}

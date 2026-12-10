@@ -26,7 +26,7 @@ export function ReplayLock({ live, onEdit }: ReplayLockProps) {
     </button>
   );
   return (
-    <div className="pointer-events-none absolute right-3 top-2 z-10 flex items-center gap-2">
+    <div className="pointer-events-none flex items-center gap-2">
       <span className="flex items-center gap-1 rounded-md border border-slate-700 bg-slate-900/90 px-2 py-1 text-[11px] text-slate-400">
         <Lock className="size-3" /> Replay
       </span>

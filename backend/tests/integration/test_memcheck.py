@@ -69,9 +69,19 @@ def test_four_leak_categories_and_invalid_write(settings: Settings) -> None:
     }
     write = next(d for d in result.errors if d.kind == "InvalidWrite")
     assert (write.file, write.function, write.line) == ("target.c", "main", 35)
-    assert any("after a block of size 16" in aux for aux in write.auxwhat)
+    assert any("after a block of size 16" in aux for aux in (a.text for a in write.aux))
     possibly = next(d for d in result.errors if d.kind == "Leak_PossiblyLost")
     assert possibly.line == 24
+
+
+def test_audit_heap_sites_for_categories(settings: Settings) -> None:
+    result = audit("memcheck_categories.c", settings)
+    by_line = {site.line: site for site in result.heap_sites}
+    alloc = by_line[13]
+    assert (alloc.function, alloc.total_blocks, alloc.total_bytes) == ("make_link", 3, 48)
+    assert alloc.callees == ["malloc"]
+    assert by_line[36].freed_blocks == 1
+    assert sum(s.total_blocks for s in result.heap_sites) == result.heap_summary.total_allocs
 
 
 def test_use_after_free_is_an_invalid_read(settings: Settings) -> None:
@@ -80,11 +90,28 @@ def test_use_after_free_is_an_invalid_read(settings: Settings) -> None:
     read = next(d for d in result.errors if d.kind == "InvalidRead")
     assert (read.function, read.line) == ("main", 17)
     assert read.stack[0].is_user_code
-    assert any("free'd" in aux for aux in read.auxwhat)
+    assert any("free'd" in a.text for a in read.aux)
     leak = next(d for d in result.errors if d.kind == "Leak_DefinitelyLost")
     assert leak.line == 10
     assert result.leak_summary.definitely_lost_bytes == 16
     assert "stale=2" in result.stdout
+
+
+def test_memcheck_uaf_aux_stacks_point_at_free_and_malloc_lines(settings: Settings) -> None:
+    source = fixture_source("leak_and_uaf.c")
+    lines = source.splitlines()
+
+    def line_of(text: str) -> int:
+        [hit] = [n for n, line in enumerate(lines, start=1) if text in line]
+        return hit
+
+    read = next(d for d in audit("leak_and_uaf.c", settings).errors if d.kind == "InvalidRead")
+    freed, allocated = read.aux
+    assert freed.text.endswith("free'd")
+    assert [f.line for f in freed.stack if f.is_user_code] == [line_of("free(gone);")]
+    assert allocated.text == "Block was alloc'd at"
+    user = [f.line for f in allocated.stack if f.is_user_code]
+    assert user == [line_of("struct Cell *gone = malloc")]
 
 
 def test_report_log_is_readable_and_has_no_sandbox_paths(settings: Settings) -> None:

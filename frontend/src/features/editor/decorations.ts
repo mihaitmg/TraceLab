@@ -15,7 +15,7 @@ import type { EditorMarker } from "../audit/auditModel";
 import type { SafetyMarker } from "../safety/memorySafety";
 import type { LineReveal } from "../../session/editorStore";
 import type { LineRange } from "./codeBlocks";
-import { heatTooltip, type LineHeat } from "./coverage";
+import type { HeatCell } from "./coverage";
 import type { InlineValue } from "./inlineValues";
 import { markdownText } from "./markdown";
 
@@ -77,11 +77,18 @@ export function auditLayer(markers: readonly EditorMarker[], lineCount: number):
     });
 }
 
+/** CSS class stem (`tl-safety-<tone>-line` / `-glyph`) and ruler colour per safety tone. */
+const SAFETY_STYLE: Readonly<Record<SafetyMarker["tone"], { tone: string; ruler: string }>> = {
+  error: { tone: "uaf", ruler: "#fb7185" },
+  leak: { tone: "leak", ruler: "#fb923c" },
+  warning: { tone: "oob", ruler: "#fbbf24" },
+};
+
 export function safetyLayer(markers: readonly SafetyMarker[], lineCount: number): Decorations {
   return markers
     .filter((m) => inRange(m.line, lineCount))
     .map((marker) => {
-      const tone = marker.tone === "error" ? "uaf" : "oob";
+      const { tone, ruler } = SAFETY_STYLE[marker.tone];
       return {
         range: lineRange(marker.line),
         options: {
@@ -90,7 +97,7 @@ export function safetyLayer(markers: readonly SafetyMarker[], lineCount: number)
           glyphMarginClassName: `tl-safety-${tone}-glyph`,
           glyphMargin: { position: Center },
           glyphMarginHoverMessage: marker.messages.map((m) => ({ value: `**Memory safety** · ${markdownText(m)}` })),
-          overviewRuler: { color: marker.tone === "error" ? "#fb7185" : "#fbbf24", position: Ruler.Left },
+          overviewRuler: { color: ruler, position: Ruler.Left },
           stickiness: STICKY,
           zIndex: Z_SAFETY,
         },
@@ -137,11 +144,11 @@ export function laneReservationLayer(): Decorations {
   }));
 }
 
-/** Execution heat as bars in the line-decoration strip, one per line stopped on so far. */
-export function heatLayer(heat: readonly LineHeat[], lineCount: number): Decorations {
-  return heat
+/** Heat (execution or allocations) as bars in the line-decoration strip, one per cell. */
+export function heatLayer(cells: readonly HeatCell[], lineCount: number): Decorations {
+  return cells
     .filter((h) => inRange(h.line, lineCount))
-    .map((h) => ({ range: lineRange(h.line), options: { linesDecorationsClassName: `tl-heat-${h.level}`, linesDecorationsTooltip: heatTooltip(h) } }));
+    .map((h) => ({ range: lineRange(h.line), options: { linesDecorationsClassName: `tl-heat-${String(h.level)}`, linesDecorationsTooltip: h.tooltip } }));
 }
 
 const UNREACHED_MESSAGE = "No recorded stop in this block. Calls made from library code, and every call in “over” mode, are not recorded.";

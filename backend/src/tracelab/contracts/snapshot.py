@@ -1,4 +1,4 @@
-"""Canonical v4 execution-snapshot wire contract.
+"""Canonical v5 execution-snapshot wire contract.
 
 Field names of the core snapshot are preserved from the legacy engine so the
 semantics stay identical; duplicate aliases were removed. These models are the
@@ -15,12 +15,22 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-SCHEMA_VERSION: Literal[4] = 4
+SCHEMA_VERSION: Literal[5] = 5
 
 Scalar = int | float | str
-FreedVia = Literal["free", "tcache"]
-"""How a heap block was released: an observed ``free()`` call, or glibc tcache metadata
-found in its bytes (released by a path source-level tracking missed)."""
+FreedVia = Literal["free", "tcache", "realloc"]
+"""How a heap block was released: an observed ``free()`` call, glibc tcache metadata
+found in its bytes (released by a path source-level tracking missed), or a ``realloc``
+that moved it."""
+LeakCheck = Literal["complete", "truncated", "inconclusive", "untracked"]
+"""How trustworthy the leak verdict of one step is: ``complete`` (every tracked block was
+judged), ``truncated`` (the graph hit its node cap), ``inconclusive`` (a gate or read budget
+stopped the pass) or ``untracked`` (code the trace cannot observe ran, so no verdict)."""
+LeakKind = Literal["definite", "indirect"]
+"""``definite``: no other lost block points at it; ``indirect``: reachable only from lost blocks."""
+ExitBlockState = Literal["still_reachable", "possibly_lost", "lost"]
+"""Valgrind-style category of a block alive at exit: reached from a start pointer, only
+from an interior pointer, or unreachable."""
 
 
 class WireModel(BaseModel):
@@ -72,13 +82,77 @@ class ArraySnapshot(WireModel):
     reaches this array. Cursors and matrix access are resolved in that frame."""
 
 
+# --------------------------------------------------------------------- heap accounting
+class AllocationSite(WireModel):
+    """Where a tracked heap block was allocated."""
+
+    line: int
+    function: str
+    size: int
+    """Requested size in bytes."""
+    step: int
+    """Step of the stop that observed the allocation."""
+
+
+class LeakSite(WireModel):
+    """Where and when a tracked heap block was lost."""
+
+    line: int
+    """The line that dropped the last reference."""
+    function: str
+    step: int
+    """Step of the stop that proved the block unreachable."""
+    kind: LeakKind
+    holder: str | None = None
+    """The expression that referenced the block at its last proof (``chain->next``)."""
+
+
+class HeapStats(WireModel):
+    """Running heap counters of tracked blocks, sent on every snapshot."""
+
+    live_bytes: int = 0
+    live_blocks: int = 0
+    total_allocated_bytes: int = 0
+    total_allocs: int = 0
+    total_freed_bytes: int = 0
+    total_frees: int = 0
+    leaked_bytes: int = 0
+    leaked_blocks: int = 0
+    peak_bytes: int = 0
+    """Highest ``live_bytes`` seen at any stop so far."""
+    untracked_blocks: int = 0
+    """Blocks drawn without a proven size; they are missing from every byte counter."""
+    leak_check: LeakCheck = "complete"
+
+
+class ExitBlock(WireModel):
+    """A tracked block still allocated when ``main`` returned."""
+
+    address: str
+    size: int
+    allocation: AllocationSite
+    state: ExitBlockState
+
+
+class HeapExitReport(WireModel):
+    """Categorised blocks alive at the normal exit of ``main``."""
+
+    still_reachable_bytes: int = 0
+    still_reachable_blocks: int = 0
+    possibly_lost_bytes: int = 0
+    possibly_lost_blocks: int = 0
+    lost_bytes: int = 0
+    lost_blocks: int = 0
+    blocks: list[ExitBlock] = Field(default_factory=list)
+
+
 # --------------------------------------------------------------------- graph
 class GraphNode(WireModel):
     id: str
     type: str
     c_type: str = ""
     label: str
-    status: Literal["active", "freed"] = "active"
+    status: Literal["active", "freed", "leaked"] = "active"
     fields: dict[str, Any]
     is_active: bool
     is_freed: bool = False
@@ -91,6 +165,10 @@ class GraphNode(WireModel):
     """How a freed block was released (see :data:`FreedVia`)."""
     freed_by: str | None = None
     """Pointer expression of the observed ``free()`` call (``freed_via == "free"``)."""
+    allocation: AllocationSite | None = None
+    """Where the block was allocated, when its size was tracked."""
+    leak: LeakSite | None = None
+    """Set when ``status == "leaked"``."""
 
 
 class GraphEdge(WireModel):
@@ -139,17 +217,20 @@ class LocalHazard(WireModel):
 class MemoryWarning(WireModel):
     """A memory-safety violation committed by the line executed just before this stop."""
 
-    kind: Literal["use_after_free", "out_of_bounds"]
-    access: Literal["read", "write"]
+    kind: Literal["use_after_free", "out_of_bounds", "leak"]
+    access: Literal["read", "write"] | None = None
+    """``None`` only for ``leak``."""
     line: int
-    """The line that performed the access."""
+    """The line that performed the access (``leak``: the line that dropped the last reference)."""
     function: str
     expression: str
-    """The access as written in the source: ``gone->id``, ``*p``, ``scores[k]``."""
+    """The access as written in the source: ``gone->id``, ``*p``, ``scores[k]``.
+    For ``leak``: the holder expression, or ``"block 0x…"`` when unknown."""
     pointer: str
-    """The pointer or array expression dereferenced or indexed: ``gone``, ``scores``."""
+    """The pointer or array expression dereferenced or indexed: ``gone``, ``scores``.
+    For ``leak``: the holder's root variable, or ``""``."""
     address: str | None = None
-    """The released block (``use_after_free``)."""
+    """The released block (``use_after_free``) or the lost block (``leak``)."""
     freed_via: FreedVia | None = None
     index: int | None = None
     """The subscript value (``out_of_bounds``)."""
@@ -157,6 +238,12 @@ class MemoryWarning(WireModel):
     """The proven element count the subscript exceeded (``out_of_bounds``)."""
     target: str | None = None
     """The local that received the value of a read (``stale`` in ``int stale = gone->id;``)."""
+    allocation: AllocationSite | None = None
+    """Where the lost block was allocated (``leak``)."""
+    leak_kind: LeakKind | None = None
+    last_reachable_step: int | None = None
+    """Last step at which the block was proven reachable (``leak``); a gap to the leak step
+    means the loss happened inside a window of unjudged steps."""
 
 
 # --------------------------------------------------------------------- frames
@@ -192,7 +279,7 @@ class ValueOrigin(WireModel):
 # --------------------------------------------------------------------- events
 class ExecutionSnapshot(WireModel):
     event: Literal["snapshot"] = "snapshot"
-    schema_version: Literal[4] = SCHEMA_VERSION
+    schema_version: Literal[5] = SCHEMA_VERSION
     step: int
     line: int
     source_file: str
@@ -203,7 +290,9 @@ class ExecutionSnapshot(WireModel):
     stack_frames: StackFrames = Field(default_factory=StackFrames)
     value_origins: dict[str, ValueOrigin] = Field(default_factory=dict)
     memory_warnings: list[MemoryWarning] = Field(default_factory=list)
-    """Use-after-free and out-of-bounds accesses of the line executed since the previous stop."""
+    """Use-after-free, out-of-bounds and leak findings of the line run since the previous stop."""
+    heap: HeapStats | None = None
+    """Heap accounting at this stop; ``None`` only in recordings made before schema v5."""
     stdout_delta: str | None = None
     status: Literal["running"] = "running"
 
@@ -216,6 +305,9 @@ class CompletedEvent(WireModel):
     """Set when the program was killed by a signal (``SIGSEGV``) instead of exiting."""
     stdout_delta: str | None = None
     """Program output produced after the last snapshot (final ``printf``s, exit flush)."""
+    heap_exit: HeapExitReport | None = None
+    """Blocks alive when ``main`` returned; ``None`` on ``exit()``, a crash, a timeout or an
+    inexact ledger."""
 
 
 class ErrorEvent(WireModel):

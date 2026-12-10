@@ -13,7 +13,7 @@ export function diagnostic(overrides: Partial<ValgrindDiagnostic> = {}): Valgrin
     id: "0x9",
     kind: "InvalidRead",
     what: "Invalid read of size 4",
-    auxwhat: [],
+    aux: [],
     bytes_leaked: 0,
     blocks_leaked: 0,
     file: "target.c",

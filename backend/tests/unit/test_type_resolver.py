@@ -3,7 +3,8 @@ from __future__ import annotations
 import pytest
 
 from tracelab.dwarf.ptype_parser import parse_ptype_fields, ptype_tail, strip_qualifiers
-from tracelab.dwarf.type_resolver import TypeKind, TypeResolver
+from tracelab.dwarf.type_resolver import UNKNOWN_NESTING, TypeKind, TypeResolver
+from tracelab.gdb.errors import TraceCancelled
 
 PTYPES = {
     "struct Item": "type = struct Item {\n    int id;\n    double score;\n}",
@@ -19,7 +20,21 @@ PTYPES = {
     "Point": "type = struct {\n    int x;\n    int y;\n}",
     "Count": "type = unsigned long",
     "Color": "type = enum Color {RED, GREEN}",
+    "struct Link": "type = struct Link {\n    int tag;\n    struct Link *next;\n}",
+    "struct Pair": "type = struct Pair {\n    int a;\n    char *s;\n}",
+    "struct Holder": "type = struct Holder {\n    int n;\n    struct Pair p;\n}",
+    "struct Mixed": ("type = struct Mixed {\n    struct Mixed *next;\n    struct Pair p;\n}"),
+    "union U": "type = union U {\n    long l;\n    char *s;\n}",
+    "union Num": "type = union Num {\n    long l;\n    double d;\n}",
+    "Callback": "type = void (*)(int)",
+    "Handle": "type = void *",
+    "Score": "type = int",
+    "Text": "type = char *",
+    "LinkRef": "type = struct Link {\n    int tag;\n    struct Link *next;\n} *",
+    "struct Opaque": "type = struct Opaque {\n    <incomplete type>\n}",
+    "union Hollow": "type = union Hollow {\n    <incomplete type>\n}",
 }
+"""``Lost``, ``struct Mystery`` and ``union Gone`` are names ``ptype`` cannot resolve."""
 
 
 class FakePtype:
@@ -125,3 +140,108 @@ def test_field_shape_is_memoised_per_declared_type_but_not_per_value(
 def test_struct_target_resolves_typedef(resolver: TypeResolver) -> None:
     assert resolver.struct_target("Vertex *", "struct X") == "struct Vertex"
     assert resolver.struct_target("struct Item *", "struct X") == "struct Item"
+
+
+@pytest.mark.parametrize(
+    ("decl", "nesting"),
+    [
+        ("struct Node *", 0),
+        ("struct Link", 1),
+        ("struct Holder", 2),
+        ("int [8]", None),
+        ("union U", 2),
+        ("VertexRef", 0),  # a typedef that resolves to a pointer
+        ("void (*)(int)", 0),  # function pointers are pointers
+        ("Callback", 0),
+        ("struct Vertex *[4]", 1),  # an array of pointers: direct elements
+        ("Vertex", 1),
+        ("struct Holder [2]", 2),  # an array of structs: the struct's own nesting
+        ("struct Mixed", 2),  # the deepest pointer counts, not the shallowest
+        ("const struct Link", 1),
+        ("struct Item", None),
+        ("Point", None),
+        ("Count", None),
+        ("Color", None),
+        ("union Num", None),
+        ("union {...}", 2),  # members folded away by ptype: assume the worst
+    ],
+)
+def test_pointer_nesting(resolver: TypeResolver, decl: str, nesting: int | None) -> None:
+    assert resolver.pointer_nesting(decl) == nesting
+
+
+def test_pointer_nesting_is_memoised(resolver: TypeResolver, ptype: FakePtype) -> None:
+    assert resolver.pointer_nesting("struct Holder") == 2
+    assert resolver.pointer_nesting("struct Holder") == 2
+    assert resolver.pointer_nesting("struct Holder [2]") == 2
+    assert ptype.calls.count("struct Holder") == 1
+    assert ptype.calls.count("struct Pair") == 1
+
+
+@pytest.mark.parametrize(
+    "decl",
+    ["Lost", "struct Mystery", "union Gone", "struct Opaque", "union Hollow", "", "Lost [4]"],
+)
+def test_unresolvable_types_may_hide_a_pointer(resolver: TypeResolver, decl: str) -> None:
+    """Unknown is never "holds no pointer": a failed ``ptype`` may hide one anywhere."""
+    assert resolver.pointer_nesting(decl) == UNKNOWN_NESTING
+
+
+@pytest.mark.parametrize(
+    ("decl", "aims"),
+    [
+        ("void *", True),
+        ("struct Link *", True),  # a struct that holds pointers
+        ("struct Vertex **", True),
+        ("struct Mystery *", True),  # layout unknown
+        ("union U *", True),
+        ("Handle", True),  # typedef void *Handle;
+        ("Vertex **", True),
+        ("LinkRef", True),  # a typedef of a pointer to a struct holding pointers
+        ("Lost", True),  # unresolvable: it may be any pointer
+        ("union Gone", True),
+        ("", True),
+        ("char *", False),
+        ("Text", False),  # typedef char *Text;
+        ("Count *", False),
+        ("struct Item *", False),  # a struct without pointers
+        ("union Num *", False),
+        ("int", False),
+        ("Score", False),  # typedef int Score;
+        ("Count", False),
+        ("Color", False),
+        ("void (*)(int)", False),
+        ("struct Link *[4]", False),  # an array value is no single pointer
+    ],
+)
+def test_points_at_pointers_resolves_typedefs_and_assumes_the_worst(
+    resolver: TypeResolver, decl: str, aims: bool
+) -> None:
+    assert resolver.points_at_pointers(decl) is aims
+
+
+def test_points_at_pointers_queries_each_spelling_once(
+    resolver: TypeResolver, ptype: FakePtype
+) -> None:
+    for _ in range(3):
+        assert resolver.points_at_pointers("Handle")
+        assert resolver.points_at_pointers("Lost")
+        assert not resolver.points_at_pointers("Score")
+    assert ptype.calls.count("Handle") == 1
+    assert ptype.calls.count("Lost") == 1
+    assert ptype.calls.count("Score") == 1
+
+
+def test_ptype_abort_propagates() -> None:
+    def aborting(_type_name: str) -> str:
+        raise TraceCancelled("cancelled")
+
+    with pytest.raises(TraceCancelled):
+        TypeResolver(aborting).pointer_nesting("struct Holder")
+
+
+def test_failed_ptype_degrades_the_type_to_unknown_nesting() -> None:
+    def failing(_type_name: str) -> str:
+        raise RuntimeError("bad console record")
+
+    assert TypeResolver(failing).pointer_nesting("struct Holder") == UNKNOWN_NESTING

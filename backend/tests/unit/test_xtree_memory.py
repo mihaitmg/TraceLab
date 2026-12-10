@@ -1,0 +1,135 @@
+"""Per-line allocation sites and totals from a real xtree memory report."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from tracelab.contracts.audit import HeapSiteCost, HeapSummary
+from tracelab.valgrind.xtree_memory import parse_xtree_memory
+
+FIXTURES = Path(__file__).parent.parent / "fixtures"
+REPORT = (FIXTURES / "valgrind" / "xtmemory_categories.kcg").read_text()
+"""A real audit of ``memcheck_categories.c`` (workspace prefix replaced by ``/w``)."""
+SOURCE_TEXT = (FIXTURES / "c" / "memcheck_categories.c").read_text()
+SOURCE = "target.c"
+
+XTREE = """\
+# callgrind format
+version: 1
+creator: xtree-1
+event: curB : currently allocated Bytes
+events: curB  curBk  totB  totBk  totFdB  totFdBk
+fl=(1) /sandbox/workspace/audit-x/target.c
+fn=(1) main
+10 16 1 16 1 0 0
+
+events: curB  curBk  totB  totBk  totFdB  totFdBk
+totals: 112 4 4,224 6 4112 2
+"""
+
+
+def line_of(text: str) -> int:
+    [hit] = [n for n, line in enumerate(SOURCE_TEXT.splitlines(), start=1) if text in line]
+    return hit
+
+
+def sites() -> dict[int, HeapSiteCost]:
+    parsed = parse_xtree_memory(REPORT, SOURCE, source=SOURCE_TEXT)
+    return {site.line: site for site in parsed.sites}
+
+
+def test_totals_match_previous_parser() -> None:
+    events = next(line for line in REPORT.splitlines() if line.startswith("events:")).split()[1:]
+    totals = next(line for line in REPORT.splitlines() if line.startswith("totals:")).split()[1:]
+    by_event = dict(zip(events, map(int, totals), strict=True))
+    assert parse_xtree_memory(REPORT, SOURCE).totals == HeapSummary(
+        in_use_at_exit_bytes=by_event["curB"],
+        in_use_at_exit_blocks=by_event["curBk"],
+        total_bytes_allocated=by_event["totB"],
+        total_allocs=by_event["totBk"],
+        total_frees=by_event["totFdBk"],
+    )
+
+
+def test_sites_attribute_allocations_to_user_call_lines() -> None:
+    by_line = sites()
+    alloc = by_line[line_of("struct Link *link = malloc")]
+    assert alloc.line == 13
+    assert (alloc.total_bytes, alloc.total_blocks, alloc.cur_bytes, alloc.cur_blocks) == (
+        48,
+        3,
+        48,
+        3,
+    )
+    assert alloc.callees == ["malloc"]
+    assert alloc.function == "make_link"
+    assert alloc.file == SOURCE
+    buffer = by_line[24]
+    assert (buffer.total_bytes, buffer.total_blocks, buffer.cur_bytes, buffer.cur_blocks) == (
+        64,
+        1,
+        64,
+        1,
+    )
+    values = by_line[33]
+    assert (values.total_bytes, values.total_blocks, values.cur_bytes, values.cur_blocks) == (
+        16,
+        1,
+        0,
+        0,
+    )
+    freed = by_line[36]
+    assert (freed.freed_bytes, freed.freed_blocks, freed.callees) == (16, 1, ["free"])
+    printed = by_line[38]
+    assert printed.total_bytes > 0
+    assert printed.cur_bytes == 0
+    assert printed.callees == ["printf"]
+
+
+def test_sites_are_sorted_by_bytes_then_freed_then_position() -> None:
+    order = [site.line for site in parse_xtree_memory(REPORT, SOURCE, source=SOURCE_TEXT).sites]
+    assert order == [38, 24, 13, 33, 36]
+
+
+def test_no_site_for_user_to_user_calls_or_runtime_frames() -> None:
+    by_line = sites()
+    assert 21 not in by_line  # main -> make_link: the cost is charged at line 13
+    assert 29 not in by_line
+    assert all(site.file == SOURCE for site in by_line.values())
+
+
+def test_self_cost_without_source_has_no_callee_names() -> None:
+    by_line = {s.line: s for s in parse_xtree_memory(REPORT, SOURCE).sites}
+    assert by_line[13].callees == []
+    assert by_line[13].total_blocks == 3
+
+
+def test_xtree_totals_map_columns_by_event_name() -> None:
+    heap = parse_xtree_memory(XTREE, SOURCE).totals
+    assert heap == HeapSummary(
+        in_use_at_exit_bytes=112,
+        in_use_at_exit_blocks=4,
+        total_allocs=6,
+        total_frees=2,
+        total_bytes_allocated=4224,
+    )
+    reordered = XTREE.replace(
+        "events: curB  curBk  totB  totBk  totFdB  totFdBk\ntotals: 112 4 4,224 6 4112 2",
+        "events: totBk totFdBk curB curBk totB totFdB\ntotals: 6 2 112 4 4224 4112",
+    )
+    assert parse_xtree_memory(reordered, SOURCE).totals == heap
+
+
+@pytest.mark.parametrize(
+    "report",
+    [
+        "",
+        "events: curB curBk totB totBk totFdB totFdBk\n",  # killed before totals
+        "events: curB curBk\ntotals: 1 2\n",  # missing columns
+        "events: curB curBk totB totBk totFdB totFdBk\ntotals: 1 2 3\n",  # ragged
+    ],
+)
+def test_partial_xtree_reports_yield_none(report: str) -> None:
+    assert parse_xtree_memory(report, SOURCE).totals is None

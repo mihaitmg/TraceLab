@@ -3,18 +3,20 @@
  * locals and struct fields that reference the node. Follows the node across steps;
  * referencing blocks and pointer fields that target drawn nodes are clickable.
  */
-import { ArrowRight, CornerDownLeft, Info, X } from "lucide-react";
+import { ArrowRight, CornerDownLeft, Info, MapPin, X } from "lucide-react";
 import { badgeClass } from "../../components/badgePalette";
 import { cn } from "../../lib/cn";
+import { editorStore } from "../../session/editorStore";
 import type { ViewGraph, ViewNode } from "./graphModel";
 import { pointerText } from "./graphText";
-import { inspectNode, type InspectorField, type Lifecycle } from "./nodeInspection";
+import { inspectNode, type InspectorField, type Lifecycle, type SiteLink } from "./nodeInspection";
 
 const STATE_STYLES: Readonly<Record<Lifecycle, string>> = {
   LIVE: "border-emerald-500/40 bg-emerald-500/15 text-emerald-300",
   FREED: "border-red-500/50 bg-red-500/20 text-red-300",
   DANGLING: "border-amber-500/50 bg-amber-500/20 text-amber-300",
   TCACHE: "border-fuchsia-500/50 bg-fuchsia-500/20 text-fuchsia-300",
+  LEAKED: "border-orange-500/50 bg-orange-500/20 text-orange-300",
 };
 
 export interface NodeInspectorProps {
@@ -58,6 +60,12 @@ export function NodeInspector({ node, graph, onSelect, onClose }: NodeInspectorP
 
       <div className="min-h-0 space-y-3 overflow-y-auto px-4 py-3">
         {info.note && <p className="text-[11px] leading-snug text-slate-400">{info.note}</p>}
+        {(info.origin ?? info.loss) && (
+          <div className="space-y-1">
+            {info.origin && <SiteButton site={info.origin} tone="text-sky-300" />}
+            {info.loss && <SiteButton site={info.loss} tone="text-orange-300" />}
+          </div>
+        )}
 
         <Section title="Referenced by" empty={info.locals.length === 0 && info.incoming.length === 0 ? "No local or struct pointer references this node." : null}>
           {info.locals.length > 0 && (
@@ -104,6 +112,22 @@ export function NodeInspector({ node, graph, onSelect, onClose }: NodeInspectorP
         </Section>
       </div>
     </section>
+  );
+}
+
+function SiteButton({ site, tone }: { site: SiteLink; tone: string }) {
+  return (
+    <button
+      type="button"
+      onClick={() => {
+        editorStore.getState().revealLine(site.line, "warning");
+      }}
+      className={cn("flex w-full cursor-pointer items-center gap-1.5 rounded border border-slate-800 bg-slate-950 px-2 py-1 text-left font-mono text-[11px] transition-colors hover:border-sky-500/60 hover:bg-slate-800", tone)}
+      title={`Show line ${String(site.line)} in the editor`}
+    >
+      <MapPin className="size-3 shrink-0" aria-hidden="true" />
+      <span className="truncate">{site.text}</span>
+    </button>
   );
 }
 

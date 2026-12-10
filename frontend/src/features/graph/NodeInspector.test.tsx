@@ -1,6 +1,9 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { viewOf } from "../../test/graphFixtures";
+import { editorStore } from "../../session/editorStore";
+import { snapshot } from "../../test/builders";
+import { heapNode, viewOf } from "../../test/graphFixtures";
+import { buildViewGraph } from "./graphModel";
 import { NodeInspector } from "./NodeInspector";
 
 function setup(name: string, id: string, view: "physical" | "logical" = "physical") {
@@ -37,6 +40,21 @@ describe("NodeInspector", () => {
     expect(screen.getByText("DANGLING")).toBeInTheDocument();
     expect(screen.getByText("Freed by free(gone)")).toBeInTheDocument();
     expect(screen.getByText("gone ↓")).toBeInTheDocument();
+  });
+
+  it("clicking the allocation site reveals its line", () => {
+    const leaked = heapNode("0x4052a0", {
+      status: "leaked",
+      allocation: { line: 13, function: "make_link", size: 16, step: 4 },
+      leak: { line: 30, function: "main", step: 12, kind: "definite", holder: null },
+    });
+    const graph = buildViewGraph({ frame: snapshot(12, { graph: { nodes: [leaked], edges: [], logical_graph: null } }), history: [], requested: "physical" });
+    render(<NodeInspector node={graph.nodes[0]!} graph={graph} onSelect={vi.fn()} onClose={vi.fn()} />);
+    expect(screen.getByText("LEAKED")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Allocated at line 13 in make_link() · 16 B · step 4" }));
+    expect(editorStore.getState().reveal).toMatchObject({ line: 13, tone: "warning" });
+    fireEvent.click(screen.getByRole("button", { name: "Lost at line 30 in main() · step 12" }));
+    expect(editorStore.getState().reveal).toMatchObject({ line: 30, tone: "warning" });
   });
 
   it("closes", () => {

@@ -19,6 +19,7 @@ from tracelab.analysis.c_lexicon import (
     CALL_SITE_RE,
     FREE_CALL_RE,
     IDENT,
+    LOOP_KEYWORD_RE,
     STDLIB_FUNCTIONS,
     base_name,
     is_system_or_runtime_symbol,
@@ -103,6 +104,22 @@ class CSourceIndex:
         """True when ``line`` calls something that is not libc or a C keyword."""
         return line in self._user_call_lines
 
+    def may_repeat_user_call(self, line: int) -> bool:
+        """``line`` may run a user call more than once: several call sites, or a loop.
+
+        The name of a function defined on ``line`` (a one-line function) is its header,
+        not a call.
+        """
+        text = self.clean_line(line)
+        if LOOP_KEYWORD_RE.search(text):
+            return True
+        callees = [m.group(1) for m in CALL_SITE_RE.finditer(text)]
+        calls = [name for name in callees if self._is_user_callee(name)]
+        span = self.function_at_line(line)
+        if span is not None and span.header_line == line and span.name in calls:
+            calls.remove(span.name)
+        return len(calls) > 1
+
     @property
     def defined_functions(self) -> frozenset[str]:
         return frozenset(self.functions)
@@ -142,15 +159,12 @@ class CSourceIndex:
 
     # ------------------------------------------------------------------ internals
     def _line_has_user_call(self, line: str) -> bool:
-        for match in CALL_SITE_RE.finditer(line):
-            name = match.group(1)
-            if name in C_CONTROL_KEYWORDS or name in C_SYNTAX_KEYWORDS:
-                continue
-            if name in STDLIB_FUNCTIONS:
-                continue
-            if not self.identifiers or name in self.identifiers:
-                return True
-        return False
+        return any(self._is_user_callee(m.group(1)) for m in CALL_SITE_RE.finditer(line))
+
+    def _is_user_callee(self, name: str) -> bool:
+        if name in C_CONTROL_KEYWORDS or name in C_SYNTAX_KEYWORDS or name in STDLIB_FUNCTIONS:
+            return False
+        return not self.identifiers or name in self.identifiers
 
     def _scan_functions(self) -> dict[str, FunctionSpan]:
         """Find every function definition at brace depth 0."""

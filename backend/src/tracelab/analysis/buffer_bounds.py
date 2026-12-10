@@ -7,10 +7,9 @@ identifier used in the buffer's ``malloc``/``calloc``/``realloc`` size (or in a
 struct's scalar fields; the smallest non-cursor sibling scalar; the same bound
 identifiers among frame locals; and finally ``cursor + 1``.
 
-Separately, the byte size of every allocation whose size expression could be
-evaluated just before it ran is kept as a *proven* extent. Inferred lengths are
-good enough to draw a buffer; only a proven extent may declare an access out of
-bounds.
+Inferred lengths are good enough to draw a buffer; only a size proven by the heap
+ledger (:meth:`~tracelab.heap.lifecycle.HeapLedger.proven_size`) or a DWARF array
+bound may declare an access out of bounds.
 """
 
 from __future__ import annotations
@@ -45,7 +44,6 @@ class BufferBoundsInferer:
         self.max_struct_buffer = max_struct_buffer_elements
         self.max_array = max_array_elements
         self._ledger: dict[str, int] = {}
-        self._extents: dict[str, int] = {}
         self._bound_candidates: dict[str, list[str]] = {}
         self._alloc_candidates: dict[str, list[str]] = {}
 
@@ -57,22 +55,9 @@ class BufferBoundsInferer:
     def known_length(self, address: str) -> int | None:
         return self._ledger.get(address)
 
-    def record_allocation(self, address: str, size_bytes: int) -> None:
-        """The byte size an allocator just returned ``address`` for (a fresh lifecycle)."""
-        self._ledger.pop(address, None)
-        if size_bytes > 0:
-            self._extents[address] = size_bytes
-        else:
-            self._extents.pop(address, None)
-
-    def allocation_size(self, address: str) -> int | None:
-        """Proven byte size of the block allocated at ``address``, if it was captured."""
-        return self._extents.get(address)
-
     def forget(self, address: str) -> None:
         """Drop a validated length when its block is freed (addresses get reused)."""
         self._ledger.pop(address, None)
-        self._extents.pop(address, None)
 
     def alloc_candidates(self, ptr_leaf: str) -> list[str]:
         """Identifiers in the size of an allocation stored into ``ptr_leaf``."""

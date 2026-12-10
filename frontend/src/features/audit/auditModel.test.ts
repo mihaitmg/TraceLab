@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { auditResponse, diagnostic } from "../../test/auditFixtures";
 import {
+  allocationHeat,
   categorize,
   editorMarkers,
   errorCount,
   formatBytes,
   heapBalance,
+  heapSiteRows,
   kindLabel,
   leakCategories,
   leakRecordCount,
@@ -32,10 +34,16 @@ describe("formatting", () => {
 
 describe("verdict", () => {
   it("passes a program that freed everything", () => {
-    const verdict = verdictOf(auditResponse("clean"));
+    const clean = auditResponse("clean");
+    clean.heap_summary = { ...clean.heap_summary, total_allocs: 2, total_frees: 2, total_bytes_allocated: 32 };
+    const verdict = verdictOf(clean);
     expect(verdict).toMatchObject({ tone: "clean", title: "No memory errors or leaks" });
     expect(verdict.detail).toContain("All 2 allocations were freed.");
     expect(verdict.detail).toContain("exited with code 0");
+  });
+
+  it("says when a clean program allocated nothing", () => {
+    expect(verdictOf(auditResponse("clean")).detail).toBe("The program made no heap allocations. The program exited with code 0.");
   });
 
   it("summarises errors, lost and still reachable bytes", () => {
@@ -151,5 +159,55 @@ describe("source locations", () => {
       [10, "warning"],
       [17, "error"],
     ]);
+  });
+});
+
+describe("heapSiteRows", () => {
+  it("heapSiteRows formats bytes, blocks, freed and in use at exit", () => {
+    const rows = heapSiteRows(auditResponse("categories").heap_sites);
+    const byLine = new Map(rows.map((row) => [row.line, row]));
+    expect(byLine.get(13)).toEqual({
+      key: "target.c:13",
+      line: 13,
+      file: "target.c",
+      fn: "make_link",
+      allocs: "3",
+      allocated: "48 B",
+      freed: "—",
+      inUseAtExit: "48 B (3 blocks)",
+      callees: "malloc",
+    });
+    expect(byLine.get(36)).toMatchObject({ allocs: "0", allocated: "0 B", freed: "16 B (1 block)", inUseAtExit: "—", callees: "free" });
+    expect(byLine.get(38)).toMatchObject({ allocated: "4,096 B", inUseAtExit: "—", callees: "printf" });
+  });
+
+  it("keeps the backend order", () => {
+    const sites = auditResponse("categories").heap_sites;
+    expect(heapSiteRows(sites).map((row) => row.line)).toEqual(sites.map((site) => site.line));
+  });
+});
+
+describe("allocationHeat", () => {
+  const sites = auditResponse("categories").heap_sites;
+
+  it("allocationHeat levels sites by allocated bytes", () => {
+    const cells = allocationHeat(sites, "target.c");
+    expect(cells.map((c) => [c.line, c.level])).toEqual([
+      [13, 3],
+      [24, 3],
+      [33, 2],
+      [36, 2],
+      [38, 5],
+    ]);
+    expect(cells.find((c) => c.line === 13)?.tooltip).toBe("Line 13 · 3 allocs · 48 B allocated · 48 B in use at exit · via malloc");
+    expect(cells.find((c) => c.line === 33)?.tooltip).toBe("Line 33 · 1 alloc · 16 B allocated · via malloc");
+    expect(allocationHeat(sites, "other.c")).toEqual([]);
+    expect(allocationHeat(sites, "main.c", () => "main.c")).toHaveLength(5);
+    expect(allocationHeat([], "target.c")).toEqual([]);
+  });
+
+  it("allocationHeat describes a free-only site", () => {
+    const cell = allocationHeat(sites, "target.c").find((c) => c.line === 36);
+    expect(cell).toEqual({ line: 36, level: 2, tooltip: "Line 36 · 16 B freed · via free" });
   });
 });

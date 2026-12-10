@@ -17,6 +17,30 @@ describe("lifecycle state", () => {
     expect(lifecycleOf({ release: "free", dangling: true })).toEqual(["FREED", "DANGLING"]);
     expect(lifecycleOf({ release: "tcache", dangling: true })).toEqual(["TCACHE", "DANGLING"]);
   });
+
+  it("lifecycleOf reports LEAKED", () => {
+    expect(lifecycleOf({ release: null, dangling: false, leaked: true })).toEqual(["LEAKED"]);
+  });
+});
+
+describe("allocation and loss sites", () => {
+  it("inspection lists allocation and loss sites", () => {
+    const leaked = heapNode("0x4052a0", {
+      status: "leaked",
+      allocation: { line: 13, function: "make_link", size: 16, step: 4 },
+      leak: { line: 30, function: "main", step: 12, kind: "definite", holder: "chain" },
+    });
+    const live = heapNode("0x4052c0", { allocation: { line: 13, function: "make_link", size: 16, step: 5 } });
+    const graph = buildViewGraph({ frame: snapshot(12, { graph: { nodes: [leaked, live], edges: [], logical_graph: null } }), history: [], requested: "physical" });
+    const info = inspectNode(nodeOf(graph, "0x4052a0"), graph);
+    expect(info.states).toEqual(["LEAKED"]);
+    expect(info.origin).toEqual({ text: "Allocated at line 13 in make_link() · 16 B · step 4", line: 13 });
+    expect(info.loss).toEqual({ text: "Lost at line 30 in main() · step 12 · last held by chain", line: 30 });
+    const other = inspectNode(nodeOf(graph, "0x4052c0"), graph);
+    expect(other.origin?.text).toBe("Allocated at line 13 in make_link() · 16 B · step 5");
+    expect(other.loss).toBeNull();
+    expect(inspectNode(nodeOf(viewOf("avl_tree"), "0x405010"), viewOf("avl_tree")).origin).toBeNull();
+  });
 });
 
 describe("struct blocks", () => {

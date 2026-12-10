@@ -12,6 +12,7 @@ from __future__ import annotations
 import contextlib
 import os
 import resource
+import shutil
 import signal
 import subprocess
 from dataclasses import dataclass
@@ -58,6 +59,21 @@ class ProcessLimits:
             argv.append(f"--nproc={_uid_task_count() + self.extra_procs}")
         argv.append("--")
         return argv
+
+
+def prlimit_available() -> bool:
+    """``prlimit(1)`` can wrap the inferior (the image always ships it)."""
+    return shutil.which("prlimit") is not None
+
+
+def inferior_address_space_bytes(settings: Settings) -> int:
+    """The address-space limit the traced program actually runs under.
+
+    Without ``prlimit`` the program inherits the debugger's looser limit.
+    """
+    if prlimit_available():
+        return settings.inferior_address_space_bytes
+    return settings.debugger_address_space_bytes
 
 
 def _uid_task_count() -> int:

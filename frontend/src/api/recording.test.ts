@@ -2,12 +2,13 @@ import { describe, expect, it } from "vitest";
 import type { ExecutionSnapshot } from "./contracts";
 import { completed } from "../test/builders";
 import { safetyFrame } from "../test/safetyFixtures";
-import { buildRecording, MAX_RECORDING_BYTES, parseRecording, RecordingError, recordingFileName, serializeRecording } from "./recording";
+import { buildRecording, LEGACY_SCHEMA_VERSIONS, MAX_RECORDING_BYTES, parseRecording, RecordingError, recordingFileName, serializeRecording, upgradeFrame } from "./recording";
 
-// Real recorded wire-v4 snapshots, verbatim as the backend sent them.
-const first = safetyFrame("uaf_before_free");
-const second = safetyFrame("uaf_after_free");
-const frames: ExecutionSnapshot[] = [first, second, safetyFrame("uaf_read")];
+// Real recorded wire-v4 snapshots, upgraded to the current schema the way an import does.
+const v4Frame = (name: Parameters<typeof safetyFrame>[0]) => upgradeFrame(structuredClone(safetyFrame(name)) as unknown as Record<string, unknown>);
+const first = v4Frame("uaf_before_free");
+const second = v4Frame("uaf_after_free");
+const frames: ExecutionSnapshot[] = [first, second, v4Frame("uaf_read")];
 
 const rec = buildRecording({
   sources: [{ name: "main.c", code: "int main(){}" }],
@@ -29,7 +30,7 @@ describe("recording format v1", () => {
     expect(rec).toMatchObject({
       format: "tracelab.recording",
       version: 1,
-      schema_version: 4,
+      schema_version: 5,
       created_at: "2026-12-06T09:05:03.000Z",
       preset_id: "quicksort",
       trace_mode: "into",
@@ -62,7 +63,7 @@ describe("recording format v1", () => {
     [JSON.stringify({ ...rec, version: 2 }), "This recording uses format version 2; this TraceLab reads version 1. Update TraceLab to open it."],
     [JSON.stringify({ ...rec, version: 0 }), "This file is not a TraceLab recording."],
     [JSON.stringify({ ...rec, version: "1" }), "This file is not a TraceLab recording."],
-    [JSON.stringify({ ...rec, schema_version: 3 }), "This recording was made with wire schema v3; this TraceLab reads v4. Re-record it from its source."],
+    [JSON.stringify({ ...rec, schema_version: 3 }), "This recording was made with wire schema v3; this TraceLab reads v5. Re-record it from its source."],
     [JSON.stringify({ ...rec, frames: [] }), "This recording has no steps."],
     [JSON.stringify({ ...rec, frames: {} }), "This recording is malformed (frames)."],
     [JSON.stringify({ ...rec, frames: [first, null] }), "Step 2 of this recording is malformed (frame)."],
@@ -84,6 +85,49 @@ describe("recording format v1", () => {
     [JSON.stringify({ ...rec, terminal: { event: "snapshot" } }), "This recording is malformed (terminal)."],
   ])("refuses %#", (text, message) => {
     expect(() => parseRecording(text)).toThrow(new RecordingError(message));
+  });
+
+  it("rejects schema 3 and 6 with the existing messages", () => {
+    expect(() => parseRecording(JSON.stringify({ ...rec, schema_version: 3 }))).toThrow("This recording was made with wire schema v3; this TraceLab reads v5. Re-record it from its source.");
+    expect(() => parseRecording(JSON.stringify({ ...rec, schema_version: 6 }))).toThrow("This recording was made with wire schema v6; this TraceLab reads v5. Re-record it from its source.");
+  });
+
+  it("round-trips a v5 recording unchanged", () => {
+    const parsed = parseRecording(serializeRecording(rec));
+    expect(parsed).toEqual(rec);
+    expect(parsed.frames[0]?.heap).toBeNull();
+  });
+
+  it("names the faulty field when heap is not an object or null", () => {
+    for (const heap of [5, "x", [], undefined]) {
+      expect(() => parseRecording(JSON.stringify({ ...rec, frames: [{ ...first, heap }] }))).toThrow("Step 1 of this recording is malformed (heap).");
+    }
+  });
+
+  it("upgrades a v4 recording", () => {
+    expect(LEGACY_SCHEMA_VERSIONS).toEqual([4]);
+    const v4 = (frame: ExecutionSnapshot) => {
+      const copy = structuredClone(frame) as unknown as Record<string, unknown>;
+      delete copy.heap;
+      copy.schema_version = 4;
+      return copy;
+    };
+    const frame = v4(first);
+    frame.graph = {
+      nodes: [{ id: "0x1", type: "node", c_type: "struct node", label: "n", status: "active", fields: {}, is_active: true, is_freed: false, is_dangling: false, pointers: [], self_ref_order: [], freed_via: null, freed_by: null }],
+      edges: [],
+      logical_graph: null,
+    };
+    frame.memory_warnings = [{ kind: "out_of_bounds", access: "write", line: 4, function: "main", expression: "a[9]", pointer: "a", address: null, freed_via: null, index: 9, length: 4, target: null }];
+    const terminal = { event: "completed", total_steps: 1, exit_code: 0, signal: null, stdout_delta: null };
+    const parsed = parseRecording(JSON.stringify({ ...rec, schema_version: 4, frames: [frame], terminal }));
+    expect(parsed.schema_version).toBe(5);
+    const out = parsed.frames[0];
+    expect(out?.schema_version).toBe(5);
+    expect(out?.heap).toBeNull();
+    expect(out?.graph.nodes[0]).toMatchObject({ allocation: null, leak: null });
+    expect(out?.memory_warnings[0]).toMatchObject({ allocation: null, leak_kind: null, last_reachable_step: null, kind: "out_of_bounds" });
+    expect(parsed.terminal).toMatchObject({ event: "completed", heap_exit: null });
   });
 
   it("refuses oversized text before parsing", () => {
