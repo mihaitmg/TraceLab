@@ -6,11 +6,16 @@ fixed geometry (``--cache-sim``), never the host's. Collection is scoped to ``ma
 (``--toggle-collect``), so dynamic-loader start-up and teardown do not drown out a
 small program's own work. Callgrind dumps a whole profile when its process group gets
 SIGTERM, so a timed-out run still returns the costs counted up to the cut-off.
+
+On arm64, Valgrind decodes a plain ``B`` branch as a call (KDE bug 529455, unfixed in
+releases up to at least 3.28): call counts and the call graph drift, so profiles there
+mark the call graph unreliable and only self costs and totals are shown as exact.
 """
 
 from __future__ import annotations
 
 import logging
+import platform
 from pathlib import Path
 
 from tracelab.config import Settings
@@ -20,7 +25,9 @@ from tracelab.sandbox.workspace import session_workspace
 from tracelab.valgrind.callgrind import parse_callgrind
 from tracelab.valgrind.process import (
     TRUNCATION_MARKER,
+    VALGRIND_OUT_OF_MEMORY,
     clean_valgrind_log,
+    program_stderr,
     read_capped,
     run_valgrind,
     valgrind_prlimit,
@@ -71,6 +78,21 @@ KILLED_BEFORE_DUMP = (
 )
 
 
+UNRELIABLE_CALL_GRAPH_MACHINES = frozenset({"aarch64", "arm64"})
+"""Machines where Valgrind mistakes plain branches for calls (see the module docstring)."""
+OUT_OF_MEMORY = "Callgrind ran out of memory and stopped before writing a profile."
+ARM64_OUT_OF_MEMORY_HINT = (
+    " On arm64, Callgrind mistakes plain branches for calls, so a loop that runs millions"
+    " of times without a conditional test, such as for (;;), fills its call stack."
+)
+
+
+def call_graph_reliable(machine: str | None = None) -> bool:
+    """Whether Callgrind's call counts and call graph are exact on ``machine`` (default:
+    this host)."""
+    return (machine or platform.machine()).lower() not in UNRELIABLE_CALL_GRAPH_MACHINES
+
+
 def read_profile_text(path: Path, limit: int) -> str:
     """The profile file, capped at ``limit`` bytes, up to its last newline. Callgrind ends
     every line with one, so a line cut by the cap, by the file-size limit (which stops the
@@ -113,6 +135,15 @@ def _execute(
         grace=DUMP_GRACE_SEC,
     )
 
+    cap = settings.max_captured_output_bytes
+    reliable = call_graph_reliable()
+    raw_log, raw_stderr = read_capped(log, cap), read_capped(stderr, cap)
+    common = {
+        "stdout": read_capped(stdout, cap),
+        "stderr": program_stderr(raw_stderr),
+        "log": clean_valgrind_log(raw_log, workdir, drop_prefixes=CALLGRIND_LOG_NOISE),
+        "call_graph_reliable": reliable,
+    }
     profile = parse_callgrind(read_profile_text(out, MAX_PROFILE_BYTES))
     reduction = reduce_profile(profile, SOURCE_NAME)
     cache = None
@@ -120,6 +151,9 @@ def _execute(
         cache = parse_cache_geometry(profile.descs) or CACHE_GEOMETRY.model_copy(deep=True)
 
     dumped = profile.totals is not None or bool(profile.self_costs)
+    if not run.timed_out and not dumped and VALGRIND_OUT_OF_MEMORY in raw_log + raw_stderr:
+        hint = "" if reliable else ARM64_OUT_OF_MEMORY_HINT
+        return ProfileResponse(status="error", detail=OUT_OF_MEMORY + hint, **common)
     detail = None
     if run.timed_out and not dumped:
         detail = f"Callgrind exceeded {settings.profile_timeout_sec:g}s. {KILLED_BEFORE_DUMP}."
@@ -131,15 +165,12 @@ def _execute(
     elif not reduction.complete:
         detail = "The Callgrind profile was cut off; only the costs read are shown."
 
-    cap = settings.max_captured_output_bytes
     return ProfileResponse(
         status="timeout" if run.timed_out else "completed",
         detail=detail,
         exit_code=run.exit_code,
         signal=run.signal,
-        stdout=read_capped(stdout, cap),
-        stderr=read_capped(stderr, cap),
-        log=clean_valgrind_log(read_capped(log, cap), workdir, drop_prefixes=CALLGRIND_LOG_NOISE),
+        **common,
         complete=reduction.complete,
         cache=cache,
         totals=reduction.totals,

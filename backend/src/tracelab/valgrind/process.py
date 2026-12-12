@@ -8,6 +8,7 @@ before it reaches the wire.
 
 from __future__ import annotations
 
+import re
 import signal
 import subprocess
 from dataclasses import dataclass
@@ -18,6 +19,9 @@ from tracelab.sandbox.limits import ProcessLimits, terminate_process
 from tracelab.valgrind.text_summary import strip_pid_prefixes
 
 TRUNCATION_MARKER = "\n[output truncated]"
+VALGRIND_OUT_OF_MEMORY = "Valgrind's memory management: out of memory"
+"""Valgrind's own fatal message when the tool exhausts its address-space limit."""
+_VALGRIND_DEBUG_LINE_RE = re.compile(r"^--\d+:\d+:")
 
 
 def valgrind_prlimit(settings: Settings) -> list[str]:
@@ -49,6 +53,14 @@ def clean_valgrind_log(raw: str, workdir: Path, *, drop_prefixes: tuple[str, ...
         if not line.startswith(drop_prefixes)
     ]
     return "\n".join(lines).strip()
+
+
+def program_stderr(raw: str) -> str:
+    """The program's stderr without Valgrind's internal ``--pid:tid:`` debug lines: the
+    address-space dump it writes there when it runs out of memory names sandbox paths."""
+    return "".join(
+        line for line in raw.splitlines(keepends=True) if not _VALGRIND_DEBUG_LINE_RE.match(line)
+    )
 
 
 def signal_name(returncode: int) -> str:

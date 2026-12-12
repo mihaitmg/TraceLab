@@ -1160,12 +1160,32 @@ data are still keyed by `(source_file, line)` so multi-file support stays possib
   until the run ends. Found by the
   gates: the root `npx tsc --noEmit` checks nothing in this workspace (the real gate is
   `npm run typecheck`, `tsc -b`), which hid three type errors in the shared store.
+- Arm64 CI (M16). The first PR run failed only on the arm64 leg: `fib` reported 32,837
+  calls instead of 21,891, and both timeout fixtures ended in about 0.9 s as "completed"
+  with exit code 1. Two `workflow_dispatch` diagnostic runs on a temporary branch showed
+  Valgrind 3.22 counting every plain `b` as a call (the 10,946 extra `fib` calls are
+  exactly its leaves' `b` to the epilogue; `is_even`/`is_odd` 502/501 for 251/251), the
+  shadow stack drifting (`fib -> is_even` charged at `main`'s line 27), and an endless
+  `for (;;)` making one never-returning call per pass until Callgrind ran out of address
+  space. It is upstream KDE bug 529455, unfixed in releases up to at least 3.28; no
+  Callgrind option avoids it (`--separate-recs`, `--toggle-collect`, `--pop-on-jump` and
+  `--skip-direct-rec` all tried). Decision (user): flag it in the contract instead of
+  patching Valgrind. `ProfileResponse.call_graph_reliable` (no schema bump: profiles are
+  not part of recordings) is false on `aarch64`/`arm64`, and the tab then hides *Calls*
+  and *Inclusive* with a note; self costs, totals and the CPU heat are unaffected.
+  Callgrind's out-of-memory end is now `status: "error"` with a reason (plus the arm64
+  hint), and Valgrind's `--pid:tid:` address-space dump, which named sandbox paths, is
+  dropped from the program's stderr (Memcheck too). The timeout fixtures loop on a
+  conditional back edge, a new test covers `for (;;)` on both architectures, and the
+  smoke check asserts exact call counts only where the flag holds.
 - Known limits (M16): profiling starts at `main`, so constructors and `atexit` handlers
   are not counted; the function table keeps the 64 costliest functions; `Ir` counts
   instructions, not time, and the simulated cache is not the host's CPU; a program that
-  ignores SIGTERM returns no profile on timeout.
-- Bundle (M16): the normal `index-*.js` is 547.09 kB (+18.23 kB against `main`'s 528.86 kB;
-  gzip 170.32 kB, +4.78 kB): the tab, its tables and model, the CPU heat and the shared
+  ignores SIGTERM returns no profile on timeout; on arm64 only self costs and totals
+  are shown, and an endless `for (;;)` runs Callgrind out of memory instead of into the
+  timeout.
+- Bundle (M16): the normal `index-*.js` is 547.83 kB (+18.97 kB against `main`'s 528.86 kB;
+  gzip 170.49 kB, +4.95 kB): the tab, its tables and model, the CPU heat and the shared
   store. CSS 73.45 kB (+0.46 kB); `monaco-*.js` unchanged. No new dependency;
   `uv.lock` and `package-lock.json` are unchanged, and recordings are untouched.
 - Browser verification (M16), `playwright-core` with the installed Chromium (headless,
@@ -1182,13 +1202,15 @@ data are still keyed by `(source_file, line)` so multi-file support stays possib
   the backend notice in the tab, no *Run profile* button, *CPU* disabled with the demo
   reason, a stable slider and zero `/api/` requests. No console or page error and no
   response of 400 or more on either target.
-- Verified (M16): `make ci` (ruff, `mypy --strict`, 1,254 backend tests at 94 % coverage;
-  ESLint, `tsc -b`, 845 Vitest tests in 93 files, the normal and demo Vite builds, no
-  contract drift, wire schema v6); `make docker-test` (1,070 unit tests in the image
-  build, 172 integration tests in the hardened sandbox with 1 skipped as before);
+- Verified (M16): `make ci` (ruff, `mypy --strict`, 1,259 backend tests at 94 % coverage;
+  ESLint, `tsc -b`, 848 Vitest tests in 93 files, the normal and demo Vite builds, no
+  contract drift, wire schema v6); `make docker-test` (1,074 unit tests in the image
+  build, 173 integration tests in the hardened sandbox with 1 skipped as before);
   `DOCKER_CONTEXT=default make docker-smoke TRACELAB_PORT=18080` (15 checks, among them
   the Callgrind profile: 400,333 `Ir` with `fib` called 21,891 times, and a simulated
   cache with D1 misses of 262,144 by rows against 4,194,304 by columns, LL the same,
   the reported geometry, no host path in the response, no leftover processes and no
   seccomp change); and the browser checks above. `make be-test`, `make docker-test` and
-  `docker-smoke` were rerun after the Reviewer #2 fix.
+  `docker-smoke` were rerun after the Reviewer #2 fix and the arm64 fix; the arm64 view
+  (note shown, *Calls* and *Inclusive* hidden, totals and CPU heat intact) was checked in
+  the browser by flipping `call_graph_reliable` on a real `/api/profile` response.

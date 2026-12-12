@@ -88,6 +88,9 @@ class ProfileResponse(WireModel):
     log: str = ""
     complete: bool = False
     """The profile's totals line was read: the dump is whole, not cut off."""
+    call_graph_reliable: bool = True
+    """Call counts and inclusive costs can be trusted. ``False`` on arm64, where Valgrind
+    decodes a plain branch as a call, so only self costs and totals are exact there."""
     cache: CacheGeometry | None = None
     """``None`` for an instructions-only run: cache counters were not simulated."""
     totals: ProfileCosts = Field(default_factory=ProfileCosts)

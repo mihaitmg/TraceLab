@@ -24,6 +24,7 @@ from tracelab.sandbox.compiler import SOURCE_NAME, compile_c
 from tracelab.sandbox.workspace import session_workspace
 from tracelab.valgrind.process import (
     clean_valgrind_log,
+    program_stderr,
     read_capped,
     run_valgrind,
     valgrind_prlimit,
@@ -125,7 +126,7 @@ def _execute(
         exit_code=run.exit_code,
         signal=run.signal,
         stdout=read_capped(artifacts.stdout, cap),
-        stderr=read_capped(artifacts.stderr, cap),
+        stderr=program_stderr(read_capped(artifacts.stderr, cap)),
         errors=parsed.diagnostics,
         leak_summary=leaks,
         heap_sites=xtree.sites,

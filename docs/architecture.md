@@ -905,10 +905,22 @@ valgrind --tool=callgrind --toggle-collect=main --separate-recs=2 --dump-instr=n
     could otherwise split its row. The table keeps every user function plus the
     library functions with the most inclusive `Ir`, up to 64 rows (`functions_dropped`
     counts the rest).
+- **arm64.** Valgrind's arm64 decoder classifies a plain `B` branch as a call
+  ([KDE bug 529455](https://bugs.kde.org/show_bug.cgi?id=529455), in every release up
+  to at least 3.28; no Callgrind option avoids it). Self costs and totals stay exact, but
+  call counts are inflated (`fib(20)` reports 32,837 calls instead of 21,891) and the
+  shadow call stack drifts, so later calls from `main` are charged to an earlier callee.
+  `call_graph_reliable` (`platform.machine()` is not `aarch64`/`arm64`) tells the
+  frontend, which then hides the *Calls* and *Inclusive* columns and says why. An endless
+  loop with an unconditional back edge (`for (;;)`) is a never-returning call per pass
+  there, so Callgrind runs out of address space in about a second: that ends as
+  `status: "error"` with an explanation, never as an empty completed profile.
 - **Wire hygiene.** Library rows report `file: ""`, user rows `target.c`; the `cmd:`
   line and every `fl=` path stay on the server. The log drops Valgrind's banner and the
   host cache auto-detection lines (`warning: L3 cache found`, which describe the host CPU
-  before the fixed geometry overrides it), PID prefixes and the workspace path. Internal
+  before the fixed geometry overrides it), PID prefixes and the workspace path. The
+  program's stderr drops Valgrind's `--pid:tid:` debug lines (the address-space dump it
+  writes there on running out of memory names sandbox paths), for Memcheck too. Internal
   errors report only the exception type; the exception itself goes to the server log.
 
 ## 4. Wire contract v6
@@ -973,6 +985,7 @@ capped `stdout` / `stderr`, the rendered `log`, `heap_summary`, `leak_summary`,
 `ProfileRequest` is `code`, `stdin` and a strict boolean `simulate_cache`.
 `ProfileResponse` carries the same `status` values, `compile_error`, `detail`,
 `exit_code`, `signal`, capped `stdout` / `stderr` and the cleaned `log`, plus `complete`,
+`call_graph_reliable` (false on arm64, [§3.13](#313-valgrind-callgrind-profiler)),
 `cache: CacheGeometry | null` (`simulated: true` and the `I1` / `D1` / `LL` levels),
 `totals` and `user_self` as `ProfileCosts` (`ir`, `dr`, `dw`, `i1mr`, `d1mr`, `d1mw`,
 `ilmr`, `dlmr`, `dlmw`), `functions: FunctionCost[]` (`name`, `file`, `is_user`,

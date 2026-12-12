@@ -4,7 +4,7 @@
  * simulated cache of a fixed geometry. A run stopped by the timeout still shows the costs
  * counted so far, marked partial.
  */
-import { AlertTriangle, Gauge, Loader2, Play, Square, Terminal, TimerOff } from "lucide-react";
+import { AlertTriangle, Gauge, Info, Loader2, Play, Square, Terminal, TimerOff } from "lucide-react";
 import { useState } from "react";
 import type { ProfileResponse } from "../../api/contracts";
 import { EmptyState } from "../../components/EmptyState";
@@ -16,7 +16,7 @@ import { useWorkspace } from "../../session/workspaceStore";
 import { CacheGeometryNote } from "./CacheGeometryNote";
 import { FunctionsTable } from "./FunctionsTable";
 import { HotLinesTable } from "./HotLinesTable";
-import { isPartial } from "./profileModel";
+import { CALL_GRAPH_UNRELIABLE, isPartial } from "./profileModel";
 import { ProfileSummary } from "./ProfileSummary";
 
 function Chip({ tone, title, children }: { tone: "amber" | "sky"; title: string; children: React.ReactNode }) {
@@ -137,6 +137,15 @@ export function ProfileReport({ result }: { result: ProfileResponse }) {
       )}
       {hasCosts && result.signal && (
         <p className="font-mono text-[11px] text-amber-300">The program was stopped by {result.signal}; costs up to that point are shown.</p>
+      )}
+      {hasCosts && !result.call_graph_reliable && (
+        <section aria-label="Call graph unavailable" className="flex items-start gap-3 rounded-xl border border-sky-500/40 bg-sky-950/30 p-3 text-sky-100">
+          <Info className="mt-0.5 size-5 shrink-0 text-sky-400" />
+          <div className="min-w-0 text-xs">
+            <p className="font-mono text-sm font-extrabold">Self costs only on this CPU</p>
+            <p className="opacity-85">{CALL_GRAPH_UNRELIABLE}</p>
+          </div>
+        </section>
       )}
       {hasCosts && <ProfileSummary result={result} />}
       {hasCosts && <FunctionsTable result={result} />}

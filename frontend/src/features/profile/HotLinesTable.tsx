@@ -13,6 +13,8 @@ export function HotLinesTable({ result }: { result: ProfileResponse }) {
   const rows = hotLineRows(result, sort.key, sort.dir, LIMIT);
   if (rows.length === 0) return null;
   const cache = result.cache !== null;
+  // Calls and inclusive costs are hidden where Callgrind cannot tell calls from branches.
+  const callGraph = result.call_graph_reliable;
   return (
     <section className="overflow-x-auto rounded-lg border border-line bg-panel">
       <table aria-label="Hot lines" className="w-full border-collapse font-mono text-[11px]">
@@ -26,9 +28,9 @@ export function HotLinesTable({ result }: { result: ProfileResponse }) {
               Line
             </th>
             <SortHeader label="Function" column="name" sort={sort} onSort={onSort} />
-            <SortHeader label="Calls" column="calls" sort={sort} onSort={onSort} title="Calls made from this line" />
+            {callGraph && <SortHeader label="Calls" column="calls" sort={sort} onSort={onSort} title="Calls made from this line" />}
             <SortHeader label="Self" column="self" sort={sort} onSort={onSort} title="Instructions executed on this line" />
-            <SortHeader label="Inclusive" column="inclusive" sort={sort} onSort={onSort} title="This line plus the functions it called (recursive calls counted once)" />
+            {callGraph && <SortHeader label="Inclusive" column="inclusive" sort={sort} onSort={onSort} title="This line plus the functions it called (recursive calls counted once)" />}
             {cache && <SortHeader label="Simulated L1 misses" column="l1Misses" sort={sort} onSort={onSort} />}
             {cache && <SortHeader label="Simulated LL misses" column="llMisses" sort={sort} onSort={onSort} />}
           </tr>
@@ -49,9 +51,9 @@ export function HotLinesTable({ result }: { result: ProfileResponse }) {
                 </button>
               </td>
               <td className="px-3 py-1 text-emerald-300">{row.name}</td>
-              <td className="px-3 py-1">{formatCount(row.calls)}</td>
+              {callGraph && <td className="px-3 py-1">{formatCount(row.calls)}</td>}
               <ShareCell ir={row.self.ir} percent={row.selfPercent} />
-              <ShareCell ir={row.inclusive.ir} percent={row.inclusivePercent} />
+              {callGraph && <ShareCell ir={row.inclusive.ir} percent={row.inclusivePercent} />}
               {cache && <td className="px-3 py-1">{formatCount(l1Misses(row.self))}</td>}
               {cache && <td className="px-3 py-1">{formatCount(llMisses(row.self))}</td>}
             </tr>

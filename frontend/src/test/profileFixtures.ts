@@ -25,6 +25,7 @@ export function profileOf(overrides: Partial<ProfileResponse> = {}): ProfileResp
     stderr: "",
     log: "",
     complete: true,
+    call_graph_reliable: true,
     cache: null,
     totals: costs(),
     user_self: costs(),

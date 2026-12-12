@@ -8,6 +8,10 @@ import type { FileMapper } from "../../session/sourceFiles";
 import { formatCount } from "../audit/auditModel";
 import { type HeatCell, heatLevel } from "../editor/coverage";
 
+/** Why calls and inclusive costs are hidden when the backend flags the call graph unreliable. */
+export const CALL_GRAPH_UNRELIABLE =
+  "On arm64, Valgrind's Callgrind cannot tell plain branches from calls, so call counts and inclusive costs are hidden. Instruction counts per function and per line, and the totals, are exact.";
+
 export type SortKey = "inclusive" | "self" | "calls" | "name" | "l1Misses" | "llMisses";
 export type SortDir = "asc" | "desc";
 

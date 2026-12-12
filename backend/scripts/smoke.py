@@ -20,6 +20,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import platform
 import re
 import subprocess
 import sys
@@ -256,7 +257,13 @@ def step_profile(base: str) -> None:
     functions = {f["name"]: f for f in ir_only["functions"]}
     total = ir_only["totals"]["ir"]
     check(ir_only["cache"] is None, "Ir-only profile reports a cache")
-    check(functions["fib"]["calls"] == 21891, f"fib calls: {functions['fib']['calls']}")
+    # The image runs natively, so the host's machine is the container's. On arm64,
+    # Callgrind counts plain branches as calls: only self costs and totals are exact.
+    reliable = platform.machine().lower() not in {"aarch64", "arm64"}
+    check(ir_only["call_graph_reliable"] is reliable, "call_graph_reliable does not match")
+    if reliable:
+        check(functions["fib"]["calls"] == 21891, f"fib calls: {functions['fib']['calls']}")
+    calls = f"fib x{functions['fib']['calls']}" if reliable else "call graph flagged unreliable"
     check(functions["main"]["inclusive_cost"]["ir"] == total, "main is not the whole profile")
     over = [f["name"] for f in ir_only["functions"] if f["inclusive_cost"]["ir"] > total]
     check(not over, f"inclusive Ir above the total: {over}")
@@ -273,7 +280,7 @@ def step_profile(base: str) -> None:
     check(cols["d1mr"] > 10 * rows["d1mr"], f"D1mr rows {rows['d1mr']} cols {cols['d1mr']}")
     check(cols["dlmr"] > 10 * rows["dlmr"], f"DLmr rows {rows['dlmr']} cols {cols['dlmr']}")
     print(
-        f"ok  callgrind profile: {total:,} Ir (fib x{functions['fib']['calls']}); simulated "
+        f"ok  callgrind profile: {total:,} Ir ({calls}); simulated "
         f"D1mr by_rows {rows['d1mr']:,} vs by_cols {cols['d1mr']:,}, "
         f"DLmr {rows['dlmr']:,} vs {cols['dlmr']:,}"
     )

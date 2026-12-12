@@ -393,6 +393,7 @@ export interface ProfileResponse {
   stderr: string;
   log: string;
   complete: boolean;
+  call_graph_reliable: boolean;
   cache: CacheGeometry | null;
   totals: ProfileCosts;
   user_self: ProfileCosts;

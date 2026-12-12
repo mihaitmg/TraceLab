@@ -10,6 +10,7 @@ from tracelab.valgrind.process import (
     TRUNCATION_MARKER,
     ValgrindRun,
     clean_valgrind_log,
+    program_stderr,
     read_capped,
     run_valgrind,
     signal_name,
@@ -95,3 +96,15 @@ def test_run_valgrind_stops_on_timeout(tmp_path: Path) -> None:
     elapsed, run = _run(tmp_path, "import time; time.sleep(30)", 0.3)
     assert run == ValgrindRun(timed_out=True, exit_code=None, signal=None)
     assert elapsed < 5
+
+
+def test_program_stderr_drops_valgrind_debug_lines() -> None:
+    raw = (
+        "before\n"
+        "--12:0: aspacem <<< SHOW_SEGMENTS: out_of_memory (59 segments)\n"
+        "--12:0: aspacem (1,52,4) /tmp/ws/profile-x/target\n"
+        "--12-- not a debug line\n"
+        "after\n"
+    )
+    assert program_stderr(raw) == "before\n--12-- not a debug line\nafter\n"
+    assert program_stderr("no newline") == "no newline"

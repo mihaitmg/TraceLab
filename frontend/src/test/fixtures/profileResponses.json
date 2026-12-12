@@ -23,6 +23,7 @@
       ],
       "simulated": true
     },
+    "call_graph_reliable": true,
     "compile_error": null,
     "complete": true,
     "detail": null,
@@ -1742,6 +1743,7 @@
   },
   "compile_error": {
     "cache": null,
+    "call_graph_reliable": true,
     "compile_error": "target.c: In function \u2018main\u2019:\ntarget.c:1:25: error: \u2018x\u2019 undeclared (first use in this function)\n    1 | int main(void) { return x; }\n      |                         ^\ntarget.c:1:25: note: each undeclared identifier is reported only once for each function it appears in\n",
     "complete": false,
     "detail": null,
@@ -1779,6 +1781,7 @@
   },
   "recursion": {
     "cache": null,
+    "call_graph_reliable": true,
     "compile_error": null,
     "complete": true,
     "detail": null,
@@ -3610,6 +3613,7 @@
   },
   "timeout": {
     "cache": null,
+    "call_graph_reliable": true,
     "compile_error": null,
     "complete": true,
     "detail": "Callgrind exceeded 1s and was stopped; costs up to the cut-off are shown.",
@@ -3627,7 +3631,7 @@
           "dw": 0,
           "i1mr": 0,
           "ilmr": 0,
-          "ir": 331139525
+          "ir": 452909277
         },
         "is_user": true,
         "name": "main",
@@ -3655,7 +3659,7 @@
           "dw": 0,
           "i1mr": 0,
           "ilmr": 0,
-          "ir": 331139525
+          "ir": 452909277
         },
         "is_user": false,
         "name": "(below main)",
@@ -3683,7 +3687,7 @@
           "dw": 0,
           "i1mr": 0,
           "ilmr": 0,
-          "ir": 331139525
+          "ir": 452909277
         },
         "is_user": false,
         "name": "__libc_start_main@@GLIBC_2.34",
@@ -3711,7 +3715,7 @@
           "dw": 0,
           "i1mr": 0,
           "ilmr": 0,
-          "ir": 331139522
+          "ir": 452909274
         },
         "is_user": true,
         "name": "spin",
@@ -3724,7 +3728,7 @@
           "dw": 0,
           "i1mr": 0,
           "ilmr": 0,
-          "ir": 331139522
+          "ir": 452909274
         }
       }
     ],
@@ -3745,7 +3749,7 @@
           "ilmr": 0,
           "ir": 2
         },
-        "line": 4,
+        "line": 7,
         "self_cost": {
           "d1mr": 0,
           "d1mw": 0,
@@ -3771,9 +3775,9 @@
           "dw": 0,
           "i1mr": 0,
           "ilmr": 0,
-          "ir": 331139520
+          "ir": 226454638
         },
-        "line": 6,
+        "line": 8,
         "self_cost": {
           "d1mr": 0,
           "d1mw": 0,
@@ -3783,7 +3787,35 @@
           "dw": 0,
           "i1mr": 0,
           "ilmr": 0,
-          "ir": 331139520
+          "ir": 226454638
+        }
+      },
+      {
+        "calls": 0,
+        "file": "target.c",
+        "function": "spin",
+        "inclusive_cost": {
+          "d1mr": 0,
+          "d1mw": 0,
+          "dlmr": 0,
+          "dlmw": 0,
+          "dr": 0,
+          "dw": 0,
+          "i1mr": 0,
+          "ilmr": 0,
+          "ir": 226454634
+        },
+        "line": 9,
+        "self_cost": {
+          "d1mr": 0,
+          "d1mw": 0,
+          "dlmr": 0,
+          "dlmw": 0,
+          "dr": 0,
+          "dw": 0,
+          "i1mr": 0,
+          "ilmr": 0,
+          "ir": 226454634
         }
       },
       {
@@ -3801,7 +3833,7 @@
           "ilmr": 0,
           "ir": 2
         },
-        "line": 9,
+        "line": 12,
         "self_cost": {
           "d1mr": 0,
           "d1mw": 0,
@@ -3827,9 +3859,9 @@
           "dw": 0,
           "i1mr": 0,
           "ilmr": 0,
-          "ir": 331139523
+          "ir": 452909275
         },
-        "line": 10,
+        "line": 13,
         "self_cost": {
           "d1mr": 0,
           "d1mw": 0,
@@ -3843,7 +3875,7 @@
         }
       }
     ],
-    "log": "Process terminating with default action of signal 15 (SIGTERM)\n   at 0x40111A: spin (target.c:6)\n   by 0x401136: main (target.c:10)\n\nEvents    : Ir\nCollected : 331139525\n\nI   refs:      331,139,525",
+    "log": "Process terminating with default action of signal 15 (SIGTERM)\n   at 0x40111C: spin (target.c:9)\n   by 0x401146: main (target.c:13)\n\nEvents    : Ir\nCollected : 452909277\n\nI   refs:      452,909,277",
     "signal": null,
     "status": "timeout",
     "stderr": "",
@@ -3857,7 +3889,7 @@
       "dw": 0,
       "i1mr": 0,
       "ilmr": 0,
-      "ir": 331139525
+      "ir": 452909277
     },
     "user_self": {
       "d1mr": 0,
@@ -3868,7 +3900,7 @@
       "dw": 0,
       "i1mr": 0,
       "ilmr": 0,
-      "ir": 331139525
+      "ir": 452909277
     }
   }
 }

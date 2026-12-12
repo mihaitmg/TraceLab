@@ -14,8 +14,11 @@ from tracelab.config import Settings
 from tracelab.contracts.profile import FunctionCost, LineCost, ProfileCosts, ProfileResponse
 from tracelab.valgrind.profile import CACHE_GEOMETRY
 from tracelab.valgrind.profile_runner import (
+    ARM64_OUT_OF_MEMORY_HINT,
     EMPTY_PROFILE_MESSAGE,
     KILLED_BEFORE_DUMP,
+    OUT_OF_MEMORY,
+    call_graph_reliable,
     run_callgrind,
 )
 
@@ -25,6 +28,9 @@ if shutil.which("valgrind") is None:
     pytest.skip("valgrind is required", allow_module_level=True)
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("no_leftovers")]
+
+RELIABLE = call_graph_reliable()
+"""``False`` on arm64, where Callgrind counts plain branches as calls (KDE bug 529455)."""
 
 
 def profile(
@@ -51,13 +57,16 @@ def test_ir_only_profile(settings: Settings) -> None:
     assert result.cache is None
     assert result.totals.ir > 0
     assert result.totals.d1mr == 0
+    assert result.call_graph_reliable is RELIABLE
     main, fib = fn(result, "main"), fn(result, "fib")
     assert main.inclusive_cost.ir == result.totals.ir
-    assert fib.calls == 21891
     assert fib.inclusive_cost.ir <= result.totals.ir
     even, odd = fn(result, "is_even"), fn(result, "is_odd")
-    assert (even.calls, odd.calls) == (251, 251)
-    assert odd.inclusive_cost.ir < even.inclusive_cost.ir <= result.totals.ir
+    assert fib.self_cost.ir > even.self_cost.ir > 0
+    if RELIABLE:
+        assert fib.calls == 21891
+        assert (even.calls, odd.calls) == (251, 251)
+        assert odd.inclusive_cost.ir < even.inclusive_cost.ir <= result.totals.ir
     assert all(line.file == "target.c" for line in result.lines)
     assert sum(line.self_cost.ir for line in result.lines) == result.user_self.ir
     rows: list[FunctionCost | LineCost] = [*result.functions, *result.lines]
@@ -103,6 +112,26 @@ def test_timeout_returns_partial_profile(tmp_path: Path) -> None:
     assert spin.self_cost.ir > 0
     assert fn(result, "main").inclusive_cost.ir <= result.totals.ir
     assert elapsed < 5
+    assert not _children_of(os.getpid())
+
+
+def test_endless_unconditional_loop(tmp_path: Path) -> None:
+    """``for (;;)`` runs into the timeout where calls are decoded exactly; on arm64 every
+    pass is a call to Callgrind, which runs out of memory first and says why."""
+    settings = Settings(workspace_root=tmp_path / "ws", profile_timeout_sec=1.5)
+    code = "volatile unsigned long n;\nint main(void) {\n    for (;;)\n        n++;\n}\n"
+    result = profile(code, settings)
+    assert result.call_graph_reliable is RELIABLE
+    if RELIABLE:
+        assert result.status == "timeout"
+        assert result.totals.ir > 0
+    else:
+        assert result.status == "error"
+        assert result.detail == OUT_OF_MEMORY + ARM64_OUT_OF_MEMORY_HINT
+        assert result.totals.ir == 0
+        assert result.exit_code is None
+    assert str(tmp_path) not in result.stderr + result.log
+    assert "aspacem" not in result.stderr
     assert not _children_of(os.getpid())
 
 

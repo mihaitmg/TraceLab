@@ -116,6 +116,43 @@ describe("ProfilePanel", () => {
     expect(within(screen.getByRole("table", { name: "Functions" })).getByRole("button", { name: "spin" })).toBeInTheDocument();
   });
 
+  it("hides calls and inclusive costs when the call graph is unreliable (arm64)", () => {
+    showProfile("recursion");
+    profileStore.setState({ result: { ...profileResponse("recursion"), call_graph_reliable: false } });
+    render(<ProfilePanel />);
+    expect(screen.getByRole("region", { name: "Call graph unavailable" })).toHaveTextContent("call counts and inclusive costs are hidden");
+    for (const name of ["Functions", "Hot lines"]) {
+      const table = screen.getByRole("table", { name });
+      expect(within(table).queryByRole("columnheader", { name: /Calls/ })).not.toBeInTheDocument();
+      expect(within(table).queryByRole("columnheader", { name: /Inclusive/ })).not.toBeInTheDocument();
+      expect(within(table).getByRole("columnheader", { name: /Self/ })).toBeInTheDocument();
+    }
+    expect(screen.getByRole("region", { name: "Profile summary" })).toHaveTextContent("Instructions (Ir)376,426");
+  });
+
+  it("keeps calls and inclusive costs on a reliable call graph", () => {
+    showProfile("recursion");
+    render(<ProfilePanel />);
+    expect(screen.queryByRole("region", { name: "Call graph unavailable" })).not.toBeInTheDocument();
+    const table = screen.getByRole("table", { name: "Functions" });
+    expect(within(table).getByRole("columnheader", { name: /Calls/ })).toBeInTheDocument();
+    expect(within(table).getByRole("columnheader", { name: /Inclusive/ })).toBeInTheDocument();
+  });
+
+  it("shows the reason when Callgrind runs out of memory", () => {
+    profileStore.setState({
+      status: "done",
+      result: { ...profileResponse("compile_error"), status: "error", compile_error: null, call_graph_reliable: false, detail: "Callgrind ran out of memory and stopped before writing a profile." },
+      source: { code: CODE, stdin: "", simulateCache: false },
+      failure: null,
+      durationMs: 900,
+    });
+    render(<ProfilePanel />);
+    expect(screen.getByRole("alert")).toHaveTextContent("Callgrind ran out of memory");
+    expect(screen.queryByRole("region", { name: "Call graph unavailable" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("table", { name: "Functions" })).not.toBeInTheDocument();
+  });
+
   it("shows compile errors and request failures", () => {
     showProfile("compile_error");
     render(<ProfilePanel />);

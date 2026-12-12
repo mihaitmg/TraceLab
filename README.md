@@ -517,6 +517,11 @@ Docker and `make` variables: `TRACELAB_PORT` (host port, default `8080`),
   function's inclusive cost. A program that ignores `SIGTERM` and runs past the timeout
   is killed before Callgrind can write its profile, so it has no costs. Cache numbers
   describe the simulated cache, not your CPU.
+- On arm64 (Apple silicon, Graviton), Valgrind mistakes plain branches for calls
+  (upstream bug 529455), so the *CPU & cache* tab shows self instruction counts and
+  totals only; call counts and inclusive costs are hidden. An endless `for (;;)` loop
+  makes Callgrind run out of memory there instead of reaching the time limit, and the
+  tab says so.
 - C types are not part of the recording, so the bit inspector's width is your choice.
   It warns when the value does not fit that width or is an integer beyond 2^53 (already
   rounded on the wire). Values recorded as `∞` cannot be inspected.

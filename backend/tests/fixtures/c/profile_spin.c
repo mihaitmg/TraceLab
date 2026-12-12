@@ -1,8 +1,11 @@
-/* Never terminates: the profile must be cut by the wall-clock timeout. */
-volatile unsigned long counter;
+/* Never terminates: the profile must be cut by the wall-clock timeout. The loop tests a
+ * condition on every pass, so its back edge is a conditional branch on every
+ * architecture: Callgrind on arm64 counts each plain branch as a call, and an endless
+ * unconditional loop fills its call stack instead of running into the timeout. */
+volatile unsigned long counter = 1;
 
 static void spin(void) {
-    for (;;)
+    while (counter != 0)
         counter++;
 }
 

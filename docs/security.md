@@ -410,7 +410,7 @@ exit path.
 | Strict models | `WireModel` (`extra="forbid"`) | Unknown fields are rejected, not ignored |
 | Start timeout | `ws_start_timeout_sec` (30 s) | A socket that never sends its start request is closed (1008) |
 | XML parsing | `valgrind/xml_parser.py` | Any document declaring a DTD or entity is rejected outright (no entity-expansion attacks); incremental parsing tolerates truncation |
-| Path hygiene | `compiler.py`, `valgrind/process.py`, `valgrind/profile.py` | Workspace and sandbox paths are stripped from compiler diagnostics and Valgrind logs (with `==pid==` and `--pid--` prefixes); Callgrind's `cmd:` line and `fl=` paths never reach the wire (library rows report `file: ""`); internal audit and profile errors report only the exception type, the exception itself goes to the server log |
+| Path hygiene | `compiler.py`, `valgrind/process.py`, `valgrind/profile.py` | Workspace and sandbox paths are stripped from compiler diagnostics and Valgrind logs (with `==pid==` and `--pid--` prefixes); Valgrind's `--pid:tid:` debug lines (its out-of-memory address-space dump, which names sandbox paths) are dropped from the program's stderr; Callgrind's `cmd:` line and `fl=` paths never reach the wire (library rows report `file: ""`); internal audit and profile errors report only the exception type, the exception itself goes to the server log |
 | Host details | `valgrind/profile_runner.py` | Callgrind's cache auto-detection lines, which describe the host CPU before the fixed simulated geometry overrides them, are dropped from the log |
 | Profile request | `contracts/protocol.py` `ProfileRequest` | `simulate_cache` is a strict boolean; the cache geometry is a code constant, never taken from a request or a setting |
 | Server header | uvicorn `--no-server-header` | No version banner |
@@ -517,7 +517,8 @@ The controls are tested, not only configured:
     file not writable by uid 10001, and an embedded `.debug_gdb_scripts` script that
     never runs;
   - a Memcheck audit with an auxiliary stack and a non-empty allocation-sites table;
-  - two Callgrind profiles: exact recursion costs, then a simulated cache with the fixed
+  - two Callgrind profiles: exact recursion costs (exact call counts where
+    `call_graph_reliable` holds; on arm64 the flag must be false), then a simulated cache with the fixed
     geometry telling row-major from column-major traversal (more than 10× the D1 and LL
     read misses), with no sandbox path in either response and no host cache detection
     in the log. Callgrind needs no seccomp addition;
