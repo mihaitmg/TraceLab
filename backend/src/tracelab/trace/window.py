@@ -61,6 +61,21 @@ def _bkpt_line(bkpt: dict[str, Any]) -> int:
     return _count(line)
 
 
+def _finished(stop: StopEvent) -> bool:
+    """A ``-exec-finish`` completed (an exit, crash, error or other stop interrupted it)."""
+    if stop.terminal:
+        return False
+    # A finish out of a frame without symbols stops with no reason at all.
+    if stop.reason in UNFINISHED_REASONS:
+        logger.warning(
+            "the recording window's tail stopped (%s): %s",
+            stop.reason,
+            stop.error or stop.signal_name or "no detail",
+        )
+        return False
+    return True
+
+
 def _table_body(result: MiResult) -> list[Any]:
     """The entries of a ``-break-info`` reply; :class:`GdbProcessError` without a table."""
     table = result.payload.get("BreakpointTable") if result.ok else None
@@ -173,35 +188,30 @@ class WindowRunner:
         """After the stop bound, stopped at ``here``: finish every frame natively up to
         and including ``main``.
 
-        Library frames count too (a stop inside a callback ``qsort`` calls): the stack
-        depth is read from GDB, and only a finish issued from ``main`` itself, the
-        outermost frame, is ``main`` returning. An exit, crash, error or unexpected stop
-        on the way ends the tail with ``main_returned`` false.
+        Library frames count too (a stop inside a callback ``qsort`` calls), and one
+        finish may leave several of them (inline frames), so frames are not counted:
+        frames are finished until the program stops in ``main`` as the outermost frame,
+        and only the finish issued from there is ``main`` returning. The stack depth
+        bounds the finishes. An exit, crash, error or unexpected stop on the way ends the
+        tail with ``main_returned`` false.
         """
         waiting = f"main did not return after the recording window stopped on line {self.stop_line}"
-        depth = self._stack_depth()  # frames up to main: backtrace past-main is still off
-        # GDB ends backtraces at main, where "finish" is "not meaningful in the outermost
-        # frame"; nothing is recorded any more, so the setting stays on.
-        self.session.command("-gdb-set backtrace past-main on")
         location: StopLocation | None = here
         stop = StopEvent(reason="error", error="no frame to finish")
-        for remaining in range(depth, 0, -1):
-            if remaining == 1 and not self._is_main(location):
-                logger.warning("the recording window's tail reached %s, not main", location)
-                return TailEnd(stop, main_returned=False)
+        for _ in range(self._stack_depth()):
+            # Backtraces end at main (past-main is off), so depth 1 is main itself.
+            if self._is_main(location) and self._stack_depth() == 1:
+                # GDB refuses to finish the outermost frame; nothing is recorded any
+                # more, so the setting stays on.
+                self.session.command("-gdb-set backtrace past-main on")
+                stop = self.session.continue_until("-exec-finish", waiting)
+                return TailEnd(stop, main_returned=_finished(stop))
             stop = self.session.continue_until("-exec-finish", waiting)
-            if stop.terminal:
-                return TailEnd(stop, main_returned=False)
-            # A finish out of a frame without symbols stops with no reason at all.
-            if stop.reason in UNFINISHED_REASONS:
-                logger.warning(
-                    "the recording window's tail stopped (%s): %s",
-                    stop.reason,
-                    stop.error or stop.signal_name or "no detail",
-                )
+            if not _finished(stop):
                 return TailEnd(stop, main_returned=False)
             location = stop.location
-        return TailEnd(stop, main_returned=True)
+        logger.warning("the recording window's tail never reached main's return (at %s)", location)
+        return TailEnd(stop, main_returned=False)
 
     def _stack_depth(self) -> int:
         result = self.session.command("-stack-info-depth")

@@ -221,9 +221,13 @@ def test_the_stop_at_main_on_the_stop_line_is_its_first_hit() -> None:
     assert runner.stop_reached(here) is True
 
 
-def _depth(depth: int) -> Reply:
+def _depth(*depths: int) -> Reply:
+    """``-stack-info-depth`` replies, in order (the last one repeats)."""
+    queue = list(depths)
+
     def reply(command: str) -> MiResult:
         if command == "-stack-info-depth":
+            depth = queue.pop(0) if len(queue) > 1 else queue[0]
             return MiResult(0, "done", {"depth": str(depth)})
         return _default(command)
 
@@ -239,7 +243,8 @@ CALLBACK = StopLocation("compare", "target.c", "", 8)
 
 
 def test_the_tail_finishes_library_frames_between_the_stop_and_main() -> None:
-    runner, session = _runner(_depth(4))
+    # Five frames deep, one of them inline: one finish leaves two, so main comes sooner.
+    runner, session = _runner(_depth(5, 1))
     runner.arm_stop(WindowBound(line=8), _at(4).location)
     session.stops = [
         _finished("??", reason="function-finished"),
@@ -249,22 +254,32 @@ def test_the_tail_finishes_library_frames_between_the_stop_and_main() -> None:
     ]
     tail = runner.finish_to_main_return(CALLBACK)
     assert tail.main_returned is True
-    assert "-gdb-set backtrace past-main on" in session.sent
-    assert session.sent.index("-stack-info-depth") < session.sent.index(
-        "-gdb-set backtrace past-main on"
-    )
     assert [c for c, _ in session.continued] == ["-exec-finish"] * 4
     assert "stopped on line 8" in session.continued[0][1]
+    # past-main only for main's own finish, after main proved to be the outermost frame.
+    queries = [
+        c for c in session.sent if c in {"-stack-info-depth", "-gdb-set backtrace past-main on"}
+    ]
+    assert queries == ["-stack-info-depth", "-stack-info-depth", "-gdb-set backtrace past-main on"]
+
+
+def test_the_tail_finishes_a_recursive_main_only_as_the_outermost_frame() -> None:
+    runner, session = _runner(_depth(3, 2, 1))
+    runner.arm_stop(WindowBound(line=8), _at(4).location)
+    session.stops = [_finished("main", 7), _finished("main", 7), _finished("??")]
+    tail = runner.finish_to_main_return(CALLBACK)
+    assert tail.main_returned is True
+    assert len(session.continued) == 3
 
 
 def test_the_tail_never_takes_a_library_frame_for_main_returning() -> None:
-    runner, session = _runner(_depth(3))
+    runner, session = _runner(_depth(2))
     runner.arm_stop(WindowBound(line=8), _at(4).location)
-    # Two finishes should have reached main; a library frame is not main's return.
     session.stops = [_finished("??"), _finished("??")]
     tail = runner.finish_to_main_return(CALLBACK)
     assert tail.main_returned is False
     assert len(session.continued) == 2
+    assert "-gdb-set backtrace past-main on" not in session.sent
 
 
 def test_an_error_stop_ends_the_tail_with_a_warning(caplog: pytest.LogCaptureFixture) -> None:
