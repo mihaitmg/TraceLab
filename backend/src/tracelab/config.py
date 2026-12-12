@@ -52,9 +52,13 @@ class Settings(BaseSettings):
     alloc_shim_object: Path | None = None
     """Prebuilt allocator journal shim (the image sets it); unset builds it lazily."""
     alloc_journal_capacity: int = Field(default=65536, ge=64, le=1 << 24)
-    """Allocator journal records per trace; more events mark the heap ledger inexact.
+    """Allocator journal records per lap: GDB spills each full lap out of the file.
 
     Bounded well below 2**32: a record's 32-bit commit word holds its slot number."""
+
+    alloc_journal_spill_max_records: int = Field(default=4 * 1024 * 1024, ge=0)
+    """Journal records GDB may hold for the backend (40 B each): full laps are spilled
+    out of the file up to this many, then the journal overflows and is reported lost."""
 
     # ---------------------------------------------------------- tracing budgets
     max_steps: int = 5000

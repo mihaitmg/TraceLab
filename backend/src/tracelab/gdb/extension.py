@@ -8,6 +8,8 @@ default.
 
 from __future__ import annotations
 
+import base64
+import binascii
 import json
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass
@@ -15,6 +17,7 @@ from typing import TYPE_CHECKING, Any
 
 from tracelab.gdb.errors import GdbProcessError
 from tracelab.gdb.mi_transport import mi_quote
+from tracelab.heap.journal import HEADER_SIZE, MAGIC, RECORD_SIZE, VERSION, LostFlag
 
 if TYPE_CHECKING:
     from tracelab.gdb.session import GdbSession
@@ -72,6 +75,33 @@ class RawBlock:
 class CrawlReply:
     blocks: tuple[RawBlock, ...]
     truncated: bool
+
+
+SPILL_PAGE_LAPS = 8
+"""Laps per ``-tracelab-journal-spill`` reply (a lap is at most capacity x 40 bytes)."""
+
+
+@dataclass(frozen=True, slots=True)
+class JournalSpill:
+    laps: tuple[bytes, ...]
+    """Raw records of every lap from the requested index on, one entry per lap."""
+    capped: bool
+    """The spill cap was reached: the journal now overflows (``LOST_OVERFLOW``)."""
+    error: str | None
+    """Why spilling stopped (a forged header, a failed read); the journal is unusable."""
+
+
+def journal_layout(capacity: int, max_records: int) -> dict[str, object]:
+    """The journal ABI the extension needs to spill laps, from :mod:`tracelab.heap.journal`."""
+    return {
+        "magic": base64.b64encode(MAGIC).decode("ascii"),
+        "version": VERSION,
+        "header_size": HEADER_SIZE,
+        "record_size": RECORD_SIZE,
+        "capacity": capacity,
+        "max_records": max_records,
+        "overflow_bit": int(LostFlag.OVERFLOW),
+    }
 
 
 class ExtensionCommandError(GdbProcessError):
@@ -151,6 +181,35 @@ class GdbExtension:
             blocks=tuple(_block(entry, layouts) for entry in _field(reply, "blocks", list)),
             truncated=_field(reply, "truncated", bool),
         )
+
+    def journal_arm(self, capacity: int, max_records: int) -> bool:
+        """Spill full journal laps from now on; ``False`` when the binary has no hook."""
+        reply = self.call("-tracelab-journal-arm", journal_layout(capacity, max_records))
+        if not isinstance(reply, dict):
+            raise GdbProcessError("-tracelab-journal-arm reply is not an object")
+        return _field(reply, "armed", bool)
+
+    def journal_spill(self, from_lap: int) -> JournalSpill:
+        """Every lap spilled from ``from_lap`` on, fetched in pages; older laps are freed."""
+        laps: list[bytes] = []
+        while True:
+            reply = self.call(
+                "-tracelab-journal-spill",
+                {"from_lap": from_lap + len(laps), "max_laps": SPILL_PAGE_LAPS},
+            )
+            if not isinstance(reply, dict):
+                raise GdbProcessError("-tracelab-journal-spill reply is not an object")
+            total = _field(reply, "laps", int)
+            error = reply.get("error")
+            if error is not None and not isinstance(error, str):
+                raise GdbProcessError("-tracelab-journal-spill has a malformed error")
+            page = _field(reply, "records", list)
+            try:
+                laps.extend(base64.b64decode(item, validate=True) for item in page)
+            except (TypeError, binascii.Error) as exc:
+                raise GdbProcessError("-tracelab-journal-spill has malformed records") from exc
+            if from_lap + len(laps) >= total or not page:
+                return JournalSpill(tuple(laps), _field(reply, "capped", bool), error)
 
     def symbols(self) -> tuple[str, dict[str, tuple[int, bool]]]:
         """Frame 0's function and ``{local: (decl_line, is_argument)}``, innermost first."""

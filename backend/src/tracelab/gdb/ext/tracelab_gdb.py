@@ -11,6 +11,7 @@ Stdlib and ``gdb`` only; runs on GDB >= 13 with Python >= 3.10.
 
 from __future__ import annotations
 
+import base64
 import json
 import os
 import struct
@@ -446,7 +447,163 @@ class _Crawl(gdb.MICommand):
         return _reply({"layouts": layouts, "blocks": blocks, "truncated": head < len(queue)})
 
 
+# ----------------------------------------------------------------- journal spill
+_SPILL_HOOK = "__tracelab_journal_spill"
+_HEAD = struct.Struct("=8sIIQQ")
+"""magic, version, record_size, capacity, reserved: the header's leading words."""
+_RESERVED_AT = 24
+_LOST_AT = 32
+_LAPS_AT = 52
+_WORD32 = struct.Struct("=I")
+_WORD64 = struct.Struct("=Q")
+
+
+class _Journal:
+    """Full laps of the allocator journal, held in GDB until the backend fetches them.
+
+    The layout comes from the backend (``-tracelab-journal-arm``): this file never parses
+    records, it only checks that a lap is complete (every commit word set) before it
+    copies the records out and clears them. Past ``max_records`` held, it stops
+    spilling and sets the overflow bit instead, so the journal fills up and is reported
+    lost: a lap is never overwritten unread.
+    """
+
+    def __init__(self, args: dict[str, Any]) -> None:
+        magic = base64.b64decode(_str_arg(args, "magic"))
+        if len(magic) != 8:
+            raise gdb.GdbError("argument 'magic' must be 8 bytes")
+        self.magic = magic
+        self.version = _int_arg(args, "version")
+        self.header_size = _int_arg(args, "header_size")
+        self.record_size = _int_arg(args, "record_size")
+        self.capacity = _int_arg(args, "capacity")
+        self.max_records = _int_arg(args, "max_records")
+        self.overflow_bit = _int_arg(args, "overflow_bit")
+        if self.record_size % 4 or self.record_size == 0 or self.header_size < _LAPS_AT + 4:
+            raise gdb.GdbError("unsupported journal layout")
+        self.laps: list[bytes] = []
+        self.first = 0
+        """Lap index of ``laps[0]``: earlier laps were fetched and dropped."""
+        self.count = 0
+        self.held = 0
+        """Records spilled so far (fetched or not): bounded by ``max_records``."""
+        self.capped = False
+        self.address: int | None = None
+        self.error: str | None = None
+
+    def spill(self, address: int) -> None:
+        if self.error is not None or self.capped:
+            return
+        if self.address is None:
+            self.address = address
+        elif address != self.address:
+            self.error = f"journal spill hook called with another header ({address:#x})"
+            return
+        inferior = gdb.selected_inferior()
+        magic, version, record_size, capacity, reserved = _HEAD.unpack(
+            bytes(inferior.read_memory(address, _HEAD.size))
+        )
+        if (magic, version, record_size, capacity) != (
+            self.magic,
+            self.version,
+            self.record_size,
+            self.capacity,
+        ):
+            self.error = "journal header changed under the debugger"
+            return
+        count = min(reserved, capacity)
+        if count == 0:
+            return
+        base = address + self.header_size
+        records = bytes(inferior.read_memory(base, count * self.record_size))
+        commits = memoryview(records).cast("I")[:: self.record_size // 4]
+        if commits.tolist() != list(range(1, count + 1)):
+            return  # a thread holds a reserved record: the next append calls again
+        if self.held + count > self.max_records:
+            (lost,) = _WORD32.unpack(bytes(inferior.read_memory(address + _LOST_AT, 4)))
+            inferior.write_memory(address + _LOST_AT, _WORD32.pack(lost | self.overflow_bit))
+            self.capped = True
+            return
+        self.laps.append(records)
+        self.held += count
+        self.count += 1
+        inferior.write_memory(base, bytes(len(records)))
+        inferior.write_memory(address + _RESERVED_AT, _WORD64.pack(0))
+        inferior.write_memory(address + _LAPS_AT, _WORD32.pack(self.count))
+
+    def fetch(self, from_lap: int, max_laps: int) -> dict[str, Any]:
+        """Laps ``from_lap`` on (at most ``max_laps``); laps before it are dropped."""
+        if from_lap < self.first or from_lap > self.count:
+            raise gdb.GdbError(f"lap {from_lap} is not held (laps {self.first}..{self.count})")
+        del self.laps[: from_lap - self.first]
+        self.first = from_lap
+        chunk = self.laps[:max_laps]
+        return {
+            "laps": self.count,
+            "records": [base64.b64encode(lap).decode("ascii") for lap in chunk],
+            "capped": self.capped,
+            "error": self.error,
+        }
+
+
+class _SpillBreakpoint(gdb.Breakpoint):
+    """Internal breakpoint on the shim's spill hook; it never stops the program."""
+
+    def __init__(self, journal: _Journal) -> None:
+        super().__init__(_SPILL_HOOK, internal=True)
+        self.silent = True
+        self.journal = journal
+
+    def stop(self) -> bool:
+        try:
+            self.journal.spill(int(gdb.newest_frame().read_var("hdr")))
+        except Exception as exc:  # reported to the backend, never lost
+            # An exception escaping stop() would halt the program; the backend reads
+            # this error with the next spill fetch and marks the journal corrupt.
+            self.journal.error = f"journal spill failed: {exc}"
+        return False
+
+
+_JOURNAL: list[_Journal] = []
+"""The armed journal (at most one per session)."""
+
+
+class _JournalArm(gdb.MICommand):
+    """``-tracelab-journal-arm {layout}``: spill full journal laps from now on.
+
+    Replies ``{"armed": false}`` when the binary has no spill hook (not instrumented).
+    """
+
+    def __init__(self) -> None:
+        super().__init__("-tracelab-journal-arm")
+
+    def invoke(self, arguments: list[str]) -> dict[str, object] | None:
+        journal = _Journal(_arguments(arguments))
+        if _JOURNAL:
+            raise gdb.GdbError("the journal is already armed")
+        if gdb.lookup_global_symbol(_SPILL_HOOK) is None:
+            return _reply({"armed": False})
+        _SpillBreakpoint(journal)
+        _JOURNAL.append(journal)
+        return _reply({"armed": True})
+
+
+class _JournalSpill(gdb.MICommand):
+    """``-tracelab-journal-spill {"from_lap", "max_laps"}``: spilled laps, base64."""
+
+    def __init__(self) -> None:
+        super().__init__("-tracelab-journal-spill")
+
+    def invoke(self, arguments: list[str]) -> dict[str, object] | None:
+        args = _arguments(arguments)
+        if not _JOURNAL:
+            raise gdb.GdbError("the journal is not armed")
+        return _reply(_JOURNAL[0].fetch(_int_arg(args, "from_lap"), _int_arg(args, "max_laps")))
+
+
 _Hello()
 _Frames()
 _Symbols()
 _Crawl()
+_JournalArm()
+_JournalSpill()
