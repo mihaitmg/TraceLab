@@ -10,7 +10,7 @@
 export type TraceEventMessage = ExecutionSnapshot | CompletedEvent | ErrorEvent | CompileErrorEvent;
 
 /**
- * TraceLab wire contracts, schema version 5.
+ * TraceLab wire contracts, schema version 6.
  */
 export interface TraceLabContracts {
   traceEvent: TraceEventMessage;
@@ -21,7 +21,7 @@ export interface TraceLabContracts {
 }
 export interface ExecutionSnapshot {
   event: "snapshot";
-  schema_version: 5;
+  schema_version: 6;
   step: number;
   line: number;
   source_file: string;
@@ -36,6 +36,7 @@ export interface ExecutionSnapshot {
   memory_warnings: MemoryWarning[];
   heap: HeapStats | null;
   stdout_delta: string | null;
+  window: WindowOpening | null;
   status: "running";
 }
 export interface ArraySnapshot {
@@ -212,6 +213,15 @@ export interface HeapStats {
   peak_bytes: number;
   untracked_blocks: number;
   leak_check: "complete" | "truncated" | "inconclusive" | "untracked";
+  lost_before_window_bytes: number;
+  lost_before_window_blocks: number;
+}
+/**
+ * Where a recording window opened: the ``hit``-th arrival at ``start_line``.
+ */
+export interface WindowOpening {
+  start_line: number;
+  hit: number;
 }
 export interface CompletedEvent {
   event: "completed";
@@ -220,6 +230,7 @@ export interface CompletedEvent {
   signal: string | null;
   stdout_delta: string | null;
   heap_exit: HeapExitReport | null;
+  window: WindowOutcome | null;
 }
 /**
  * Categorised blocks alive at the normal exit of ``main``.
@@ -242,6 +253,15 @@ export interface ExitBlock {
   allocation: AllocationSite;
   state: "still_reachable" | "possibly_lost" | "lost";
 }
+/**
+ * How a windowed run used its recording window, sent once on completion.
+ */
+export interface WindowOutcome {
+  start_reached: boolean;
+  stop_reached: boolean;
+  stop_line: number | null;
+  tail_fast_forwarded: boolean;
+}
 export interface ErrorEvent {
   event: "error";
   error_type: string;
@@ -256,6 +276,21 @@ export interface TraceStartRequest {
   code: string;
   stdin?: string | null;
   trace_mode?: "into" | "over";
+  window?: RecordingWindow | null;
+}
+/**
+ * Record snapshots only between two bounds; the rest of the run is fast-forwarded.
+ */
+export interface RecordingWindow {
+  start?: WindowBound | null;
+  stop?: WindowBound | null;
+}
+/**
+ * The ``hit``-th arrival of the program at source ``line``.
+ */
+export interface WindowBound {
+  line: number;
+  hit?: number;
 }
 export interface AuditRequest {
   code: string;

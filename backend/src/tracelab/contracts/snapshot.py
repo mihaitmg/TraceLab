@@ -1,4 +1,4 @@
-"""Canonical v5 execution-snapshot wire contract.
+"""Canonical v6 execution-snapshot wire contract.
 
 Field names of the core snapshot are preserved from the legacy engine so the
 semantics stay identical; duplicate aliases were removed. These models are the
@@ -15,7 +15,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-SCHEMA_VERSION: Literal[5] = 5
+SCHEMA_VERSION: Literal[6] = 6
 
 Scalar = int | float | str
 FreedVia = Literal["free", "tcache", "realloc"]
@@ -123,6 +123,9 @@ class HeapStats(WireModel):
     untracked_blocks: int = 0
     """Blocks drawn without a proven size; they are missing from every byte counter."""
     leak_check: LeakCheck = "complete"
+    lost_before_window_bytes: int = 0
+    """Bytes of blocks that leaked before a recording window opened; they count once, here."""
+    lost_before_window_blocks: int = 0
 
 
 class ExitBlock(WireModel):
@@ -276,10 +279,30 @@ class ValueOrigin(WireModel):
     index: int
 
 
+# --------------------------------------------------------------------- windows
+class WindowOpening(WireModel):
+    """Where a recording window opened: the ``hit``-th arrival at ``start_line``."""
+
+    start_line: int
+    hit: int
+
+
+class WindowOutcome(WireModel):
+    """How a windowed run used its recording window, sent once on completion."""
+
+    start_reached: bool
+    """``False`` when the program ended before the start bound; no snapshot was recorded."""
+    stop_reached: bool
+    stop_line: int | None
+    """The line of the stop bound when it was reached."""
+    tail_fast_forwarded: bool
+    """``True`` when the run continued past the stop bound without recording."""
+
+
 # --------------------------------------------------------------------- events
 class ExecutionSnapshot(WireModel):
     event: Literal["snapshot"] = "snapshot"
-    schema_version: Literal[5] = SCHEMA_VERSION
+    schema_version: Literal[6] = SCHEMA_VERSION
     step: int
     line: int
     source_file: str
@@ -294,6 +317,9 @@ class ExecutionSnapshot(WireModel):
     heap: HeapStats | None = None
     """Heap accounting at this stop; ``None`` only in recordings made before schema v5."""
     stdout_delta: str | None = None
+    window: WindowOpening | None = None
+    """Set on the first snapshot of a recording window. Stepping back to step 0 means
+    "before the first recorded stop", not the start of the program."""
     status: Literal["running"] = "running"
 
 
@@ -308,11 +334,15 @@ class CompletedEvent(WireModel):
     heap_exit: HeapExitReport | None = None
     """Blocks alive when ``main`` returned; ``None`` on ``exit()``, a crash, a timeout or an
     inexact ledger."""
+    window: WindowOutcome | None = None
+    """Set only when the run was started with a recording window."""
 
 
 class ErrorEvent(WireModel):
     event: Literal["error"] = "error"
     error_type: str
+    """``CompileError``, ``Timeout``, ``InvalidWindow`` (a window bound on a line that is
+    not executable) and the other runner failures."""
     detail: str
 
 
