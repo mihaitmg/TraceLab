@@ -19,7 +19,7 @@ from tracelab.analysis.retention_lines import retention_lines
 from tracelab.contracts.protocol import WindowBound
 from tracelab.gdb.errors import GdbProcessError, TraceAbort
 from tracelab.gdb.mi_transport import MiResult
-from tracelab.gdb.session import GdbSession, StopEvent
+from tracelab.gdb.session import GdbSession, StopEvent, StopLocation
 
 NEVER_STOP = 2_147_483_647
 """Ignore count of a sentinel: GDB counts its hits but never stops on it."""
@@ -61,6 +61,10 @@ class WindowRunner:
         self.start_line: int | None = None
         """The resolved line of the start bound, once armed."""
         self._start_bkpt: str | None = None
+        self.stop_line: int | None = None
+        """The resolved line of the stop bound, once armed."""
+        self._stop_hit = 1
+        self._stop_seen = 0
         self._sentinels: dict[str, tuple[int, int]] = {}
         """Sentinel breakpoint number -> (the retention line it watches, its resolved line)."""
 
@@ -71,20 +75,8 @@ class WindowRunner:
         ``here`` is the stop the program waits at (the top of ``main``): when it already
         is the resolved line, that arrival counts as the first hit.
         """
-        if start.line > self.source.line_count:
-            raise InvalidWindow(
-                f"the recording window starts on line {start.line}, "
-                f"past the end of the program ({self.source.line_count} lines)"
-            )
-        result = self.session.command(
-            f"-break-insert -t -i {start.hit - 1} {self.source_name}:{start.line}"
-        )
-        bkpt = _bkpt(result)
+        bkpt = self._insert(f"-t -i {start.hit - 1}", start.line, "starts")
         line = _bkpt_line(bkpt)
-        if not result.ok or line <= 0 or line > self.source.line_count:
-            raise InvalidWindow(
-                f"the recording window's start line {start.line} has no code at or after it"
-            )
         number = str(bkpt.get("number", ""))
         location = here.location
         if location is not None and location.line == line:
@@ -96,6 +88,54 @@ class WindowRunner:
         self._start_bkpt = number or None
         self.start_line = line
         return line
+
+    def _insert(self, flags: str, line: int, bound: str) -> dict[str, Any]:
+        """Insert a breakpoint on ``line`` of the source; :class:`InvalidWindow` when the
+        line is past the source or has no code at or after it."""
+        if line > self.source.line_count:
+            raise InvalidWindow(
+                f"the recording window {bound} on line {line}, "
+                f"past the end of the program ({self.source.line_count} lines)"
+            )
+        result = self.session.command(f"-break-insert {flags} {self.source_name}:{line}")
+        bkpt = _bkpt(result)
+        resolved = _bkpt_line(bkpt)
+        if not result.ok or resolved <= 0 or resolved > self.source.line_count:
+            raise InvalidWindow(
+                f"the recording window {bound} on line {line}, which has no code at or after it"
+            )
+        return bkpt
+
+    # ------------------------------------------------------------------ stop
+    def arm_stop(self, stop: WindowBound) -> int:
+        """Resolve the stop bound's line (a disabled breakpoint, deleted at once)."""
+        bkpt = self._insert("-d", stop.line, "stops")
+        self.session.command(f"-break-delete {bkpt.get('number', '')}")
+        self.stop_line = _bkpt_line(bkpt)
+        self._stop_hit = stop.hit
+        return self.stop_line
+
+    def stop_reached(self, location: StopLocation) -> bool:
+        """Count a recorded stop; ``True`` on the stop bound's ``hit``-th one (inclusive)."""
+        if self.stop_line is None or location.line != self.stop_line:
+            return False
+        self._stop_seen += 1
+        return self._stop_seen >= self._stop_hit
+
+    def finish_to_main_return(self, depth: int) -> StopEvent:
+        """After the stop bound, at stack depth ``depth``: finish every frame natively up to
+        and including ``main``. The returned stop is where ``main`` returned to, or the
+        exit, crash or error that came first."""
+        waiting = f"main did not return after the recording window stopped on line {self.stop_line}"
+        # GDB ends backtraces at main, where "finish" is "not meaningful in the outermost
+        # frame"; nothing is recorded any more, so the setting stays on.
+        self.session.command("-gdb-set backtrace past-main on")
+        stop = StopEvent(reason="error", error="no frame to finish")
+        for _ in range(depth + 1):
+            stop = self.session.continue_until("-exec-finish", waiting)
+            if stop.terminal or stop.reason == "error":
+                break
+        return stop
 
     def watch_retention(self) -> None:
         """Count the hits of every line that may hand memory to a library unseen."""

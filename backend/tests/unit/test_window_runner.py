@@ -149,3 +149,23 @@ def test_the_opening_arrival_on_a_sentinel_line_is_not_a_hit() -> None:
     runner.arm(WindowBound(line=5), _at(4))
     runner.watch_retention()
     assert runner.sentinel_hits() == frozenset()
+
+
+def test_the_stop_bound_counts_recorded_stops_on_its_resolved_line() -> None:
+    runner, session = _runner(
+        lambda c: _bkpt("9", 8) if c.startswith("-break-insert") else _default(c)
+    )
+    assert runner.arm_stop(WindowBound(line=6, hit=2)) == 8
+    assert session.sent == ["-break-insert -d target.c:6", "-break-delete 9"]
+    here = StopLocation("main", "target.c", "", 8)
+    elsewhere = StopLocation("main", "target.c", "", 7)
+    assert [runner.stop_reached(loc) for loc in (here, elsewhere, here)] == [False, False, True]
+
+
+def test_finishing_to_main_return_finishes_every_frame_past_main() -> None:
+    runner, session = _runner(_default)
+    runner.arm_stop(WindowBound(line=8))
+    runner.finish_to_main_return(2)
+    assert "-gdb-set backtrace past-main on" in session.sent
+    assert [c for c, _ in session.continued] == ["-exec-finish"] * 3
+    assert "stopped on line 8" in session.continued[0][1]

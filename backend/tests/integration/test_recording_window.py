@@ -188,3 +188,54 @@ def test_pre_window_blocks_in_caller_temporaries_are_never_falsely_leaked(
     first_main = next(i for i, s in enumerate(trace.snapshots) if s.call_stack == ["main"])
     assert all(trace.heap(s).lost_before_window_blocks == 0 for s in trace.snapshots[:first_main])
     assert trace.verdicts() == {"complete"}
+
+
+# ---------------------------------------------------------------------------- stop bound
+def _stop(name: str, text: str, hit: int = 1) -> WindowBound:
+    return WindowBound(line=line_of(fixture_source(name), text), hit=hit)
+
+
+def test_a_window_stop_ends_recording_and_the_tail_runs_natively(settings: Settings) -> None:
+    name = "window_basic.c"
+    start = _start(name, "head = insert(head, i * 10);", hit=5).start
+    stop = _stop(name, "sum += p->value;", hit=3)
+    trace = heap_trace(name, settings, window=RecordingWindow(start=start, stop=stop))
+    full = heap_trace(name, settings)
+    last = trace.snapshots[-1]
+    assert last.line == stop.line
+    assert sum(s.line == stop.line for s in trace.snapshots) == 3
+    outcome = trace.completed.window
+    assert outcome is not None
+    assert (outcome.start_reached, outcome.stop_reached, outcome.stop_line) == (
+        True,
+        True,
+        stop.line,
+    )
+    assert outcome.tail_fast_forwarded is True
+    assert _without_steps(trace) == _without_steps(full)
+    assert "done" in (trace.completed.stdout_delta or "")
+    assert trace.completed.exit_code == 0
+
+
+def test_a_stop_deep_in_a_recursion_still_reports_the_heap_at_exit(settings: Settings) -> None:
+    name = "window_stop_deep.c"
+    stop = _stop(name, "return cell; /* deepest */")
+    trace = heap_trace(name, settings, stdin="n", window=RecordingWindow(stop=stop))
+    full = heap_trace(name, settings, stdin="n")
+    assert trace.snapshots[-1].call_stack == ["main", *["dive"] * 7]
+    assert trace.snapshots[0].window is None  # no start: recording began at main
+    assert all(s.window is None for s in trace.snapshots)
+    report = trace.exit_report()
+    assert report.lost_blocks == 1  # ``kept``
+    assert _without_steps(trace) == _without_steps(full)
+    assert "tail done" in (trace.completed.stdout_delta or "")
+
+
+def test_a_tail_that_exits_has_its_status_and_no_exit_report(settings: Settings) -> None:
+    name = "window_stop_deep.c"
+    stop = _stop(name, "return cell; /* deepest */")
+    trace = heap_trace(name, settings, stdin="x", window=RecordingWindow(stop=stop))
+    assert trace.completed.exit_code == 3
+    assert trace.completed.heap_exit is None
+    assert trace.completed.window is not None
+    assert trace.completed.window.stop_reached is True

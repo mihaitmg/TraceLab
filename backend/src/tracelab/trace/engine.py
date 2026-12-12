@@ -16,7 +16,7 @@ from pathlib import Path
 from tracelab.analysis.c_source import CSourceIndex
 from tracelab.analysis.scope_filter import ScopeFilter
 from tracelab.config import Settings
-from tracelab.contracts.protocol import RecordingWindow, TraceMode
+from tracelab.contracts.protocol import RecordingWindow, TraceMode, WindowBound
 from tracelab.contracts.snapshot import (
     CompileErrorEvent,
     CompletedEvent,
@@ -93,10 +93,12 @@ def _completion(
     )
 
 
-def _exit_report(builder: SnapshotBuilder, step: int) -> HeapExitReport | None:
+def _exit_report(
+    builder: SnapshotBuilder, step: int, *, after_tail: bool = False
+) -> HeapExitReport | None:
     """The exit heap report, or ``None`` (logged) when building it failed."""
     try:
-        return builder.exit_report(step)
+        return builder.exit_report(step, after_tail=after_tail)
     except TraceAbort:
         raise
     except Exception:
@@ -202,19 +204,18 @@ class TraceEngine:
         with session, reader if reader is not None else contextlib.nullcontext():
             try:
                 alive = stepper.begin(session.start())
+                runner = WindowRunner(session, source, SOURCE_NAME) if window else None
                 opening: WindowOpening | None = None
                 ran_before: frozenset[int] = frozenset()
-                outcome = WindowOutcome(
-                    start_reached=True,
-                    stop_reached=False,
-                    stop_line=None,
-                    tail_fast_forwarded=False,
-                )
-                if alive and window is not None and window.start is not None:
-                    runner = WindowRunner(session, source, SOURCE_NAME)
-                    opening, ran_before, alive = self._fast_forward(runner, window, stepper)
-                    if opening is None:
-                        outcome = outcome.model_copy(update={"start_reached": False})
+                if runner is not None and window is not None and alive:
+                    if window.stop is not None:
+                        runner.arm_stop(window.stop)
+                    if window.start is not None:
+                        opening, ran_before, alive = self._fast_forward(
+                            runner, window.start, stepper
+                        )
+                # Stack depth of the window's stop: the rest runs natively from there.
+                tail_depth: int | None = None
                 prev_line: int | None = None
                 while alive and stepper.location is not None:
                     location = stepper.location
@@ -235,25 +236,38 @@ class TraceEngine:
                     if steps == 1:
                         snapshot.window = opening
                     yield snapshot
+                    if runner is not None and runner.stop_reached(location):
+                        tail_depth = frame.depth
+                        break
                     builder.record_pending_accesses()
                     prev_line = location.line
                     alive = stepper.step(frame.depth)
                     if session.threads_spawned:
                         # Backstop for spawns no stepped line shows (``over`` mode, a library).
                         builder.hide_roots(f"a thread started while stepping line {prev_line}")
-                final = stepper.termination
-                # Only while main has returned and the process is still alive.
-                heap_exit = _exit_report(builder, steps + 1) if stepper.returned_from_main else None
+                heap_exit: HeapExitReport | None = None
+                if runner is not None and tail_depth is not None:
+                    final: StopEvent | None = runner.finish_to_main_return(tail_depth)
+                    # Only while main has returned and the process is still alive.
+                    if final is not None and Stepper.main_returned(final):
+                        heap_exit = _exit_report(builder, steps + 1, after_tail=True)
+                else:
+                    final = stepper.termination
+                    if stepper.returned_from_main:
+                        heap_exit = _exit_report(builder, steps + 1)
                 if final is None or not final.terminal:
                     final = session.run_to_exit()
                 output = session.take_program_output()
-                yield _completion(
-                    steps,
-                    final,
-                    output,
-                    heap_exit=heap_exit,
-                    window=outcome if window is not None else None,
-                )
+                outcome = None
+                if window is not None:
+                    reached = tail_depth is not None
+                    outcome = WindowOutcome(
+                        start_reached=window.start is None or opening is not None,
+                        stop_reached=reached,
+                        stop_line=runner.stop_line if runner is not None and reached else None,
+                        tail_fast_forwarded=reached,
+                    )
+                yield _completion(steps, final, output, heap_exit=heap_exit, window=outcome)
             except TraceCancelled:
                 return
             except TraceAbort as exc:
@@ -264,13 +278,12 @@ class TraceEngine:
 
     @staticmethod
     def _fast_forward(
-        runner: WindowRunner, window: RecordingWindow, stepper: Stepper
+        runner: WindowRunner, start: WindowBound, stepper: Stepper
     ) -> tuple[WindowOpening | None, frozenset[int], bool]:
         """Run natively to the window's start: ``(opening, retention lines that ran,
         alive)``; no opening when the program ended first."""
-        start = window.start
-        if start is None or stepper.location is None:
-            raise ValueError("a window start and a stop at main are required")
+        if stepper.location is None:
+            raise ValueError("the program must be stopped at main")
         here = stepper.session.last_stop
         if here is None:
             raise ValueError("the session has not stopped yet")
