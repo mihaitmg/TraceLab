@@ -117,10 +117,10 @@ def test_lazy_shim_is_rebuilt_when_the_cached_object_disappears(
 def test_lazy_shim_failure_falls_back_to_plain(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def missing_source() -> bytes:
+    def missing_source() -> dict[str, bytes]:
         raise FileNotFoundError("alloc_journal.c")
 
-    monkeypatch.setattr(alloc_shim, "shim_source", missing_source)
+    monkeypatch.setattr(alloc_shim, "shim_sources", missing_source)
     monkeypatch.setattr(alloc_shim, "_built", {})
     assert shim_object(Settings(workspace_root=tmp_path, alloc_shim_object=None)) is None
 

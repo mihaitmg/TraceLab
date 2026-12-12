@@ -77,13 +77,23 @@ def test_argz_reallocation_turns_the_ledger_inexact(settings: Settings) -> None:
 
 
 def test_lost_journal_events_drop_every_proven_size(settings: Settings) -> None:
-    """The one-line loop overflows a 64-record journal; ``b`` then reuses ``a``'s address.
-    No out-of-bounds verdict may come from ``a``'s stale 16-byte size."""
-    tiny = settings.model_copy(update={"alloc_journal_capacity": 64})
+    """With spilling disabled, the one-line loop overflows a 64-record journal; ``b`` then
+    reuses ``a``'s address. No out-of-bounds verdict may come from ``a``'s stale size."""
+    tiny = settings.model_copy(
+        update={"alloc_journal_capacity": 64, "alloc_journal_spill_max_records": 0}
+    )
     run = heap_trace("journal_overflow_oob.c", tiny)
     assert run.completed.exit_code == 0
     assert run.warnings("out_of_bounds") == []
     assert run.heap(run.snapshots[-1]).leak_check == "untracked"
+
+
+def test_spilled_laps_keep_the_same_program_exact(settings: Settings) -> None:
+    tiny = settings.model_copy(update={"alloc_journal_capacity": 64})
+    run = heap_trace("journal_overflow_oob.c", tiny)
+    assert run.completed.exit_code == 0
+    assert run.warnings("out_of_bounds") == []
+    assert run.heap(run.snapshots[-1]).leak_check == "complete"
 
 
 # --------------------------------------------------------------------------- verdicts kept

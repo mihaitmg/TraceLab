@@ -1,10 +1,12 @@
 """The allocator journal shim: which symbols it wraps, and where its object file lives.
 
-Trace binaries link ``shim/alloc_journal.c`` (compiled once, without debug info) with
-``-Wl,--wrap=<sym>`` for :data:`WRAPPED_SYMBOLS`. The container image prebuilds the
-object per architecture (``python -m tracelab.sandbox.alloc_shim --build <dest>``) and
-points ``TRACELAB_ALLOC_SHIM_OBJECT`` at it; a development checkout builds it lazily
-under ``<workspace_root>/.alloc-shim/``. Valgrind audits never link it.
+Trace binaries link one object built from ``shim/alloc_journal.c`` (the wrappers,
+without debug info) and ``shim/alloc_journal_spill.c`` (the spill hook, with debug info
+so GDB can read its argument), with ``-Wl,--wrap=<sym>`` for :data:`WRAPPED_SYMBOLS`.
+The container image prebuilds the object per architecture
+(``python -m tracelab.sandbox.alloc_shim --build <dest>``) and points
+``TRACELAB_ALLOC_SHIM_OBJECT`` at it; a development checkout builds it lazily under
+``<workspace_root>/.alloc-shim/``. Valgrind audits never link it.
 """
 
 from __future__ import annotations
@@ -62,14 +64,19 @@ SHIM_CFLAGS: tuple[str, ...] = (
     "-Werror",
     "-fno-omit-frame-pointer",
 )
+HOOK_CFLAGS: tuple[str, ...] = ("-c", "-std=c11", "-O0", "-g", "-Wall", "-Wextra", "-Werror")
+"""The spill hook: ``-O0 -g`` keeps ``hdr`` readable at the breakpoint on every arch."""
+SHIM_FILES: tuple[str, ...] = ("alloc_journal.h", "alloc_journal.c", "alloc_journal_spill.c")
 BUILD_TIMEOUT_SEC = 60.0
 
 _build_lock = threading.Lock()
 _built: dict[Path, Path | None] = {}
 
 
-def shim_source() -> bytes:
-    return resources.files("tracelab.sandbox").joinpath("shim/alloc_journal.c").read_bytes()
+def shim_sources() -> dict[str, bytes]:
+    """Every file the shim object is built from, by name."""
+    shim = resources.files("tracelab.sandbox").joinpath("shim")
+    return {name: shim.joinpath(name).read_bytes() for name in SHIM_FILES}
 
 
 def shim_link_flags(unwrapped: Collection[str] = ()) -> list[str]:
@@ -113,20 +120,27 @@ def build_shim_object(dest: Path) -> None:
     """Compile the shim into ``dest`` atomically (temp file, then ``os.replace``)."""
     dest.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=dest.parent, prefix=".build-") as scratch:
-        source = Path(scratch) / "alloc_journal.c"
-        source.write_bytes(shim_source())
-        output = Path(scratch) / "alloc_journal.o"
-        proc = subprocess.run(
-            ["gcc", *SHIM_CFLAGS, "-o", str(output), str(source)],
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            text=True,
-            timeout=BUILD_TIMEOUT_SEC,
-            check=False,
-        )
-        if proc.returncode != 0:
-            raise RuntimeError(f"allocator shim build failed: {proc.stderr.strip()}")
+        work = Path(scratch)
+        for name, data in shim_sources().items():
+            (work / name).write_bytes(data)
+        wrappers, hook, output = work / "wrappers.o", work / "hook.o", work / "alloc_journal.o"
+        _gcc(*SHIM_CFLAGS, "-o", str(wrappers), str(work / "alloc_journal.c"))
+        _gcc(*HOOK_CFLAGS, "-o", str(hook), str(work / "alloc_journal_spill.c"))
+        _gcc("-r", "-nostdlib", "-o", str(output), str(wrappers), str(hook))
         os.replace(output, dest)
+
+
+def _gcc(*args: str) -> None:
+    proc = subprocess.run(
+        ["gcc", *args],
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        timeout=BUILD_TIMEOUT_SEC,
+        check=False,
+    )
+    if proc.returncode != 0:
+        raise RuntimeError(f"allocator shim build failed: {proc.stderr.strip()}")
 
 
 def shim_object(settings: Settings) -> Path | None:
@@ -138,7 +152,10 @@ def shim_object(settings: Settings) -> Path | None:
         logger.warning("allocator shim object %s is missing; tracing uninstrumented", configured)
         return None
     try:
-        digest = hashlib.sha256(shim_source()).hexdigest()[:12]
+        sources = shim_sources()
+        digest = hashlib.sha256(
+            b"".join(name.encode() + b"\0" + data for name, data in sorted(sources.items()))
+        ).hexdigest()[:12]
     except OSError:
         logger.exception("allocator shim source unreadable; tracing uninstrumented")
         return None

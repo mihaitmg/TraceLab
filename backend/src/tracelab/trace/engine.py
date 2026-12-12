@@ -32,7 +32,7 @@ from tracelab.gdb.frames import FrameInspector
 from tracelab.gdb.line_table import LineTable, load_line_table
 from tracelab.gdb.session import GdbSession, StopEvent
 from tracelab.gdb.stepper import Stepper
-from tracelab.heap.journal import JournalReader, create_journal
+from tracelab.heap.journal import JournalReader, SpillError, SpillSource, create_journal
 from tracelab.inspect.context import Evaluator
 from tracelab.inspect.snapshot_builder import SnapshotBuilder, build_inspectors
 from tracelab.sandbox.alloc_shim import JOURNAL_ENV, JOURNAL_NAME
@@ -143,6 +143,7 @@ class TraceEngine:
             stdin_path=stdin_path,
             cancel_event=self.cancel_event,
             environment={JOURNAL_ENV: str(journal_path)} if journal_path else None,
+            spill_journal=journal_path is not None,
         )
         self.session = session
         scopes = ScopeFilter(source, DwarfSymbolLines(session))
@@ -161,7 +162,11 @@ class TraceEngine:
             mode=mode,
             max_steps=settings.max_steps,
         )
-        reader = JournalReader(journal_path) if journal_path is not None else None
+        reader = (
+            JournalReader(journal_path, spill=_spill_source(session))
+            if journal_path is not None
+            else None
+        )
         inspectors = build_inspectors(
             settings,
             source,
@@ -216,3 +221,15 @@ class TraceEngine:
             except Exception as exc:
                 logger.exception("trace failed")
                 yield ErrorEvent(error_type="InternalTracerError", detail=str(exc))
+
+
+def _spill_source(session: GdbSession) -> SpillSource:
+    """Journal laps the GDB extension spilled, as the reader asks for them."""
+
+    def fetch(from_lap: int) -> tuple[bytes, ...]:
+        spill = session.extension.journal_spill(from_lap)
+        if spill.error is not None:
+            raise SpillError(spill.error)
+        return spill.laps
+
+    return fetch

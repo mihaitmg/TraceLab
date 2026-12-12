@@ -118,7 +118,11 @@ class GdbSession:
         stdin_path: Path | None = None,
         cancel_event: threading.Event | None = None,
         environment: Mapping[str, str] | None = None,
+        spill_journal: bool = False,
     ) -> None:
+        self.spill_journal = spill_journal
+        """Arm the extension's journal lap spill before the program runs."""
+        self.journal_armed = False
         self.environment = dict(environment or {})
         for key, value in self.environment.items():
             if not key.isidentifier() or "\n" in value or "\r" in value:
@@ -178,6 +182,10 @@ class GdbSession:
             if not result.ok and command == self._load_extension_command():
                 raise GdbProcessError(f"GDB Python extension unavailable: {result.error_message}")
         self._handshake()
+        if self.spill_journal:
+            self.journal_armed = self.extension.journal_arm(
+                self.settings.alloc_journal_capacity, self.settings.alloc_journal_spill_max_records
+            )
         return self.execute("-exec-run")
 
     @staticmethod

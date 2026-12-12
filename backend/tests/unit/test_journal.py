@@ -12,15 +12,17 @@ from tracelab.heap.journal import (
     EventKind,
     JournalReader,
     LostFlag,
+    SpillError,
     create_journal,
 )
 
-_HEADER = struct.Struct("<8sIIQQIIIII12x")
+_HEADER = struct.Struct("<8sIIQQIIIIII8x")
 _RECORD = struct.Struct("<IBBHQQQQ")
 _RESERVED_OFFSET = 24
 _LOST_OFFSET = 32
 _ATTACHED_OFFSET = 36
 _INFLIGHT_OFFSET = 48
+_LAPS_OFFSET = 52
 
 
 def _journal(tmp_path: Path, capacity: int = 8) -> Path:
@@ -65,11 +67,12 @@ def test_create_journal_writes_header_and_size(tmp_path: Path) -> None:
     path = _journal(tmp_path, capacity=10)
     data = path.read_bytes()
     assert len(data) == 64 + 40 * 10
-    magic, version, record_size, capacity, reserved, lost, attached, order, _, inflight = (
+    magic, version, record_size, capacity, reserved, lost, attached, order, _, inflight, laps = (
         _HEADER.unpack_from(data)
     )
     assert magic == MAGIC == b"TLJRNL1\0"
-    assert version == VERSION == 1
+    assert version == VERSION == 2
+    assert laps == 0
     assert record_size == RECORD_SIZE == 40
     assert capacity == 10
     assert (reserved, lost, attached, inflight) == (0, 0, 0, 0)
@@ -232,3 +235,125 @@ def test_journal_that_is_not_a_regular_file_is_corrupt(tmp_path: Path) -> None:
     os.mkfifo(fifo)
     with JournalReader(fifo) as reader:
         assert reader.read_new().corrupt is not None
+
+
+# ----------------------------------------------------------------- v2 lap spill
+def _record(slot: int, kind: int = EventKind.MALLOC, result: int = 0x405000) -> bytes:
+    return _RECORD.pack(slot + 1, kind, 0, 0, result, 0, 16, 0x401234)
+
+
+def _lap(results: list[int], kind: int = EventKind.MALLOC) -> bytes:
+    return b"".join(_record(i, kind, r) for i, r in enumerate(results))
+
+
+class Spill:
+    """What the GDB extension hands back: every spilled lap from a given index."""
+
+    def __init__(self) -> None:
+        self.laps: list[bytes] = []
+        self.calls: list[int] = []
+
+    def __call__(self, from_lap: int) -> list[bytes]:
+        self.calls.append(from_lap)
+        return self.laps[from_lap:]
+
+
+def _spill_lap(path: Path, spill: Spill, results: list[int]) -> None:
+    """The extension's spill: copy the lap out, clear it, ``reserved = 0``, ``laps += 1``."""
+    spill.laps.append(_lap(results))
+    with path.open("r+b") as fh:
+        fh.seek(HEADER_SIZE)
+        fh.write(bytes(RECORD_SIZE * len(results)))
+    _set(path, _RESERVED_OFFSET, "<Q", 0)
+    _set(path, _LAPS_OFFSET, "<I", len(spill.laps))
+
+
+def test_spilled_laps_replay_every_event_exactly_once_in_order(tmp_path: Path) -> None:
+    path = _journal(tmp_path)
+    spill = Spill()
+    with JournalReader(path, spill=spill) as reader:
+        for slot in range(3):
+            _write(path, slot, result=0x1000 + slot)
+        _reserve(path, 3)
+        first = reader.read_new()
+        _spill_lap(path, spill, [0x1000 + i for i in range(6)])  # 3 of them already read
+        _spill_lap(path, spill, [0x2000 + i for i in range(6)])
+        for slot in range(2):
+            _write(path, slot, result=0x3000 + slot)
+        _reserve(path, 2)
+        second = reader.read_new()
+        third = reader.read_new()
+    assert [e.result for e in first.events] == [0x1000, 0x1001, 0x1002]
+    assert [e.result for e in second.events] == [
+        *(0x1000 + i for i in range(3, 6)),
+        *(0x2000 + i for i in range(6)),
+        0x3000,
+        0x3001,
+    ]
+    assert second.corrupt is None
+    assert second.laps == 2
+    assert third.events == ()
+    assert spill.calls == [0]
+
+
+def test_a_v1_journal_is_unsupported(tmp_path: Path) -> None:
+    path = _journal(tmp_path)
+    _set(path, 8, "<I", 1)
+    with JournalReader(path) as reader:
+        assert reader.read_new().corrupt == "unsupported journal version 1"
+
+
+def test_a_bad_record_in_a_spilled_lap_is_corrupt(tmp_path: Path) -> None:
+    path = _journal(tmp_path)
+    spill = Spill()
+    with JournalReader(path, spill=spill) as reader:
+        spill.laps.append(_lap([0x1000], kind=99))
+        _set(path, _LAPS_OFFSET, "<I", 1)
+        assert reader.read_new().corrupt == "spilled journal lap 0 record 0 has unknown kind 99"
+
+
+def test_an_incomplete_spilled_lap_is_corrupt(tmp_path: Path) -> None:
+    path = _journal(tmp_path)
+    spill = Spill()
+    with JournalReader(path, spill=spill) as reader:
+        spill.laps.append(_record(0) + _record(5))
+        _set(path, _LAPS_OFFSET, "<I", 1)
+        assert reader.read_new().corrupt == "spilled journal lap 0 record 1 is not committed"
+
+
+def test_laps_without_a_spill_source_are_corrupt_never_skipped(tmp_path: Path) -> None:
+    path = _journal(tmp_path)
+    with JournalReader(path) as reader:
+        _set(path, _LAPS_OFFSET, "<I", 1)
+        assert reader.read_new().corrupt == "the journal spilled a lap but no spill source is set"
+
+
+def test_lap_count_must_match_the_spill_source(tmp_path: Path) -> None:
+    """A program can forge ``laps`` in its own memory: the debugger's count decides."""
+    path = _journal(tmp_path)
+    spill = Spill()
+    with JournalReader(path, spill=spill) as reader:
+        _set(path, _LAPS_OFFSET, "<I", 2)
+        spill.laps.append(_lap([0x1000]))
+        assert reader.read_new().corrupt == "journal header counts 2 laps, the debugger spilled 1"
+
+
+def test_a_spill_failure_reported_by_the_debugger_is_corrupt(tmp_path: Path) -> None:
+    path = _journal(tmp_path)
+
+    def failing(from_lap: int) -> list[bytes]:
+        raise SpillError("journal header changed under the debugger")
+
+    with JournalReader(path, spill=failing) as reader:
+        _set(path, _LAPS_OFFSET, "<I", 1)
+        assert reader.read_new().corrupt == "journal header changed under the debugger"
+
+
+def test_lap_counter_going_backwards_is_corrupt(tmp_path: Path) -> None:
+    path = _journal(tmp_path)
+    spill = Spill()
+    with JournalReader(path, spill=spill) as reader:
+        _spill_lap(path, spill, [0x1000])
+        reader.read_new()
+        _set(path, _LAPS_OFFSET, "<I", 0)
+        assert reader.read_new().corrupt == "journal lap counter went backwards (1 -> 0)"

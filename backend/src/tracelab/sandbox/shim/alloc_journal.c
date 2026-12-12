@@ -1,5 +1,5 @@
 /*
- * TraceLab allocator journal shim (journal ABI v1, see tracelab/heap/journal.py).
+ * TraceLab allocator journal shim (journal ABI v2, see tracelab/heap/journal.py).
  *
  * Linked into trace binaries only, with -Wl,--wrap=<sym> for every symbol below. The
  * linker redirects only references made from the user's object file, so the user's
@@ -9,7 +9,8 @@
  * Each wrapper appends one fixed 40-byte record to a MAP_SHARED file that the backend
  * created and presized; the backend reads it at every debugger stop. The wrappers
  * never allocate, never print and never extend the file. Built without debug info, so
- * the debugger steps over these frames.
+ * the debugger steps over these frames; only the spill hook (alloc_journal_spill.c)
+ * carries debug info, for the debugger to read its argument.
  */
 
 #include <fcntl.h>
@@ -27,67 +28,7 @@
 #include <sys/types.h>
 #include <unistd.h>
 
-#define JOURNAL_ENV "TRACELAB_ALLOC_JOURNAL"
-#define JOURNAL_VERSION 1u
-#define BYTE_ORDER_MARK 0x01020304u
-
-enum event_kind {
-    EV_MALLOC = 1,
-    EV_CALLOC = 2,
-    EV_REALLOC = 3,
-    EV_REALLOCARRAY = 4,
-    EV_FREE = 5,
-    EV_STRDUP = 6,
-    EV_STRNDUP = 7,
-    EV_GETDELIM = 8,
-    EV_ASPRINTF = 9,
-    EV_REALPATH = 10,
-    EV_ALIGNED = 11,
-};
-
-enum lost_flag {
-    LOST_OVERFLOW = 1u,
-    LOST_REENTRANT = 2u,
-    LOST_BEFORE_ATTACH = 4u,
-};
-
-#define FLAG_FAILED 1u
-
-struct journal_header {
-    char magic[8];
-    uint32_t version;
-    uint32_t record_size;
-    uint64_t capacity;
-    _Atomic uint64_t reserved;
-    _Atomic uint32_t lost;
-    _Atomic uint32_t attached;
-    uint32_t byte_order;
-    uint32_t pointer_size;
-    _Atomic uint32_t inflight;
-    uint8_t zero[12];
-};
-
-struct journal_record {
-    _Atomic uint32_t commit;
-    uint8_t kind;
-    uint8_t flags;
-    uint16_t pad;
-    uint64_t result;
-    uint64_t arg;
-    uint64_t size;
-    uint64_t caller;
-};
-
-_Static_assert(sizeof(struct journal_header) == 64, "journal header is 64 bytes");
-_Static_assert(offsetof(struct journal_header, reserved) == 24, "reserved at 24");
-_Static_assert(offsetof(struct journal_header, lost) == 32, "lost at 32");
-_Static_assert(offsetof(struct journal_header, attached) == 36, "attached at 36");
-_Static_assert(offsetof(struct journal_header, byte_order) == 40, "byte_order at 40");
-_Static_assert(offsetof(struct journal_header, inflight) == 48, "inflight at 48");
-_Static_assert(sizeof(struct journal_record) == 40, "journal record is 40 bytes");
-_Static_assert(offsetof(struct journal_record, result) == 8, "result at 8");
-_Static_assert(offsetof(struct journal_record, caller) == 32, "caller at 32");
-_Static_assert(sizeof(_Atomic uint64_t) == 8, "64-bit atomics are plain words");
+#include "alloc_journal.h"
 
 void *__real_malloc(size_t size);
 void *__real_calloc(size_t nmemb, size_t size);
@@ -198,6 +139,11 @@ static void journal_append(uint8_t kind, uint8_t flags, uintptr_t result, uintpt
     rec->size = size;
     rec->caller = (uint64_t)caller;
     atomic_store_explicit(&rec->commit, (uint32_t)(slot + 1), memory_order_release);
+    if (slot + 1 >= capacity - capacity / 4) {
+        /* Every other thread is halted while the debugger handles the hook (all-stop),
+           so calling it under the journal lock cannot deadlock. */
+        __tracelab_journal_spill(hdr);
+    }
 }
 
 static uint64_t product_or_max(size_t a, size_t b) {
@@ -244,7 +190,7 @@ __attribute__((constructor(101))) static void journal_attach(void) {
     hdr = base;
     uint64_t max_records =
         ((uint64_t)size - sizeof(struct journal_header)) / sizeof(struct journal_record);
-    if (memcmp(hdr->magic, "TLJRNL1\0", 8) != 0 || hdr->version != JOURNAL_VERSION ||
+    if (memcmp(hdr->magic, JOURNAL_MAGIC, 8) != 0 || hdr->version != JOURNAL_VERSION ||
         hdr->record_size != sizeof(struct journal_record) ||
         hdr->byte_order != BYTE_ORDER_MARK || hdr->capacity == 0 ||
         hdr->capacity > max_records) {
