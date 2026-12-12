@@ -2,7 +2,7 @@ import { render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { EditorCorner } from "./EditorCorner";
 
-const heat = { allocationsAvailable: false, unavailableReason: "Run the Memory audit first" };
+const heat = { available: { allocations: false, cpu: false }, unavailableReason: { allocations: "Run the Memory audit first", cpu: "Run the CPU profile first" }, cpuPartial: false };
 
 describe("EditorCorner", () => {
   it("lays the heat toggle and the replay lock out in one row, so the lock never covers the toggle", () => {

@@ -1,37 +1,45 @@
 /**
- * "Heat: Steps | Allocations": what the editor's line-decoration strip shows. Allocation
- * heat comes from a Memcheck audit of the code on screen; while there is none, the
- * Allocations choice is disabled and says why.
+ * "Heat: Steps | Allocations | CPU": what the editor's line-decoration strip shows.
+ * Allocation heat comes from a Memcheck audit and CPU heat from a Callgrind profile of
+ * the code on screen; while there is none, the choice is disabled and says why. CPU heat
+ * from a partial (timed-out) profile is marked as such.
  */
 import { cn } from "../../lib/cn";
-import { editorStore, type HeatMode, useEditorRequests } from "../../session/editorStore";
+import { editorStore, type HeatMode, type OptionalHeat, useEditorRequests } from "../../session/editorStore";
 
 const MODES: readonly { mode: HeatMode; label: string; title: string }[] = [
   { mode: "execution", label: "Steps", title: "Stops recorded on each line up to the current step" },
   { mode: "allocations", label: "Allocations", title: "Heap bytes the Memcheck audit charged to each line" },
+  { mode: "cpu", label: "CPU", title: "Instructions (Ir) Callgrind counted on each line" },
 ];
 
+const PARTIAL_TITLE = " (partial profile: Callgrind stopped before the program ended)";
+
 export interface HeatModeToggleProps {
-  allocationsAvailable: boolean;
-  unavailableReason: string;
+  available: Readonly<Record<OptionalHeat, boolean>>;
+  unavailableReason: Readonly<Record<OptionalHeat, string>>;
+  /** The CPU heat comes from a partial profile. */
+  cpuPartial: boolean;
 }
 
-export function HeatModeToggle({ allocationsAvailable, unavailableReason }: HeatModeToggleProps) {
+export function HeatModeToggle({ available, unavailableReason, cpuPartial }: HeatModeToggleProps) {
   const stored = useEditorRequests((s) => s.heatMode);
-  const shown: HeatMode = allocationsAvailable ? stored : "execution";
+  const shown: HeatMode = stored === "execution" || available[stored] ? stored : "execution";
   return (
     <div role="radiogroup" aria-label="Heat" className="flex items-center gap-0.5 rounded-md border border-slate-800 bg-slate-900/90 p-0.5 font-mono text-[10px] shadow-md backdrop-blur">
       <span className="px-1 text-slate-500">Heat</span>
       {MODES.map(({ mode, label, title }) => {
-        const disabled = mode === "allocations" && !allocationsAvailable;
+        const disabled = mode !== "execution" && !available[mode];
+        const partial = mode === "cpu" && cpuPartial && !disabled;
         return (
           <button
             key={mode}
             type="button"
             role="radio"
             aria-checked={shown === mode}
+            aria-label={partial ? `${label} (partial profile)` : undefined}
             disabled={disabled}
-            title={disabled ? unavailableReason : title}
+            title={disabled ? unavailableReason[mode] : partial ? title + PARTIAL_TITLE : title}
             onClick={() => {
               editorStore.getState().setHeatMode(mode);
             }}
@@ -42,6 +50,11 @@ export function HeatModeToggle({ allocationsAvailable, unavailableReason }: Heat
             )}
           >
             {label}
+            {partial && (
+              <span aria-hidden className="ml-1 rounded bg-amber-500/25 px-1 text-amber-200">
+                partial
+              </span>
+            )}
           </button>
         );
       })}

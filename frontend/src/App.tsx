@@ -2,18 +2,19 @@
  * TraceLab shell: editor and program I/O on the left, visualizers and the frame
  * inspector on the right, debugger controls across the top.
  */
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { allocationHeat, editorMarkers } from "./features/audit/auditModel";
+import { useCallback, useMemo, useState } from "react";
+import { editorMarkers } from "./features/audit/auditModel";
 import { continueToNextBreakpoint, reverseContinueToBreakpoint, runToCursor, toggleBreakpointAtCursor } from "./features/controls/breakpointActions";
 import { ExecutionBar } from "./features/controls/ExecutionBar";
 import { runCurrentProgram } from "./features/controls/runProgram";
-import { DEMO_AUDIT_UNAVAILABLE, DEMO_READ_ONLY_MESSAGE } from "./features/demo/demoCopy";
+import { DEMO_READ_ONLY_MESSAGE } from "./features/demo/demoCopy";
 import { DemoBadge } from "./features/demo/DemoBadge";
 import { loadDemoPreset } from "./features/demo/demoLoader";
 import { type ShortcutAction, useGlobalShortcuts } from "./features/controls/shortcuts";
 import { CodeEditor } from "./features/editor/CodeEditor";
 import { EditorCorner } from "./features/editor/EditorCorner";
 import { useEditorOverlays } from "./features/editor/useEditorOverlays";
+import { useHeatSources } from "./features/editor/useHeatSources";
 import { Inspector } from "./features/inspector/Inspector";
 import { IoDrawer } from "./features/io/IoDrawer";
 import { memoryWarnings, safetyMarkers } from "./features/safety/memorySafety";
@@ -27,8 +28,7 @@ import { VisualizerPanel } from "./features/visualizer/VisualizerPanel";
 import { IS_DEMO_MODE } from "./lib/demoMode";
 import { isStale, useAudit } from "./session/auditStore";
 import { linesInFile } from "./session/breakpoints";
-import { editorStore, useEditorRequests } from "./session/editorStore";
-import { singleSourceMapper } from "./session/sourceFiles";
+import { editorStore } from "./session/editorStore";
 import { selectCurrentFrame, selectIsLive, selectPreviousFrame, traceStore, useTrace } from "./session/traceStore";
 import { useWorkspace, workspaceStore } from "./session/workspaceStore";
 
@@ -70,8 +70,6 @@ function dispatchShortcut(action: ShortcutAction) {
   }
 }
 
-const ALLOCATION_HEAT_HINT = "Run the Memory audit on this code to see allocation heat";
-
 export function App() {
   const code = useWorkspace((s) => s.code);
   const presetId = useWorkspace((s) => s.presetId);
@@ -100,19 +98,8 @@ export function App() {
 
   const overlays = useEditorOverlays(code, sourceName);
 
-  // Allocation heat needs a Memcheck audit of exactly the code on screen (never in the demo).
-  const auditFresh = auditResult !== null && !isStale({ source: auditSource }, code, stdin);
-  const allocationsAvailable = !IS_DEMO_MODE && auditFresh && auditResult.heap_sites.length > 0;
-  const heatReason = IS_DEMO_MODE ? DEMO_AUDIT_UNAVAILABLE : ALLOCATION_HEAT_HINT;
-  useEffect(() => {
-    editorStore.getState().setAllocationsAvailable(allocationsAvailable);
-  }, [allocationsAvailable]);
-  const heatMode = useEditorRequests((s) => s.heatMode);
-  const allocationCells = useMemo(
-    () => (allocationsAvailable ? allocationHeat(auditResult.heap_sites, sourceName, singleSourceMapper(sourceName)) : []),
-    [allocationsAvailable, auditResult, sourceName],
-  );
-  const heat = allocationsAvailable && heatMode === "allocations" ? allocationCells : overlays.heat;
+  // Steps, allocation or CPU heat: on-demand sources only for a report of the code on screen.
+  const { heat, toggle: heatToggle } = useHeatSources(code, stdin, sourceName, overlays.heat);
   const bufferBreakpoints = useMemo(() => linesInFile(breakpoints, sourceName), [breakpoints, sourceName]);
   const onBreakpointsChange = useCallback(
     (lines: number[]) => {
@@ -185,7 +172,7 @@ export function App() {
               safetyMarkers={liveMarkers}
             />
             <EditorCorner
-              heat={{ allocationsAvailable, unavailableReason: heatReason }}
+              heat={heatToggle}
               replay={hasTrace ? { live, onEdit: () => { traceStore.getState().reset(); } } : null}
             />
             <MemoryWarningBanner />
