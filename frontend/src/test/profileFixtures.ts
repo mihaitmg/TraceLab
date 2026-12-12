@@ -1,5 +1,6 @@
 /** Profile responses for tests: hand-built shapes (recorded ones live in `fixtures/profileResponses.json`). */
 import type { FunctionCost, LineCost, ProfileCosts, ProfileResponse } from "../api/contracts";
+import recorded from "./fixtures/profileResponses.json";
 
 export function costs(overrides: Partial<ProfileCosts> = {}): ProfileCosts {
   return { ir: 0, dr: 0, dw: 0, i1mr: 0, d1mr: 0, d1mw: 0, ilmr: 0, dlmr: 0, dlmw: 0, ...overrides };
@@ -32,4 +33,11 @@ export function profileOf(overrides: Partial<ProfileResponse> = {}): ProfileResp
     lines: [],
     ...overrides,
   };
+}
+
+export type ProfileFixture = "recursion" | "cache" | "timeout" | "compile_error";
+
+/** A response recorded from a real `run_callgrind` run (`make profile-fixtures`). */
+export function profileResponse(name: ProfileFixture): ProfileResponse {
+  return structuredClone((recorded as unknown as Record<ProfileFixture, ProfileResponse>)[name]);
 }

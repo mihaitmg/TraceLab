@@ -10,7 +10,7 @@ UV       := uv --directory $(BACKEND)
 .PHONY: help setup be-setup fe-setup \
         be-lint be-format be-type be-test-unit be-test-int be-test \
         fe-lint fe-type fe-test fe-build \
-        demo-recordings audit-fixtures fe-build-demo fe-preview-demo \
+        demo-recordings audit-fixtures profile-fixtures fe-build-demo fe-preview-demo \
         contracts contracts-check docker-test docker-test-int docker-build docker-run \
         docker-stop docker-save docker-smoke dev-check dev-setup dev ci
 
@@ -71,6 +71,9 @@ contracts-check: contracts ## Fail if generated contracts drifted
 
 audit-fixtures: ## Re-record frontend audit fixtures from real Memcheck runs (needs gcc + valgrind)
 	$(UV) run python scripts/record_audit_fixtures.py $(CURDIR)/$(FRONTEND)/src/test/fixtures/auditResponses.json
+
+profile-fixtures: ## Re-record frontend profile fixtures from real Callgrind runs (needs gcc + valgrind)
+	$(UV) run python scripts/record_profile_fixtures.py $(CURDIR)/$(FRONTEND)/src/test/fixtures/profileResponses.json
 
 # ---------------------------------------------------------------- static demo
 # SOURCE_DATE_EPOCH (the last commit touching the presets) stamps created_at on a new or
