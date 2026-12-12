@@ -5,6 +5,7 @@ from __future__ import annotations
 import pytest
 
 from tracelab.config import Settings
+from tracelab.gdb.extension import spill_page_laps
 
 from .heap_trace import HeapTrace, heap_trace
 
@@ -25,9 +26,12 @@ def _assert_exact(run: HeapTrace, allocations: int) -> None:
     assert leak.line == drop
 
 
-def test_over_mode_spills_200k_events_without_losing_one(settings: Settings) -> None:
-    run = heap_trace("journal_spill_heavy.c", settings, mode="over", stdin="200000\n")
-    _assert_exact(run, 200_001)
+def test_over_mode_spills_dozens_of_laps_without_losing_one(settings: Settings) -> None:
+    # 140,001 records over 4,096-record laps: 34 laps, more than one spill page.
+    laps = settings.model_copy(update={"alloc_journal_capacity": 4096})
+    assert spill_page_laps(4096) < 140_001 // 4096
+    run = heap_trace("journal_spill_heavy.c", laps, mode="over", stdin="70000\n")
+    _assert_exact(run, 70_001)
 
 
 def test_into_mode_spills_many_small_laps_while_stepping(settings: Settings) -> None:

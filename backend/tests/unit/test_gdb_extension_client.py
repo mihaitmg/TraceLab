@@ -2,15 +2,24 @@
 
 from __future__ import annotations
 
+import base64
+import json
 from typing import Any, cast
 
 import pytest
 
 from tracelab.dwarf.symbols import DwarfSymbolLines
 from tracelab.gdb.errors import GdbProcessError
-from tracelab.gdb.extension import CrawlRoot, ExtensionCommandError, GdbExtension, RawBlock
+from tracelab.gdb.extension import (
+    SPILL_PAGE_BYTES,
+    CrawlRoot,
+    ExtensionCommandError,
+    GdbExtension,
+    RawBlock,
+)
 from tracelab.gdb.mi_transport import MiResult
 from tracelab.gdb.session import GdbSession
+from tracelab.heap.journal import RECORD_SIZE
 
 
 class ScriptedSession:
@@ -92,3 +101,24 @@ def test_a_broken_channel_is_not_a_lookup_miss() -> None:
     session = _SymbolsSession(GdbProcessError("gdb exited unexpectedly"))
     with pytest.raises(GdbProcessError):
         DwarfSymbolLines(cast(GdbSession, session))("main")
+
+
+def _spill_page(capacity: int) -> int:
+    lap = base64.b64encode(bytes(RECORD_SIZE)).decode("ascii")
+    session = ScriptedSession({"armed": True, "laps": 1, "records": [lap], "error": None})
+    client = GdbExtension(cast(GdbSession, session))
+    assert client.journal_arm(capacity, max_records=1 << 22)
+    client.journal_spill(0)
+    _, _, arguments = session.sent[-1].partition(" ")
+    page: int = json.loads(json.loads(arguments))["max_laps"]
+    return page
+
+
+@pytest.mark.parametrize("capacity", [64, 4096, 65536, 1 << 20])
+def test_a_spill_page_stays_within_its_byte_budget_at_any_capacity(capacity: int) -> None:
+    # One reply is parsed under the per-command timeout: its size must not grow with laps.
+    page = _spill_page(capacity)
+    lap_bytes = capacity * RECORD_SIZE
+    assert page >= 1
+    assert page == 1 or page * lap_bytes <= SPILL_PAGE_BYTES
+    assert (page + 1) * lap_bytes > SPILL_PAGE_BYTES

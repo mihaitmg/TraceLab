@@ -1,4 +1,6 @@
-/* 200,000 malloc/free pairs before the window: far more than one journal lap. */
+/* Many malloc/free pairs before the window (the count comes from stdin): far more
+ * than one journal lap. */
+#include <stdio.h>
 #include <stdlib.h>
 
 struct Pair {
@@ -13,7 +15,11 @@ static void churn(int rounds) {
 }
 
 int main(void) {
-    churn(200000);
+    int rounds = 0;
+    if (scanf("%d", &rounds) != 1) {
+        return 1;
+    }
+    churn(rounds);
     struct Pair *first = malloc(sizeof *first);
     first->key = 1;
     first->next = malloc(sizeof *first->next);
