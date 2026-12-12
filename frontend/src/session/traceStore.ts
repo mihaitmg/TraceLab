@@ -23,6 +23,7 @@ import {
   stepOverIndex,
 } from "./navigation";
 import { failureFromEvent, importFailure, type RunFailure } from "./runFailure";
+import { workspaceStore } from "./workspaceStore";
 
 export { failureFromEvent, type RunFailure } from "./runFailure";
 
@@ -225,11 +226,13 @@ export function createTraceStore(deps: TraceStoreDeps = browserDeps) {
       ...initialState(),
 
       run: (code, stdin) => {
+        const { window } = workspaceStore.getState();
         start({
           action: "start",
           code,
           stdin: stdin === "" ? null : stdin,
           trace_mode: get().traceMode,
+          ...(window ? { window } : {}),
         });
       },
 
@@ -339,7 +342,9 @@ export function createTraceStore(deps: TraceStoreDeps = browserDeps) {
           completion: terminal?.event === "completed" ? terminal : null,
           terminal,
           failure: terminal ? failureFromEvent(terminal) : null,
-          lastRequest: source ? { action: "start", code: source.code, stdin: recording.stdin, trace_mode: recording.trace_mode } : null,
+          lastRequest: source
+            ? { action: "start", code: source.code, stdin: recording.stdin, trace_mode: recording.trace_mode, ...(recording.window ? { window: recording.window } : {}) }
+            : null,
           traceMode: recording.trace_mode,
           speedMs: get().speedMs,
           origin: "import",

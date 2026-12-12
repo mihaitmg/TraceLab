@@ -1,13 +1,15 @@
 /**
- * Editor workspace: the C source, its buffer name, program stdin, the selected preset and
- * the breakpoints, persisted locally.
+ * Editor workspace: the C source, its buffer name, program stdin, the selected preset, the
+ * breakpoints and the recording window, persisted locally.
  */
 import { useStore } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 import { createStore } from "zustand/vanilla";
 import { defaultPreset, findPreset } from "../presets";
-import { normalizeBreakpoints, toggleLocation, withLines } from "./breakpoints";
+import type { RecordingWindow } from "../api/contracts";
+import { type LineEdit, normalizeBreakpoints, toggleLocation, withLines } from "./breakpoints";
 import { DEFAULT_SOURCE_NAME, type SourceLocation } from "./sourceFiles";
+import { normalizeWindow, remapWindow } from "./windowLines";
 
 export interface WorkspaceContent {
   code: string;
@@ -19,6 +21,11 @@ export interface WorkspaceContent {
 
 export interface WorkspaceState extends WorkspaceContent {
   breakpoints: SourceLocation[];
+  /** Record only part of the run (sent with every trace request); null: the whole run. */
+  window: RecordingWindow | null;
+  setWindow: (window: RecordingWindow | null) => void;
+  /** Move the window's lines after an editor edit (see `remapLines`). */
+  remapWindow: (edits: readonly LineEdit[], maxColumn: (line: number) => number) => void;
   setCode: (code: string) => void;
   setStdin: (stdin: string) => void;
   loadPreset: (id: string) => void;
@@ -39,6 +46,13 @@ export const workspaceStore = createStore<WorkspaceState>()(
       presetId: fallback.id,
       sourceName: DEFAULT_SOURCE_NAME,
       breakpoints: [],
+      window: null,
+      setWindow: (window) => {
+        set({ window });
+      },
+      remapWindow: (edits, maxColumn) => {
+        set((s) => (s.window === null ? s : { window: remapWindow(s.window, edits, maxColumn) }));
+      },
       setCode: (code) => {
         set((s) => {
           const preset = s.presetId ? findPreset(s.presetId) : undefined;
@@ -51,10 +65,10 @@ export const workspaceStore = createStore<WorkspaceState>()(
       },
       loadPreset: (id) => {
         const preset = findPreset(id);
-        if (preset) set({ code: preset.code, stdin: preset.stdin ?? "", presetId: preset.id, breakpoints: [] });
+        if (preset) set({ code: preset.code, stdin: preset.stdin ?? "", presetId: preset.id, breakpoints: [], window: null });
       },
       replaceWorkspace: ({ code, stdin, presetId, sourceName }) => {
-        set({ code, stdin, presetId, sourceName, breakpoints: [] });
+        set({ code, stdin, presetId, sourceName, breakpoints: [], window: null });
       },
       toggleBreakpoint: (loc) => {
         set((s) => ({ breakpoints: toggleLocation(s.breakpoints, loc) }));
@@ -69,8 +83,8 @@ export const workspaceStore = createStore<WorkspaceState>()(
     {
       name: "tracelab.workspace.v1",
       storage: createJSONStorage(() => window.localStorage),
-      // Breakpoints and the buffer name are additive fields: the storage key stays v1.
-      partialize: (s) => ({ code: s.code, stdin: s.stdin, presetId: s.presetId, sourceName: s.sourceName, breakpoints: s.breakpoints }),
+      // Breakpoints, the buffer name and the window are additive fields: the key stays v1.
+      partialize: (s) => ({ code: s.code, stdin: s.stdin, presetId: s.presetId, sourceName: s.sourceName, breakpoints: s.breakpoints, window: s.window }),
       merge: (persisted, current) => {
         const saved = persisted as Partial<WorkspaceState> | undefined;
         if (!saved || typeof saved.code !== "string" || saved.code.trim() === "") return current;
@@ -81,6 +95,7 @@ export const workspaceStore = createStore<WorkspaceState>()(
           presetId: typeof saved.presetId === "string" ? saved.presetId : null,
           sourceName: typeof saved.sourceName === "string" && saved.sourceName !== "" ? saved.sourceName : DEFAULT_SOURCE_NAME,
           breakpoints: normalizeBreakpoints(saved.breakpoints),
+          window: normalizeWindow(saved.window),
         };
       },
     },

@@ -5,6 +5,7 @@ import { completed, framesWithDepths, snapshot, trail } from "../test/builders";
 import { buildRecording, type TraceRecording } from "../api/recording";
 import type { FrameMatcher } from "./navigation";
 import { importFailure } from "./runFailure";
+import { workspaceStore } from "./workspaceStore";
 import { createTraceStore, failureFromEvent, FLUSH_INTERVAL_MS, selectCurrentFrame, selectInspectedDepth, type TraceStoreDeps } from "./traceStore";
 
 function setup() {
@@ -55,6 +56,23 @@ describe("trace store", () => {
     expect(store.getState().status).toBe("connecting");
     current().callbacks.onOpen?.();
     expect(store.getState().status).toBe("streaming");
+  });
+
+  it("sends the workspace's recording window, and a rerun repeats it", () => {
+    const { store, current, opened } = setup();
+    const window = { start: { line: 12, hit: 5 }, stop: null };
+    workspaceStore.getState().setWindow(window);
+    try {
+      store.getState().run("x", "");
+      expect(current().request.window).toEqual(window);
+      store.getState().rerun();
+      expect(opened).toHaveLength(2);
+      expect(current().request.window).toEqual(window);
+    } finally {
+      workspaceStore.getState().setWindow(null);
+    }
+    store.getState().run("x", "");
+    expect(current().request).not.toHaveProperty("window");
   });
 
   it("sends a null stdin when the field is empty", () => {

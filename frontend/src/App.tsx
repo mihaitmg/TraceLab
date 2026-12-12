@@ -19,6 +19,7 @@ import { IoDrawer } from "./features/io/IoDrawer";
 import { memoryWarnings, safetyMarkers } from "./features/safety/memorySafety";
 import { MemoryWarningBanner } from "./features/safety/MemoryWarningBanner";
 import { FailureBanner } from "./features/shell/FailureBanner";
+import { WindowNotice } from "./features/controls/WindowNotice";
 import { PresetPicker } from "./features/shell/PresetPicker";
 import { Splitter } from "./features/shell/Splitter";
 import { StatusPill } from "./features/shell/StatusPill";
@@ -158,6 +159,7 @@ export function App() {
       </header>
 
       <FailureBanner />
+      <WindowNotice />
       <ExecutionBar onRun={runCurrentProgram} />
 
       <main className="flex min-h-0 flex-1">
