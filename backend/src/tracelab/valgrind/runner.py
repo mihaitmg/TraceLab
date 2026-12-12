@@ -157,5 +157,8 @@ def run_memcheck(code: str, stdin: str | None, settings: Settings) -> AuditRespo
                 return AuditResponse(status="compile_error", compile_error=compiled.diagnostics)
             return _execute(compiled.binary_path, workdir, stdin, settings, code=code)
     except Exception as exc:
+        # The exception text may name sandbox paths: it stays in the server log.
         logger.exception("memcheck audit failed")
-        return AuditResponse(status="error", detail=f"Internal Memcheck audit error: {exc}")
+        return AuditResponse(
+            status="error", detail=f"Internal Memcheck audit error ({type(exc).__name__})."
+        )

@@ -202,3 +202,4 @@ def test_internal_failure_is_an_error_envelope(tmp_path: Path) -> None:
     assert result.status == "error"
     assert result.detail is not None
     assert result.detail.startswith("Internal Memcheck audit error")
+    assert str(tmp_path) not in result.detail

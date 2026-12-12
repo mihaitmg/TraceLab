@@ -5,7 +5,12 @@ from __future__ import annotations
 from pathlib import Path
 
 from tracelab.config import Settings
-from tracelab.valgrind.profile_runner import CACHE_FLAGS, CALLGRIND_FLAGS, callgrind_argv
+from tracelab.valgrind.profile_runner import (
+    CACHE_FLAGS,
+    CALLGRIND_FLAGS,
+    callgrind_argv,
+    read_profile_text,
+)
 
 
 def _argv(simulate_cache: bool) -> list[str]:
@@ -38,3 +43,11 @@ def test_argv_is_prlimit_wrapped_and_geometry_fixed() -> None:
 def test_collection_is_scoped_to_main_with_separated_recursion() -> None:
     assert "--toggle-collect=main" in CALLGRIND_FLAGS
     assert "--separate-recs=2" in CALLGRIND_FLAGS
+
+
+def test_capped_profile_read_drops_the_cut_line(tmp_path: Path) -> None:
+    path = tmp_path / "callgrind.out"
+    path.write_text("events: Ir\n16 123456\n17 9\n")
+    assert read_profile_text(path, 1 << 10) == "events: Ir\n16 123456\n17 9\n"
+    assert read_profile_text(path, 16) == "events: Ir\n"
+    assert read_profile_text(tmp_path / "missing", 16) == ""

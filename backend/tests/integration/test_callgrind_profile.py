@@ -13,7 +13,11 @@ import pytest
 from tracelab.config import Settings
 from tracelab.contracts.profile import FunctionCost, LineCost, ProfileCosts, ProfileResponse
 from tracelab.valgrind.profile import CACHE_GEOMETRY
-from tracelab.valgrind.profile_runner import EMPTY_PROFILE_MESSAGE, run_callgrind
+from tracelab.valgrind.profile_runner import (
+    EMPTY_PROFILE_MESSAGE,
+    KILLED_BEFORE_DUMP,
+    run_callgrind,
+)
 
 from .conftest import _children_of, fixture_source
 
@@ -102,6 +106,18 @@ def test_timeout_returns_partial_profile(tmp_path: Path) -> None:
     assert not _children_of(os.getpid())
 
 
+def test_timeout_without_a_dump_says_so(tmp_path: Path) -> None:
+    settings = Settings(workspace_root=tmp_path / "ws", profile_timeout_sec=1.0)
+    result = profile("profile_ignore_sigterm.c", settings)
+    assert result.status == "timeout"
+    assert result.detail is not None
+    assert KILLED_BEFORE_DUMP in result.detail
+    assert "costs up to the cut-off" not in result.detail
+    assert result.totals.ir == 0
+    assert result.complete is False
+    assert not _children_of(os.getpid())
+
+
 def test_crash_still_returns_the_profile(settings: Settings) -> None:
     code = (
         "static int work(int *p, int n) {\n"
@@ -168,3 +184,4 @@ def test_internal_failure_is_an_error_envelope(tmp_path: Path) -> None:
     assert result.status == "error"
     assert result.detail is not None
     assert result.detail.startswith("Internal Callgrind profile error")
+    assert str(tmp_path) not in result.detail

@@ -66,6 +66,19 @@ MAX_PROFILE_BYTES = 1 << 24
 """Matches the inferior's file-size limit, which also bounds Callgrind's output file."""
 DUMP_GRACE_SEC = 2.0
 """Time Callgrind gets between SIGTERM and SIGKILL to write its profile."""
+KILLED_BEFORE_DUMP = (
+    "Callgrind was killed before it could write its profile (the program may ignore SIGTERM)"
+)
+
+
+def read_profile_text(path: Path, limit: int) -> str:
+    """The profile file, capped at ``limit`` bytes; a line cut by the cap is dropped so a
+    cut number is never read as a smaller cost."""
+    text = read_capped(path, limit)
+    if not text.endswith(TRUNCATION_MARKER):
+        return text
+    text = text.removesuffix(TRUNCATION_MARKER)
+    return text[: text.rfind("\n") + 1]
 
 
 def callgrind_argv(
@@ -101,15 +114,17 @@ def _execute(
         grace=DUMP_GRACE_SEC,
     )
 
-    raw = read_capped(out, MAX_PROFILE_BYTES).removesuffix(TRUNCATION_MARKER)
-    profile = parse_callgrind(raw)
+    profile = parse_callgrind(read_profile_text(out, MAX_PROFILE_BYTES))
     reduction = reduce_profile(profile, SOURCE_NAME)
     cache = None
     if simulate_cache:
         cache = parse_cache_geometry(profile.descs) or CACHE_GEOMETRY.model_copy(deep=True)
 
+    dumped = profile.totals is not None or bool(profile.self_costs)
     detail = None
-    if run.timed_out:
+    if run.timed_out and not dumped:
+        detail = f"Callgrind exceeded {settings.profile_timeout_sec:g}s. {KILLED_BEFORE_DUMP}."
+    elif run.timed_out:
         detail = (
             f"Callgrind exceeded {settings.profile_timeout_sec:g}s and was stopped; "
             "costs up to the cut-off are shown."
@@ -150,5 +165,8 @@ def run_callgrind(
                 return ProfileResponse(status="compile_error", compile_error=compiled.diagnostics)
             return _execute(compiled.binary_path, workdir, stdin, simulate_cache, settings)
     except Exception as exc:
+        # The exception text may name sandbox paths: it stays in the server log.
         logger.exception("callgrind profile failed")
-        return ProfileResponse(status="error", detail=f"Internal Callgrind profile error: {exc}")
+        return ProfileResponse(
+            status="error", detail=f"Internal Callgrind profile error ({type(exc).__name__})."
+        )
