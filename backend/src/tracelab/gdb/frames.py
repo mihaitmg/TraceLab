@@ -166,6 +166,9 @@ class FrameInspector:
         ]
         if not entries:
             entries = [(location.func, location.line, ())]
+        # The leaf's variables are GDB frame 0's, as ``-stack-list-variables`` lists them,
+        # even when frame 0 is not a user function (``_helper`` in the source).
+        leaf_vars = raw[0].variables if raw and raw[0].level == 0 else ()
         stack = [func for func, _, _ in entries]
         depth = len(stack) - 1
         self.scopes.sync_call_stack(stack)
@@ -174,7 +177,7 @@ class FrameInspector:
 
         leaf_keyed = [
             (key, var)
-            for key, var in _keyed(entries[-1][2])
+            for key, var in _keyed(leaf_vars)
             if self._shown(location.func, var, location.line, depth)
         ]
         self._visible[depth] = (location.func, frozenset(key for key, _ in leaf_keyed))

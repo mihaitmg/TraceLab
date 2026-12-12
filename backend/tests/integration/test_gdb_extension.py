@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -39,10 +41,20 @@ def test_embedded_gdb_script_is_not_auto_loaded(
     settings: Settings, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     marker = tmp_path / "autoload-ran"
-    monkeypatch.setenv("TRACELAB_TEST_MARKER", str(marker))
+    control = tmp_path / "autoload-control"
     with session_workspace(settings.workspace_root) as workdir:
         compiled = compile_c(fixture_source("gdb_autoload_script.c"), workdir, settings)
         assert compiled.ok, compiled.diagnostics
+        # Control: a GDB that trusts the binary does run the embedded script.
+        subprocess.run(
+            ["gdb", "-nx", "-batch", "-iex", "set auto-load safe-path /", compiled.binary_path],
+            env={**os.environ, "TRACELAB_TEST_MARKER": str(control)},
+            check=True,
+            capture_output=True,
+            timeout=30,
+        )
+        assert control.read_text() == "ran"
+        monkeypatch.setenv("TRACELAB_TEST_MARKER", str(marker))
         with GdbSession(compiled.binary_path, settings) as session:
             session.start()
             shown = "".join(session.console("show auto-load python-scripts"))

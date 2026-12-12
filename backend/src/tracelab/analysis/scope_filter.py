@@ -32,7 +32,11 @@ from tracelab.analysis.c_source import CSourceIndex, FunctionSpan
 from tracelab.analysis.declarations import parse_declaration
 
 DwarfDeclLookup = Callable[[str], Mapping[str, tuple[int, bool]]]
-"""``func_name -> {symbol: (decl_line, is_argument)}`` from the DWARF symbol table."""
+"""``func_name -> {symbol: (decl_line, is_argument)}`` from the DWARF symbol table.
+
+Raises ``LookupError`` when it cannot answer for ``func`` (another frame is selected,
+the debugger rejected the query); any other exception is a real failure and propagates.
+"""
 
 _FOR_KEYWORD_RE = re.compile(r"\bfor\s*\(")
 _LEADING_LABEL_RE = re.compile(rf"^(?:(?:case\b[^:]*|default|{IDENT})\s*:(?!:)\s*|else\b\s*)+")
@@ -271,7 +275,7 @@ class ScopeFilter:
         if cached is None:
             try:
                 cached = self.dwarf_lookup(func)
-            except Exception:  # a DWARF query failure must never abort stepping
+            except LookupError:  # no answer here; a broken debugger still propagates
                 return {}  # not cached: the query may succeed from another frame
             self._dwarf_cache[func] = cached
         return cached

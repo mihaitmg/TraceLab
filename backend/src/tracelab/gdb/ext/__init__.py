@@ -7,17 +7,15 @@ number the extension's handshake must report.
 
 from __future__ import annotations
 
-from importlib.resources import as_file, files
 from pathlib import Path
 
 PROTOCOL = 1
 """Bumped whenever a command's arguments or reply shape change."""
 
 
-def _extension_path() -> Path:
-    resource = files(__package__) / "tracelab_gdb.py"
-    with as_file(resource) as path:
-        return Path(path).resolve()
+EXTENSION_PATH: Path = Path(__file__).resolve().with_name("tracelab_gdb.py")
+"""The package is installed as plain files (a venv, ``/opt/venv`` in the image), so the
+extension's path is stable for the process's lifetime; GDB ``source``s it by path."""
 
-
-EXTENSION_PATH: Path = _extension_path()
+if not EXTENSION_PATH.is_file():
+    raise ImportError(f"the GDB extension is missing from the package: {EXTENSION_PATH}")
