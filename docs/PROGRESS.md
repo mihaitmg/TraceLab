@@ -34,7 +34,7 @@ and [security.md](security.md); this log keeps the engineering notes behind each
 | M13.5 | Static demo for GitHub Pages (wire schema unchanged): a `VITE_DEMO_MODE` build under a configurable base path that replays committed, engine-generated recordings of every preset through the M13 import path, with every backend action disabled and explained; a multi-structure showcase preset (graph, freed queue nodes, DP matrix, recursion) proven by trace and Memcheck tests; a deterministic recording generator; a Pages workflow | ✅ |
 | M14 | Live leak detection & heap accounting (wire schema v5): a `leak` warning on the line that drops the last reference to a tracked block, leaked cards, per-step `HeapStats` with a timeline heap strip and readout, a Memcheck-style exit report, Valgrind aux stacks, a Callgrind reader and an allocation-sites table with an editor *Allocations* heat, v4 recordings upgraded on import | ✅ |
 | M15 | Exact allocation tracking (wire schema v5): a link-time allocator journal shim records every allocation, free and ownership-transfer call the user's code makes with its exact size and site line, read at each stop with no GDB round trip; M14's syntactic capture and line-level exactness gates removed; blocks a library may retain pinned, threads and thread-locals give sticky `inconclusive` | ✅ |
-| M15.5 | In-GDB Python extension & recording windows (wire schema v6): a read-only `gdb.MICommand` extension reads every frame's variables and the struct closure of the pointer crawl in one MI command each, and spills full journal laps (ABI v2) so no allocation is lost; server-side recording windows run natively to a start `{line, hit}` and after a stop bound, with the heap ledger exact across the skipped spans, hatched timeline caps, "lost before the window" accounting and v5 recordings upgraded on import | ✅ |
+| M15.5 | In-GDB Python extension & recording windows (wire schema v6): a `gdb.MICommand` extension reads every frame's variables and the struct closure of the pointer crawl in one MI command each, and spills full journal laps (ABI v2) so no allocation is lost; server-side recording windows run natively to a start `{line, hit}` and after a stop bound, with the heap ledger exact across the skipped spans, hatched timeline caps, "lost before the window" accounting and v5 recordings upgraded on import | ✅ |
 | M15.6 | Unions, bitfields, `*(p + i)` accesses and a unified byte view (wire schema v7) | ⏳ |
 | M16 | Callgrind deterministic profiler | ⏳ |
 
@@ -983,9 +983,10 @@ data are still keyed by `(source_file, line)` so multi-file support stays possib
   they now pass `alloc_shim_object=None` explicitly.
 - Decisions (M15.5). D1: the extension answers on the existing MI channel as
   `^done,json="…"`, unescaped by the transport in one pass; no side pipe, so the inferior
-  inherits no extra descriptor. D2: the extension only reads (`-tracelab-hello`,
+  inherits no extra descriptor. D2: the extension reads (`-tracelab-hello`,
   `-tracelab-frames`, `-tracelab-crawl`, `-tracelab-journal-arm`,
-  `-tracelab-journal-spill`); every verdict stays in the backend. D3: stepping stays in
+  `-tracelab-journal-spill`) and writes only the spilled journal laps and header words;
+  every verdict stays in the backend. D3: stepping stays in
   the backend, since moving `-exec-step` into Python changes how `*stopped` is reported.
   D4: the extension is required (GDB ≥ 13 with Python, checked by both images and
   `make dev-check`); the legacy MI read paths were deleted once the parity gate passed.
@@ -1030,7 +1031,18 @@ data are still keyed by `(source_file, line)` so multi-file support stays possib
   breakpoint, so `start.hit` and `stop.hit` count the same way. A browser pass found that
   clicking in the editor to move the caret closed the *Window* popover and reopening it
   discarded the unsaved start line; the draft now lives until *Apply*, *Clear* or a
-  replaced window (`windowRevision`).
+  replaced window (`windowRevision`). The final review found the mirror image of the opening's
+  gap: the native tail after a stop bound ran retention lines and thread spawns unseen,
+  so a stop before `putenv(e); e = NULL;` called the `strdup` block lost at exit
+  (`window_retained_after.c`, `window_retained_in_caller.c`, `window_thread_after.c`
+  failed before the fix). The tail now arms the sentinels again, counts every line
+  suspended on the stack at the stop as run, and hides roots for a thread; the exit
+  report is then unknown, never a false "lost". A spill the extension rejects, or a lap
+  counter that moves while the spill is not armed (the header is in program-writable
+  memory), now marks the journal corrupt instead of aborting the trace. Not changed: a
+  pre-window block held only by a provisional root and dropped once the stack returns to
+  `main` still counts as lost before the window, because it cannot be told apart from a
+  block already unreachable at the opening, and blaming the return line could be wrong.
 - Known limits (M15.5): a stop line hit only inside stepped-over code ends the window at
   the next recorded stop on that line (over mode may record past the N-th hit); no node
   inspector wording for blocks allocated before the window (only the heap readout and
