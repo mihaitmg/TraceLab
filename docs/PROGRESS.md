@@ -1151,7 +1151,13 @@ data are still keyed by `(source_file, line)` so multi-file support stays possib
   executor's worker count still bounds concurrent runs).
 - Review fixes (M16, Reviewer #1): the SIGTERM-ignoring timeout now has its own detail;
   internal errors on the wire carry only the exception type, never a message with host
-  paths (the audit too); a partial last line of a capped dump is dropped. Found by the
+  paths (the audit too); a partial last line of a capped dump is dropped. Reviewer #2 (no Critical or
+  Important findings) noted that a dump stopped by the file-size limit is exactly 16 MiB
+  and carries no truncation marker, nor does one cut by SIGKILL mid-write; the reader now
+  always drops the text after the last newline, with a test for a file exactly at the
+  limit. Its other minor note stays open: the *Simulate cache* checkbox is seeded from
+  the last finished profile, so remounting the tab mid-run can show the wrong choice
+  until the run ends. Found by the
   gates: the root `npx tsc --noEmit` checks nothing in this workspace (the real gate is
   `npm run typecheck`, `tsc -b`), which hid three type errors in the shared store.
 - Known limits (M16): profiling starts at `main`, so constructors and `atexit` handlers
@@ -1176,12 +1182,13 @@ data are still keyed by `(source_file, line)` so multi-file support stays possib
   the backend notice in the tab, no *Run profile* button, *CPU* disabled with the demo
   reason, a stable slider and zero `/api/` requests. No console or page error and no
   response of 400 or more on either target.
-- Verified (M16): `make ci` (ruff, `mypy --strict`, 1,253 backend tests at 94 % coverage;
+- Verified (M16): `make ci` (ruff, `mypy --strict`, 1,254 backend tests at 94 % coverage;
   ESLint, `tsc -b`, 845 Vitest tests in 93 files, the normal and demo Vite builds, no
-  contract drift, wire schema v6); `make docker-test` (1,069 unit tests in the image
+  contract drift, wire schema v6); `make docker-test` (1,070 unit tests in the image
   build, 172 integration tests in the hardened sandbox with 1 skipped as before);
   `DOCKER_CONTEXT=default make docker-smoke TRACELAB_PORT=18080` (15 checks, among them
   the Callgrind profile: 400,333 `Ir` with `fib` called 21,891 times, and a simulated
   cache with D1 misses of 262,144 by rows against 4,194,304 by columns, LL the same,
   the reported geometry, no host path in the response, no leftover processes and no
-  seccomp change); and the browser checks above.
+  seccomp change); and the browser checks above. `make be-test`, `make docker-test` and
+  `docker-smoke` were rerun after the Reviewer #2 fix.

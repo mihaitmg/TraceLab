@@ -877,7 +877,8 @@ valgrind --tool=callgrind --toggle-collect=main --separate-recs=2 --dump-instr=n
   SIGTERM, so `status: "timeout"` carries the costs up to the cut-off. A program that
   ignores SIGTERM is killed before the dump and the detail says so.
 - **Reading.** The output file is read up to 16 MiB (the inferior's file-size limit);
-  a read cut by the cap drops its partial last line, so a cut number is never parsed as a
+  text after the last newline is dropped (Callgrind ends every line with one), so a line
+  cut by the read cap, by the file-size limit or by SIGKILL mid-write is never parsed as a
   smaller cost. `complete` holds only once the trailing `totals:` line is read
   (`summary:` heads the file, so a cut dump still has totals but is not complete).
 - **Reduction** (`valgrind/profile.py`, pure). Self costs are summed per function and per

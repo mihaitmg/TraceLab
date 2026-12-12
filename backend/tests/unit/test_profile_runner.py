@@ -51,3 +51,12 @@ def test_capped_profile_read_drops_the_cut_line(tmp_path: Path) -> None:
     assert read_profile_text(path, 1 << 10) == "events: Ir\n16 123456\n17 9\n"
     assert read_profile_text(path, 16) == "events: Ir\n"
     assert read_profile_text(tmp_path / "missing", 16) == ""
+
+
+def test_profile_cut_at_exactly_the_limit_drops_the_unterminated_line(tmp_path: Path) -> None:
+    # The file-size limit stops the dump at exactly `limit` bytes, and SIGKILL can stop it
+    # mid-line: neither leaves a truncation marker, but the last line is still cut.
+    path = tmp_path / "callgrind.out"
+    path.write_bytes(b"fn=main\n16 1234")
+    assert read_profile_text(path, len(b"fn=main\n16 1234")) == "fn=main\n"
+    assert read_profile_text(path, 1 << 10) == "fn=main\n"

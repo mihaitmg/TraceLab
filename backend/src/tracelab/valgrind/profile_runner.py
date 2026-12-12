@@ -72,12 +72,11 @@ KILLED_BEFORE_DUMP = (
 
 
 def read_profile_text(path: Path, limit: int) -> str:
-    """The profile file, capped at ``limit`` bytes; a line cut by the cap is dropped so a
-    cut number is never read as a smaller cost."""
-    text = read_capped(path, limit)
-    if not text.endswith(TRUNCATION_MARKER):
-        return text
-    text = text.removesuffix(TRUNCATION_MARKER)
+    """The profile file, capped at ``limit`` bytes, up to its last newline. Callgrind ends
+    every line with one, so a line cut by the cap, by the file-size limit (which stops the
+    file at exactly ``limit`` bytes) or by SIGKILL mid-write is dropped, and a cut number
+    is never read as a smaller cost."""
+    text = read_capped(path, limit).removesuffix(TRUNCATION_MARKER)
     return text[: text.rfind("\n") + 1]
 
 
