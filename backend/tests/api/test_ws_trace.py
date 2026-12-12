@@ -16,7 +16,7 @@ from tracelab.api.ws_trace import EMPTY_SOURCE_DETAIL, WS_TRY_AGAIN_LATER
 from .conftest import EngineProbe, registry_of, wait_until
 
 ClientFactory = Callable[..., TestClient]
-START = {"action": "start", "code": "int main(void) { return 0; }\n"}
+START = {"action": "start", "code": "int main(void) {\n    return 0; }\n"}
 
 
 def receive_all(ws: WebSocketTestSession) -> tuple[list[dict[str, Any]], int]:
@@ -195,6 +195,22 @@ def test_a_window_past_the_source_is_rejected_before_a_slot_is_claimed(
     assert probe.calls == []
     assert probe.cancel_events == []  # no engine was ever made: no slot was claimed
     assert registry_of(client.app).active == 0  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    ("code", "lines"),
+    [("int main(void) {\n    return 0;\n}\n", 3), ("int main(void) {\r\n    return 0;\r\n}", 3)],
+)
+def test_the_window_check_counts_lines_as_the_tracer_does(
+    make_client: ClientFactory, probe: EngineProbe, code: str, lines: int
+) -> None:
+    client = make_client()
+    with client.websocket_connect("/ws/trace") as ws:
+        ws.send_json({**START, "code": code, "window": {"start": {"line": lines + 1}}})
+        messages, close = receive_all(ws)
+    assert close == 1008
+    assert f"past the end of the program ({lines} lines)" in messages[0]["detail"]
+    assert probe.calls == []
 
 
 def test_a_valid_window_reaches_the_engine(make_client: ClientFactory, probe: EngineProbe) -> None:

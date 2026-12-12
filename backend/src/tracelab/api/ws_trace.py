@@ -15,6 +15,7 @@ import logging
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect, status
 from pydantic import ValidationError
 
+from tracelab.analysis.c_source import source_lines
 from tracelab.api.guards import origin_allowed
 from tracelab.api.services import Services, services_of
 from tracelab.contracts.protocol import TraceStartRequest
@@ -83,7 +84,7 @@ def window_error(request: TraceStartRequest) -> str | None:
     window = request.window
     if window is None:
         return None
-    lines = request.code.count("\n") + 1
+    lines = len(source_lines(request.code))  # as the tracer's source index counts them
     for bound, name in ((window.start, "starts"), (window.stop, "stops")):
         if bound is not None and bound.line > lines:
             return (
