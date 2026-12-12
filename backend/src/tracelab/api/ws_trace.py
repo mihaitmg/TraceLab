@@ -71,7 +71,26 @@ async def _read_start(websocket: WebSocket, services: Services) -> TraceStartReq
         event = ErrorEvent(error_type="EmptySourceError", detail=EMPTY_SOURCE_DETAIL)
         await _reject(websocket, event, 1008)
         return None
+    if (problem := window_error(request)) is not None:
+        await _reject(websocket, ErrorEvent(error_type="InvalidWindow", detail=problem), 1008)
+        return None
     return request
+
+
+def window_error(request: TraceStartRequest) -> str | None:
+    """Why the request's recording window cannot apply to its source (checked before a
+    session slot is claimed); a line without code is found by the debugger later."""
+    window = request.window
+    if window is None:
+        return None
+    lines = request.code.count("\n") + 1
+    for bound, name in ((window.start, "starts"), (window.stop, "stops")):
+        if bound is not None and bound.line > lines:
+            return (
+                f"the recording window {name} on line {bound.line}, "
+                f"past the end of the program ({lines} lines)"
+            )
+    return None
 
 
 async def _watch_client(websocket: WebSocket, handle: SessionHandle) -> None:

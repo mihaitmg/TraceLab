@@ -178,3 +178,43 @@ def test_foreign_origin_is_refused(make_client: ClientFactory, probe: EngineProb
         pass
     assert exc.value.code == 1008
     assert probe.calls == []
+
+
+# ---------------------------------------------------------------------- recording windows
+@pytest.mark.parametrize("bound", ["start", "stop"])
+def test_a_window_past_the_source_is_rejected_before_a_slot_is_claimed(
+    make_client: ClientFactory, probe: EngineProbe, bound: str
+) -> None:
+    client = make_client()
+    with client.websocket_connect("/ws/trace") as ws:
+        ws.send_json({**START, "window": {bound: {"line": 3}}})  # START has 2 lines
+        messages, code = receive_all(ws)
+    assert code == 1008
+    assert [m["error_type"] for m in messages] == ["InvalidWindow"]
+    assert "line 3, past the end of the program (2 lines)" in messages[0]["detail"]
+    assert probe.calls == []
+    assert probe.cancel_events == []  # no engine was ever made: no slot was claimed
+    assert registry_of(client.app).active == 0  # type: ignore[arg-type]
+
+
+def test_a_valid_window_reaches_the_engine(make_client: ClientFactory, probe: EngineProbe) -> None:
+    client = make_client(steps=1)
+    window = {"start": {"line": 1, "hit": 3}, "stop": {"line": 2}}
+    with client.websocket_connect("/ws/trace") as ws:
+        ws.send_json({**START, "window": window})
+        messages, _ = receive_all(ws)
+    assert messages[-1]["event"] == "completed"
+    (seen,) = probe.windows
+    assert seen is not None
+    assert seen.model_dump() == {"start": {"line": 1, "hit": 3}, "stop": {"line": 2, "hit": 1}}
+
+
+def test_a_disconnect_during_a_fast_forward_cancels_and_frees_the_slot(
+    make_client: ClientFactory, probe: EngineProbe
+) -> None:
+    client = make_client(steps=0, block=True)  # blocks before any snapshot, like a fast-forward
+    with client.websocket_connect("/ws/trace") as ws:
+        ws.send_json({**START, "window": {"start": {"line": 1}}})
+        assert probe.started.wait(5)
+    assert probe.cancelled.wait(5)
+    assert wait_until(lambda: registry_of(client.app).active == 0)  # type: ignore[arg-type]
