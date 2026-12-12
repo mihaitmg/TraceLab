@@ -1,7 +1,7 @@
 {
  "uaf_before_free": {
   "event": "snapshot",
-  "schema_version": 5,
+  "schema_version": 6,
   "step": 7,
   "line": 18,
   "source_file": "target.c",
@@ -105,14 +105,17 @@
    "leaked_blocks": 0,
    "peak_bytes": 32,
    "untracked_blocks": 0,
-   "leak_check": "complete"
+   "leak_check": "complete",
+   "lost_before_window_bytes": 0,
+   "lost_before_window_blocks": 0
   },
   "stdout_delta": null,
-  "status": "running"
+  "status": "running",
+  "window": null
  },
  "uaf_after_free": {
   "event": "snapshot",
-  "schema_version": 5,
+  "schema_version": 6,
   "step": 8,
   "line": 19,
   "source_file": "target.c",
@@ -219,14 +222,17 @@
    "leaked_blocks": 0,
    "peak_bytes": 32,
    "untracked_blocks": 0,
-   "leak_check": "complete"
+   "leak_check": "complete",
+   "lost_before_window_bytes": 0,
+   "lost_before_window_blocks": 0
   },
   "stdout_delta": null,
-  "status": "running"
+  "status": "running",
+  "window": null
  },
  "uaf_read": {
   "event": "snapshot",
-  "schema_version": 5,
+  "schema_version": 6,
   "step": 9,
   "line": 20,
   "source_file": "target.c",
@@ -358,14 +364,17 @@
    "leaked_blocks": 0,
    "peak_bytes": 32,
    "untracked_blocks": 0,
-   "leak_check": "complete"
+   "leak_check": "complete",
+   "lost_before_window_bytes": 0,
+   "lost_before_window_blocks": 0
   },
   "stdout_delta": null,
-  "status": "running"
+  "status": "running",
+  "window": null
  },
  "oob_read": {
   "event": "snapshot",
-  "schema_version": 5,
+  "schema_version": 6,
   "step": 14,
   "line": 12,
   "source_file": "target.c",
@@ -445,14 +454,17 @@
    "leaked_blocks": 0,
    "peak_bytes": 0,
    "untracked_blocks": 0,
-   "leak_check": "complete"
+   "leak_check": "complete",
+   "lost_before_window_bytes": 0,
+   "lost_before_window_blocks": 0
   },
   "stdout_delta": null,
-  "status": "running"
+  "status": "running",
+  "window": null
  },
  "oob_write": {
   "event": "snapshot",
-  "schema_version": 5,
+  "schema_version": 6,
   "step": 24,
   "line": 19,
   "source_file": "target.c",
@@ -532,9 +544,12 @@
    "leaked_blocks": 0,
    "peak_bytes": 12,
    "untracked_blocks": 0,
-   "leak_check": "complete"
+   "leak_check": "complete",
+   "lost_before_window_bytes": 0,
+   "lost_before_window_blocks": 0
   },
   "stdout_delta": null,
-  "status": "running"
+  "status": "running",
+  "window": null
  }
 }
