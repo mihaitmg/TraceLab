@@ -98,9 +98,9 @@ class Inspectors:
     cursors: IndexCursorAnalyzer
     bounds: BufferBoundsInferer
     matrices: MatrixAccessResolver
+    extension: StructCrawler
+    """Reads struct closures inside GDB."""
     trace_mode: TraceMode = "into"
-    extension: StructCrawler | None = None
-    """Reads struct closures inside GDB (``None``: the legacy MI path)."""
     journal: JournalSource | None = None
     """The allocator journal (``None``: the binary is not instrumented)."""
     lines: Callable[[int], int | None] = no_line

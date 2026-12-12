@@ -20,7 +20,8 @@ from tracelab.inspect.memory_safety import (
     leading_dimension,
     subscript_type,
 )
-from tracelab.inspect.snapshot_builder import build_inspectors
+
+from .crawl_fakes import inspectors_with_crawler
 
 SOURCE = """\
 struct Cell { int id; struct Cell *next; };
@@ -78,7 +79,7 @@ def _ptype(name: str) -> str:
 def make(answers: Mapping[str, str] | None = None) -> tuple[Inspectors, ScriptedEvaluator]:
     source = CSourceIndex(SOURCE)
     evaluator = ScriptedEvaluator(answers)
-    ins = build_inspectors(
+    ins = inspectors_with_crawler(
         Settings(workspace_root=Path("/nonexistent")),
         source,
         ScopeFilter(source),

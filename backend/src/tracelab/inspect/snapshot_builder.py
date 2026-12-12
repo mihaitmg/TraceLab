@@ -75,8 +75,8 @@ def build_inspectors(
     evaluator: Evaluator,
     types: TypeResolver,
     *,
+    extension: StructCrawler,
     mode: TraceMode = "into",
-    extension: StructCrawler | None = None,
     journal: JournalSource | None = None,
     lines: Callable[[int], int | None] = no_line,
 ) -> Inspectors:

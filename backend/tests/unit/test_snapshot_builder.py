@@ -32,9 +32,10 @@ from tracelab.inspect.leak_evidence import StopEvidence
 from tracelab.inspect.snapshot_builder import (
     SnapshotBuilder,
     _surviving_level,
-    build_inspectors,
     merge_leaked_cards,
 )
+
+from .crawl_fakes import inspectors_with_crawler
 
 SOURCE = """\
 #include <stdlib.h>
@@ -103,7 +104,7 @@ def _builder(
 ) -> tuple[SnapshotBuilder, FakeEvaluator]:
     source = CSourceIndex(SOURCE)
     evaluator = FakeEvaluator()
-    ins = build_inspectors(
+    ins = inspectors_with_crawler(
         Settings(workspace_root=Path("/nonexistent")),
         source,
         ScopeFilter(source),

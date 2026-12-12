@@ -76,15 +76,12 @@ def run_trace(
         session = GdbSession(
             compiled.binary_path, settings, stdin_path=stdin_path, cancel_event=cancel_event
         )
-        scopes = ScopeFilter(
-            source, DwarfSymbolLines(session, extension_reads=settings.gdb_extension_reads)
-        )
+        scopes = ScopeFilter(source, DwarfSymbolLines(session))
         frames = FrameInspector(
             session,
             source,
             scopes,
             SOURCE_NAME,
-            extension_reads=settings.gdb_extension_reads,
             max_frames=settings.max_stack_frames,
         )
         stepper = Stepper(

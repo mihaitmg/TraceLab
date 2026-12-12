@@ -15,7 +15,8 @@ from tracelab.contracts.snapshot import AllocationSite
 from tracelab.dwarf.type_resolver import TypeResolver
 from tracelab.gdb.frames import FrameSnapshot, FrameVar
 from tracelab.inspect.exactness_gate import ExactnessGate
-from tracelab.inspect.snapshot_builder import build_inspectors
+
+from .crawl_fakes import inspectors_with_crawler
 
 SOURCE = """\
 #define _GNU_SOURCE
@@ -103,7 +104,7 @@ def _gate(
     mode: TraceMode = "into", source: str = SOURCE, evaluator: FakeEvaluator | None = None
 ) -> ExactnessGate:
     index = CSourceIndex(source)
-    ins = build_inspectors(
+    ins = inspectors_with_crawler(
         Settings(workspace_root=Path("/nonexistent")),
         index,
         ScopeFilter(index),

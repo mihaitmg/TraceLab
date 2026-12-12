@@ -1,10 +1,9 @@
 """Struct values for one pointer crawl, field by field as GDB formats them.
 
-With the in-GDB extension, the first read of a wave's seeds fetches their whole struct
-closure in one ``-tracelab-crawl``; later waves are served from that closure and only
-addresses it did not reach (another type, a table slot, a truncated walk) cost another
-call. Without it, each wave dereferences its structs in one batched MI round trip.
-Either way a block reads as ``{member: text}``, or ``{}`` when it cannot be read.
+The first read of a wave's seeds fetches their whole struct closure inside GDB in one
+``-tracelab-crawl``; later waves are served from that closure, and only addresses it
+did not reach (another type, a table slot, a truncated walk) cost another call. A block
+reads as ``{member: text}``, or ``{}`` when it cannot be read.
 """
 
 from __future__ import annotations
@@ -12,7 +11,6 @@ from __future__ import annotations
 from collections.abc import Sequence
 
 from tracelab.gdb.extension import CrawlRoot
-from tracelab.gdb.mi_values import parse_gdb_struct_body
 from tracelab.heap.address_space import MIN_DATA_ADDRESS
 from tracelab.inspect.context import Inspectors, StructCrawler
 from tracelab.inspect.crawl_state import WorkItem
@@ -29,14 +27,11 @@ class StructReads:
 
     def read(self, items: Sequence[WorkItem], room: int) -> dict[str, Fields]:
         """``{address: fields}`` for every ``(address, struct type, owner)`` in ``items``."""
-        extension = self.ins.extension
-        if extension is None:
-            return self._read_mi(items)
         types = self.ins.types
         keys = {addr: (int(addr, 16), types.struct_name(stype)) for addr, stype, _ in items}
         missing = [CrawlRoot(*key) for key in keys.values() if key not in self._closure]
         if missing:
-            self._fetch(extension, missing, max(room, len(missing)))
+            self._fetch(self.ins.extension, missing, max(room, len(missing)))
         return {addr: self._closure.get(key, {}) for addr, key in keys.items()}
 
     def _fetch(self, extension: StructCrawler, roots: list[CrawlRoot], max_nodes: int) -> None:
@@ -48,13 +43,3 @@ class StructReads:
             key = (block.address, self.ins.types.struct_name(block.struct_type))
             if key not in self._closure:
                 self._closure[key] = block.fields or {}
-
-    def _read_mi(self, items: Sequence[WorkItem]) -> dict[str, Fields]:
-        types = self.ins.types
-        exprs = {addr: types.deref_expr(stype, addr) for addr, stype, _ in items}
-        values = self.ins.evaluator.evaluate_many(exprs.values())
-        out: dict[str, Fields] = {}
-        for addr, expr in exprs.items():
-            raw = values.get(expr)
-            out[addr] = parse_gdb_struct_body(raw) if raw else {}
-        return out
