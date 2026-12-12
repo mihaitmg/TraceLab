@@ -23,6 +23,11 @@ export interface WorkspaceState extends WorkspaceContent {
   breakpoints: SourceLocation[];
   /** Record only part of the run (sent with every trace request); null: the whole run. */
   window: RecordingWindow | null;
+  /**
+   * Bumped when the window is replaced outright (set, cleared, or reset by a preset or an
+   * import), not when an edit moves its lines; an unsaved window draft is stale past it.
+   */
+  windowRevision: number;
   setWindow: (window: RecordingWindow | null) => void;
   /** Move the window's lines after an editor edit (see `remapLines`). */
   remapWindow: (edits: readonly LineEdit[], maxColumn: (line: number) => number) => void;
@@ -47,8 +52,9 @@ export const workspaceStore = createStore<WorkspaceState>()(
       sourceName: DEFAULT_SOURCE_NAME,
       breakpoints: [],
       window: null,
+      windowRevision: 0,
       setWindow: (window) => {
-        set({ window });
+        set((s) => ({ window, windowRevision: s.windowRevision + 1 }));
       },
       remapWindow: (edits, maxColumn) => {
         set((s) => (s.window === null ? s : { window: remapWindow(s.window, edits, maxColumn) }));
@@ -65,10 +71,10 @@ export const workspaceStore = createStore<WorkspaceState>()(
       },
       loadPreset: (id) => {
         const preset = findPreset(id);
-        if (preset) set({ code: preset.code, stdin: preset.stdin ?? "", presetId: preset.id, breakpoints: [], window: null });
+        if (preset) set((s) => ({ code: preset.code, stdin: preset.stdin ?? "", presetId: preset.id, breakpoints: [], window: null, windowRevision: s.windowRevision + 1 }));
       },
       replaceWorkspace: ({ code, stdin, presetId, sourceName }) => {
-        set({ code, stdin, presetId, sourceName, breakpoints: [], window: null });
+        set((s) => ({ code, stdin, presetId, sourceName, breakpoints: [], window: null, windowRevision: s.windowRevision + 1 }));
       },
       toggleBreakpoint: (loc) => {
         set((s) => ({ breakpoints: toggleLocation(s.breakpoints, loc) }));

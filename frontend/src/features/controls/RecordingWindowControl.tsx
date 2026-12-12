@@ -1,8 +1,10 @@
 /**
  * The *Window* button: record only part of the run. Its popover sets a start and a stop
  * bound (a line and which hit of it), each from typed numbers or the editor's caret line;
- * the backend runs natively up to the start and after the stop. In the static demo the
- * control is disabled: the examples were recorded whole.
+ * the backend runs natively up to the start and after the stop. An unsaved draft survives
+ * the popover closing (a click in the editor moves the caret) until Apply, Clear, or the
+ * workspace replaces the window. In the static demo the control is disabled: the examples
+ * were recorded whole.
  */
 import { Crosshair, Scissors } from "lucide-react";
 import { useId, useRef, useState } from "react";
@@ -30,6 +32,7 @@ export function RecordingWindowControl({
   disabled?: boolean;
 }) {
   const recordingWindow = useWorkspace((s) => s.window);
+  const windowRevision = useWorkspace((s) => s.windowRevision);
   const lineCount = useWorkspace((s) => s.code.split("\n").length);
   const caret = useEditorRequests((s) => s.cursor);
   const [open, setOpen] = useState(false);
@@ -39,6 +42,8 @@ export function RecordingWindowControl({
     stopLine: "",
     stopHit: "",
   });
+  // The window revision the draft was seeded from; null until first opened.
+  const [seededFrom, setSeededFrom] = useState<number | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const id = useId();
@@ -49,6 +54,9 @@ export function RecordingWindowControl({
   });
 
   const openPopover = () => {
+    setProblem(null);
+    setOpen(true);
+    if (seededFrom === windowRevision) return;
     const start = recordingWindow?.start ?? null;
     const stop = recordingWindow?.stop ?? null;
     setFields({
@@ -57,8 +65,7 @@ export function RecordingWindowControl({
       stopLine: stop ? String(stop.line) : "",
       stopHit: stop ? String(stop.hit ?? 1) : "",
     });
-    setProblem(null);
-    setOpen(true);
+    setSeededFrom(windowRevision);
   };
 
   const apply = () => {
