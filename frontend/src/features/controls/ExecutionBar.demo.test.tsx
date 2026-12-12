@@ -27,6 +27,7 @@ function loadReplay() {
         stdin: null,
         presetId: PRESET,
         traceMode: "into",
+        window: null,
         status: "completed",
         frames: [snapshot(0), snapshot(1), snapshot(2)],
         terminal: completed(3),

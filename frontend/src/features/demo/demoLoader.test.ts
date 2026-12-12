@@ -26,6 +26,7 @@ function recordingOf(id: string, steps: number): TraceRecording {
     stdin: null,
     presetId: id,
     traceMode: "into",
+    window: null,
     status: "completed",
     frames: Array.from({ length: steps }, (_, i) => snapshot(i)),
     terminal: completed(steps),

@@ -31,6 +31,7 @@ describe("StatusPill in the static demo", () => {
       stdin: null,
       presetId: null,
       traceMode: "into",
+      window: null,
       status: "completed",
       frames: [snapshot(0), snapshot(1), snapshot(2)],
       terminal: completed(3),

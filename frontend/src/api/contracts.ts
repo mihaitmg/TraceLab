@@ -32,6 +32,10 @@ import type {
   TraceEventMessage,
   TraceStartRequest,
   ValueOrigin,
+  RecordingWindow,
+  WindowBound,
+  WindowOpening,
+  WindowOutcome,
 } from "./contracts.gen";
 
 export type {
@@ -64,6 +68,10 @@ export type {
   TraceEventMessage,
   TraceStartRequest,
   ValueOrigin,
+  RecordingWindow,
+  WindowBound,
+  WindowOpening,
+  WindowOutcome,
 };
 
 export type TraceMode = NonNullable<TraceStartRequest["trace_mode"]>;
@@ -72,7 +80,7 @@ export type ArrayElement = ArraySnapshot["elements"][number];
 export type TerminalEvent = CompletedEvent | ErrorEvent | CompileErrorEvent;
 
 /** The wire schema version this frontend was built against (backend `SCHEMA_VERSION`). */
-export const SCHEMA_VERSION = 5;
+export const SCHEMA_VERSION = 6;
 /** `error_type` of the error event synthesized when a snapshot has another schema version. */
 export const SCHEMA_MISMATCH = "SchemaMismatch";
 

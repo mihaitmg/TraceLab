@@ -4,17 +4,18 @@ import { completed } from "../test/builders";
 import { safetyFrame } from "../test/safetyFixtures";
 import { buildRecording, LEGACY_SCHEMA_VERSIONS, MAX_RECORDING_BYTES, parseRecording, RecordingError, recordingFileName, serializeRecording, upgradeFrame } from "./recording";
 
-// Real recorded wire-v4 snapshots, upgraded to the current schema the way an import does.
-const v4Frame = (name: Parameters<typeof safetyFrame>[0]) => upgradeFrame(structuredClone(safetyFrame(name)) as unknown as Record<string, unknown>);
-const first = v4Frame("uaf_before_free");
-const second = v4Frame("uaf_after_free");
-const frames: ExecutionSnapshot[] = [first, second, v4Frame("uaf_read")];
+// Real recorded wire-v5 snapshots, upgraded to the current schema the way an import does.
+const v5Frame = (name: Parameters<typeof safetyFrame>[0]) => upgradeFrame(structuredClone(safetyFrame(name)) as unknown as Record<string, unknown>);
+const first = v5Frame("uaf_before_free");
+const second = v5Frame("uaf_after_free");
+const frames: ExecutionSnapshot[] = [first, second, v5Frame("uaf_read")];
 
 const rec = buildRecording({
   sources: [{ name: "main.c", code: "int main(){}" }],
   stdin: null,
   presetId: "quicksort",
   traceMode: "into",
+  window: null,
   status: "completed",
   frames,
   terminal: completed(3),
@@ -30,7 +31,7 @@ describe("recording format v1", () => {
     expect(rec).toMatchObject({
       format: "tracelab.recording",
       version: 1,
-      schema_version: 5,
+      schema_version: 6,
       created_at: "2026-12-06T09:05:03.000Z",
       preset_id: "quicksort",
       trace_mode: "into",
@@ -40,7 +41,7 @@ describe("recording format v1", () => {
   });
 
   it("keeps the envelope fields in the documented order", () => {
-    expect(Object.keys(rec)).toEqual(["format", "version", "schema_version", "created_at", "sources", "stdin", "preset_id", "trace_mode", "status", "frames", "terminal"]);
+    expect(Object.keys(rec)).toEqual(["format", "version", "schema_version", "created_at", "sources", "stdin", "preset_id", "trace_mode", "window", "status", "frames", "terminal"]);
   });
 
   it("round-trips through JSON", () => {
@@ -63,7 +64,7 @@ describe("recording format v1", () => {
     [JSON.stringify({ ...rec, version: 2 }), "This recording uses format version 2; this TraceLab reads version 1. Update TraceLab to open it."],
     [JSON.stringify({ ...rec, version: 0 }), "This file is not a TraceLab recording."],
     [JSON.stringify({ ...rec, version: "1" }), "This file is not a TraceLab recording."],
-    [JSON.stringify({ ...rec, schema_version: 3 }), "This recording was made with wire schema v3; this TraceLab reads v5. Re-record it from its source."],
+    [JSON.stringify({ ...rec, schema_version: 3 }), "This recording was made with wire schema v3; this TraceLab reads v6. Re-record it from its source."],
     [JSON.stringify({ ...rec, frames: [] }), "This recording has no steps."],
     [JSON.stringify({ ...rec, frames: {} }), "This recording is malformed (frames)."],
     [JSON.stringify({ ...rec, frames: [first, null] }), "Step 2 of this recording is malformed (frame)."],
@@ -87,15 +88,15 @@ describe("recording format v1", () => {
     expect(() => parseRecording(text)).toThrow(new RecordingError(message));
   });
 
-  it("rejects schema 3 and 6 with the existing messages", () => {
-    expect(() => parseRecording(JSON.stringify({ ...rec, schema_version: 3 }))).toThrow("This recording was made with wire schema v3; this TraceLab reads v5. Re-record it from its source.");
-    expect(() => parseRecording(JSON.stringify({ ...rec, schema_version: 6 }))).toThrow("This recording was made with wire schema v6; this TraceLab reads v5. Re-record it from its source.");
+  it("rejects schema 3 and 7 with the existing messages", () => {
+    expect(() => parseRecording(JSON.stringify({ ...rec, schema_version: 3 }))).toThrow("This recording was made with wire schema v3; this TraceLab reads v6. Re-record it from its source.");
+    expect(() => parseRecording(JSON.stringify({ ...rec, schema_version: 7 }))).toThrow("This recording was made with wire schema v7; this TraceLab reads v6. Re-record it from its source.");
   });
 
-  it("round-trips a v5 recording unchanged", () => {
+  it("round-trips a v6 recording unchanged", () => {
     const parsed = parseRecording(serializeRecording(rec));
     expect(parsed).toEqual(rec);
-    expect(parsed.frames[0]?.heap).toBeNull();
+    expect(parsed.frames[0]?.heap).toMatchObject({ lost_before_window_bytes: 0, lost_before_window_blocks: 0 });
   });
 
   it("names the faulty field when heap is not an object or null", () => {
@@ -105,7 +106,7 @@ describe("recording format v1", () => {
   });
 
   it("upgrades a v4 recording", () => {
-    expect(LEGACY_SCHEMA_VERSIONS).toEqual([4]);
+    expect(LEGACY_SCHEMA_VERSIONS).toEqual([4, 5]);
     const v4 = (frame: ExecutionSnapshot) => {
       const copy = structuredClone(frame) as unknown as Record<string, unknown>;
       delete copy.heap;
@@ -121,13 +122,48 @@ describe("recording format v1", () => {
     frame.memory_warnings = [{ kind: "out_of_bounds", access: "write", line: 4, function: "main", expression: "a[9]", pointer: "a", address: null, freed_via: null, index: 9, length: 4, target: null }];
     const terminal = { event: "completed", total_steps: 1, exit_code: 0, signal: null, stdout_delta: null };
     const parsed = parseRecording(JSON.stringify({ ...rec, schema_version: 4, frames: [frame], terminal }));
-    expect(parsed.schema_version).toBe(5);
+    expect(parsed.schema_version).toBe(6);
     const out = parsed.frames[0];
-    expect(out?.schema_version).toBe(5);
+    expect(out?.schema_version).toBe(6);
     expect(out?.heap).toBeNull();
+    expect(out?.window).toBeNull();
     expect(out?.graph.nodes[0]).toMatchObject({ allocation: null, leak: null });
     expect(out?.memory_warnings[0]).toMatchObject({ allocation: null, leak_kind: null, last_reachable_step: null, kind: "out_of_bounds" });
-    expect(parsed.terminal).toMatchObject({ event: "completed", heap_exit: null });
+    expect(parsed.terminal).toMatchObject({ event: "completed", heap_exit: null, window: null });
+  });
+
+  it("upgrades a v5 recording", () => {
+    const v5 = (frame: ExecutionSnapshot) => {
+      const copy = structuredClone(frame) as unknown as Record<string, unknown>;
+      delete copy.window;
+      copy.schema_version = 5;
+      copy.heap = { live_bytes: 8, live_blocks: 1, total_allocated_bytes: 8, total_allocs: 1, total_freed_bytes: 0, total_frees: 0, leaked_bytes: 0, leaked_blocks: 0, peak_bytes: 8, untracked_blocks: 0, leak_check: "complete" };
+      return copy;
+    };
+    const terminal = { event: "completed", total_steps: 1, exit_code: 0, signal: null, stdout_delta: null, heap_exit: null };
+    const envelope: Record<string, unknown> = { ...rec, schema_version: 5, frames: [v5(first), { ...v5(second), heap: null }], terminal };
+    delete envelope.window;
+    const parsed = parseRecording(JSON.stringify(envelope));
+    expect(parsed.schema_version).toBe(6);
+    expect(parsed.window).toBeNull();
+    expect(parsed.frames.map((f) => f.window)).toEqual([null, null]);
+    expect(parsed.frames.map((f) => f.schema_version)).toEqual([6, 6]);
+    expect(parsed.frames[0]?.heap).toMatchObject({ live_bytes: 8, lost_before_window_bytes: 0, lost_before_window_blocks: 0 });
+    expect(parsed.frames[1]?.heap).toBeNull();
+    expect(parsed.terminal).toMatchObject({ event: "completed", window: null });
+  });
+
+  it("round-trips the recording window of a v6 recording", () => {
+    const window = { start: { line: 42, hit: 3 }, stop: { line: 80, hit: 1 } };
+    const withWindow = { ...rec, window };
+    expect(parseRecording(serializeRecording(withWindow)).window).toEqual(window);
+    const missing: Record<string, unknown> = { ...rec };
+    delete missing.window;
+    expect(parseRecording(JSON.stringify(missing)).window).toBeNull();
+  });
+
+  it.each([{}, { start: { line: 0 } }, { stop: { line: 3, hit: 0 } }, "L42", { start: null, stop: null }])("refuses a malformed recording window %#", (window) => {
+    expect(() => parseRecording(JSON.stringify({ ...rec, window }))).toThrow("This recording is malformed (window).");
   });
 
   it("refuses oversized text before parsing", () => {

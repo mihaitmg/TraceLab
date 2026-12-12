@@ -8,6 +8,7 @@ const recording = buildRecording({
   stdin: null,
   presetId: "avl-rotations",
   traceMode: "into",
+  window: null,
   status: "completed",
   frames: [snapshot(0), snapshot(1)],
   terminal: completed(2),

@@ -3,7 +3,7 @@ import type { ArraySnapshot, CompletedEvent, ExecutionSnapshot } from "../api/co
 export function snapshot(step: number, overrides: Partial<ExecutionSnapshot> = {}): ExecutionSnapshot {
   return {
     event: "snapshot",
-    schema_version: 5,
+    schema_version: 6,
     step,
     line: step + 1,
     source_file: "main.c",
@@ -15,6 +15,7 @@ export function snapshot(step: number, overrides: Partial<ExecutionSnapshot> = {
     value_origins: {},
     memory_warnings: [],
     stdout_delta: null,
+    window: null,
     status: "running",
     heap: {
       live_bytes: 0,
@@ -28,6 +29,8 @@ export function snapshot(step: number, overrides: Partial<ExecutionSnapshot> = {
       peak_bytes: 0,
       untracked_blocks: 0,
       leak_check: "complete",
+      lost_before_window_bytes: 0,
+      lost_before_window_blocks: 0,
     },
     ...overrides,
   };
@@ -45,7 +48,7 @@ export function withoutCallerFields(frame: ExecutionSnapshot): ExecutionSnapshot
 }
 
 export function completed(totalSteps: number, overrides: Partial<CompletedEvent> = {}): CompletedEvent {
-  return { event: "completed", total_steps: totalSteps, exit_code: 0, signal: null, stdout_delta: null, heap_exit: null, ...overrides };
+  return { event: "completed", total_steps: totalSteps, exit_code: 0, signal: null, stdout_delta: null, heap_exit: null, window: null, ...overrides };
 }
 
 /** Frames with the given call depths (`main` at depth 1). */

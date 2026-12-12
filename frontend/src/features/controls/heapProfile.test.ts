@@ -15,6 +15,8 @@ function stats(live: number, leaked = 0): HeapStats {
     peak_bytes: live,
     untracked_blocks: 0,
     leak_check: "complete",
+    lost_before_window_bytes: 0,
+    lost_before_window_blocks: 0,
   };
 }
 

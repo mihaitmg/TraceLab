@@ -9,13 +9,13 @@
  * keys are dropped, so additive fields need no version bump; a truncated file is invalid
  * JSON, never a shorter trace.
  */
-import { type ExecutionSnapshot, SCHEMA_VERSION, type TerminalEvent, type TraceMode } from "./contracts";
+import { type ExecutionSnapshot, type RecordingWindow, SCHEMA_VERSION, type TerminalEvent, type TraceMode } from "./contracts";
 
 export const RECORDING_FORMAT = "tracelab.recording";
 export const RECORDING_VERSION = 1;
 export const MAX_RECORDING_BYTES = 64 * 1024 * 1024;
 /** Older wire schemas a recording may carry; `upgradeFrame` brings their frames to the current one. */
-export const LEGACY_SCHEMA_VERSIONS = [4] as const;
+export const LEGACY_SCHEMA_VERSIONS = [4, 5] as const;
 
 export type RecordingStatus = "completed" | "failed" | "cancelled";
 
@@ -33,6 +33,8 @@ export interface TraceRecording {
   stdin: string | null;
   preset_id: string | null;
   trace_mode: TraceMode;
+  /** The recording window of the request that produced it (so *Rerun* repeats it). */
+  window: RecordingWindow | null;
   status: RecordingStatus;
   frames: ExecutionSnapshot[];
   terminal: TerminalEvent | null;
@@ -51,6 +53,7 @@ export function buildRecording(input: {
   stdin: string | null;
   presetId: string | null;
   traceMode: TraceMode;
+  window: RecordingWindow | null;
   status: RecordingStatus;
   frames: readonly ExecutionSnapshot[];
   terminal: TerminalEvent | null;
@@ -65,6 +68,7 @@ export function buildRecording(input: {
     stdin: input.stdin,
     preset_id: input.presetId,
     trace_mode: input.traceMode,
+    window: input.window,
     status: input.status,
     frames: [...input.frames],
     terminal: input.terminal,
@@ -99,6 +103,8 @@ export function parseRecording(text: string): TraceRecording {
   }
 
   const { created_at, sources, stdin, preset_id, trace_mode, status, frames, terminal } = payload;
+  const recordingWindow = payload.window ?? null; // added with wire schema v6: absent before
+  if (!(recordingWindow === null || isWindow(recordingWindow))) throw malformed("window");
   if (typeof created_at !== "string") throw malformed("created_at");
   if (!isSourceList(sources)) throw malformed("sources");
   if (!isNullableString(stdin)) throw malformed("stdin");
@@ -115,7 +121,7 @@ export function parseRecording(text: string): TraceRecording {
     upgraded.push(current);
   }
   if (!(terminal === null || (isRecord(terminal) && isKey(TERMINAL_EVENTS, terminal.event)))) throw malformed("terminal");
-  const upgradedTerminal = isLegacySchema(schema) && isRecord(terminal) && terminal.event === "completed" ? { heap_exit: null, ...terminal } : terminal;
+  const upgradedTerminal = isLegacySchema(schema) && isRecord(terminal) && terminal.event === "completed" ? { heap_exit: null, window: null, ...terminal } : terminal;
 
   return {
     format: RECORDING_FORMAT,
@@ -126,6 +132,7 @@ export function parseRecording(text: string): TraceRecording {
     stdin,
     preset_id,
     trace_mode,
+    window: recordingWindow,
     status,
     // Shapes checked above; frames stay verbatim, as the live trace would hold them.
     frames: upgraded as ExecutionSnapshot[],
@@ -141,15 +148,27 @@ function isAcceptedSchema(schema: unknown): boolean {
   return schema === SCHEMA_VERSION || isLegacySchema(schema);
 }
 
-/**
- * Bring a frame of a legacy wire schema to the current one: heap accounting and the leak
- * fields did not exist, so they read as "not recorded" (`null`). Parts that are not the
- * expected shape are left alone for `frameFault` to name.
- */
+/** Bring a frame of any legacy wire schema to the current one, one version at a time. */
 export function upgradeFrame(frame: Record<string, unknown>): ExecutionSnapshot {
+  const v5 = frame.schema_version === 4 ? upgradeV4toV5(frame) : frame;
+  return upgradeV5toV6(v5) as unknown as ExecutionSnapshot;
+}
+
+/**
+ * v4 -> v5: heap accounting and the leak fields did not exist, so they read as "not
+ * recorded" (`null`). Parts that are not the expected shape are left alone for
+ * `frameFault` to name.
+ */
+export function upgradeV4toV5(frame: Record<string, unknown>): Record<string, unknown> {
   const graph = isRecord(frame.graph) ? { ...frame.graph, nodes: isList(frame.graph.nodes) ? frame.graph.nodes.map(upgradeNode) : frame.graph.nodes } : frame.graph;
   const warnings = isList(frame.memory_warnings) ? frame.memory_warnings.map(upgradeWarning) : frame.memory_warnings;
-  return { ...frame, schema_version: SCHEMA_VERSION, graph, memory_warnings: warnings, heap: null } as unknown as ExecutionSnapshot;
+  return { ...frame, schema_version: 5, graph, memory_warnings: warnings, heap: null };
+}
+
+/** v5 -> v6: no recording window, and nothing was lost before one. */
+export function upgradeV5toV6(frame: Record<string, unknown>): Record<string, unknown> {
+  const heap = isRecord(frame.heap) ? { lost_before_window_bytes: 0, lost_before_window_blocks: 0, ...frame.heap } : frame.heap;
+  return { ...frame, schema_version: 6, heap, window: null };
 }
 
 function upgradeNode(node: unknown): unknown {
@@ -178,6 +197,7 @@ function frameFault(frame: unknown): string | null {
   if (frame.event !== "snapshot") return "event";
   if (frame.schema_version !== SCHEMA_VERSION) return "schema_version";
   if (!(frame.heap === null || isRecord(frame.heap))) return "heap";
+  if (!(frame.window === null || isRecord(frame.window))) return "window";
   if (!isInteger(frame.step)) return "step";
   if (!isInteger(frame.line) || frame.line < 0) return "line";
   if (typeof frame.source_file !== "string") return "source_file";
@@ -209,6 +229,14 @@ function stackFramesFault(stack: unknown): string | null {
     if (!isRecord(caller.hazards)) return `${path}.hazards`;
   }
   return null;
+}
+
+function isWindowBound(value: unknown): boolean {
+  return value === null || value === undefined || (isRecord(value) && isInteger(value.line) && value.line >= 1 && (value.hit === undefined || (isInteger(value.hit) && value.hit >= 1)));
+}
+
+function isWindow(value: unknown): value is RecordingWindow {
+  return isRecord(value) && isWindowBound(value.start) && isWindowBound(value.stop) && (isRecord(value.start) || isRecord(value.stop));
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
