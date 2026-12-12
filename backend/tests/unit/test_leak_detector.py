@@ -393,6 +393,35 @@ def test_provisional_roots_keep_a_block_alive_without_proving_it_reachable() -> 
     assert report.stats.lost_before_window_blocks == 1
 
 
+def test_a_provisional_root_never_hides_an_in_window_block_at_a_reused_address() -> None:
+    h = Harness()
+    h.track(A, step=2)  # the pre-window block at A was freed; this one is the window's own
+    h.stop(2, func="make", stack=("main", "make"), provisional=[A], variables=[ptr("p", A)])
+    report = h.stop(3, line=20, func="make", stack=("main", "make"), provisional=[A])
+    assert [(w.line, w.address) for w in report.warnings] == [(QUIET, hex(A))]
+    assert report.stats.lost_before_window_blocks == 0
+
+
+def test_a_provisional_root_stops_covering_a_block_once_a_real_root_proved_it() -> None:
+    h = Harness()
+    h.track(A, step=0)
+    inner = ("main", "make")
+    h.stop(
+        3,
+        func="make",
+        stack=inner,
+        variables=[ptr("chain", A, func="make")],
+        decoded={A: DecodedBlock([1], True)},
+        holders={A: "chain"},
+        provisional=[A],
+    )
+    assert h.block(A).last_reachable_step == 3
+    report = h.stop(4, line=20, func="make", stack=inner, provisional=[A])
+    # Dropped by the line the previous stop showed, as for any block of the window.
+    assert [(w.line, w.address) for w in report.warnings] == [(QUIET, hex(A))]
+    assert report.stats.lost_before_window_blocks == 0
+
+
 def test_leak_after_return_is_attributed_to_caller_call_site() -> None:
     h = Harness()
     h.track(A)

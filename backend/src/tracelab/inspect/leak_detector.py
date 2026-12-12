@@ -172,7 +172,9 @@ class LeakDetector:
         evidence = collect_evidence(stop, self.ins, index, self._type_sizes)
         if evidence.hidden_stack_pointer:
             return "inconclusive", [], []
-        provisional = stop.provisional
+        # Only a block still allocated before the window and never proven reachable in it:
+        # not the window's own block at a reused address, nor one a real root proved.
+        provisional = [s for s in stop.provisional if s in live and before_window(live[s])]
         contents = self._contents(evidence, live)
         first = reach(index, [*evidence.roots, *provisional], contents)
         if first.reached >= live.keys():

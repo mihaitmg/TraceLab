@@ -298,7 +298,9 @@ class SnapshotBuilder:
         below ``main`` are suspended mid-line, so a pre-window block may sit in their
         temporaries only (``both(strdup(x), make(y))``): every block alive now stays a
         provisional root until a stop returns to ``main``: kept alive, never proven
-        reachable that way (see :func:`~tracelab.heap.lifecycle.before_window`).
+        reachable that way. A block a real root proves, or a later block at its address,
+        is judged like any block of the window (see
+        :func:`~tracelab.heap.lifecycle.before_window`).
         """
         self.allocations.apply(frame, 0, None)
         self.allocations.allocated = ()  # pre-window blocks are covered below
