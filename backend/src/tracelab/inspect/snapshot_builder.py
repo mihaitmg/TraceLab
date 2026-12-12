@@ -312,11 +312,15 @@ class SnapshotBuilder:
         """Pointers may now live where no scan reads: no leak verdict from now on."""
         self.ins.heap.hide_roots(reason)
 
-    def exit_report(self, step: int) -> HeapExitReport | None:
+    def exit_report(self, step: int, *, after_tail: bool = False) -> HeapExitReport | None:
         """The heap report of the blocks alive when ``main`` returned (``None``: unknown).
 
         The journal is drained first: frees on the last lines stepped are only seen now.
+        ``after_tail``: the program ran natively past the last stop (a recording window's
+        stop), so nothing that stop decoded is reused.
         """
+        if after_tail:
+            self.leaks.forget_last_stop()
         self.allocations.drain(step)
         return self.leaks.exit_report()
 

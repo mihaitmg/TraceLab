@@ -387,6 +387,12 @@ class LeakDetector:
         return verdicts
 
     # ------------------------------------------------------------------ end of trace
+    def forget_last_stop(self) -> None:
+        """The program ran natively since the last stop: its decoded words are stale, so
+        the exit report reads every live block afresh."""
+        self._last = None
+        self._cache.invalidate_all()
+
     def exit_report(self) -> HeapExitReport | None:
         """Categorise the tracked blocks alive when ``main`` returned (``None``: inexact
         ledger or hidden roots).
