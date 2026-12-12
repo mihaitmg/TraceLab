@@ -31,6 +31,8 @@ def test_schema_exposes_every_wire_contract() -> None:
         "traceStart",
         "auditRequest",
         "auditResponse",
+        "profileRequest",
+        "profileResponse",
         "health",
     }
     defs = schema["$defs"]
@@ -43,6 +45,8 @@ def test_schema_exposes_every_wire_contract() -> None:
         "ArraySnapshot",
         "AuditResponse",
         "ValgrindDiagnostic",
+        "ProfileResponse",
+        "CacheGeometry",
     ):
         assert name in defs
     union = defs["TraceEventMessage"]

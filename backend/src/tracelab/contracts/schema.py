@@ -15,7 +15,13 @@ from pydantic import BaseModel, Field, RootModel
 from pydantic.json_schema import JsonSchemaMode, models_json_schema
 
 from tracelab.contracts.audit import AuditResponse
-from tracelab.contracts.protocol import AuditRequest, HealthResponse, TraceStartRequest
+from tracelab.contracts.profile import ProfileResponse
+from tracelab.contracts.protocol import (
+    AuditRequest,
+    HealthResponse,
+    ProfileRequest,
+    TraceStartRequest,
+)
 from tracelab.contracts.snapshot import SCHEMA_VERSION, TraceEvent
 
 SCHEMA_ID = "https://tracelab.dev/schemas/contracts.json"
@@ -30,6 +36,8 @@ _EXPORTS: tuple[tuple[str, type[BaseModel], JsonSchemaMode], ...] = (
     ("traceStart", TraceStartRequest, "validation"),
     ("auditRequest", AuditRequest, "validation"),
     ("auditResponse", AuditResponse, "serialization"),
+    ("profileRequest", ProfileRequest, "validation"),
+    ("profileResponse", ProfileResponse, "serialization"),
     ("health", HealthResponse, "serialization"),
 )
 

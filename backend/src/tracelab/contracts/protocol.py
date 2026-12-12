@@ -1,4 +1,4 @@
-"""Client -> server request models for the trace WebSocket and audit endpoint."""
+"""Client -> server request models for the trace WebSocket, audit and profile endpoints."""
 
 from __future__ import annotations
 
@@ -49,6 +49,13 @@ class TraceStartRequest(WireModel):
 class AuditRequest(WireModel):
     code: str = Field(max_length=MAX_SOURCE_BYTES)
     stdin: str | None = Field(default=None, max_length=MAX_STDIN_BYTES)
+
+
+class ProfileRequest(WireModel):
+    code: str = Field(max_length=MAX_SOURCE_BYTES)
+    stdin: str | None = Field(default=None, max_length=MAX_STDIN_BYTES)
+    simulate_cache: bool = Field(default=False, strict=True)
+    """Also simulate a fixed-geometry cache (slower; adds the miss counters)."""
 
 
 class HealthResponse(WireModel):
