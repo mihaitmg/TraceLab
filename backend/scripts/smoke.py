@@ -4,9 +4,10 @@ Checks the health probe, the bundled frontend (index.html and every asset it
 loads), a full WebSocket trace of the 24-node AVL fixture, deterministic heap
 addresses across runs (GDB's ASLR switch works under the seccomp profile), a live
 leak on its exact line with the exit heap report, a Memcheck audit (aux stacks and
-allocation sites), and, when a compose file is given,
-the prebuilt allocator journal shim, the container hardening and that no
-gdb/valgrind processes outlive their sessions.
+allocation sites), recording windows (a leak trace and a fast-forward past many journal
+laps), and, when a compose file is given, the prebuilt allocator journal shim, the GDB
+extension (handshake, read-only to the service user, embedded auto-load scripts never
+run), the container hardening and that no gdb/valgrind processes outlive their sessions.
 
 Usage: python scripts/smoke.py [--url http://127.0.0.1:8080] [--compose-file FILE]
 (``SMOKE_URL`` / ``SMOKE_COMPOSE_FILE`` work too.)
@@ -60,12 +61,20 @@ def http_get(url: str) -> tuple[str, bytes]:
         return response.headers.get_content_type(), response.read()
 
 
-def trace(base: str, fixture: str) -> list[dict[str, Any]]:
+def line_of(fixture: str, text: str) -> int:
+    lines = (FIXTURES / fixture).read_text().splitlines()
+    return next(n for n, line in enumerate(lines, start=1) if text in line)
+
+
+def trace(base: str, fixture: str, window: dict[str, Any] | None = None) -> list[dict[str, Any]]:
     ws_url = base.replace("http", "ws", 1) + "/ws/trace"
     code = (FIXTURES / fixture).read_text()
+    request: dict[str, Any] = {"action": "start", "code": code}
+    if window is not None:
+        request["window"] = window
     messages: list[dict[str, Any]] = []
     with connect(ws_url, max_size=None, open_timeout=10) as ws:
-        ws.send(json.dumps({"action": "start", "code": code}))
+        ws.send(json.dumps(request))
         for raw in ws:
             messages.append(json.loads(raw))
     check(bool(messages), f"{fixture}: no messages")
@@ -73,9 +82,12 @@ def trace(base: str, fixture: str) -> list[dict[str, Any]]:
     return messages
 
 
-def compose(compose_file: str, *args: str) -> subprocess.CompletedProcess[str]:
+def compose(
+    compose_file: str, *args: str, stdin: str | None = None
+) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         ["docker", "compose", "-f", compose_file, *args],
+        input=stdin,
         capture_output=True,
         text=True,
         timeout=60,
@@ -158,6 +170,49 @@ def step_journal_trace(base: str) -> None:
     print(f"ok  allocator journal: {tracked} tracked blocks, {kept} held by libc at exit")
 
 
+def step_window_trace(base: str) -> None:
+    """A recording window fast-forwards to its start, keeps the leak on its exact line and
+    runs the tail natively to the same exit report."""
+    fixture = "leak_and_uaf.c"
+    start = line_of(fixture, "struct Cell *gone = malloc")
+    stop = line_of(fixture, "pad += 1;")
+    drop = line_of(fixture, "kept = NULL;")
+    window = {"start": {"line": start, "hit": 1}, "stop": {"line": stop, "hit": 1}}
+    messages = trace(base, fixture, window)
+    snapshots = [m for m in messages if m["event"] == "snapshot"]
+    opening = snapshots[0]["window"]
+    check(opening == {"start_line": start, "hit": 1}, f"window trace: opening {opening}")
+    check(snapshots[-1]["line"] == stop, f"window trace: last line {snapshots[-1]['line']}")
+    leaks = [w["line"] for s in snapshots for w in s["memory_warnings"] if w["kind"] == "leak"]
+    check(leaks == [drop], f"window trace: leak lines {leaks}, not [{drop}]")
+    outcome = messages[-1].get("window") or {}
+    check(
+        outcome.get("stop_reached") is True and outcome.get("tail_fast_forwarded") is True,
+        f"window trace: outcome {outcome}",
+    )
+    exit_report: dict[str, Any] | None = messages[-1].get("heap_exit")
+    check(
+        exit_report is not None and exit_report["lost_bytes"] == 16,
+        f"window trace: exit report {exit_report}",
+    )
+    print(f"ok  recording window: lines {start}-{stop}, {len(snapshots)} steps, leak on {drop}")
+
+
+def step_window_spill(base: str) -> None:
+    """200,000 allocator events before the window: the journal spills laps into GDB."""
+    fixture = "window_spill_heavy.c"
+    window = {"start": {"line": line_of(fixture, "struct Pair *first = malloc"), "hit": 1}}
+    snapshots = [m for m in trace(base, fixture, window) if m["event"] == "snapshot"]
+    first = snapshots[0]["heap"]
+    check(
+        (first["total_allocs"], first["total_frees"]) == (200_000, 200_000),
+        f"window spill: heap at the opening {first}",
+    )
+    checks = {s["heap"]["leak_check"] for s in snapshots}
+    check(checks == {"complete"}, f"window spill: leak checks {checks}")
+    print(f"ok  journal spill: {first['total_allocs']} allocations replayed at the opening")
+
+
 def step_audit(base: str) -> None:
     code = (FIXTURES / "leak_and_uaf.c").read_text()
     result = http_json(f"{base}/api/audit", {"code": code})
@@ -179,6 +234,55 @@ def step_shim_object(compose_file: str) -> None:
     env = compose(compose_file, "exec", "-T", SERVICE, "printenv", "TRACELAB_ALLOC_SHIM_OBJECT")
     check(env.stdout.strip() == SHIM_OBJECT, f"shim not configured: {env.stdout.strip()!r}")
     print(f"ok  allocator journal shim prebuilt at {SHIM_OBJECT}")
+
+
+EXTENSION_PROBE = """
+import os, sys, tempfile
+from pathlib import Path
+from tracelab.config import Settings
+from tracelab.gdb.ext import EXTENSION_PATH, PROTOCOL
+from tracelab.gdb.session import GdbSession
+from tracelab.sandbox.compiler import compile_c
+from tracelab.sandbox.workspace import session_workspace
+
+settings = Settings()
+with tempfile.TemporaryDirectory(dir=settings.workspace_root) as scratch:
+    marker = Path(scratch) / "autoload-ran"
+    os.environ["TRACELAB_TEST_MARKER"] = str(marker)
+    with session_workspace(settings.workspace_root) as workdir:
+        compiled = compile_c(sys.stdin.read(), workdir, settings)
+        assert compiled.ok, compiled.diagnostics
+        with GdbSession(compiled.binary_path, settings) as session:  # loads + handshakes
+            session.start()
+            session.run_to_exit()
+    print("protocol", PROTOCOL)
+    print("writable", os.access(EXTENSION_PATH, os.W_OK))
+    print("autoload", marker.exists())
+"""
+
+
+def step_gdb_extension(compose_file: str) -> None:
+    """The service's own GDB start: the extension handshakes, its file is read-only to
+    the service user, and a binary's embedded ``.debug_gdb_scripts`` never runs."""
+    fixture = (FIXTURES / "gdb_autoload_script.c").read_text()
+    probe = compose(
+        compose_file,
+        "exec",
+        "-T",
+        SERVICE,
+        "python",
+        "-c",
+        EXTENSION_PROBE,
+        stdin=fixture,
+    )
+    check(probe.returncode == 0, f"gdb extension probe failed: {probe.stderr.strip()}")
+    facts = dict(line.split(" ", 1) for line in probe.stdout.splitlines() if " " in line)
+    check(facts.get("writable") == "False", f"the GDB extension is writable: {facts}")
+    check(facts.get("autoload") == "False", f"an embedded GDB script ran: {facts}")
+    print(
+        f"ok  gdb extension: protocol {facts.get('protocol')}, read-only, "
+        "embedded auto-load scripts never run"
+    )
 
 
 def step_hardening(compose_file: str) -> None:
@@ -232,9 +336,12 @@ def main() -> int:
         step_deterministic_addresses(base)
         step_leak_trace(base)
         step_journal_trace(base)
+        step_window_trace(base)
+        step_window_spill(base)
         step_audit(base)
         if args.compose_file:
             step_shim_object(args.compose_file)
+            step_gdb_extension(args.compose_file)
             step_hardening(args.compose_file)
             step_no_leftovers(args.compose_file)
     except (SmokeFailure, OSError) as exc:
