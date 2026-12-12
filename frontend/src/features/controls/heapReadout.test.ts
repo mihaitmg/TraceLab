@@ -10,7 +10,7 @@ function frame(overrides: Partial<HeapStats> = {}) {
 
 describe("heapReadout", () => {
   it("heapReadout formats live, peak and leaked bytes", () => {
-    expect(heapReadout(frame(), null, false)).toEqual({ text: "Heap 112 B in 4 blocks · peak 128 B", leaked: null, status: null, exit: null });
+    expect(heapReadout(frame(), null, false)).toEqual({ text: "Heap 112 B in 4 blocks · peak 128 B", leaked: null, status: null, statusDetail: null, exit: null });
     expect(heapReadout(frame({ live_blocks: 1, live_bytes: 16, leaked_bytes: 32, leaked_blocks: 2 }), null, false)).toMatchObject({
       text: "Heap 16 B in 1 block · peak 128 B",
       leaked: "leaked 32 B",
@@ -18,15 +18,18 @@ describe("heapReadout", () => {
     expect(heapReadout(null, null, false)).toBeNull();
   });
 
-  it("heapReadout explains each leak_check state", () => {
-    expect(heapReadout(frame({ leak_check: "truncated" }), null, false)?.status).toBe("Leak check paused: graph truncated");
-    expect(heapReadout(frame({ leak_check: "inconclusive" }), null, false)?.status).toBe("Leak check inconclusive: some references cannot be inspected");
-    expect(heapReadout(frame({ leak_check: "untracked" }), null, false)?.status).toBe("Leak check off: the allocation journal is incomplete");
-    expect(heapReadout(frame({ leak_check: "complete" }), null, false)?.status).toBeNull();
+  it("heapReadout labels each leak_check state compactly and explains it in full", () => {
+    expect(heapReadout(frame({ leak_check: "truncated" }), null, false)).toMatchObject({ status: "truncated", statusDetail: "Leak check paused: graph truncated" });
+    expect(heapReadout(frame({ leak_check: "inconclusive" }), null, false)).toMatchObject({
+      status: "inconclusive",
+      statusDetail: "Leak check inconclusive: some references cannot be inspected",
+    });
+    expect(heapReadout(frame({ leak_check: "untracked" }), null, false)).toMatchObject({ status: "untracked", statusDetail: "Leak check off: the allocation journal is incomplete" });
+    expect(heapReadout(frame({ leak_check: "complete" }), null, false)).toMatchObject({ status: null, statusDetail: null });
   });
 
   it("heapReadout says the heap was not recorded for an upgraded v4 frame", () => {
-    expect(heapReadout(snapshot(3, { heap: null }), null, true)).toEqual({ text: "Heap not recorded (wire schema v4 recording)", leaked: null, status: null, exit: null });
+    expect(heapReadout(snapshot(3, { heap: null }), null, true)).toEqual({ text: "Heap not recorded (wire schema v4 recording)", leaked: null, status: null, statusDetail: null, exit: null });
   });
 
   it("heapReadout adds the exit split on the last frame", () => {
