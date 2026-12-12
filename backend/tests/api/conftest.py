@@ -16,6 +16,7 @@ from tracelab.api.app import create_app
 from tracelab.api.services import services_of
 from tracelab.config import Settings
 from tracelab.contracts.audit import AuditResponse
+from tracelab.contracts.profile import ProfileResponse
 from tracelab.contracts.protocol import RecordingWindow, TraceMode
 from tracelab.contracts.snapshot import CompletedEvent, ExecutionSnapshot, TraceEvent
 from tracelab.trace.registry import SessionRegistry
@@ -85,6 +86,12 @@ def fake_auditor(code: str, stdin: str | None, _settings: Settings) -> AuditResp
     return AuditResponse(status="completed", is_clean=True, stdout=f"{len(code)}:{stdin}")
 
 
+def fake_profiler(
+    code: str, stdin: str | None, simulate_cache: bool, _settings: Settings
+) -> ProfileResponse:
+    return ProfileResponse(status="completed", stdout=f"{len(code)}:{stdin}:{simulate_cache}")
+
+
 def wait_until(predicate: Callable[[], bool], timeout: float = 5.0) -> bool:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
@@ -126,6 +133,7 @@ def make_client(api_settings: Settings, probe: EngineProbe) -> Iterator[Callable
             base,
             engine_factory=fake_engine_factory(probe, steps=steps, block=block),
             auditor=fake_auditor,
+            profiler=fake_profiler,
         )
         client = TestClient(app)
         client.__enter__()

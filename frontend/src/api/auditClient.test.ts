@@ -1,16 +1,17 @@
 import { describe, expect, it, vi } from "vitest";
 import { auditResponse } from "../test/auditFixtures";
-import { AuditRequestError, type FetchLike, requestAudit } from "./auditClient";
+import { requestAudit } from "./auditClient";
+import { BackendRequestError, type FetchLike } from "./backendRequest";
 
 function reply(status: number, body: unknown, statusText = ""): Response {
   return new Response(typeof body === "string" ? body : JSON.stringify(body), { status, statusText, headers: { "Content-Type": "application/json" } });
 }
 
-async function failure(promise: Promise<unknown>): Promise<AuditRequestError> {
+async function failure(promise: Promise<unknown>): Promise<BackendRequestError> {
   try {
     await promise;
   } catch (error) {
-    if (error instanceof AuditRequestError) return error;
+    if (error instanceof BackendRequestError) return error;
     throw error;
   }
   throw new Error("expected the audit request to fail");

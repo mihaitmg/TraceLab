@@ -8,28 +8,29 @@ One Valgrind process produces everything the audit needs:
 * ``--log-file``           Valgrind's own warnings, prepended to the report.
 
 Valgrind is exec'd through ``prlimit`` so its limits are in place before the
-first instruction of the user program, and it runs in its own process group so
-a timeout kills the whole tree deterministically.
+first instruction of the user program; ``process.run_valgrind`` runs it in its own
+process group so a timeout kills the whole tree deterministically.
 """
 
 from __future__ import annotations
 
 import logging
-import signal
-import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
 from tracelab.config import Settings
 from tracelab.contracts.audit import AuditResponse
 from tracelab.sandbox.compiler import SOURCE_NAME, compile_c
-from tracelab.sandbox.limits import ProcessLimits, terminate_process
 from tracelab.sandbox.workspace import session_workspace
-from tracelab.valgrind.report import render_report
-from tracelab.valgrind.text_summary import (
-    parse_text_summary,
-    strip_pid_prefixes,
+from tracelab.valgrind.process import (
+    clean_valgrind_log,
+    program_stderr,
+    read_capped,
+    run_valgrind,
+    valgrind_prlimit,
 )
+from tracelab.valgrind.report import render_report
+from tracelab.valgrind.text_summary import parse_text_summary
 from tracelab.valgrind.xml_parser import parse_memcheck_xml
 from tracelab.valgrind.xtree_memory import parse_xtree_memory
 
@@ -48,7 +49,6 @@ MEMCHECK_FLAGS: tuple[str, ...] = (
     "--xtree-memory=full",
 )
 EMPTY_SOURCE_MESSAGE = "No C source code was provided for the Memcheck audit."
-TRUNCATION_MARKER = "\n[output truncated]"
 _REPORT_NOTICES = ("xtree memory report:",)
 
 
@@ -78,14 +78,8 @@ class _Artifacts:
 
 
 def memcheck_argv(binary: Path, artifacts: _Artifacts, settings: Settings) -> list[str]:
-    limits = ProcessLimits(
-        address_space_bytes=settings.valgrind_address_space_bytes,
-        cpu_sec=settings.inferior_cpu_sec,
-        extra_procs=settings.inferior_max_procs,
-        max_file_bytes=settings.inferior_max_file_bytes,
-    )
     return [
-        *limits.prlimit_argv(),
+        *valgrind_prlimit(settings),
         "valgrind",
         *MEMCHECK_FLAGS,
         f"--xml-file={artifacts.xml}",
@@ -95,73 +89,31 @@ def memcheck_argv(binary: Path, artifacts: _Artifacts, settings: Settings) -> li
     ]
 
 
-def read_capped(path: Path, limit: int) -> str:
-    """Read at most ``limit`` bytes of ``path`` as text, marking any truncation."""
-    try:
-        with path.open("rb") as handle:
-            data = handle.read(limit + 1)
-    except OSError:
-        return ""
-    text = data[:limit].decode("utf-8", errors="replace")
-    return text + TRUNCATION_MARKER if len(data) > limit else text
-
-
-def clean_valgrind_log(raw: str, workdir: Path) -> str:
-    """Valgrind's own messages without PID prefixes, sandbox paths or report notices."""
-    lines = [
-        line.replace(f"{workdir}/", "")
-        for line in strip_pid_prefixes(raw).splitlines()
-        if not line.startswith(_REPORT_NOTICES)
-    ]
-    return "\n".join(lines).strip()
-
-
-def _signal_name(returncode: int) -> str:
-    try:
-        return signal.Signals(-returncode).name
-    except ValueError:
-        return f"SIG{-returncode}"
-
-
 def _execute(
     binary: Path, workdir: Path, stdin: str | None, settings: Settings, *, code: str = ""
 ) -> AuditResponse:
     artifacts = _Artifacts.in_dir(workdir, stdin)
-    argv = memcheck_argv(binary, artifacts, settings)
-    stdin_target = artifacts.stdin or Path("/dev/null")
-    with (
-        stdin_target.open("rb") as fin,
-        artifacts.stdout.open("wb") as fout,
-        artifacts.stderr.open("wb") as ferr,
-    ):
-        proc = subprocess.Popen(
-            argv, cwd=workdir, stdin=fin, stdout=fout, stderr=ferr, start_new_session=True
-        )
-    timed_out = False
-    try:
-        proc.wait(timeout=settings.valgrind_timeout_sec)
-    except subprocess.TimeoutExpired:
-        timed_out = True
-    finally:
-        terminate_process(proc)
+    run = run_valgrind(
+        memcheck_argv(binary, artifacts, settings),
+        workdir,
+        artifacts.stdin,
+        artifacts.stdout,
+        artifacts.stderr,
+        timeout=settings.valgrind_timeout_sec,
+    )
+    timed_out = run.timed_out
 
     cap = settings.max_captured_output_bytes
     parsed = parse_memcheck_xml(read_capped(artifacts.xml, 1 << 26), SOURCE_NAME)
-    raw_log = clean_valgrind_log(read_capped(artifacts.log, cap), workdir)
+    raw_log = clean_valgrind_log(
+        read_capped(artifacts.log, cap), workdir, drop_prefixes=_REPORT_NOTICES
+    )
     text_heap, text_leaks = parse_text_summary(raw_log)
     xtree = parse_xtree_memory(read_capped(artifacts.xtree, 1 << 24), SOURCE_NAME, source=code)
     heap = xtree.totals or text_heap
     leaks = parsed.leak_summary
     if not parsed.complete and text_leaks is not None:
         leaks = text_leaks
-
-    exit_code: int | None = None
-    signal_name: str | None = None
-    if not timed_out and proc.returncode is not None:
-        if proc.returncode < 0:
-            signal_name = _signal_name(proc.returncode)
-        else:
-            exit_code = proc.returncode
 
     response = AuditResponse(
         status="timeout" if timed_out else "completed",
@@ -171,10 +123,10 @@ def _execute(
             if timed_out
             else None
         ),
-        exit_code=exit_code,
-        signal=signal_name,
+        exit_code=run.exit_code,
+        signal=run.signal,
         stdout=read_capped(artifacts.stdout, cap),
-        stderr=read_capped(artifacts.stderr, cap),
+        stderr=program_stderr(read_capped(artifacts.stderr, cap)),
         errors=parsed.diagnostics,
         leak_summary=leaks,
         heap_sites=xtree.sites,
@@ -186,7 +138,7 @@ def _execute(
     )
     response.is_clean = (
         not timed_out
-        and signal_name is None
+        and run.signal is None
         and not response.errors
         and response.leak_summary.total_leaked_bytes == 0
         and response.heap_summary.in_use_at_exit_bytes == 0
@@ -206,5 +158,8 @@ def run_memcheck(code: str, stdin: str | None, settings: Settings) -> AuditRespo
                 return AuditResponse(status="compile_error", compile_error=compiled.diagnostics)
             return _execute(compiled.binary_path, workdir, stdin, settings, code=code)
     except Exception as exc:
+        # The exception text may name sandbox paths: it stays in the server log.
         logger.exception("memcheck audit failed")
-        return AuditResponse(status="error", detail=f"Internal Memcheck audit error: {exc}")
+        return AuditResponse(
+            status="error", detail=f"Internal Memcheck audit error ({type(exc).__name__})."
+        )

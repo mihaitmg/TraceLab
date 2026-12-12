@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { markdownText } from "../features/editor/markdown";
 import { editorStore } from "./editorStore";
 
@@ -34,18 +34,44 @@ describe("markdownText", () => {
 });
 
 describe("heat mode", () => {
+  afterEach(() => {
+    editorStore.getState().setHeatAvailable("allocations", false);
+    editorStore.getState().setHeatAvailable("cpu", false);
+  });
+
   it("setHeatMode toggles and falls back when allocations are unavailable", () => {
     const store = editorStore.getState();
-    store.setAllocationsAvailable(true);
+    store.setHeatAvailable("allocations", true);
     expect(editorStore.getState().heatMode).toBe("execution");
     store.setHeatMode("allocations");
     expect(editorStore.getState().heatMode).toBe("allocations");
     store.setHeatMode("execution");
     expect(editorStore.getState().heatMode).toBe("execution");
     store.setHeatMode("allocations");
-    store.setAllocationsAvailable(false);
+    store.setHeatAvailable("allocations", false);
     expect(editorStore.getState().heatMode).toBe("execution");
     store.setHeatMode("allocations");
     expect(editorStore.getState().heatMode).toBe("execution");
+  });
+
+  it("ignores CPU heat while unavailable and falls back when it is lost while shown", () => {
+    const store = editorStore.getState();
+    store.setHeatMode("cpu");
+    expect(editorStore.getState().heatMode).toBe("execution");
+    store.setHeatAvailable("cpu", true);
+    store.setHeatMode("cpu");
+    expect(editorStore.getState().heatMode).toBe("cpu");
+    store.setHeatAvailable("cpu", false);
+    expect(editorStore.getState().heatMode).toBe("execution");
+  });
+
+  it("losing one source leaves another one shown", () => {
+    const store = editorStore.getState();
+    store.setHeatAvailable("allocations", true);
+    store.setHeatAvailable("cpu", true);
+    store.setHeatMode("allocations");
+    store.setHeatAvailable("cpu", false);
+    expect(editorStore.getState().heatMode).toBe("allocations");
+    expect(editorStore.getState().heatAvailable).toEqual({ allocations: true, cpu: false });
   });
 });

@@ -17,6 +17,8 @@ export interface TraceLabContracts {
   traceStart: TraceStartRequest;
   auditRequest: AuditRequest;
   auditResponse: AuditResponse;
+  profileRequest: ProfileRequest;
+  profileResponse: ProfileResponse;
   health: HealthResponse;
 }
 export interface ExecutionSnapshot {
@@ -375,6 +377,72 @@ export interface HeapSiteCost {
   total_blocks: number;
   freed_bytes: number;
   freed_blocks: number;
+}
+export interface ProfileRequest {
+  code: string;
+  stdin?: string | null;
+  simulate_cache?: boolean;
+}
+export interface ProfileResponse {
+  status: "completed" | "compile_error" | "timeout" | "error";
+  compile_error: string | null;
+  detail: string | null;
+  exit_code: number | null;
+  signal: string | null;
+  stdout: string;
+  stderr: string;
+  log: string;
+  complete: boolean;
+  call_graph_reliable: boolean;
+  cache: CacheGeometry | null;
+  totals: ProfileCosts;
+  user_self: ProfileCosts;
+  functions: FunctionCost[];
+  functions_dropped: number;
+  lines: LineCost[];
+}
+/**
+ * The cache Callgrind simulated (reported back from its ``desc:`` headers).
+ */
+export interface CacheGeometry {
+  simulated: true;
+  levels: CacheLevel[];
+}
+export interface CacheLevel {
+  name: "I1" | "D1" | "LL";
+  size_bytes: number;
+  line_bytes: number;
+  associativity: number;
+}
+/**
+ * Event counts; cache events stay ``0`` when the cache was not simulated.
+ */
+export interface ProfileCosts {
+  ir: number;
+  dr: number;
+  dw: number;
+  i1mr: number;
+  d1mr: number;
+  d1mw: number;
+  ilmr: number;
+  dlmr: number;
+  dlmw: number;
+}
+export interface FunctionCost {
+  name: string;
+  file: string;
+  is_user: boolean;
+  calls: number;
+  self_cost: ProfileCosts;
+  inclusive_cost: ProfileCosts;
+}
+export interface LineCost {
+  file: string;
+  line: number;
+  function: string;
+  calls: number;
+  self_cost: ProfileCosts;
+  inclusive_cost: ProfileCosts;
 }
 export interface HealthResponse {
   status: "ok";

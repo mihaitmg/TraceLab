@@ -13,7 +13,8 @@ import re
 from tracelab.contracts.audit import HeapSummary, LeakSummary
 from tracelab.valgrind.xml_parser import parse_int
 
-PID_PREFIX_RE = re.compile(r"^==\d+==\s?", re.MULTILINE)
+PID_PREFIX_RE = re.compile(r"^(?:==\d+==|--\d+--)\s?", re.MULTILINE)
+"""``==pid==`` heads tool output, ``--pid--`` Valgrind's own warnings."""
 
 _NUM = r"([\d,]+)"
 _IN_USE_RE = re.compile(rf"in use at exit:\s*{_NUM}\s*bytes\s+in\s+{_NUM}\s*blocks", re.I)

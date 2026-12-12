@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { AuditRequestError } from "../api/auditClient";
+import { BackendRequestError } from "../api/backendRequest";
 import type { AuditRequest, AuditResponse } from "../api/contracts";
 import { auditResponse } from "../test/auditFixtures";
 import { createAuditStore, failureOf, isStale } from "./auditStore";
@@ -60,7 +60,7 @@ describe("audit store", () => {
     store.getState().cancel();
     expect(pending[1]!.signal.aborted).toBe(true);
     expect(store.getState().status).toBe("done");
-    pending[1]!.reject(new AuditRequestError("cancelled", "cancelled"));
+    pending[1]!.reject(new BackendRequestError("cancelled", "cancelled"));
     await settle();
     expect(store.getState().status).toBe("done");
   });
@@ -68,7 +68,7 @@ describe("audit store", () => {
   it("reports failures", async () => {
     const { store, pending, settle } = setup();
     store.getState().run("a", "");
-    pending[0]!.reject(new AuditRequestError("busy", "The server is busy."));
+    pending[0]!.reject(new BackendRequestError("busy", "The server is busy."));
     await settle();
     expect(store.getState()).toMatchObject({ status: "failed", failure: { kind: "busy", title: "Server busy", detail: "The server is busy." } });
     store.getState().clear();

@@ -3,7 +3,7 @@
  * through the Vite dev proxy, so URLs are same-origin unless explicitly overridden.
  */
 
-function override(name: "VITE_TRACE_WS_URL" | "VITE_AUDIT_URL"): string | undefined {
+function override(name: "VITE_TRACE_WS_URL" | "VITE_AUDIT_URL" | "VITE_PROFILE_URL"): string | undefined {
   const value: unknown = import.meta.env[name];
   return typeof value === "string" && value.trim() !== "" ? value.trim() : undefined;
 }
@@ -18,4 +18,9 @@ export function traceSocketUrl(location: Pick<Location, "protocol" | "host"> = w
 /** Valgrind Memcheck audit endpoint (`POST`), same-origin unless overridden. */
 export function auditUrl(): string {
   return override("VITE_AUDIT_URL") ?? "/api/audit";
+}
+
+/** Valgrind Callgrind profile endpoint (`POST`), same-origin unless overridden. */
+export function profileUrl(): string {
+  return override("VITE_PROFILE_URL") ?? "/api/profile";
 }

@@ -4,6 +4,7 @@ from pydantic import TypeAdapter, ValidationError
 from tracelab.contracts.audit import AuditResponse, LeakSummary, ValgrindDiagnostic
 from tracelab.contracts.protocol import (
     MAX_SOURCE_BYTES,
+    ProfileRequest,
     RecordingWindow,
     TraceStartRequest,
     WindowBound,
@@ -80,6 +81,16 @@ def test_trace_request_defaults_and_limits() -> None:
         TraceStartRequest.model_validate({"code": "x", "trace_mode": "sideways"})
     with pytest.raises(ValidationError):
         TraceStartRequest.model_validate({"code": "x" * (MAX_SOURCE_BYTES + 1)})
+
+
+def test_profile_request_defaults_and_limits() -> None:
+    req = ProfileRequest.model_validate({"code": "int main(void){return 0;}"})
+    assert (req.simulate_cache, req.stdin) == (False, None)
+    assert ProfileRequest.model_validate({"code": "x", "simulate_cache": True}).simulate_cache
+    with pytest.raises(ValidationError):
+        ProfileRequest.model_validate({"code": "x" * (MAX_SOURCE_BYTES + 1)})
+    with pytest.raises(ValidationError):
+        ProfileRequest.model_validate({"code": "x", "simulate_cache": "yes"})
 
 
 def test_audit_helpers() -> None:

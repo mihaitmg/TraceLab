@@ -16,12 +16,13 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
 from tracelab import __version__
-from tracelab.api import routes_audit, routes_health, ws_trace
+from tracelab.api import routes_audit, routes_health, routes_profile, ws_trace
 from tracelab.api.guards import BodySizeLimit
-from tracelab.api.services import Auditor, Services
+from tracelab.api.services import Auditor, Profiler, Services
 from tracelab.config import Settings, get_settings
 from tracelab.trace.registry import SessionRegistry
 from tracelab.trace.runner import EngineFactory, default_engine_factory
+from tracelab.valgrind.profile_runner import run_callgrind
 from tracelab.valgrind.runner import run_memcheck
 
 
@@ -30,6 +31,7 @@ def create_app(
     *,
     engine_factory: EngineFactory = default_engine_factory,
     auditor: Auditor = run_memcheck,
+    profiler: Profiler = run_callgrind,
 ) -> FastAPI:
     settings = settings or get_settings()
     services = Services(
@@ -37,6 +39,7 @@ def create_app(
         registry=SessionRegistry(settings.max_concurrent_sessions),
         engine_factory=engine_factory,
         auditor=auditor,
+        profiler=profiler,
     )
 
     @asynccontextmanager
@@ -69,6 +72,7 @@ def create_app(
 
     app.include_router(routes_health.router)
     app.include_router(routes_audit.router)
+    app.include_router(routes_profile.router)
     app.include_router(ws_trace.router)
     if settings.static_dir is not None:
         app.mount("/", StaticFiles(directory=settings.static_dir, html=True), name="frontend")

@@ -98,6 +98,9 @@ class Settings(BaseSettings):
     valgrind_timeout_sec: float = 8.0
     valgrind_address_space_bytes: int = 1024 * 1024 * 1024
     """Memcheck keeps shadow memory for the client, so it needs more than the inferior."""
+    profile_timeout_sec: float = Field(default=15.0, gt=0)
+    """Wall clock for one Callgrind profile (cache simulation is ~3.5x slower than Ir
+    only); a profile cut by it still returns the costs counted so far."""
     max_captured_output_bytes: int = 64 * 1024
     """Cap on program stdout/stderr and Valgrind log text returned by an audit."""
 

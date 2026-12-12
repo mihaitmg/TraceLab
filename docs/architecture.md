@@ -25,6 +25,7 @@ individual decisions is recorded milestone by milestone in [PROGRESS.md](PROGRES
    - [3.10 Live leak detection](#310-live-leak-detection)
    - [3.11 Valgrind Memcheck pipeline](#311-valgrind-memcheck-pipeline)
    - [3.12 In-GDB extension](#312-in-gdb-extension)
+   - [3.13 Valgrind Callgrind profiler](#313-valgrind-callgrind-profiler)
 4. [Wire contract v6](#4-wire-contract-v6)
 5. [Frontend](#5-frontend)
    - [5.1 Module map](#51-module-map)
@@ -59,7 +60,7 @@ individual decisions is recorded milestone by milestone in [PROGRESS.md](PROGRES
 - **One source of truth for the wire.** Pydantic models define every message; the
   frontend's TypeScript types are generated from their JSON Schema.
 - **Pure view models.** Frontend logic that decides *what* to draw (arrays, graph,
-  topology, layouts, audit, safety) is pure TypeScript with unit tests; React and
+  topology, layouts, audit, profile, safety) is pure TypeScript with unit tests; React and
   Cytoscape only render its output.
 
 ## 2. System overview
@@ -96,9 +97,10 @@ sequenceDiagram
   WS-->>UI: terminal event, then close 1000
 ```
 
-The audit path is simpler: `POST /api/audit` claims a slot, runs one Valgrind process in
-a worker thread and returns an `AuditResponse`. The static demo build
-([§5.10](#510-static-demo-mode)) has neither path: it fetches recordings of these streams,
+The audit and profile paths are simpler: `POST /api/audit` and `POST /api/profile` each
+claim a slot, run one Valgrind process (Memcheck or Callgrind) in a worker thread and
+return an `AuditResponse` or a `ProfileResponse`. The static demo build
+([§5.10](#510-static-demo-mode)) has none of these paths: it fetches recordings of these streams,
 made ahead of time by the same engine, as static files.
 
 ## 3. Backend
@@ -118,10 +120,10 @@ replies bypass it ([§3.4](#34-gdbmi-transport)). Tooling: `uv`, `ruff`,
 | `analysis/` | Pure syntactic analysis of the C source (no GDB) | `c_source.py`, `declarations.py`, `scope_filter.py`, `index_cursors.py`, `matrix_access.py`, `buffer_bounds.py`, `value_origins.py`, `index_forest.py`, `memory_access.py`, `pointer_usage.py`, `heap_effects.py`, `retention_lines.py` |
 | `heap/` | Null guards, address windows, heap ledger and counters, the allocator journal ABI and reader, tcache detection, pure reachability | `address_space.py`, `lifecycle.py`, `accounting.py`, `journal.py`, `tcache.py`, `reachability.py` |
 | `inspect/` | Snapshot passes over one stop | `classifier.py`, `arrays.py`, `pointer_crawler.py` (`crawl_state.py`, `crawl_reads.py`), `logical_graph.py`, `graph_semantics.py`, `memory_safety.py`, `allocation_journal.py`, `exactness_gate.py`, `frame_values.py`, `inferior_layout.py`, `leak_evidence.py`, `leak_detector.py`, `leak_exit.py`, `snapshot_builder.py` |
-| `valgrind/` | Memcheck runner and parsers | `runner.py`, `xml_parser.py`, `text_summary.py`, `callgrind.py`, `xtree_memory.py`, `report.py` |
+| `valgrind/` | Memcheck and Callgrind runners, shared process handling, parsers and reductions | `process.py`, `runner.py`, `xml_parser.py`, `text_summary.py`, `callgrind.py`, `xtree_memory.py`, `report.py`, `profile.py`, `profile_runner.py` |
 | `trace/` | Engine, recording windows, async bridge, session registry | `engine.py`, `window.py`, `runner.py`, `registry.py` |
-| `contracts/` | Wire models and JSON Schema export | `snapshot.py`, `protocol.py`, `audit.py`, `schema.py` |
-| `api/` | App factory, routes, guards | `app.py`, `ws_trace.py`, `routes_audit.py`, `routes_health.py`, `guards.py`, `services.py` |
+| `contracts/` | Wire models and JSON Schema export | `snapshot.py`, `protocol.py`, `audit.py`, `profile.py`, `schema.py` |
+| `api/` | App factory, routes, guards | `app.py`, `ws_trace.py`, `routes_audit.py`, `routes_profile.py`, `offload.py`, `routes_health.py`, `guards.py`, `services.py` |
 
 ### 3.2 API and session lifecycle
 
@@ -130,12 +132,15 @@ replies bypass it ([§3.4](#34-gdbmi-transport)). Tooling: `uv`, `ruff`,
 | `GET /api/health` | Liveness and capacity (`active_sessions`, `capacity`, `schema_version`); used by the container `HEALTHCHECK` |
 | `WS /ws/trace` | One trace session per socket |
 | `POST /api/audit` | Valgrind Memcheck audit (also `/api/analyze/memory`, hidden from OpenAPI) |
+| `POST /api/profile` | Valgrind Callgrind profile, optionally with a simulated cache ([§3.13](#313-valgrind-callgrind-profiler)) |
 | `GET /api/openapi.json`, `/api/docs` | OpenAPI document and Swagger UI |
 | `/` | The built frontend, when `TRACELAB_STATIC_DIR` is set (the Docker image) |
 
 `create_app()` (`uvicorn tracelab.api.app:create_app --factory`) builds a `Services`
-bundle: settings, a `SessionRegistry`, an engine factory and an auditor, so tests can
-inject fakes. The lifespan hook calls `registry.shutdown()` on exit, which refuses new
+bundle: settings, a `SessionRegistry`, an engine factory, an auditor and a profiler, so
+tests can inject fakes. Both on-demand routes go through `api/offload.run_in_slot`, which
+claims a registry slot of their kind, runs the blocking job on the registry's worker pool
+and maps a full registry to HTTP 503 with `Retry-After: 2`. The lifespan hook calls `registry.shutdown()` on exit, which refuses new
 sessions, cancels live ones and waits for their worker threads to unwind.
 
 **Trace socket protocol** (`api/ws_trace.py`):
@@ -165,7 +170,11 @@ which kill GDB and the inferior and delete the workspace.
 
 **Session registry** (`trace/registry.py`). A capacity-bounded dictionary of
 `SessionHandle`s (`kind`, `id`, `cancel_event`, `started_at`) plus a `ThreadPoolExecutor`
-with one worker per slot. Traces and audits share the bound. Each session owns its cancel
+with one worker per slot. Traces, audits and profiles share the bound. An HTTP request
+releases its slot when its coroutine ends: if the client disconnects mid-audit or
+mid-profile, the slot is freed while the worker thread finishes the Valgrind run (at most
+its timeout plus the dump grace), so the pool, one worker per slot, still bounds how many
+run at once. Each session owns its cancel
 event and its processes; nothing ever reaches into another session.
 
 ### 3.3 Execution pipeline
@@ -758,7 +767,8 @@ one MI batch per step, and none on steps whose typed evidence reaches every bloc
 ### 3.11 Valgrind Memcheck pipeline
 
 `run_memcheck(code, stdin, settings)` (`valgrind/runner.py`) is synchronous and
-self-contained; the audit route runs it on a registry worker under the same concurrency
+self-contained, built on the process handling shared with Callgrind (`valgrind/process.py`:
+`valgrind_prlimit`, `run_valgrind`, `read_capped`, `clean_valgrind_log`); the audit route runs it on a registry worker under the same concurrency
 bound as traces.
 
 1. A private `audit-XXXX` workspace; the same `compile_c()` as traces.
@@ -787,9 +797,9 @@ bound as traces.
      `Block was alloc'd at`) with the `<stack>` that follows it, if any. A record cut off
      mid-write is dropped whole, so a truncated stack is never shown.
    - **The xtree file.** `valgrind/callgrind.py` is a generic reader of the Callgrind
-     profile format (M16 reuses it): `events:` / `positions:` / `totals:` / `summary:`
-     headers, `fl=` / `fi=` / `fe=` / `fn=` / `cfi=` / `cfl=` / `cfn=` with `(id) name`
-     compression, `calls=` lines bound to the one cost line that follows, relative
+     profile format (M16 reuses it): `events:` / `positions:` / `totals:` / `summary:` /
+     `desc:` headers, `fl=` / `fi=` / `fe=` / `fn=` / `cfi=` / `cfl=` / `cfn=` with `(id) name`
+     compression, `calls=<count>` lines bound to the one cost line that follows, relative
      positions and missing trailing costs. Blank lines never reset context and a malformed
      line is skipped, so a cut-off report keeps every record before the cut.
      `valgrind/xtree_memory.py` reduces it to the heap totals and to
@@ -802,8 +812,8 @@ bound as traces.
      the allocator.
 5. **Report.** Valgrind's text log is empty in XML mode, so `report.py` renders the
    familiar human-readable report from the parsed results (it round-trips through the
-   text parser), prefixed with Valgrind's own warnings stripped of PID prefixes and
-   sandbox paths.
+   text parser), prefixed with Valgrind's own warnings stripped of PID prefixes (`==pid==`
+   and `--pid--`) and sandbox paths.
 6. `is_clean` holds when nothing timed out or crashed, there are no error records, no
    leaked bytes, and nothing is in use at exit.
 
@@ -838,6 +848,80 @@ coverage) the extension cut `-data-evaluate-expression` commands from 40,627 to 
 `-stack-list-frames` from 3,196 to 706; the trace takes 4.56 s, against 6.11 s when the
 plan was measured and 5.55 s for the legacy MI paths on the same machine. CI gates count
 MI commands, not wall time.
+
+### 3.13 Valgrind Callgrind profiler
+
+`run_callgrind(code, stdin, simulate_cache, settings)` (`valgrind/profile_runner.py`)
+mirrors the Memcheck audit: a private `profile-XXXX` workspace, `compile_c()` without the
+journal shim, then one Valgrind process exec'd through the same `prlimit` prefix, in its
+own process group, with stdin from a file or `/dev/null`:
+
+```text
+valgrind --tool=callgrind --toggle-collect=main --separate-recs=2 --dump-instr=no
+         --compress-pos=no --child-silent-after-fork=yes --vgdb=no
+         [--cache-sim=yes --I1=32768,8,64 --D1=32768,8,64 --LL=8388608,16,64]
+         --callgrind-out-file=… --log-file=… ./target
+```
+
+- **Scope.** `--toggle-collect=main` counts only while `main` is on the stack, so the
+  dynamic loader's ~100 k start-up instructions do not drown a small program; libc called
+  from `main` is counted, constructors and `atexit` handlers are not.
+- **Cache.** The geometry is a code constant, never a setting or the host's: 32 KiB
+  8-way I1 and D1, an 8 MiB 16-way LL, 64 B lines. The response reports the geometry
+  Callgrind echoed in its `desc:` headers (`valgrind/profile.parse_cache_geometry`), or
+  the constant when a cut-off file lost them; `cache: null` means an `Ir`-only run, so
+  zeros never pass for "no misses". `Ir` totals are identical with and without the
+  simulation, which costs about 3.5× the run time.
+- **Timeout.** `profile_timeout_sec` (15 s, `TRACELAB_PROFILE_TIMEOUT_SEC`). On timeout the
+  group gets SIGTERM and 2 s of grace before SIGKILL: Callgrind writes a whole profile on
+  SIGTERM, so `status: "timeout"` carries the costs up to the cut-off. A program that
+  ignores SIGTERM is killed before the dump and the detail says so.
+- **Reading.** The output file is read up to 16 MiB (the inferior's file-size limit);
+  text after the last newline is dropped (Callgrind ends every line with one), so a line
+  cut by the read cap, by the file-size limit or by SIGKILL mid-write is never parsed as a
+  smaller cost. `complete` holds only once the trailing `totals:` line is read
+  (`summary:` heads the file, so a cut dump still has totals but is not complete).
+- **Reduction** (`valgrind/profile.py`, pure). Self costs are summed per function and per
+  user line (`is_user_file(file, SOURCE_NAME)`, every row keyed by `(file, line)`);
+  `EVENT_FIELDS` maps event names to `ProfileCosts` fields in whatever order the file
+  lists them. Inclusive costs need care, because a recursive call's inclusive cost
+  already contains every deeper level. With `--separate-recs=2` Callgrind names deeper
+  recursion levels `fn'2`, so a call to the bare `fn` is an *outermost* activation that
+  no other activation of `fn` encloses:
+  - a function's inclusive cost is the sum of the calls to its outermost activation, exact
+    for self and mutual recursion (`a → b → a`); `main` is entered from `(below main)`
+    on a normal exit, `exit()`, a crash and SIGTERM alike. A function with no recorded
+    entry (only a cut dump loses it) falls back to its self cost plus the outermost
+    calls it made, which under `--toggle-collect=main` is exactly the totals for `main`;
+  - a line's inclusive cost is its self cost plus its calls to outermost activations of
+    *other* functions, so recursive calls are not added again. In mutual recursion a
+    line of `a` calling `b` still includes the deeper `a'2` activations' share of that
+    line's self cost, so it can over-count; it is capped at its function's inclusive
+    cost;
+  - every inclusive cost is clamped to the program totals, so no percentage exceeds
+    100 %. The editor heat uses self `Ir`, which sums exactly to the user code's share.
+  - Functions are keyed by name and user-or-library; under the compile flags
+    (`-O0 -fno-inline`) no user function has code inlined from another file, which
+    could otherwise split its row. The table keeps every user function plus the
+    library functions with the most inclusive `Ir`, up to 64 rows (`functions_dropped`
+    counts the rest).
+- **arm64.** Valgrind's arm64 decoder classifies a plain `B` branch as a call
+  ([KDE bug 529455](https://bugs.kde.org/show_bug.cgi?id=529455), in every release up
+  to at least 3.28; no Callgrind option avoids it). Self costs and totals stay exact, but
+  call counts are inflated (`fib(20)` reports 32,837 calls instead of 21,891) and the
+  shadow call stack drifts, so later calls from `main` are charged to an earlier callee.
+  `call_graph_reliable` (`platform.machine()` is not `aarch64`/`arm64`) tells the
+  frontend, which then hides the *Calls* and *Inclusive* columns and says why. An endless
+  loop with an unconditional back edge (`for (;;)`) is a never-returning call per pass
+  there, so Callgrind runs out of address space in about a second: that ends as
+  `status: "error"` with an explanation, never as an empty completed profile.
+- **Wire hygiene.** Library rows report `file: ""`, user rows `target.c`; the `cmd:`
+  line and every `fl=` path stay on the server. The log drops Valgrind's banner and the
+  host cache auto-detection lines (`warning: L3 cache found`, which describe the host CPU
+  before the fixed geometry overrides it), PID prefixes and the workspace path. The
+  program's stderr drops Valgrind's `--pid:tid:` debug lines (the address-space dump it
+  writes there on running out of memory names sandbox paths), for Memcheck too. Internal
+  errors report only the exception type; the exception itself goes to the server log.
 
 ## 4. Wire contract v6
 
@@ -888,7 +972,7 @@ committed; `make contracts-check` fails CI on drift.
 | `HeapExitReport` | `still_reachable_*`, `possibly_lost_*` and `lost_*` bytes and blocks, `blocks: ExitBlock[]` (`address`, `size`, `allocation`, `state`) |
 | `ValueOrigin` | `array`, `index` |
 
-### Audit response and versioning
+### Audit and profile responses, versioning
 
 `AuditResponse` carries `status` (`completed`, `compile_error`,
 `timeout`, `error`), `is_clean`, `compile_error`, `detail`, `exit_code`, `signal`,
@@ -897,6 +981,18 @@ capped `stdout` / `stderr`, the rendered `log`, `heap_summary`, `leak_summary`,
 `aux: ValgrindAux[]`, a note's `text` with its own `stack`, which replaced v4's
 `auxwhat: string[]`) and `heap_sites: HeapSiteCost[]` (`file`, `line`, `function`,
 `callees`, current, total and freed bytes and blocks).
+
+`ProfileRequest` is `code`, `stdin` and a strict boolean `simulate_cache`.
+`ProfileResponse` carries the same `status` values, `compile_error`, `detail`,
+`exit_code`, `signal`, capped `stdout` / `stderr` and the cleaned `log`, plus `complete`,
+`call_graph_reliable` (false on arm64, [§3.13](#313-valgrind-callgrind-profiler)),
+`cache: CacheGeometry | null` (`simulated: true` and the `I1` / `D1` / `LL` levels),
+`totals` and `user_self` as `ProfileCosts` (`ir`, `dr`, `dw`, `i1mr`, `d1mr`, `d1mw`,
+`ilmr`, `dlmr`, `dlmw`), `functions: FunctionCost[]` (`name`, `file`, `is_user`,
+`calls`, `self_cost`, `inclusive_cost`), `functions_dropped` and
+`lines: LineCost[]` (`file`, `line`, `function`, `calls`, `self_cost`,
+`inclusive_cost`). Neither changes `SCHEMA_VERSION`, which versions trace snapshots and
+recordings.
 
 **Versioning.** `SCHEMA_VERSION` is bumped whenever a snapshot field is added, removed or
 changes meaning; v4 added `memory_warnings` and the frames' `hazards`, v5 the `heap`
@@ -922,21 +1018,22 @@ Testing Library. Monaco and Cytoscape are split into their own chunks.
 
 | Path | Contents |
 | --- | --- |
-| `api/` | `contracts.gen.ts` (generated), `contracts.ts` (friendly names, runtime guards), `traceClient.ts`, `auditClient.ts`, `endpoints.ts`, `recording.ts` (recording format v1: build, serialize, strict parse), `demoRecordings.ts` (static demo: recording URL and fetch) |
+| `api/` | `contracts.gen.ts` (generated), `contracts.ts` (friendly names, runtime guards), `traceClient.ts`, `backendRequest.ts` (one JSON `POST` with typed `BackendRequestError` kinds), `auditClient.ts`, `profileClient.ts`, `endpoints.ts`, `recording.ts` (recording format v1: build, serialize, strict parse), `demoRecordings.ts` (static demo: recording URL and fetch) |
 | `lib/` | `cn.ts`, `demoMode.ts` (`IS_DEMO_MODE`, `REPOSITORY_URL`), `format.ts` (value classification), `cLexer.ts` (comment-, literal- and directive-aware C tokens with positions), `cCursor.ts` (lexical and directive context at a caret), `cDirectives.ts` (`#include` and `#define` scan) |
-| `session/` | `traceStore.ts`, `runFailure.ts` (terminal event or refused import → banner model), `navigation.ts`, `frames.ts`, `auditStore.ts`, `workspaceStore.ts`, `editorStore.ts`, `breakpoints.ts` (`(file, line)` lists, edit remapping), `sourceFiles.ts` (recorded file → editor buffer seam) |
-| `features/editor/` | `CodeEditor` (Monaco, read-only while a trace is loaded), `ReplayLock` (the *Replay* lock and *Edit source*), `monacoSetup.ts`, `theme.ts`, `decorations.ts` (one builder per layer), `useDecorationLayer`, `useBreakpointGutter`, `codeBlocks.ts`, `coverage.ts` (heat, unreached blocks), `inlineValues.ts`, `hoverValues.ts`, `useValueHover` (runtime value, else static declaration), `useEditorOverlays`, `HeatModeToggle` (*Heat: Steps \| Allocations*), `EditorCorner` (the toggle and `ReplayLock` in one top-right row), `editorOptions.ts`, `cProviders.ts` (completion and signature-help adapters), `useCIntellisense` |
+| `session/` | `traceStore.ts`, `runFailure.ts` (terminal event or refused import → banner model), `navigation.ts`, `frames.ts`, `onDemandStore.ts` (one on-demand request at a time, `isStale`), `auditStore.ts`, `profileStore.ts`, `workspaceStore.ts`, `editorStore.ts`, `breakpoints.ts` (`(file, line)` lists, edit remapping), `sourceFiles.ts` (recorded file → editor buffer seam) |
+| `features/editor/` | `CodeEditor` (Monaco, read-only while a trace is loaded), `ReplayLock` (the *Replay* lock and *Edit source*), `monacoSetup.ts`, `theme.ts`, `decorations.ts` (one builder per layer), `useDecorationLayer`, `useBreakpointGutter`, `codeBlocks.ts`, `coverage.ts` (heat, unreached blocks), `inlineValues.ts`, `hoverValues.ts`, `useValueHover` (runtime value, else static declaration), `useEditorOverlays`, `HeatModeToggle` (*Heat: Steps \| Allocations \| CPU*), `useHeatSources` (which heat the strip shows), `EditorCorner` (the toggle and `ReplayLock` in one top-right row), `editorOptions.ts`, `cProviders.ts` (completion and signature-help adapters), `useCIntellisense` |
 | `features/editor/intellisense/` | The Monaco-free C IntelliSense engine ([§5.9](#59-c-intellisense)): `types.ts`, `cLanguage.ts` (keywords), `tokenScan.ts`, `declarations.ts`, `symbolIndex.ts`, `scope.ts`, `memberAccess.ts`, `callContext.ts`, `libcCatalog.ts` (header list, symbol lookup, memoized signatures), `libcEntry.ts` (entry type and constructors), `libcDataIo.ts`, `libcDataString.ts`, `libcDataMath.ts`, `libcDataCore.ts`, `libcDataNumeric.ts` (the catalog entries by header group), `cSnippets.ts`, `completions.ts`, `signatureHelp.ts`, `staticHover.ts` |
 | `features/controls/` | `ExecutionBar` with the `HeapReadout` chip (`heapReadout.ts`), `runProgram.ts` (the one Run entry point), `Timeline` with a call-depth profile, the heap strip (`heapProfile.ts`), leak ticks and breakpoint hit ticks, `shortcuts.ts`, `breakpointActions.ts` (continue, reverse continue, run to cursor, toggle at caret), `timelineMarks.ts` |
 | `features/inspector/` | Call stack (clickable caller frames), Locals (diffs, hazard tags) and the bit inspector (`bitView.ts`, `BitInspector`) |
 | `features/recording/` | `recordingIo.ts` (export, read, import), `RecordingMenu` (export / import buttons) |
-| `features/demo/` | Static demo ([§5.10](#510-static-demo-mode)): `demoLoader.ts` (load state, stale guard, import), `demoCopy.ts`, `DemoBadge`, `DemoRunSlot`, `DemoAuditNotice` |
+| `features/demo/` | Static demo ([§5.10](#510-static-demo-mode)): `demoLoader.ts` (load state, stale guard, import), `demoCopy.ts`, `DemoBadge`, `DemoRunSlot`, `DemoBackendNotice` |
 | `features/arrays/` | `arrayModel.ts`, `ArrayVisualizer`, `ArrayCard`, `MatrixCard` |
 | `features/graph/` | `graphModel.ts`, `topology.ts`, `layouts.ts`, `packing.ts`, `layoutPlan.ts`, `nodeSvg.ts`, `fieldRows.ts`, `cyStyles.ts`, `cyRenderer.ts`, `useGraphCanvas.ts`, toolbar, legend, pointer badges, node inspector |
 | `features/safety/` | `memorySafety.ts`, `MemoryWarningBanner` |
 | `features/audit/` | `auditModel.ts`, `AuditPanel`, `DiagnosticCard`, `StackTrace` (main and auxiliary stacks), `HeapSitesTable`, `tones.ts` |
+| `features/profile/` | `profileModel.ts`, `ProfilePanel`, `ProfileSummary`, `FunctionsTable`, `HotLinesTable`, `costCells` (sortable headers, share bars), `useSort.ts`, `CacheGeometryNote` |
 | `features/visualizer/`, `features/shell/`, `features/io/` | Tabbed visualizer panel (`suggestTab`), splitter, preset picker, status pill, failure banner, stdin and program output drawer |
-| `components/` | `Dropdown` (dark listbox), `ErrorBoundary`, `IconButton`, `useDismiss` / `useEscapeKey` |
+| `components/` | `Dropdown` (dark listbox), `ErrorBoundary`, `IconButton`, `OutputDrawer` (collapsible raw text), `useDismiss` / `useEscapeKey` |
 | `presets/` | Bundled C programs, each traced to completion by the backend before shipping, led by the showcase; `defaultPresetId()`; `recordings.test.ts` checks the static demo's recording of each |
 
 ### 5.2 Trace client
@@ -972,8 +1069,11 @@ flowchart LR
   TS --> FR[frames.ts<br/>scopes, caller pick]
   TS --> VIEWS[Inspector · Arrays · Graph · Safety banner]
   WSP --> AUD[auditStore<br/>one request, last report + source]
+  WSP --> PRO[profileStore<br/>one request, last profile + source]
   AUD --> AP[AuditPanel]
-  AP --> ED[editorStore<br/>line reveal requests,<br/>caret location]
+  PRO --> PP[ProfilePanel]
+  AP --> ED[editorStore<br/>line reveal requests,<br/>caret location, heat mode]
+  PP --> ED
   ED <--> CE[CodeEditor]
 ```
 
@@ -1029,15 +1129,18 @@ flowchart LR
   draws hatched caps on the timeline before step 1 and after the last step when a span
   ran natively. `heapReadout` appends "· 32 B lost before the window"; a start never
   reached shows `WindowNotice` under the failure banner.
-- **`auditStore`**: one Memcheck request at a time; a newer run or a cancel aborts the
-  in-flight request. The last report is kept together with the source it was produced
-  from, so `isStale` can tell when the editor has moved on.
+- **`auditStore`** and **`profileStore`**: thin layers over `createOnDemandStore`
+  (`onDemandStore.ts`): one request at a time; a newer run or a cancel aborts the
+  in-flight request and its late reply is ignored. The last result is kept together
+  with the source it was produced from (the profile also remembers whether it simulated
+  the cache, which is not part of staleness), so `isStale` can tell when the editor has
+  moved on.
 - **`editorStore`**: reveal-and-flash requests for the editor from other panels; each
   carries a fresh nonce, so jumping to the same line twice flashes it twice. The editor
   also publishes its caret location here, for run to cursor and `F9`. It also holds the
-  heat mode (`execution` or `allocations`) and whether allocation heat is available;
-  `setHeatMode("allocations")` is ignored while it is not, and losing availability falls
-  back to `execution`.
+  heat mode (`execution`, `allocations` or `cpu`) and which optional sources are
+  available (`heatAvailable`); `setHeatMode` ignores an unavailable source, and losing the
+  source shown falls back to `execution`.
 
 `ErrorBoundary` wraps the app: a render exception shows the error and the component
 stack, and "Reset view" clears the trace while keeping the code.
@@ -1245,6 +1348,17 @@ wrapper and never positioned with Tailwind utilities. Node styles keep
   *Allocation sites* table (`HeapSitesTable`, a row click reveals its line), and a
   drawer with the raw report. The editor draws audit markers only while it still holds
   the audited source.
+- **`profileModel.ts`** derives the summary (total `Ir`, the user code's share, the user
+  function with the most self `Ir`, simulated L1 and LL miss rates per memory reference
+  when `cache` is set), sortable function and hot-line rows with their shares of the
+  total (clamped to 100 %; a user function links to its first charged line), and
+  `cpuHeat`. `ProfilePanel` runs the profile with the *Simulate cache* choice and shows
+  the summary cards, the *Functions* and *Hot lines* tables (`useSort`: a header click
+  sorts, a second one flips the order) and drawers for the program output and
+  Callgrind's summary. Every cache figure says *Simulated*, and `CacheGeometryNote`
+  shows only the geometry the backend reported, so the frontend holds no copy of it. A
+  timed-out profile is marked *partial* and keeps its costs; a profile of a different
+  source is marked *outdated*.
 
 ### 5.7 Editor overlays
 
@@ -1292,6 +1406,13 @@ layer owns its own, and a pure builder in `decorations.ts` produces each one
   offered only for a non-stale audit of the code on screen that found sites, and never in
   the static demo; otherwise the *Allocations* button is disabled with its reason as a
   tooltip.
+- **CPU heat.** *CPU* levels each user line's self `Ir` from a Callgrind profile on the
+  same scale (`cpuHeat()`), with a tooltip such as `Line 9 · 3,024 Ir (0.8% of all) in
+  by_rows`. It is offered for a non-stale profile with per-line costs, partial ones
+  included (the button then carries a *partial* badge), and never in the static demo.
+  `useHeatSources` (moved out of `App.tsx`) decides what the strip shows and publishes
+  each source's availability to `editorStore`, so editing the source or clearing the
+  profile falls back to *Steps*.
 - **Unreached blocks.** `codeBlocks.ts` finds function bodies and statement blocks from
   the `cLexer.ts` token stream: braces inside comments, string and char literals and
   directives never count, and neither do brace initializers, compound literals,
@@ -1586,7 +1707,7 @@ during a layout, so the scroll position cannot tell the two apart.
 | *Retry* in the failure banner | Hidden: it would reopen a trace socket |
 | *Edit source*, typing in the editor | Disabled with a tooltip (`features/editor/ReplayLock`); the editor is read-only with its own message |
 | stdin, trace granularity | Read-only textarea and disabled dropdown, each with a tooltip |
-| *Memory audit* tab | `DemoAuditNotice` replaces `AuditPanel`, so no audit request can be made |
+| *Memory audit* and *CPU & cache* tabs | `DemoBackendNotice` replaces `AuditPanel` and `ProfilePanel`, so no audit or profile request can be made; the *Allocations* and *CPU* heat buttons are disabled with the demo's reason |
 
 The header shows a *Static demo* badge linking to the Quickstart, and the status pill
 reads `Loading recording…`, then `Replay · N steps`. Stepping, breakpoints, the
@@ -1598,11 +1719,11 @@ visualizers, the inspector, Export and Import are unchanged. All demo copy lives
 | Layer | Tooling | What it covers |
 | --- | --- | --- |
 | Backend unit | `pytest -m "not integration"` | Parsers (MI values, `ptype`, declarations, scopes, memory accesses, Valgrind XML and text, Callgrind and xtree reports captured from real runs), the allocator journal ABI and reader (uncommitted records, overflow, lost bits, corrupt headers and records), the line table, the shim's link flags and lazy build, heap ledger, accounting, pinning and hidden roots, pure reachability and leak kinds, the leak detector over fake sessions (budget, gates, suspects, attribution), address windows, frame inspector and graph semantics with fakes |
-| Backend integration | `pytest -m integration`, real gcc, gdb and valgrind | C fixtures traced end to end: the showcase (every visualizer, no warning, clean Memcheck), AVL rotations (speed, NULL guards), Dijkstra, DSU array and node table, DP and `int **` matrices, lists, quicksort, `<math.h>` calls linked against libm, out-parameters, out-of-bounds, leaks, use-after-free, segfault, infinite loop, stdin; live leaks and heap counters (`leak_patterns.c` in both modes, `untracked_tables.c`, `one_line_helpers.c`, `one_line_repeat.c`, the AVL trace sending no memory read); the allocator shim against real binaries (every wrapped call, cross-thread ordering, overflow, constructors, forks) and the `journal_*.c` fixtures traced end to end (`strdup`, `getline`, `asprintf`, `realpath`, stdio-only programs, library-retained and computed arguments, threads, `over` mode helpers, exact out-of-bounds on journaled sizes, journal overflow, deterministic uninitialised stack bytes); the in-GDB extension (handshake, frames and crawl parity with the MI paths, typed decoding of real DWARF, an embedded `.debug_gdb_scripts` that never runs) and the journal lap spill; recording windows (`window_*.c`: the opening at the requested hit with the heap before it, parity with the unwindowed trace from the opening, a start never reached, retention and threads before the window, many journal laps spilled before it, an endless loop before it timing out, cancellation during the fast-forward, pre-window blocks in caller temporaries, a stop deep in a recursion or inside a `qsort` callback, a tail that exits); Memcheck aux stacks and heap sites |
+| Backend integration | `pytest -m integration`, real gcc, gdb and valgrind | C fixtures traced end to end: the showcase (every visualizer, no warning, clean Memcheck), AVL rotations (speed, NULL guards), Dijkstra, DSU array and node table, DP and `int **` matrices, lists, quicksort, `<math.h>` calls linked against libm, out-parameters, out-of-bounds, leaks, use-after-free, segfault, infinite loop, stdin; live leaks and heap counters (`leak_patterns.c` in both modes, `untracked_tables.c`, `one_line_helpers.c`, `one_line_repeat.c`, the AVL trace sending no memory read); the allocator shim against real binaries (every wrapped call, cross-thread ordering, overflow, constructors, forks) and the `journal_*.c` fixtures traced end to end (`strdup`, `getline`, `asprintf`, `realpath`, stdio-only programs, library-retained and computed arguments, threads, `over` mode helpers, exact out-of-bounds on journaled sizes, journal overflow, deterministic uninitialised stack bytes); the in-GDB extension (handshake, frames and crawl parity with the MI paths, typed decoding of real DWARF, an embedded `.debug_gdb_scripts` that never runs) and the journal lap spill; recording windows (`window_*.c`: the opening at the requested hit with the heap before it, parity with the unwindowed trace from the opening, a start never reached, retention and threads before the window, many journal laps spilled before it, an endless loop before it timing out, cancellation during the fast-forward, pre-window blocks in caller temporaries, a stop deep in a recursion or inside a `qsort` callback, a tail that exits); Memcheck aux stacks and heap sites; Callgrind profiles (`profile_*.c`: exact recursion and mutual-recursion costs, determinism, simulated row-major against column-major misses, a timeout with its partial profile and one with none, a crash, stdin, no workspace path on the wire) |
 | API | FastAPI `TestClient`, fake engines and auditors, plus real-toolchain API tests | Protocol, close codes, origin policy, body limits, registry, schema export, window validation before a slot is claimed and cancellation during a fast-forward |
-| Frontend | Vitest, jsdom, Testing Library | Every pure model, including the C IntelliSense engine over inline C sources; Monaco adapters against a real jsdom editor; stores with fake sockets and timers; components, with demo-mode variants in `*.demo.test.tsx` files that mock `lib/demoMode`; fixtures recorded from real preset traces (`src/test/fixtures/*.json`); the committed demo recordings (strict parse, freshness against each preset, size budget) |
+| Frontend | Vitest, jsdom, Testing Library | Every pure model, including the C IntelliSense engine over inline C sources; Monaco adapters against a real jsdom editor; stores with fake sockets and timers; components, with demo-mode variants in `*.demo.test.tsx` files that mock `lib/demoMode`; fixtures recorded from real preset traces, Memcheck audits and Callgrind profiles (`src/test/fixtures/*.json`, `make audit-fixtures`, `make profile-fixtures`); the committed demo recordings (strict parse, freshness against each preset, size budget) |
 | Contracts | `make contracts-check` | Generated TypeScript matches the Pydantic models |
-| Container | `make docker-test`, `make docker-smoke` | Integration tests under the runtime sandbox flags; a booted stack checked for UI assets, a full AVL trace, deterministic addresses, a live leak with its exit report, a `strdup` block tracked through the prebuilt journal shim, a recording window with its leak and tail exit report, a fast-forward over 200,000 journaled events, the GDB extension (handshake, read-only to the service user, embedded auto-load scripts never run), an audit with aux stacks and heap sites, hardening and leftover processes |
+| Container | `make docker-test`, `make docker-smoke` | Integration tests under the runtime sandbox flags; a booted stack checked for UI assets, a full AVL trace, deterministic addresses, a live leak with its exit report, a `strdup` block tracked through the prebuilt journal shim, a recording window with its leak and tail exit report, a fast-forward over 200,000 journaled events, the GDB extension (handshake, read-only to the service user, embedded auto-load scripts never run), an audit with aux stacks and heap sites, Callgrind profiles (recursion costs, the simulated geometry, row-major against column-major misses, no sandbox path), hardening and leftover processes |
 
 CI ([`.github/workflows/ci.yml`](../.github/workflows/ci.yml)) runs on every push to
 `main` and on pull requests. The backend, frontend and Docker jobs start in parallel; the

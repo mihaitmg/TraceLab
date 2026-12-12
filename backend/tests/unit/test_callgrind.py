@@ -27,7 +27,7 @@ def test_calls_line_binds_next_cost_line() -> None:
         "cfi=(2) /lib/m.c\ncfn=(2) malloc\ncalls=1 40\n12 16 1\n"
         "13 5 5\n"
     )
-    assert profile.calls == (CallCost("/w/a.c", "main", 12, "/lib/m.c", "malloc", (16, 1)),)
+    assert profile.calls == (CallCost("/w/a.c", "main", 12, "/lib/m.c", "malloc", (16, 1), 1),)
     assert profile.self_costs == (CostLine("/w/a.c", "main", 13, (5, 5)),)
 
 
@@ -35,7 +35,7 @@ def test_call_without_cfi_targets_the_callers_file() -> None:
     profile = parse_callgrind(
         HEADER + "fl=(1) /w/a.c\nfn=(1) main\ncfn=(2) make\ncalls=1 9\n4 1 1\n"
     )
-    assert profile.calls == (CallCost("/w/a.c", "main", 4, "/w/a.c", "make", (1, 1)),)
+    assert profile.calls == (CallCost("/w/a.c", "main", 4, "/w/a.c", "make", (1, 1), 1),)
 
 
 def test_relative_positions() -> None:
@@ -55,6 +55,7 @@ def test_truncated_tail_keeps_previous_records() -> None:
     assert profile.self_costs == (CostLine("/w/a.c", "f", 10, (1, 1)),)
     assert profile.calls == ()
     assert profile.totals is None
+    assert profile.ended is False
 
 
 def test_inline_file_switch_applies_to_cost_lines() -> None:
@@ -74,10 +75,42 @@ def test_blank_lines_keep_context_and_totals_are_read() -> None:
     assert profile.totals == (4224, 2)
 
 
-def test_summary_header_counts_as_totals() -> None:
-    assert parse_callgrind(HEADER + "summary: 3 4\n").totals == (3, 4)
+def test_summary_header_counts_as_totals_but_not_as_the_end() -> None:
+    profile = parse_callgrind(HEADER + "summary: 3 4\n")
+    assert profile.totals == (3, 4)
+    assert profile.ended is False
+    assert parse_callgrind(HEADER + "summary: 3 4\ntotals: 3 4\n").ended is True
 
 
 def test_line_column_is_found_among_several_positions() -> None:
     text = "positions: instr line\nevents: A\nfl=(1) /w/a.c\nfn=(1) f\n0x10 7 2\n"
     assert parse_callgrind(text).self_costs == (CostLine("/w/a.c", "f", 7, (2,)),)
+
+
+def test_call_count_is_kept() -> None:
+    profile = parse_callgrind(
+        HEADER + "fl=(1) /w/a.c\nfn=(1) main\ncfn=(2) g\ncalls=7 40\n12 16 1\n"
+    )
+    assert profile.calls[0].count == 7
+
+
+def test_desc_headers_are_kept() -> None:
+    profile = parse_callgrind(
+        "desc: I1 cache: 32768 B, 64 B, 8-way associative\n"
+        "desc: Trigger: Program termination\n" + HEADER
+    )
+    assert profile.descs == (
+        "I1 cache: 32768 B, 64 B, 8-way associative",
+        "Trigger: Program termination",
+    )
+
+
+def test_object_specs_are_ignored() -> None:
+    plain = HEADER + "fl=(1) /w/a.c\nfn=(1) main\n3 1 2\ncfn=(2) g\ncalls=2 9\n4 5 5\n"
+    with_objects = (
+        HEADER + "ob=(2) /usr/lib/libc.so.6\nfl=(1) /w/a.c\nfn=(1) main\n3 1 2\n"
+        "cob=(3) ???\ncfn=(2) g\ncalls=2 9\n4 5 5\n"
+    )
+    a, b = parse_callgrind(plain), parse_callgrind(with_objects)
+    assert a.self_costs == b.self_costs
+    assert a.calls == b.calls

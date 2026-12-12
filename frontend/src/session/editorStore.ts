@@ -3,14 +3,17 @@
  * (click-to-jump from audit diagnostics). Each request carries a fresh `nonce`, so
  * jumping to the same line twice flashes it twice. The editor publishes its cursor here
  * for run-to-cursor and the breakpoint shortcut. The heat strip shows execution heat, or
- * allocation heat while a matching Memcheck audit offers it.
+ * allocation heat (Memcheck audit) or CPU heat (Callgrind profile) while a profile or
+ * audit of the code on screen offers it.
  */
 import { createStore, useStore } from "zustand";
 import type { SourceLocation } from "./sourceFiles";
 
 export type RevealTone = "error" | "warning" | "info";
 
-export type HeatMode = "execution" | "allocations";
+export type HeatMode = "execution" | "allocations" | "cpu";
+/** Heat sources that come from an on-demand backend report and may be unavailable. */
+export type OptionalHeat = Exclude<HeatMode, "execution">;
 
 export interface LineReveal {
   line: number;
@@ -25,11 +28,11 @@ export interface EditorRequests {
   cursor: SourceLocation | null;
   setCursor: (cursor: SourceLocation | null) => void;
   heatMode: HeatMode;
-  /** Ignored for `"allocations"` while no allocation heat is available. */
+  /** Ignored for an optional source while it is unavailable. */
   setHeatMode: (mode: HeatMode) => void;
-  allocationsAvailable: boolean;
-  /** Losing allocation heat while it is shown falls back to execution heat. */
-  setAllocationsAvailable: (available: boolean) => void;
+  heatAvailable: Readonly<Record<OptionalHeat, boolean>>;
+  /** Losing the source shown falls back to execution heat. */
+  setHeatAvailable: (mode: OptionalHeat, available: boolean) => void;
 }
 
 export const editorStore = createStore<EditorRequests>()((set, get) => ({
@@ -44,11 +47,13 @@ export const editorStore = createStore<EditorRequests>()((set, get) => ({
   },
   heatMode: "execution",
   setHeatMode: (mode) => {
-    set({ heatMode: mode === "allocations" && !get().allocationsAvailable ? "execution" : mode });
+    set({ heatMode: mode !== "execution" && !get().heatAvailable[mode] ? "execution" : mode });
   },
-  allocationsAvailable: false,
-  setAllocationsAvailable: (available) => {
-    set(available ? { allocationsAvailable: true } : { allocationsAvailable: false, heatMode: "execution" });
+  heatAvailable: { allocations: false, cpu: false },
+  setHeatAvailable: (mode, available) => {
+    const { heatAvailable, heatMode } = get();
+    if (heatAvailable[mode] === available) return;
+    set({ heatAvailable: { ...heatAvailable, [mode]: available }, ...(!available && heatMode === mode ? { heatMode: "execution" as const } : {}) });
   },
 }));
 

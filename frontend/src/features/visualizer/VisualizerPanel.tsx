@@ -1,9 +1,10 @@
 /**
  * Tabbed visualizer area. The tab follows what the current frame contains (arrays only
  * → arrays, heap structs only → graph) until the user picks one for this run. The
- * Memory Audit tab holds the on-demand Valgrind report and is only opened by the user.
+ * Memory audit and CPU & cache tabs hold the on-demand Valgrind reports (Memcheck,
+ * Callgrind) and are only opened by the user.
  */
-import { BarChart3, ShieldAlert, Share2 } from "lucide-react";
+import { BarChart3, Gauge, ShieldAlert, Share2 } from "lucide-react";
 import { useState } from "react";
 import { cn } from "../../lib/cn";
 import { IS_DEMO_MODE } from "../../lib/demoMode";
@@ -12,8 +13,10 @@ import { useAudit } from "../../session/auditStore";
 import { ArrayVisualizer } from "../arrays/ArrayVisualizer";
 import { AuditPanel } from "../audit/AuditPanel";
 import { errorCount, leakRecordCount } from "../audit/auditModel";
-import { DemoAuditNotice } from "../demo/DemoAuditNotice";
+import { DEMO_AUDIT_BODY, DEMO_AUDIT_TITLE, DEMO_PROFILE_BODY, DEMO_PROFILE_TITLE } from "../demo/demoCopy";
+import { DemoBackendNotice } from "../demo/DemoBackendNotice";
 import { GraphVisualizer } from "../graph/GraphVisualizer";
+import { ProfilePanel } from "../profile/ProfilePanel";
 import { suggestTab, type VisualizerTab } from "./suggestTab";
 
 export function VisualizerPanel() {
@@ -41,13 +44,17 @@ export function VisualizerPanel() {
         <TabButton active={tab === "arrays"} onClick={() => { choose("arrays"); }} icon={<BarChart3 className="size-3.5" />} label="Arrays & matrices" count={arrayCount} tone="sky" />
         <TabButton active={tab === "graph"} onClick={() => { choose("graph"); }} icon={<Share2 className="size-3.5" />} label="Pointers & graph" count={graphCount} tone="amber" />
         <TabButton active={tab === "audit"} onClick={() => { choose("audit"); }} icon={<ShieldAlert className="size-3.5" />} label="Memory audit" count={auditIssues} tone="rose" />
+        <TabButton active={tab === "profile"} onClick={() => { choose("profile"); }} icon={<Gauge className="size-3.5" />} label="CPU & cache" count={0} tone="emerald" />
       </div>
       {/* Explicit flex sizing: each visualizer fills the panel with `min-h-0 flex-1`. */}
       <div className="relative flex min-h-0 flex-1 flex-col" role="tabpanel">
         {tab === "arrays" && <ArrayVisualizer key={`arrays-${String(runId)}`} />}
         {tab === "graph" && <GraphVisualizer key={`graph-${String(runId)}`} />}
-        {/* The static demo has no backend: the tab explains, and no audit request exists. */}
-        {tab === "audit" && (IS_DEMO_MODE ? <DemoAuditNotice /> : <AuditPanel />)}
+        {/* The static demo has no backend: these tabs explain, and no request exists. */}
+        {tab === "audit" &&
+          (IS_DEMO_MODE ? <DemoBackendNotice icon={<ShieldAlert className="size-6 text-rose-300" />} title={DEMO_AUDIT_TITLE} body={DEMO_AUDIT_BODY} /> : <AuditPanel />)}
+        {tab === "profile" &&
+          (IS_DEMO_MODE ? <DemoBackendNotice icon={<Gauge className="size-6 text-emerald-300" />} title={DEMO_PROFILE_TITLE} body={DEMO_PROFILE_BODY} /> : <ProfilePanel />)}
       </div>
     </section>
   );
@@ -57,6 +64,7 @@ const TAB_TONES = {
   sky: { active: "border-sky-400 text-sky-300", badge: "border-sky-500/40 bg-sky-500/15 text-sky-300" },
   amber: { active: "border-amber-400 text-amber-300", badge: "border-amber-500/40 bg-amber-500/15 text-amber-300" },
   rose: { active: "border-rose-400 text-rose-300", badge: "border-rose-500/40 bg-rose-500/15 text-rose-300" },
+  emerald: { active: "border-emerald-400 text-emerald-300", badge: "border-emerald-500/40 bg-emerald-500/15 text-emerald-300" },
 } as const;
 
 function TabButton({ active, onClick, icon, label, count, tone }: { active: boolean; onClick: () => void; icon: React.ReactNode; label: string; count: number; tone: keyof typeof TAB_TONES }) {

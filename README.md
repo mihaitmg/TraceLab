@@ -9,7 +9,8 @@ cards, the pointers between them, and the mathematical graph (trees, union-find
 forests, adjacency lists) the pointers encode. Use-after-free and out-of-bounds
 accesses are flagged on the line that commits them. An on-demand Valgrind Memcheck
 audit sorts leaks into categories and reports invalid reads and writes with stack
-traces.
+traces, and an on-demand Valgrind Callgrind profile counts the exact instructions each
+function and line executes, optionally on a simulated cache.
 
 Struct names, field names and variable names are never hardcoded. Types, pointer
 relationships, array lengths, subscript cursors and graph shapes are all inferred from
@@ -93,9 +94,10 @@ one that calls it `AVLNode`.
   breakpoints, then continue, reverse continue or run to the cursor through the recorded
   trace. A breakpoint in a recursive function stops once per activation, and breakpoints
   follow their statements while you edit. Hits are ticked on the timeline.
-- **Execution and allocation heatmaps, unreached blocks.** A gutter strip shows how often
-  each line has run up to the current step; the *Heat: Steps | Allocations* toggle swaps
-  it for the heap bytes a Memcheck audit of the code on screen charged to each line.
+- **Execution, allocation and CPU heatmaps, unreached blocks.** A gutter strip shows how
+  often each line has run up to the current step; the *Heat: Steps | Allocations | CPU*
+  toggle swaps it for the heap bytes a Memcheck audit of the code on screen charged to
+  each line, or the instructions a Callgrind profile of it counted on each line.
   Blocks with no recorded stop are dimmed once the run has finished.
 - **Inline and hover values.** The active line ends with the values it reads
   (`arr[j] = 43 · j = 2 · pivot = 19`), and hovering a variable shows its value in the
@@ -119,6 +121,13 @@ one that calls it `AVLNode`.
   or possibly lost, still reachable), invalid reads and writes, editor markers,
   click-to-jump stack frames (including the *alloc'd at* / *free'd at* stacks of each
   error) and an *Allocation sites* table of the heap cost per source line.
+- **Callgrind CPU profile.** One click counts the exact instructions (`Ir`) every
+  function and source line executed, repeatable run after run: a sortable *Functions*
+  table (self and inclusive cost, recursion counted once) and a *Hot lines* table, both
+  jumping to the editor. *Simulate cache* adds L1 and last-level miss counts from a cache
+  of fixed geometry (32 KiB 8-way L1s, 8 MiB 16-way LL, 64 B lines), always labelled
+  *simulated*: it is not your CPU's cache, so row-major and column-major traversals of a
+  matrix compare the same everywhere.
 - **Hardened by default.** Programs run in a non-root, read-only container with no
   capabilities, a custom seccomp profile, `prlimit` resource caps, and a bounded
   session registry. See [docs/security.md](docs/security.md).
@@ -154,20 +163,23 @@ goes through the same strict parser as an imported file.
 ```mermaid
 flowchart LR
   subgraph Browser["Browser · React + TypeScript"]
-    Editor["Monaco editor"] --> Store["zustand stores<br/>(trace, audit, workspace)"]
+    Editor["Monaco editor"] --> Store["zustand stores<br/>(trace, audit, profile, workspace)"]
     Store --> Arrays["Array & matrix view"]
     Store --> Graph["Cytoscape graph view"]
     Store --> Audit["Memory audit view"]
+    Store --> Profile["CPU & cache view"]
   end
   subgraph Server["Backend · Python 3.12 + FastAPI"]
     WS["WS /ws/trace"] --> Engine["TraceEngine"]
     Engine --> GDB["GDB/MI session<br/>stepper · in-GDB extension · DWARF"]
     Engine --> Inspect["Inspection passes<br/>arrays · heap crawl · logical graph · memory safety"]
     HTTP["POST /api/audit"] --> VG["Valgrind Memcheck runner"]
+    HTTPP["POST /api/profile"] --> CG["Valgrind Callgrind runner"]
   end
   Store -- "start request" --> WS
   WS -- "v6 snapshots" --> Store
   Audit -- "audit request" --> HTTP
+  Profile -- "profile request" --> HTTPP
 ```
 
 | Layer | Technology | Responsibility |
@@ -177,8 +189,9 @@ flowchart LR
 | Analysis | Pure-Python C lexical analyzers | Declarations, block scopes, subscript cursors, matrix accesses, buffer bounds, memory accesses |
 | Inspection | DWARF type resolver and heap ledger | Classify variables, read arrays, crawl the pointer graph, project the logical graph |
 | Audit | Valgrind Memcheck (one run, XML and xtree output) | Leak categories, invalid accesses, a human-readable report |
-| API | FastAPI, uvicorn, Pydantic v2 | WebSocket trace stream, audit endpoint, JSON Schema export |
-| Frontend | React 19, TypeScript, Vite, Tailwind v4, zustand, Monaco, Cytoscape.js | Recording and time travel, visualizers, audit UI |
+| Profile | Valgrind Callgrind (one run, optional fixed-geometry cache simulation) | Exact `Ir` per function and per line, simulated cache misses |
+| API | FastAPI, uvicorn, Pydantic v2 | WebSocket trace stream, audit and profile endpoints, JSON Schema export |
+| Frontend | React 19, TypeScript, Vite, Tailwind v4, zustand, Monaco, Cytoscape.js | Recording and time travel, visualizers, audit and profile UI |
 
 The wire contract is defined once, as Pydantic models. The frontend's TypeScript types
 are generated from them, and CI fails when the generated file drifts. The full design
@@ -297,6 +310,13 @@ date.
      verdict, leak categories, the heap balance, the allocation sites table and
      diagnostics grouped by kind, each with its stack and its auxiliary stacks. Clicking
      a frame or a site jumps to that line in the editor.
+   - *CPU & cache*: runs Valgrind Callgrind on the current source and stdin. It shows the
+     instructions executed (and your code's share), the hot function, a *Functions* and
+     a *Hot lines* table sortable by any column, and, with *Simulate cache* checked, the
+     simulated L1 and LL miss rates with the geometry the backend simulated. A run stopped
+     by the timeout keeps the costs counted so far and is marked *partial*. Clicking a
+     function or a line jumps to it; the editor's *CPU* heat draws the same per-line
+     costs until the source changes.
 
 ## Real-time memory hazard diagnostics
 
@@ -365,6 +385,7 @@ container is treated as a hostile-code sandbox:
   `moby/profiles`) plus exactly one rule: `personality(ADDR_NO_RANDOMIZE)`, so GDB can
   disable ASLR and every run sees the same addresses.
 - **`prlimit` on every process.** The compiler, GDB, the traced program and Valgrind
+  (Memcheck and Callgrind)
   each get their own limits on address space, CPU time, file size and process count,
   with core dumps disabled. The traced program's limits are applied by GDB's
   `exec-wrapper`, so they are in place before its first instruction.
@@ -373,7 +394,7 @@ container is treated as a hostile-code sandbox:
   however it ends. The smoke test checks that no `gdb` or `valgrind` process survives a
   session.
 - **Bounded session registry.** At most `TRACELAB_MAX_CONCURRENT_SESSIONS` (default 4)
-  traces and audits run at once. Extra requests get `ServerBusy` (WebSocket close
+  traces, audits and profiles run at once. Extra requests get `ServerBusy` (WebSocket close
   code 1013, HTTP 503).
 - **Hardened API.** Same-origin WebSocket checks against cross-site WebSocket
   hijacking, a 256 KiB request body limit, source and stdin capped at 65,536
@@ -444,11 +465,12 @@ The backend reads `TRACELAB_*` environment variables
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `TRACELAB_WORKSPACE_ROOT` | `/sandbox/workspace` | Where per-session directories are created (`make dev` uses `/tmp/tracelab-workspace`) |
-| `TRACELAB_MAX_CONCURRENT_SESSIONS` | `4` | Traces plus audits running at once |
+| `TRACELAB_MAX_CONCURRENT_SESSIONS` | `4` | Traces, audits and profiles running at once |
 | `TRACELAB_MAX_STEPS` | `5000` | Recorded stops per trace |
 | `TRACELAB_SESSION_TIMEOUT_SEC` | `60` | Wall-clock budget of one trace |
 | `TRACELAB_STEP_INACTIVITY_TIMEOUT_SEC` | `3` | Longest a single step may run (catches infinite loops on one line) |
 | `TRACELAB_VALGRIND_TIMEOUT_SEC` | `8` | Wall-clock budget of one audit |
+| `TRACELAB_PROFILE_TIMEOUT_SEC` | `15` | Wall-clock budget of one Callgrind profile; a profile stopped by it keeps the costs counted so far |
 | `TRACELAB_LEAK_SCAN_MAX_BYTES` | `262144` | Raw bytes one step may read to confirm a leak (globals plus blocks the crawl could not decode); over it the step is `inconclusive` |
 | `TRACELAB_MAX_LEAKED_CARDS` | `8` | Newest leaked blocks drawn on the canvas |
 | `TRACELAB_ALLOC_JOURNAL_CAPACITY` | `65536` | Allocator journal records per lap; each full lap is spilled into GDB, so a long run keeps an exact ledger |
@@ -488,6 +510,18 @@ Docker and `make` variables: `TRACELAB_PORT` (host port, default `8080`),
   bound counts breakpoint hits, so a `for` or `while` header counts once per loop, not
   once per iteration; in `over` mode a stop line hit only inside a stepped-over call
   ends the window at its next recorded stop.
+- Callgrind counts from the start of `main` to its end (`--toggle-collect=main`), so
+  constructors and `atexit` handlers are not in the profile. Inclusive costs are exact
+  for functions, including mutual recursion; a line's inclusive cost in a mutually
+  recursive function may count its deeper activations twice and is capped at its
+  function's inclusive cost. A program that ignores `SIGTERM` and runs past the timeout
+  is killed before Callgrind can write its profile, so it has no costs. Cache numbers
+  describe the simulated cache, not your CPU.
+- On arm64 (Apple silicon, Graviton), Valgrind mistakes plain branches for calls
+  (upstream bug 529455), so the *CPU & cache* tab shows self instruction counts and
+  totals only; call counts and inclusive costs are hidden. An endless `for (;;)` loop
+  makes Callgrind run out of memory there instead of reaching the time limit, and the
+  tab says so.
 - C types are not part of the recording, so the bit inspector's width is your choice.
   It warns when the value does not fit that width or is an integer beyond 2^53 (already
   rounded on the wire). Values recorded as `∞` cannot be inspected.

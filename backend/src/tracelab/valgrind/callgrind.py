@@ -1,10 +1,12 @@
 """A generic reader for the Callgrind profile format (Callgrind, xtree reports).
 
-Supported: the ``events:``, ``positions:``, ``totals:`` and ``summary:`` headers;
+Supported: the ``events:``, ``positions:``, ``totals:``, ``summary:`` and ``desc:``
+headers;
 ``fl=`` / ``fi=`` / ``fe=`` / ``fn=`` / ``cfi=`` / ``cfl=`` / ``cfn=`` with ``(id) name``
 compression and bare ``(id)`` references; ``calls=<count> <target>`` followed by the
-one cost line it binds; relative positions (``+n``, ``-n``, ``*``); and missing
-trailing costs (zero). Only the ``line`` position column is kept.
+one cost line it binds (the count is kept); relative positions (``+n``, ``-n``, ``*``); and missing
+trailing costs (zero). Only the ``line`` position column is kept; object specs
+(``ob=`` / ``cob=``) are ignored.
 
 Blank lines never reset context, and a malformed line is skipped, so a report cut off
 at any byte keeps every record before the cut.
@@ -40,6 +42,8 @@ class CallCost:
     callee_file: str
     callee: str
     costs: tuple[int, ...]
+    count: int = 0
+    """How many times the call was made (``calls=<count>``)."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -48,6 +52,11 @@ class CallgrindProfile:
     totals: tuple[int, ...] | None
     self_costs: tuple[CostLine, ...]
     calls: tuple[CallCost, ...]
+    descs: tuple[str, ...] = ()
+    """Raw ``desc:`` header values, in file order."""
+    ended: bool = False
+    """The trailing ``totals:`` line was read (``summary:`` heads the file, so a dump cut
+    anywhere in its body still has ``totals`` from it but is not ``ended``)."""
 
 
 def _number(raw: str) -> int | None:
@@ -62,6 +71,7 @@ def _number(raw: str) -> int | None:
 class _Reader:
     events: tuple[str, ...] = ()
     totals: tuple[int, ...] | None = None
+    ended: bool = False
     positions: tuple[str, ...] = ("line",)
     files: dict[str, str] = field(default_factory=dict)
     functions: dict[str, str] = field(default_factory=dict)
@@ -72,10 +82,12 @@ class _Reader:
     function: str = ""
     callee_file: str | None = None
     callee: str = ""
-    pending_call: bool = False
+    pending_call: int | None = None
+    """The count of the ``calls=`` line awaiting its cost line."""
     last_line: int = 0
     self_costs: list[CostLine] = field(default_factory=list)
     calls: list[CallCost] = field(default_factory=list)
+    descs: list[str] = field(default_factory=list)
 
     def feed(self, raw: str) -> None:
         line = raw.strip()
@@ -87,6 +99,9 @@ class _Reader:
             return
         if line[0].isdigit() or line[0] in "+-*":
             self._cost(line.split())
+            return
+        if line.startswith("desc:"):
+            self.descs.append(line.split(":", 1)[1].strip())
             return
         header = _HEADER_RE.match(line)
         if header is not None:
@@ -105,7 +120,7 @@ class _Reader:
     def _spec(self, key: str, value: str) -> None:
         if key == "calls":
             count = value.split(maxsplit=1)
-            self.pending_call = bool(count) and _number(count[0]) is not None
+            self.pending_call = _number(count[0]) if count else None
             return
         table = self.functions if key in ("fn", "cfn") else self.files
         name = self._name(table, value)
@@ -131,6 +146,7 @@ class _Reader:
             numbers = [_number(v) for v in values]
             if all(n is not None for n in numbers):
                 self.totals = tuple(n for n in numbers if n is not None)
+                self.ended = self.ended or key == "totals"
 
     def _position(self, raw: str) -> int | None:
         if raw == "*":
@@ -155,16 +171,20 @@ class _Reader:
             line = position
         numbers = [_number(v) for v in parts[width:]]
         if any(n is None for n in numbers) or len(numbers) > max(len(self.events), 1):
-            self.pending_call = False
+            self.pending_call = None
             return
         costs = tuple(n for n in numbers if n is not None)
         costs += (0,) * (len(self.events) - len(costs))
         self.last_line = line
         file = self.inline_file or self.file
-        if self.pending_call:
+        if self.pending_call is not None:
             callee_file = self.callee_file if self.callee_file is not None else self.file
-            self.calls.append(CallCost(file, self.function, line, callee_file, self.callee, costs))
-            self.pending_call, self.callee_file = False, None
+            self.calls.append(
+                CallCost(
+                    file, self.function, line, callee_file, self.callee, costs, self.pending_call
+                )
+            )
+            self.pending_call, self.callee_file = None, None
         else:
             self.self_costs.append(CostLine(file, self.function, line, costs))
 
@@ -179,4 +199,6 @@ def parse_callgrind(text: str) -> CallgrindProfile:
         totals=reader.totals,
         self_costs=tuple(reader.self_costs),
         calls=tuple(reader.calls),
+        descs=tuple(reader.descs),
+        ended=reader.ended,
     )

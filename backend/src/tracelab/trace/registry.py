@@ -1,4 +1,4 @@
-"""Bounded registry of live trace and audit sessions.
+"""Bounded registry of live trace, audit and profile sessions.
 
 Every session owns its own cancel event and its own processes; nothing here
 ever reaches into another session (the legacy server killed *every* tracer when
@@ -17,7 +17,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Literal
 
-SessionKind = Literal["trace", "audit"]
+SessionKind = Literal["trace", "audit", "profile"]
 
 
 class ServerBusy(Exception):

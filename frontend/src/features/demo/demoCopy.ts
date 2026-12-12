@@ -18,6 +18,12 @@ export const DEMO_AUDIT_BODY =
 
 export const DEMO_AUDIT_UNAVAILABLE = "Allocation heat comes from a Memcheck audit, which needs the backend; this static demo has none";
 
+export const DEMO_PROFILE_TITLE = "CPU profiling needs the TraceLab backend";
+export const DEMO_PROFILE_BODY =
+  "Valgrind Callgrind runs your program natively on Linux to count every instruction it executes, so a static page cannot run it. Start TraceLab with make docker-run or make dev to profile programs and compare cache-friendly and cache-unfriendly code.";
+
+export const DEMO_PROFILE_UNAVAILABLE = "CPU heat comes from a Callgrind profile, which needs the backend; this static demo has none";
+
 export const DEMO_LOAD_REPLAY_LABEL = "Load replay";
 export const DEMO_LOADING_LABEL = "Loading recording…";
 export const DEMO_REPLAY_LABEL = "Replay";
