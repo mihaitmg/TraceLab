@@ -37,6 +37,7 @@ export function currentRecording(trace: TraceState, workspace: Pick<WorkspaceSta
     stdin: request.stdin ?? null,
     presetId: workspace.code === request.code ? workspace.presetId : null,
     traceMode: request.trace_mode ?? trace.traceMode,
+    window: request.window ?? null,
     status,
     frames: trace.frames,
     terminal: trace.terminal,

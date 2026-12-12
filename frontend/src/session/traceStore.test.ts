@@ -300,6 +300,7 @@ describe("trace store", () => {
         stdin: "7\n",
         presetId: null,
         traceMode: "over",
+        window: null,
         status: "completed",
         frames: [snapshot(0), snapshot(1), snapshot(2)],
         terminal: completed(3, { signal: "SIGSEGV" }),

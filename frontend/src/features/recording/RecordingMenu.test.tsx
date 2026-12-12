@@ -13,6 +13,7 @@ const rec = buildRecording({
   stdin: null,
   presetId: null,
   traceMode: "into",
+  window: null,
   status: "completed",
   frames: [snapshot(0), snapshot(1), snapshot(2), snapshot(3)],
   terminal: completed(4),

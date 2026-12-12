@@ -17,6 +17,7 @@ function recording(overrides: Partial<TraceRecording> = {}): TraceRecording {
       stdin: "4\n",
       presetId: null,
       traceMode: "into",
+      window: null,
       status: "completed",
       frames: [snapshot(0), snapshot(1)],
       terminal: completed(2),
