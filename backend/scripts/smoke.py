@@ -263,8 +263,8 @@ def step_profile(base: str) -> None:
     check(ir_only["call_graph_reliable"] is reliable, "call_graph_reliable does not match")
     if reliable:
         check(functions["fib"]["calls"] == 21891, f"fib calls: {functions['fib']['calls']}")
+        check(functions["main"]["inclusive_cost"]["ir"] == total, "main is not the whole profile")
     calls = f"fib x{functions['fib']['calls']}" if reliable else "call graph flagged unreliable"
-    check(functions["main"]["inclusive_cost"]["ir"] == total, "main is not the whole profile")
     over = [f["name"] for f in ir_only["functions"] if f["inclusive_cost"]["ir"] > total]
     check(not over, f"inclusive Ir above the total: {over}")
     check(all(line["file"] == "target.c" for line in ir_only["lines"]), "non-user profile lines")

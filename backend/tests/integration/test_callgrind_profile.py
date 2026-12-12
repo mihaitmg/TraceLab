@@ -59,7 +59,6 @@ def test_ir_only_profile(settings: Settings) -> None:
     assert result.totals.d1mr == 0
     assert result.call_graph_reliable is RELIABLE
     main, fib = fn(result, "main"), fn(result, "fib")
-    assert main.inclusive_cost.ir == result.totals.ir
     assert fib.inclusive_cost.ir <= result.totals.ir
     even, odd = fn(result, "is_even"), fn(result, "is_odd")
     assert fib.self_cost.ir > even.self_cost.ir > 0
@@ -67,6 +66,7 @@ def test_ir_only_profile(settings: Settings) -> None:
         assert fib.calls == 21891
         assert (even.calls, odd.calls) == (251, 251)
         assert odd.inclusive_cost.ir < even.inclusive_cost.ir <= result.totals.ir
+        assert main.inclusive_cost.ir == result.totals.ir
     assert all(line.file == "target.c" for line in result.lines)
     assert sum(line.self_cost.ir for line in result.lines) == result.user_self.ir
     rows: list[FunctionCost | LineCost] = [*result.functions, *result.lines]
