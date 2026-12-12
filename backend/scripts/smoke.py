@@ -4,7 +4,9 @@ Checks the health probe, the bundled frontend (index.html and every asset it
 loads), a full WebSocket trace of the 24-node AVL fixture, deterministic heap
 addresses across runs (GDB's ASLR switch works under the seccomp profile), a live
 leak on its exact line with the exit heap report, a Memcheck audit (aux stacks and
-allocation sites), recording windows (a leak trace and a fast-forward past many journal
+allocation sites), Callgrind profiles (exact recursion costs, then a simulated cache
+that tells row-major from column-major traversal, with no sandbox path on the wire),
+recording windows (a leak trace and a fast-forward past many journal
 laps), and, when a compose file is given, the prebuilt allocator journal shim, the GDB
 extension (handshake, read-only to the service user, embedded auto-load scripts never
 run), the container hardening and that no gdb/valgrind processes outlive their sessions.
@@ -33,7 +35,9 @@ SECCOMP_PROFILE = Path(__file__).resolve().parents[2] / "docker" / "seccomp" / "
 BUNDLED_PROFILE = "/usr/share/tracelab/seccomp.json"
 SHIM_OBJECT = "/usr/lib/tracelab/alloc_journal.o"
 SERVICE = "tracelab"
-DEBUG_PROCESSES = ("gdb", "valgrind", "memcheck", "target")
+DEBUG_PROCESSES = ("gdb", "valgrind", "memcheck", "callgrind", "target")
+CONTAINER_WORKSPACE = "/sandbox/workspace"
+SIMULATED_LEVELS = [("I1", 32768, 8), ("D1", 32768, 8), ("LL", 8388608, 16)]
 ASSET_RE = re.compile(r'(?:src|href)="(/assets/[^"]+)"')
 
 
@@ -237,6 +241,44 @@ def step_audit(base: str) -> None:
     print(f"ok  memcheck audit: {sorted(kinds)}, {len(result['heap_sites'])} allocation sites")
 
 
+def _profile(base: str, fixture: str, *, simulate_cache: bool) -> Any:
+    payload = {"code": (FIXTURES / fixture).read_text(), "simulate_cache": simulate_cache}
+    result = http_json(f"{base}/api/profile", payload)
+    check(CONTAINER_WORKSPACE not in json.dumps(result), f"profile of {fixture} leaks a path")
+    check(result["status"] == "completed", f"profile: {result['status']} {result.get('detail')}")
+    check(result["complete"] is True, f"profile of {fixture} is not complete")
+    check(result["totals"]["ir"] > 0, f"profile of {fixture}: no instructions counted")
+    return result
+
+
+def step_profile(base: str) -> None:
+    ir_only = _profile(base, "profile_recursion.c", simulate_cache=False)
+    functions = {f["name"]: f for f in ir_only["functions"]}
+    total = ir_only["totals"]["ir"]
+    check(ir_only["cache"] is None, "Ir-only profile reports a cache")
+    check(functions["fib"]["calls"] == 21891, f"fib calls: {functions['fib']['calls']}")
+    check(functions["main"]["inclusive_cost"]["ir"] == total, "main is not the whole profile")
+    over = [f["name"] for f in ir_only["functions"] if f["inclusive_cost"]["ir"] > total]
+    check(not over, f"inclusive Ir above the total: {over}")
+    check(all(line["file"] == "target.c" for line in ir_only["lines"]), "non-user profile lines")
+
+    cached = _profile(base, "profile_cache_traversal.c", simulate_cache=True)
+    cache = cached["cache"]
+    check(cache is not None and cache["simulated"] is True, f"cache not simulated: {cache}")
+    levels = [(lv["name"], lv["size_bytes"], lv["associativity"]) for lv in cache["levels"]]
+    check(levels == SIMULATED_LEVELS, f"simulated geometry: {levels}")
+    check("L3 cache found" not in cached["log"], "host cache detection reached the log")
+    rows = next(f for f in cached["functions"] if f["name"] == "by_rows")["self_cost"]
+    cols = next(f for f in cached["functions"] if f["name"] == "by_cols")["self_cost"]
+    check(cols["d1mr"] > 10 * rows["d1mr"], f"D1mr rows {rows['d1mr']} cols {cols['d1mr']}")
+    check(cols["dlmr"] > 10 * rows["dlmr"], f"DLmr rows {rows['dlmr']} cols {cols['dlmr']}")
+    print(
+        f"ok  callgrind profile: {total:,} Ir (fib x{functions['fib']['calls']}); simulated "
+        f"D1mr by_rows {rows['d1mr']:,} vs by_cols {cols['d1mr']:,}, "
+        f"DLmr {rows['dlmr']:,} vs {cols['dlmr']:,}"
+    )
+
+
 def step_shim_object(compose_file: str) -> None:
     probe = compose(compose_file, "exec", "-T", SERVICE, "sh", "-c", f"test -s {SHIM_OBJECT}")
     check(probe.returncode == 0, f"allocator journal shim missing at {SHIM_OBJECT}")
@@ -348,6 +390,7 @@ def main() -> int:
         step_window_trace(base)
         step_window_spill(base)
         step_audit(base)
+        step_profile(base)
         if args.compose_file:
             step_shim_object(args.compose_file)
             step_gdb_extension(args.compose_file)
