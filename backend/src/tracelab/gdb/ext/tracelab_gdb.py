@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import os
+import struct
 import sys
 from typing import Any
 
@@ -111,7 +112,7 @@ def _frame_variables(frame: gdb.Frame) -> list[dict[str, Any]]:
     """
     try:
         block: gdb.Block | None = frame.block()
-    except gdb.error:
+    except RuntimeError:  # "Cannot locate block for frame." (gdb.error is a subclass)
         return []
     out: list[dict[str, Any]] = []
     while block is not None:
@@ -211,7 +212,7 @@ class _Symbols(gdb.MICommand):
         symbols: dict[str, list[Any]] = {}
         try:
             block: gdb.Block | None = frame.block()
-        except gdb.error:
+        except RuntimeError:  # "Cannot locate block for frame." (gdb.error is a subclass)
             block = None
         while block is not None and not block.is_global and not block.is_static:
             for symbol in block:
@@ -225,15 +226,26 @@ class _Symbols(gdb.MICommand):
 
 # ----------------------------------------------------------------- crawl
 _AGGREGATE_CODES = frozenset({gdb.TYPE_CODE_STRUCT, gdb.TYPE_CODE_UNION})
-_INTEGER_CODES = frozenset(
+_WIDE_CHAR_TYPEDEFS = frozenset({"wchar_t", "char16_t", "char32_t"})
+"""Integer typedefs GDB prints as characters (``65 L'A'``), even in C."""
+_ADDRESS_ONLY_POINTEES = frozenset(
     getattr(gdb, name)
-    for name in ("TYPE_CODE_INT", "TYPE_CODE_BOOL", "TYPE_CODE_CHAR", "TYPE_CODE_ENUM")
+    for name in (
+        "TYPE_CODE_STRUCT",
+        "TYPE_CODE_UNION",
+        "TYPE_CODE_VOID",
+        "TYPE_CODE_PTR",
+        "TYPE_CODE_FLT",
+        "TYPE_CODE_ARRAY",
+    )
     if hasattr(gdb, name)
 )
-_CHAR_CODES = frozenset({gdb.TYPE_CODE_CHAR, gdb.TYPE_CODE_INT})
+"""Pointee kinds whose pointers GDB prints as the bare address (``print symbol off``)."""
+_BYTE_ORDER = "<" if sys.byteorder == "little" else ">"
+_WORD_FORMATS = {2: "h", 4: "i", 8: "q"}
 
 
-def _int_list_arg(args: dict[str, Any], key: str) -> list[int]:
+def _int_arg_list(args: dict[str, Any], key: str) -> list[int]:
     value = args.get(key)
     if not isinstance(value, list) or not all(
         isinstance(item, int) and not isinstance(item, bool) for item in value
@@ -242,54 +254,158 @@ def _int_list_arg(args: dict[str, Any], key: str) -> list[int]:
     return value
 
 
-def _roots_arg(args: dict[str, Any]) -> list[tuple[int, str, str]]:
+def _roots_arg(args: dict[str, Any]) -> list[tuple[int, str]]:
     raw = args.get("roots")
-    roots: list[tuple[int, str, str]] = []
-    if isinstance(raw, list):
-        for item in raw:
-            if (
-                isinstance(item, list)
-                and len(item) == 3
-                and isinstance(item[0], int)
-                and not isinstance(item[0], bool)
-                and isinstance(item[1], str)
-                and isinstance(item[2], str)
+    if not isinstance(raw, list):
+        raise gdb.GdbError("argument 'roots' must be a list")
+    roots: list[tuple[int, str]] = []
+    for item in raw:
+        if not (
+            isinstance(item, list)
+            and len(item) == 2
+            and isinstance(item[0], int)
+            and not isinstance(item[0], bool)
+            and isinstance(item[1], str)
+        ):
+            raise gdb.GdbError("argument 'roots' must hold [address, type] pairs")
+        roots.append((item[0], item[1]))
+    return roots
+
+
+def _is_wide_char(vtype: gdb.Type) -> bool:
+    current: gdb.Type | None = vtype
+    while current is not None and current.code == gdb.TYPE_CODE_TYPEDEF:
+        if current.name in _WIDE_CHAR_TYPEDEFS:
+            return True
+        current = current.target()
+    return False
+
+
+def _plain_int(vtype: gdb.Type) -> bool:
+    """An integer GDB prints as bare decimal: wider than a byte, not a character type."""
+    stripped = vtype.strip_typedefs()
+    return (
+        stripped.code == gdb.TYPE_CODE_INT
+        and stripped.sizeof in _WORD_FORMATS
+        and not _is_wide_char(vtype)
+    )
+
+
+class _Member:
+    """How one member of a struct layout is read."""
+
+    __slots__ = ("field", "offset", "pointer", "target_type", "unpack")
+
+    def __init__(self, item: gdb.Field) -> None:
+        self.field = item
+        self.unpack: struct.Struct | None = None
+        """Set when the member is decoded straight from the block's bytes."""
+        self.offset = (item.bitpos or 0) // 8
+        self.pointer = False
+        self.target_type: str | None = None
+        """The pointee's type name when the crawl follows this member."""
+        ftype = item.type
+        if ftype is None or item.bitpos is None or item.bitsize or item.bitpos % 8:
+            return  # a bitfield (or a static member): GDB formats it
+        stripped = ftype.strip_typedefs()
+        if stripped.code == gdb.TYPE_CODE_PTR:
+            pointee = stripped.target()
+            code = pointee.strip_typedefs().code
+            if code in _AGGREGATE_CODES:
+                self.target_type = str(pointee)
+            if stripped.sizeof in _WORD_FORMATS and (
+                code in _ADDRESS_ONLY_POINTEES or _plain_int(pointee)
             ):
-                roots.append((item[0], item[1], item[2]))
-                continue
-            raise gdb.GdbError("argument 'roots' must hold [address, type, owner] triples")
-        return roots
-    raise gdb.GdbError("argument 'roots' must be a list")
+                self.unpack = struct.Struct(_BYTE_ORDER + _WORD_FORMATS[stripped.sizeof].upper())
+                self.pointer = True
+        elif _plain_int(ftype):
+            fmt = _WORD_FORMATS[stripped.sizeof]
+            self.unpack = struct.Struct(_BYTE_ORDER + (fmt if stripped.is_signed else fmt.upper()))
 
 
-def _field_kind(ftype: gdb.Type) -> str:
-    code = ftype.strip_typedefs().code
-    if code == gdb.TYPE_CODE_PTR:
-        return "pointer"
-    if code in _INTEGER_CODES:
-        return "int"
-    if code == gdb.TYPE_CODE_FLT:
-        return "float"
-    if code == gdb.TYPE_CODE_ARRAY:
-        element = ftype.strip_typedefs().target().strip_typedefs()
-        return "char_array" if element.code in _CHAR_CODES and element.sizeof == 1 else "array"
-    if code == gdb.TYPE_CODE_STRUCT:
-        return "struct"
-    if code == gdb.TYPE_CODE_UNION:
-        return "union"
-    return "other"
+class _Layout:
+    """A struct or union type's size, member names and per-member readers."""
+
+    __slots__ = ("members", "names", "pointer", "size")
+
+    def __init__(self, vtype: gdb.Type) -> None:
+        stripped = vtype.strip_typedefs()
+        self.pointer = vtype.pointer()
+        self.size = int(stripped.sizeof)
+        items = stripped.fields()
+        self.names = [item.name or "" for item in items]
+        self.members = [_Member(item) for item in items]
+
+
+_LAYOUTS: dict[str, _Layout | None] = {}
+"""Type name -> layout; one binary per GDB session, so types never change."""
+
+
+def _layout(type_name: str) -> _Layout | None:
+    if type_name not in _LAYOUTS:
+        try:
+            vtype = gdb.lookup_type(type_name)
+        except gdb.error:
+            _LAYOUTS[type_name] = None
+        else:
+            code = vtype.strip_typedefs().code
+            _LAYOUTS[type_name] = _Layout(vtype) if code in _AGGREGATE_CODES else None
+    return _LAYOUTS[type_name]
+
+
+def _read_texts(
+    inferior: gdb.Inferior, address: int, layout: _Layout
+) -> tuple[list[str], list[tuple[int, str]]] | None:
+    """The members' texts as GDB formats them, and the ``(target, type)`` links to follow.
+
+    ``None`` when the block cannot be read. Plain integers and address-only pointers are
+    decoded from one ``read_memory``; any other member is formatted by GDB from the
+    block as an lvalue, so address-dependent output (a flexible array member) matches a
+    whole-struct print.
+    """
+    try:
+        raw = inferior.read_memory(address, layout.size)
+    except gdb.error:  # gdb.MemoryError included: this block only
+        return None
+    texts: list[str] = []
+    links: list[tuple[int, str]] = []
+    value: gdb.Value | None = None
+    for member in layout.members:
+        unpack = member.unpack
+        if unpack is not None:
+            (number,) = unpack.unpack_from(raw, member.offset)
+            if member.pointer:
+                texts.append(f"0x{number:x}")
+                if member.target_type is not None and number:
+                    links.append((number, member.target_type))
+            else:
+                texts.append(str(number))
+            continue
+        if value is None:
+            value = gdb.Value(address).cast(layout.pointer).dereference()
+        item = member.field
+        try:
+            part = value[item.name] if item.name else value[item]
+            texts.append(part.format_string(pretty_structs=False, pretty_arrays=False))
+            if member.target_type is not None and (target := int(part)):
+                links.append((target, member.target_type))
+        except gdb.error:
+            return None
+    return texts, links
 
 
 class _Crawl(gdb.MICommand):
     """``-tracelab-crawl {"roots", "skip", "max_nodes", "low_guard"}``: struct closure.
 
-    Breadth-first from ``roots`` (``[address, type name, owner]``), following only
-    pointer fields whose target is a struct or union. An address in ``skip`` (released
-    memory) or below ``low_guard`` is reported as a field's target but never read; each
-    address is read once; at most ``max_nodes`` blocks are read (``truncated`` says more
-    were queued). A block whose type is unknown or whose memory cannot be read is
-    ``readable: false`` and does not stop the others. Field texts are GDB's own value
-    formatting, exactly as a whole-struct print shows them.
+    Breadth-first from ``roots`` (``[address, type name]``), following only pointer
+    members whose target is a struct or union. An address in ``skip`` (released memory)
+    or below ``low_guard`` is never read; each address is read once; at most
+    ``max_nodes`` blocks are read (``truncated`` says more were queued).
+
+    The reply is compact: ``layouts`` maps each type read to its member names, and each
+    block is ``[address, type, texts]`` with one text per name, exactly as a
+    whole-struct print shows the member, or ``null`` texts when the type is unknown or
+    the memory cannot be read (which does not stop the others).
     """
 
     def __init__(self) -> None:
@@ -298,89 +414,36 @@ class _Crawl(gdb.MICommand):
     def invoke(self, arguments: list[str]) -> dict[str, object] | None:
         args = _arguments(arguments)
         roots = _roots_arg(args)
-        skip = frozenset(_int_list_arg(args, "skip"))
+        skip = frozenset(_int_arg_list(args, "skip"))
         max_nodes = _int_arg(args, "max_nodes")
         low_guard = _int_arg(args, "low_guard")
-        types: dict[str, gdb.Type | None] = {}
-        queue: list[tuple[int, str, str]] = []
+        inferior = gdb.selected_inferior()
+        queue: list[tuple[int, str]] = []
         queued: set[int] = set()
-        for address, type_name, owner in roots:
+        for address, type_name in roots:
             if address not in queued and address not in skip and address >= low_guard:
                 queued.add(address)
-                queue.append((address, type_name, owner))
-        blocks: list[dict[str, Any]] = []
+                queue.append((address, type_name))
+        blocks: list[list[Any]] = []
+        layouts: dict[str, list[str]] = {}
         head = 0
         while head < len(queue) and len(blocks) < max_nodes:
-            address, type_name, owner = queue[head]
+            address, type_name = queue[head]
             head += 1
-            block = _read_block(address, type_name, owner, types)
-            blocks.append(block)
-            for item in block["fields"]:
-                target = item["target"]
-                if (
-                    item["target_type"] is None
-                    or target is None
-                    or target < low_guard
-                    or target in skip
-                    or target in queued
-                ):
-                    continue
-                queued.add(target)
-                queue.append((target, item["target_type"], f"{owner}->{item['name']}"))
-        return _reply({"blocks": blocks, "truncated": head < len(queue)})
-
-
-def _lookup(type_name: str, types: dict[str, gdb.Type | None]) -> gdb.Type | None:
-    if type_name not in types:
-        try:
-            types[type_name] = gdb.lookup_type(type_name)
-        except gdb.error:
-            types[type_name] = None
-    return types[type_name]
-
-
-def _read_block(
-    address: int, type_name: str, owner: str, types: dict[str, gdb.Type | None]
-) -> dict[str, Any]:
-    block: dict[str, Any] = {
-        "address": address,
-        "struct_type": type_name,
-        "owner": owner,
-        "readable": False,
-        "fields": [],
-    }
-    vtype = _lookup(type_name, types)
-    if vtype is None or vtype.strip_typedefs().code not in _AGGREGATE_CODES:
-        return block
-    try:
-        value = gdb.Value(address).cast(vtype.pointer()).dereference()
-        value.fetch_lazy()
-        fields = [_read_field(value, item) for item in vtype.strip_typedefs().fields()]
-    except gdb.error:  # gdb.MemoryError included: this block only
-        return block
-    block["readable"] = True
-    block["fields"] = fields
-    return block
-
-
-def _read_field(value: gdb.Value, item: gdb.Field) -> dict[str, Any]:
-    member = value[item.name] if item.name else value[item]
-    ftype = member.type
-    kind = _field_kind(ftype)
-    target: int | None = None
-    target_type: str | None = None
-    if kind == "pointer":
-        target = int(member)
-        pointee = ftype.strip_typedefs().target()
-        if pointee.strip_typedefs().code in _AGGREGATE_CODES:
-            target_type = str(pointee)
-    return {
-        "name": item.name or "",
-        "kind": kind,
-        "text": member.format_string(pretty_structs=False, pretty_arrays=False),
-        "target": target,
-        "target_type": target_type,
-    }
+            layout = _layout(type_name)
+            read = None if layout is None else _read_texts(inferior, address, layout)
+            if layout is None or read is None:
+                blocks.append([address, type_name, None])
+                continue
+            texts, links = read
+            if type_name not in layouts:
+                layouts[type_name] = layout.names
+            blocks.append([address, type_name, texts])
+            for target, target_type in links:
+                if target >= low_guard and target not in skip and target not in queued:
+                    queued.add(target)
+                    queue.append((target, target_type))
+        return _reply({"layouts": layouts, "blocks": blocks, "truncated": head < len(queue)})
 
 
 _Hello()

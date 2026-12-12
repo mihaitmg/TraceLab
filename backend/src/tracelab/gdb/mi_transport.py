@@ -50,21 +50,56 @@ _EXIT_GRACE_SEC = 0.3
 
 
 _JSON_RECORD = re.compile(r'^(\d+)\^done,json="')
-_C_ESCAPE = re.compile(r'\\(["\\nt]|[0-7]{3})')
-_C_SIMPLE = {'"': '"', "\\": "\\", "n": "\n", "t": "\t"}
+_C_ESCAPE = re.compile(r"\\([0-7]{1,3}|.)", re.DOTALL)
+_C_SIMPLE = {
+    '"': '"',
+    "\\": "\\",
+    "n": "\n",
+    "t": "\t",
+    "r": "\r",
+    "a": "\a",
+    "b": "\b",
+    "f": "\f",
+    "v": "\v",
+    "e": "\x1b",
+}
+"""Every escape GDB's ``printchar`` writes, besides octal."""
 
 
 def _unescape(match: re.Match[str]) -> str:
     code = match.group(1)
-    return _C_SIMPLE.get(code) or chr(int(code, 8))
+    if code[0] in "01234567":
+        return chr(int(code, 8))
+    simple = _C_SIMPLE.get(code)
+    if simple is None:
+        raise ValueError(f"unknown escape \\{code}")
+    return simple
+
+
+def unescape_c_string(text: str) -> str:
+    """The text of an MI c-string body (without its quotes); ``ValueError`` if invalid."""
+    if "\x00" in text:
+        raise ValueError("NUL in reply")
+    # Escapes pair backslashes left to right, as ``str.replace`` does: once every ``\\``
+    # and ``\"`` is gone, a backslash left over starts some other escape.
+    if "\\" not in text.replace("\\\\", "").replace('\\"', ""):
+        return text.replace("\\\\", "\x00").replace('\\"', '"').replace("\x00", "\\")
+    raw = _C_ESCAPE.sub(_unescape, text)
+    if "\x00" in raw:
+        raise ValueError("NUL in reply")
+    if not raw.isascii():  # octal escapes stand for UTF-8 bytes
+        raw = raw.encode("latin-1").decode("utf-8")
+    return raw
 
 
 def decode_json_record(line: str) -> tuple[int, Any] | None:
-    """Decode ``<token>^done,json="<c-string>"``; ``None`` for any other record.
+    r"""Decode ``<token>^done,json="<c-string>"``; ``None`` for any other record.
 
-    The extension emits ASCII-only JSON, so GDB's c-string quoting adds only ``\\``,
-    ``\"``, ``\n``, ``\t`` and octal escapes. A truncated or undecodable record is a
-    :class:`GdbProcessError`: it means the channel to GDB is broken.
+    The extension emits ASCII-only JSON, so GDB's c-string quoting adds only ``\\`` and
+    ``\"``, which :func:`unescape_c_string` undoes with C-speed replacements. Any other
+    escape GDB's ``printchar`` writes (``\n \t \r \a \b \f \v \e``, octal for UTF-8
+    bytes) takes the full decoder. An unknown escape, a NUL, or a truncated or
+    undecodable record is a :class:`GdbProcessError`: the channel to GDB is broken.
     """
     head = _JSON_RECORD.match(line)
     if head is None:
@@ -73,13 +108,7 @@ def decode_json_record(line: str) -> tuple[int, Any] | None:
     if not body.endswith('"') or not _closed(body):
         raise GdbProcessError(f"truncated extension reply for token {head.group(1)}")
     try:
-        raw = _C_ESCAPE.sub(_unescape, body[:-1])
-        if "\x00" in raw:
-            raise ValueError("NUL in reply")
-        # Octal escapes stand for UTF-8 bytes; the extension's ASCII JSON never needs them.
-        if any(ord(c) > 127 for c in raw):
-            raw = raw.encode("latin-1").decode("utf-8")
-        return int(head.group(1)), json.loads(raw)
+        return int(head.group(1)), json.loads(unescape_c_string(body[:-1]))
     except (ValueError, UnicodeError) as exc:
         raise GdbProcessError(
             f"malformed extension reply for token {head.group(1)}: {exc}"
@@ -145,6 +174,8 @@ class MiTransport:
         self._threads_created = 0
         self._close_lock = threading.Lock()
         self._closed = False
+        self._broken: GdbProcessError | None = None
+        """Set once a reply could not be decoded: the lines after it were lost."""
 
     # ------------------------------------------------------------- lifecycle
     def start(self) -> None:
@@ -240,6 +271,10 @@ class MiTransport:
     # ------------------------------------------------------------- receiving
     def pump(self, timeout: float) -> None:
         """Read whatever is available within ``timeout`` and dispatch records."""
+        if self._broken is not None:
+            raise GdbProcessError(
+                f"the gdb channel is out of step after: {self._broken}"
+            ) from self._broken
         _, stdout = self._pipes(self._require_proc())
         events = self._selector.select(timeout)
         for key, _ in events:
@@ -261,7 +296,11 @@ class MiTransport:
             text = raw.decode("utf-8", errors="replace").rstrip("\r")
             if not text or text.startswith("(gdb)"):
                 continue
-            decoded = decode_json_record(text)
+            try:
+                decoded = decode_json_record(text)
+            except GdbProcessError as exc:
+                self._broken = exc
+                raise
             if decoded is not None:
                 self._store_result(decoded[0], "done", {}, decoded[1])
                 continue

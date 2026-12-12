@@ -15,7 +15,7 @@ from tracelab.config import Settings
 from tracelab.contracts.snapshot import AllocationSite
 from tracelab.dwarf.type_resolver import TypeResolver
 from tracelab.gdb.errors import TraceCancelled
-from tracelab.gdb.extension import CrawlReply, CrawlRoot, FieldKind, RawBlock, RawField
+from tracelab.gdb.extension import CrawlReply, CrawlRoot, RawBlock
 from tracelab.gdb.mi_values import parse_gdb_struct_body
 from tracelab.heap import address_space
 from tracelab.heap.address_space import AddressLayout, extract_hex_address
@@ -122,15 +122,14 @@ class FakeExtension:
         low_guard: int,
     ) -> CrawlReply:
         self.calls.append([root.address for root in roots])
-        queue = [(r.address, r.struct_type, r.owner) for r in roots if r.address not in skip]
-        seen = {address for address, _, _ in queue}
+        queue = [(r.address, r.struct_type) for r in roots if r.address not in skip]
+        seen = {address for address, _ in queue}
         blocks: list[RawBlock] = []
         while queue and len(blocks) < max_nodes:
-            address, struct_type, owner = queue.pop(0)
+            address, struct_type = queue.pop(0)
             raw = self.evaluator.answers.get(deref(struct_type, f"{address:#x}"))
             fields = parse_gdb_struct_body(raw) if raw else {}
             decls = self.types.struct_fields(struct_type)
-            out: list[RawField] = []
             for name, text in fields.items():
                 pointee = re.fullmatch(r"(struct \w+) \*", decls.get(name, ""))
                 target = extract_hex_address(text) if pointee else None
@@ -144,10 +143,8 @@ class FakeExtension:
                     and value not in seen
                 ):
                     seen.add(value)
-                    queue.append((value, pointee_type, f"{owner}->{name}"))
-                kind: FieldKind = "pointer" if pointee else "other"
-                out.append(RawField(name, kind, text, value, pointee_type))
-            blocks.append(RawBlock(address, struct_type, owner, bool(fields), tuple(out)))
+                    queue.append((value, pointee_type))
+            blocks.append(RawBlock(address, struct_type, fields or None))
         return CrawlReply(tuple(blocks), bool(queue))
 
 

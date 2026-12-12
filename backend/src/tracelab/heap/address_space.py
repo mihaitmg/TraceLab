@@ -103,8 +103,12 @@ def host_layout() -> AddressLayout:
     return AddressLayout(user_address_space_top(maps, platform.machine()))
 
 
+@functools.lru_cache(maxsize=8192)
 def is_null_or_invalid_address(raw: str | None) -> bool:
-    """True for NULL, unreadable, optimized-out or first-page addresses."""
+    """True for NULL, unreadable, optimized-out or first-page addresses.
+
+    Cached: a crawl asks this of the same few pointer texts on every stop.
+    """
     if raw is None:
         return True
     text = str(raw).strip().lower()

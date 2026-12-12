@@ -69,8 +69,11 @@ class FakeType:
     target_type: FakeType | None = None
     fields_list: list[FakeField] = field(default_factory=list)
     length: int = 0
+    is_signed: bool = True
 
     def strip_typedefs(self) -> FakeType:
+        if self.code == TYPE_CODE_TYPEDEF:
+            return self.target().strip_typedefs()
         return self
 
     def unqualified(self) -> FakeType:
@@ -95,8 +98,12 @@ class FakeType:
         return self.name or "?"
 
 
-def int_type(name: str = "int", size: int = 4) -> FakeType:
-    return FakeType(name, TYPE_CODE_INT, size)
+def int_type(name: str = "int", size: int = 4, *, signed: bool = True) -> FakeType:
+    return FakeType(name, TYPE_CODE_INT, size, is_signed=signed)
+
+
+def typedef(name: str, target: FakeType) -> FakeType:
+    return FakeType(name, TYPE_CODE_TYPEDEF, target.sizeof, target_type=target)
 
 
 def struct_type(tag: str, fields: list[tuple[str, FakeType]] | None = None) -> FakeType:
@@ -212,7 +219,7 @@ class FakeFrame:
 
     def block(self) -> FakeBlock:
         if self.block_value is None:
-            raise FakeError("no block")
+            raise RuntimeError("Cannot locate block for frame.")  # not gdb.error, as in GDB
         return self.block_value
 
     def read_var(self, symbol: FakeSymbol | str, block: FakeBlock | None = None) -> FakeValue:
@@ -267,6 +274,8 @@ class FakeGdb:
     breakpoints: list[Any] = field(default_factory=list)
     symbols_present: set[str] = field(default_factory=set)
     derefs: list[int] = field(default_factory=list)
+    reads: list[int] = field(default_factory=list)
+    """Addresses passed to ``Inferior.read_memory``."""
 
     def deref(self, pointer: FakeValue) -> FakeValue:
         address = int(pointer)
@@ -279,6 +288,7 @@ class FakeGdb:
         return FakeValue(target.pointer(), f"{address:#x}", address, gdb=self)
 
     def read(self, address: int, length: int) -> bytes:
+        self.reads.append(address)
         start = address - self.memory_base
         if start < 0 or start + length > len(self.memory) or address in self.unreadable:
             raise FakeMemoryError(f"Cannot access memory at address {address:#x}")
@@ -286,6 +296,8 @@ class FakeGdb:
 
     def write(self, address: int, data: bytes) -> None:
         start = address - self.memory_base
+        if start + len(data) > len(self.memory):
+            self.memory.extend(bytes(start + len(data) - len(self.memory)))
         self.memory[start : start + len(data)] = data
 
 

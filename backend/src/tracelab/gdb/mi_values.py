@@ -15,6 +15,7 @@ All splitting is quote- and brace-aware so char literals such as ``'{'`` or
 
 from __future__ import annotations
 
+import functools
 import re
 
 Scalar = int | float | str
@@ -32,11 +33,13 @@ _CHAR_SCALAR_RE = re.compile(r"^-?\d+\s+'.*'$")
 _REPEAT_ELEM_RE = re.compile(r"^(.+?)\s*<repeats\s+(\d+)\s+times>$")
 
 
+@functools.lru_cache(maxsize=8192)
 def parse_scalar(raw: str) -> Scalar:
     """Convert a GDB scalar rendering into ``int``/``float``, or keep the string.
 
     Pointers are normalised to their lowercase ``0x…`` address with any
-    ``<symbol>`` suffix dropped; char values become their integer code.
+    ``<symbol>`` suffix dropped; char values become their integer code. Cached: the
+    results are immutable and a trace renders the same texts on every stop.
     """
     text = raw.strip()
     if not text:
