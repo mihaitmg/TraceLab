@@ -13,9 +13,10 @@ import cytoscape, { type Core } from "cytoscape";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { GRAPH_STYLESHEET } from "./cyStyles";
 import { MAX_ZOOM, MIN_ZOOM, NO_INSETS, ZOOM_STEP, badgeAnchors, fitCamera, reconcile, runLayout, zoomBy, type Insets } from "./cyRenderer";
-import { computeBends, NO_BENDS, type Bends } from "./edgeBends";
-import { layoutInput, type ViewGraph, type ViewMode } from "./graphModel";
-import { computePositions, type LayoutMode, type Point, type Strategy } from "./layouts";
+import { NO_BENDS, type Bends } from "./edgeBends";
+import type { ViewGraph, ViewMode } from "./graphModel";
+import { planLayout } from "./layoutPlan";
+import type { LayoutMode, Point, Strategy } from "./layouts";
 import type { Topology } from "./topology";
 
 export interface GraphCanvasInput {
@@ -160,14 +161,13 @@ export function useGraphCanvas({ graph, topology, strategy, layoutMode, layoutKe
       state.key = "";
     }
     const structural = layoutKey !== state.key;
-    const { nodes, edges } = layoutInput(graph);
-    const positions = structural ? computePositions(strategy, nodes, edges, topology) : null;
-    if (positions) bends.current = computeBends(strategy, nodes, edges, topology, positions);
+    const plan = structural ? planLayout(graph, topology, strategy, layoutMode) : null;
+    if (plan) bends.current = plan.bends;
     const hadNodes = cy.nodes().nonempty();
-    reconcile(cy, graph, (id) => positions?.get(id), bends.current);
-    if (positions) {
+    reconcile(cy, graph, (id) => plan?.positions.get(id), bends.current);
+    if (plan) {
       state.key = layoutKey;
-      runLayout(cy, { strategy, positions, pinned: pinned.current, animate: hadNodes, onDone: () => { scheduleFrame.current(); } });
+      runLayout(cy, { strategy, positions: plan.positions, packed: plan.packed, pinned: pinned.current, animate: hadNodes, onDone: () => { scheduleFrame.current(); } });
     } else if (!userCamera.current) {
       // Auto-fit stays on until the user pans or zooms: keep the step framed.
       scheduleFrame.current();
@@ -191,18 +191,18 @@ export function useGraphCanvas({ graph, topology, strategy, layoutMode, layoutKe
     const cy = cyRef.current;
     if (!cy) return;
     pinned.current.clear();
-    const { nodes, edges } = layoutInput(graph);
-    const positions = computePositions(strategy, nodes, edges, topology);
-    bends.current = computeBends(strategy, nodes, edges, topology, positions);
-    reconcile(cy, graph, (id) => positions.get(id), bends.current);
+    const plan = planLayout(graph, topology, strategy, layoutMode);
+    bends.current = plan.bends;
+    reconcile(cy, graph, (id) => plan.positions.get(id), bends.current);
     runLayout(cy, {
       strategy,
-      positions,
+      positions: plan.positions,
+      packed: plan.packed,
       pinned: pinned.current,
       animate: true,
       onDone: () => { scheduleFrame.current(); },
     });
-  }, [graph, strategy, topology]);
+  }, [graph, strategy, topology, layoutMode]);
 
   const zoom = useCallback((direction: "in" | "out") => {
     const cy = cyRef.current;

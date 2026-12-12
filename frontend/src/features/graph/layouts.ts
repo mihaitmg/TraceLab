@@ -18,6 +18,8 @@ export interface LayoutNode {
   width: number;
   height: number;
   pointers: readonly string[];
+  /** Width of the floating badge rows above the card, when wider than the card. */
+  badgeWidth?: number;
 }
 
 export interface LayoutEdge {

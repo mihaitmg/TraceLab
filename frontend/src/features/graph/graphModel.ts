@@ -10,6 +10,7 @@
 import type { ExecutionSnapshot, GraphEdge, GraphNode, LeakSite, LogicalGraphPayload } from "../../api/contracts";
 import { classifyValue, hashName, shortAddress } from "../../lib/format";
 import { fieldRows } from "./fieldRows";
+import { badgeWidth } from "./graphText";
 import { chooseStrategy, type LayoutEdge, type LayoutMode, type LayoutNode, type Strategy } from "./layouts";
 import { detectTopology, type TopologyKind, type TopoNode } from "./topology";
 import { memoryCardSvg, vertexSvg, type CardTone, type MemoryCard, type NodeImage, type VertexCard, type VertexTone } from "./nodeSvg";
@@ -299,7 +300,7 @@ export function structureKey(graph: ViewGraph): string {
 /** Geometry-only view of the graph for the layout functions. */
 export function layoutInput(graph: ViewGraph): { nodes: LayoutNode[]; edges: LayoutEdge[] } {
   return {
-    nodes: graph.nodes.map((n) => ({ id: n.id, width: n.image.width, height: n.image.height, pointers: n.pointers })),
+    nodes: graph.nodes.map((n) => ({ id: n.id, width: n.image.width, height: n.image.height, pointers: n.pointers, badgeWidth: badgeWidth(n) })),
     edges: graph.edges.map((e) => ({ source: e.source, target: e.target, label: e.label, slot: e.slot })),
   };
 }

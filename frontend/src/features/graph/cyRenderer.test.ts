@@ -6,7 +6,7 @@ import { GRAPH_STYLESHEET } from "./cyStyles";
 import { FIT_PADDING, MAX_FIT_ZOOM, MAX_ZOOM, MIN_ZOOM, badgeAnchors, edgeData, fitCamera, fitViewport, nodeData, reconcile, runLayout, zoomBy } from "./cyRenderer";
 import { buildViewGraph, layoutInput } from "./graphModel";
 import { bendKeys } from "./edgeBends";
-import { pointerText, releaseTag, statusText } from "./graphText";
+import { badgeWidth, pointerText, releaseTag, statusText } from "./graphText";
 import { computePositions } from "./layouts";
 import { detectTopology } from "./topology";
 
@@ -311,6 +311,17 @@ describe("overlay text", () => {
   it("points badges down at their node unless the backend already drew an arrow", () => {
     expect(pointerText("head")).toBe("head ↓");
     expect(pointerText("e→")).toBe("e→");
+  });
+
+  it("estimates the badge overlay width from its widest row", () => {
+    const bare = badgeWidth({ pointers: [], release: null, dangling: false });
+    const one = badgeWidth({ pointers: ["head"], release: null, dangling: false });
+    const two = badgeWidth({ pointers: ["head", "tail"], release: null, dangling: false });
+    expect(bare).toBe(0);
+    expect(one).toBeGreaterThan(40);
+    expect(two).toBeGreaterThan(2 * one);
+    expect(badgeWidth({ pointers: [], release: "free", dangling: true })).toBeGreaterThan(badgeWidth({ pointers: [], release: "free", dangling: false }));
+    expect(layoutInput(viewOf("avl_free_step")).nodes.every((n) => n.badgeWidth !== undefined)).toBe(true);
   });
 
   it("explains how a block was released", () => {

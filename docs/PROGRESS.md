@@ -1092,3 +1092,28 @@ data are still keyed by `(source_file, line)` so multi-file support stays possib
   the smoke check keeps 200,000 pairs at the default capacity (the fixture's count now
   comes from stdin). `heap_trace` fails on the trace's own `ErrorEvent` instead of a
   missing snapshot.
+- Feature (after M15.5, graph component packing): the physical view laid every
+  structure out in one global layout, so in the showcase's `bfs()` the queue's lane
+  took rank 0 from `head` and its `head`/`tail` edges cut across the graph's `adj[0..3]`
+  lanes. The graph is now split into weakly connected components (`packing.ts`); one
+  component keeps the global layout unchanged, and several are laid out one by one
+  with their own topology and strategy (manual overrides applied to each, organic ones
+  settled on a headless `cose`) and packed into disjoint boxes (`layoutPlan.ts`):
+  stacked and left-aligned, with lone freed or leaked cards in rows below, or side by
+  side when every structure is a tree (union-find forests). Boxes cover badges,
+  self-loops and bent edges; components are ordered by their lowest-addressed root, so
+  they never swap between steps. Lone cards now go through the packer too: the old grid
+  spaced rows 48 px apart, so a union-find root's self-loop reached into the card
+  above. The camera also frames the graph above the legend, which hid the queue's last
+  node. Tests: partitioning, anchors and order, extents, packing, single-component
+  parity over every fixture and mode, and the showcase's 139 stops with both the graph
+  and the queue live (disjoint, graph first, the graph unmoved while only the queue
+  changes).
+- Verified (graph component packing): `make fe-lint fe-type fe-test fe-build
+  fe-build-demo` (807 Vitest tests in 88 files; main bundle +1.6 kB gzip). Browser on
+  `make dev`: the showcase at step 173 in *Physical Memory (Pointers)* shows the graph
+  above the queue with no crossing edges, and on all 53 stops with a filled queue the
+  two components' Cytoscape boxes (labels included) are disjoint and no card is under
+  the legend; the union-find (node table and parent array), AVL, leak and
+  use-after-free, doubly and circular list presets showed no intersecting component
+  boxes on any sampled stop. No console or page error and no response of 400 or more.

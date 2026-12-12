@@ -81,7 +81,9 @@ one that calls it `AVLNode`.
 - **Topology-adaptive layouts.** Trees and forests get a tidy hierarchical layout,
   DAGs a layered (longest-path) one, linked lists lanes, circular lists a ring, and
   cyclic meshes a force-directed layout with an anti-overlap guard. A split button
-  overrides the choice.
+  overrides the choice. Independent structures (a graph and its BFS queue, a list
+  and a detached freed card) are laid out one by one and packed into separate
+  boxes, so their edges never cross.
 - **Arrays and matrices.** Bars or cells for 1D arrays, `int dp[R][C]` and `int **`
   matrices, struct arrays, and buffers owned by structs. Index cursors appear only
   where the source proves the variable is used as a subscript of that array.

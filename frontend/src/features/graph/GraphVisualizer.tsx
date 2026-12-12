@@ -19,6 +19,8 @@ import { useGraphCanvas } from "./useGraphCanvas";
 
 /** Room above the topmost cards for their floating badges (`[FREED]`, `head ↓`). */
 export const BADGE_ALLOWANCE = 44;
+/** Space between the framed graph and the legend in the bottom corner. */
+const LEGEND_CLEARANCE = 8;
 
 export function GraphVisualizer() {
   const frames = useTrace((s) => s.frames);
@@ -27,6 +29,7 @@ export function GraphVisualizer() {
   const [layoutMode, setLayoutMode] = useState<LayoutMode>("auto");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const toolbarRef = useRef<HTMLDivElement | null>(null);
+  const legendRef = useRef<HTMLDivElement | null>(null);
 
   const index = Math.min(Math.max(0, cursor), frames.length - 1);
   const frame = frames[index] ?? null;
@@ -50,7 +53,11 @@ export function GraphVisualizer() {
   const insets = useCallback((): Insets => {
     const toolbar = toolbarRef.current;
     const top = toolbar ? toolbar.offsetTop + toolbar.offsetHeight : 0;
-    return { top: top + BADGE_ALLOWANCE, right: 0, bottom: 0, left: 0 };
+    // The legend floats over the bottom corner (hidden on narrow screens): frame above it.
+    const legend = legendRef.current;
+    const canvas = legend?.offsetParent;
+    const bottom = legend && canvas instanceof HTMLElement && legend.offsetHeight > 0 ? canvas.clientHeight - legend.offsetTop + LEGEND_CLEARANCE : 0;
+    return { top: top + BADGE_ALLOWANCE, right: 0, bottom, left: 0 };
   }, []);
 
   const { containerRef, anchors, relayout, zoom } = useGraphCanvas({ graph, topology, strategy, layoutMode, layoutKey, selectedId, onSelect: setSelectedId, insets });
@@ -101,7 +108,7 @@ export function GraphVisualizer() {
           }}
         />
       )}
-      {graph.nodes.length > 0 && <GraphLegend view={graph.view} />}
+      {graph.nodes.length > 0 && <GraphLegend ref={legendRef} view={graph.view} />}
     </div>
   );
 }
