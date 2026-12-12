@@ -58,9 +58,15 @@ class FunctionSpan:
         return self.header_line <= line <= self.end_line
 
 
+def source_lines(text: str) -> list[str]:
+    """The lines of a source text, numbered from 1 by their position plus one (a final
+    newline ends the last line; ``\r\n`` is one break)."""
+    return text.splitlines()
+
+
 class CSourceIndex:
     def __init__(self, text: str) -> None:
-        self.raw_lines: list[str] = ["", *text.splitlines()]
+        self.raw_lines: list[str] = ["", *source_lines(text)]
         self.clean_text: str = strip_comments_and_literals(text)
         self.code_text: str = _PREPROCESSOR_RE.sub(_blank, self.clean_text)
         """:attr:`clean_text` with preprocessor directives blanked (offsets preserved)."""
