@@ -30,6 +30,7 @@ from tracelab.dwarf.symbols import DwarfSymbolLines
 from tracelab.dwarf.type_resolver import TypeResolver
 from tracelab.gdb.errors import TraceAbort, TraceCancelled
 from tracelab.gdb.evaluator import ExpressionEvaluator
+from tracelab.gdb.extension import ExtensionCommandError
 from tracelab.gdb.frames import FrameInspector
 from tracelab.gdb.line_table import LineTable, load_line_table
 from tracelab.gdb.session import GdbSession, StopEvent, StopLocation
@@ -307,10 +308,20 @@ class TraceEngine:
 
 
 def _spill_source(session: GdbSession) -> SpillSource:
-    """Journal laps the GDB extension spilled, as the reader asks for them."""
+    """Journal laps the GDB extension spilled, as the reader asks for them.
+
+    The lap counter is in memory the program can write, so a spill that cannot be had
+    (never armed, or rejected by the extension) makes the journal corrupt: a
+    :class:`SpillError`, never an aborted trace.
+    """
 
     def fetch(from_lap: int) -> tuple[bytes, ...]:
-        spill = session.extension.journal_spill(from_lap)
+        if not session.journal_armed:
+            raise SpillError("the journal spill is not armed, yet its lap counter moved")
+        try:
+            spill = session.extension.journal_spill(from_lap)
+        except ExtensionCommandError as exc:
+            raise SpillError(str(exc)) from exc
         if spill.error is not None:
             raise SpillError(spill.error)
         return spill.laps

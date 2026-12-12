@@ -1,10 +1,12 @@
-"""TraceLab's in-GDB extension: read-only MI commands answering with one JSON string.
+"""TraceLab's in-GDB extension: MI commands answering with one JSON string.
 
 GDB ``source``s this file at session start (auto-load stays off). Each command is a
 ``gdb.MICommand`` replying ``^done,json="<JSON>"``; the backend's transport decodes that
-string directly. The extension only reads typed memory and frames: it never evaluates
-text, never selects a frame (the backend's frame-0 invariant) and never resumes the
-inferior. Every command is bounded so untrusted program data cannot make it loop.
+string directly. The extension reads typed memory and frames; its one write is the
+journal spill, which zeroes a spilled lap's records and resets the header's ``reserved``,
+``laps`` and ``lost`` words. It never evaluates text, never selects a frame (the
+backend's frame-0 invariant) and never resumes the inferior. Every command is bounded
+so untrusted program data cannot make it loop.
 
 Stdlib and ``gdb`` only; runs on GDB >= 13 with Python >= 3.10.
 """
