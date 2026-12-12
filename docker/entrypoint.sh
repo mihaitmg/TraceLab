@@ -29,6 +29,11 @@ gcc -o "${probe}/probe" "${probe}/probe.c" || die "gcc cannot build in ${WORKSPA
 gdb -nx -batch -return-child-result -ex run --args "${probe}/probe" >/dev/null 2>&1 \
     || die "gdb cannot trace programs (ptrace unavailable). This $(uname -m) image is likely running under CPU emulation: build it on this machine (make docker-build) or load an archive built for this host's CPU."
 
+# Every trace loads TraceLab's in-GDB extension, which needs GDB's Python API (GDB >= 13).
+gdb -nx -batch -iex 'set auto-load off' \
+    -ex 'python import gdb; assert hasattr(gdb, "MICommand")' >/dev/null 2>&1 \
+    || die "gdb lacks Python support or gdb.MICommand (GDB >= 13 built with Python is required)"
+
 # Identical addresses across runs need personality(ADDR_NO_RANDOMIZE), which Docker's
 # default seccomp profile refuses and docker/seccomp/tracelab.json allows.
 setarch "$(uname -m)" --addr-no-randomize true 2>/dev/null \
