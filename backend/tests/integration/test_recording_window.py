@@ -218,6 +218,38 @@ def test_a_window_stop_ends_recording_and_the_tail_runs_natively(settings: Setti
     assert trace.completed.exit_code == 0
 
 
+@pytest.mark.parametrize(
+    ("name", "stop_text"),
+    [
+        # A sentinel sees the retention line run in the tail.
+        ("window_retained_after.c", "int ready = 1;"),
+        # The stop line itself runs natively: resuming from it counts no hit.
+        ("window_retained_after.c", "putenv(entry);"),
+        # The caller finishes its suspended line (the hand-off) natively, mid-line.
+        ("window_retained_in_caller.c", "return copy; /* inside the helper */"),
+    ],
+)
+def test_memory_handed_to_a_library_after_the_window_is_never_called_lost(
+    settings: Settings, name: str, stop_text: str
+) -> None:
+    trace = heap_trace(name, settings, window=RecordingWindow(stop=_stop(name, stop_text)))
+    assert trace.completed.window is not None
+    assert trace.completed.window.stop_reached is True
+    assert trace.completed.exit_code == 0
+    # Unknown, never "lost": libc holds the block.
+    assert trace.completed.heap_exit is None
+
+
+def test_a_thread_started_after_the_window_leaves_the_exit_report_unknown(
+    settings: Settings,
+) -> None:
+    name = "window_thread_after.c"
+    trace = heap_trace(name, settings, window=RecordingWindow(stop=_stop(name, "int ready = 1;")))
+    assert trace.completed.window is not None
+    assert trace.completed.window.stop_reached is True
+    assert trace.completed.heap_exit is None
+
+
 def test_a_stop_deep_in_a_recursion_still_reports_the_heap_at_exit(settings: Settings) -> None:
     name = "window_stop_deep.c"
     stop = _stop(name, "return cell; /* deepest */")

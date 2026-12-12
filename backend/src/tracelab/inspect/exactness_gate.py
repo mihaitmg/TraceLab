@@ -97,19 +97,18 @@ class ExactnessGate:
             self._retaining = retaining_functions(bodies, self._skipped - self._users)
         return self._retaining
 
-    def ran_before_window(self, lines: Collection[int]) -> None:
-        """Retention lines that ran before a recording window opened, unseen: what they
-        handed a library is unknown, so leak verdicts end (a reallocation through an
-        address also ends exactness)."""
+    def ran_unseen(self, lines: Collection[int], when: str) -> None:
+        """Retention lines that ran natively outside a recording window (``when``:
+        "before the window" or "after the window"): what they handed a library is
+        unknown, so leak verdicts end (a reallocation through an address also ends
+        exactness)."""
         heap = self.ins.heap
         for line in sorted(lines):
             if released_through_address(self.ins.source.statement_text(line), self._skipped):
                 heap.mark_inexact(
-                    f"a library may reallocate memory out of sight on line {line} before the window"
+                    f"a library may reallocate memory out of sight on line {line} {when}"
                 )
-            heap.hide_roots(
-                f"a library may retain memory handed to it on line {line} before the window"
-            )
+            heap.hide_roots(f"a library may retain memory handed to it on line {line} {when}")
 
     def check(self, line: int, frame: FrameSnapshot) -> None:
         """Before ``line`` is stepped over: hide roots or pin what it may hand away."""

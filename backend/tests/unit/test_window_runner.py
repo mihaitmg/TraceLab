@@ -179,6 +179,24 @@ def test_the_arrival_at_main_on_a_sentinel_line_ran_before_the_window() -> None:
     assert runner.sentinel_hits() == frozenset({5})
 
 
+def test_tail_sentinels_count_every_hit_without_the_opening_adjustment() -> None:
+    def reply(command: str) -> MiResult:
+        if command == "-break-info":
+            return _table([{"number": "105", "times": "1"}])
+        return _default(command)
+
+    # The same counts as an opening on line 5: after the stop bound, that hit is the tail's.
+    runner, _ = _runner(reply)
+    runner.arm(WindowBound(line=5), _at(4))
+    runner.watch_retention()
+    assert runner.sentinel_hits(opening=False) == frozenset({5})
+
+
+def test_retention_among_keeps_only_retention_lines() -> None:
+    runner, _ = _runner(_default)
+    assert runner.retention_among([4, 5, None]) == frozenset({5})
+
+
 def _counted(times: dict[str, int]) -> Reply:
     """Breakpoint replies whose ``-break-info N`` reports ``times[N]`` hits."""
 

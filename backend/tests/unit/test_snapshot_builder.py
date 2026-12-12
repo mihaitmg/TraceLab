@@ -314,3 +314,29 @@ def test_surviving_level_is_the_deepest_frame_both_stops_share() -> None:
     assert _surviving_level(("main", "make"), ("main",)) == 0  # returned to main
     assert _surviving_level(("main", "a"), ("main", "a", "b")) == 1
     assert _surviving_level((), ("main",)) == -1  # the first stop
+
+
+# --------------------------------------------------------------------------- window tail
+def test_closing_a_window_hides_roots_for_retention_lines_its_tail_ran() -> None:
+    builder, _ = _builder()
+    builder.close_window({LINES["p = realloc(p, 16);"]})
+    heap = builder.ins.heap
+    line = LINES["p = realloc(p, 16);"]
+    assert heap.roots_hidden_reason == (
+        f"a library may retain memory handed to it on line {line} after the window"
+    )
+    assert heap.exact  # the journal still sees a realloc the tail ran
+
+
+def test_closing_a_window_after_a_thread_started_hides_roots() -> None:
+    builder, _ = _builder()
+    builder.close_window(frozenset(), threads=True)
+    assert builder.ins.heap.roots_hidden_reason == "a thread started after the window"
+
+
+def test_closing_a_window_with_a_quiet_tail_keeps_the_verdicts() -> None:
+    builder, _ = _builder()
+    builder.close_window(frozenset())
+    heap = builder.ins.heap
+    assert heap.roots_hidden_reason is None
+    assert heap.exact
