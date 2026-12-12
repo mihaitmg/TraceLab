@@ -140,3 +140,20 @@ def test_members_gdb_formats_are_read_from_the_block_lvalue(fake_gdb: FakeGdb) -
         [0x2000, "struct Rec", [str(2**64 - 1), '"abc"', '0x5000 "hi"', "65 L'A'", "1"]]
     ]
     assert fake_gdb.derefs == [0x2000]  # one lvalue for every formatted member
+
+
+def test_a_link_through_a_const_pointer_is_followed(fake_gdb: FakeGdb) -> None:
+    node = struct_type("Node")
+    node.fields_list = [
+        FakeField("key", INT, bitpos=0),
+        FakeField("next", node.const().pointer(), 64),
+    ]
+    node.sizeof = 16
+    fake_gdb.types["struct Node"] = node
+    _node(fake_gdb, 0x2000, 1, 0x3000)
+    _node(fake_gdb, 0x3000, 2, 0)
+    reply = _crawl(fake_gdb, [[0x2000, "struct Node"]])
+    assert reply["blocks"] == [
+        [0x2000, "struct Node", ["1", "0x3000"]],
+        [0x3000, "struct Node", ["2", "0x0"]],
+    ]

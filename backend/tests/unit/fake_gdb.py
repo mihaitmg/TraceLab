@@ -11,7 +11,7 @@ from __future__ import annotations
 import importlib.util
 import sys
 from collections.abc import Iterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from types import ModuleType
 from typing import Any, ClassVar
 
@@ -70,6 +70,8 @@ class FakeType:
     fields_list: list[FakeField] = field(default_factory=list)
     length: int = 0
     is_signed: bool = True
+    qualified_from: FakeType | None = None
+    """Set on a ``const`` type: the unqualified type it qualifies."""
 
     def strip_typedefs(self) -> FakeType:
         if self.code == TYPE_CODE_TYPEDEF:
@@ -77,7 +79,10 @@ class FakeType:
         return self
 
     def unqualified(self) -> FakeType:
-        return self
+        return self.qualified_from or self
+
+    def const(self) -> FakeType:
+        return replace(self, qualified_from=self)
 
     def target(self) -> FakeType:
         if self.target_type is None:
@@ -91,6 +96,8 @@ class FakeType:
         return list(self.fields_list)
 
     def __str__(self) -> str:
+        if self.qualified_from is not None:
+            return f"const {self.qualified_from}"
         if self.code == TYPE_CODE_PTR:
             return f"{self.target()} *"
         if self.code == TYPE_CODE_STRUCT and self.name is None:

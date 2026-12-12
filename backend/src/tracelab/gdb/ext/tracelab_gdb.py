@@ -312,8 +312,8 @@ class _Member:
         if stripped.code == gdb.TYPE_CODE_PTR:
             pointee = stripped.target()
             code = pointee.strip_typedefs().code
-            if code in _AGGREGATE_CODES:
-                self.target_type = str(pointee)
+            if code in _AGGREGATE_CODES:  # by its unqualified name: lookup_type has no const
+                self.target_type = str(pointee.unqualified())
             if stripped.sizeof in _WORD_FORMATS and (
                 code in _ADDRESS_ONLY_POINTEES or _plain_int(pointee)
             ):
@@ -463,9 +463,9 @@ class _Journal:
 
     The layout comes from the backend (``-tracelab-journal-arm``): this file never parses
     records, it only checks that a lap is complete (every commit word set) before it
-    copies the records out and clears them. Past ``max_records`` held, it stops
-    spilling and sets the overflow bit instead, so the journal fills up and is reported
-    lost: a lap is never overwritten unread.
+    copies the records out and clears them. Past ``max_records`` held (spilled, not yet
+    fetched), it stops spilling for good and sets the overflow bit instead, so the
+    journal fills up and is reported lost: a lap is never overwritten unread.
     """
 
     def __init__(self, args: dict[str, Any]) -> None:
@@ -486,7 +486,7 @@ class _Journal:
         """Lap index of ``laps[0]``: earlier laps were fetched and dropped."""
         self.count = 0
         self.held = 0
-        """Records spilled so far (fetched or not): bounded by ``max_records``."""
+        """Records spilled and not fetched yet: bounded by ``max_records``."""
         self.capped = False
         self.address: int | None = None
         self.error: str | None = None
@@ -515,6 +515,10 @@ class _Journal:
         if count == 0:
             return
         base = address + self.header_size
+        last = base + (count - 1) * self.record_size
+        (commit,) = _WORD32.unpack(bytes(inferior.read_memory(last, 4)))
+        if commit != count:
+            return  # the newest record is still being written: the next append calls again
         records = bytes(inferior.read_memory(base, count * self.record_size))
         commits = memoryview(records).cast("I")[:: self.record_size // 4]
         if commits.tolist() != list(range(1, count + 1)):
@@ -535,6 +539,8 @@ class _Journal:
         """Laps ``from_lap`` on (at most ``max_laps``); laps before it are dropped."""
         if from_lap < self.first or from_lap > self.count:
             raise gdb.GdbError(f"lap {from_lap} is not held (laps {self.first}..{self.count})")
+        dropped = self.laps[: from_lap - self.first]
+        self.held -= sum(len(lap) for lap in dropped) // self.record_size
         del self.laps[: from_lap - self.first]
         self.first = from_lap
         chunk = self.laps[:max_laps]
