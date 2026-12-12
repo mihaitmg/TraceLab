@@ -87,6 +87,8 @@ export function importRecording(recording: TraceRecording, confirmReplace: (mess
     presetId: recordedPreset?.code === source.code ? recordedPreset.id : null,
     sourceName: source.name,
   });
+  // A rerun repeats the recorded window.
+  workspace.setWindow(recording.window);
   traceStore.getState().load(recording);
   return true;
 }

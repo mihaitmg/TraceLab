@@ -10,6 +10,7 @@ export const DEMO_READ_ONLY_MESSAGE = "Static demo: this source replays a pre-re
 export const DEMO_STDIN_HINT = "Static demo: stdin is recorded with each trace and cannot be changed here.";
 export const DEMO_STDIN_PLACEHOLDER = "No stdin was recorded for this example.";
 export const DEMO_TRACE_MODE_HINT = "Static demo: the examples were recorded stepping into calls.";
+export const DEMO_WINDOW_HINT = "Static demo: recording windows choose what the backend records; the examples were recorded whole.";
 
 export const DEMO_AUDIT_TITLE = "Memory audit needs the TraceLab backend";
 export const DEMO_AUDIT_BODY =

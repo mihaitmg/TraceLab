@@ -45,4 +45,8 @@ describe("heapReadout", () => {
     expect(heapReadout(frame(), end, false)?.exit).toBeNull();
     expect(heapReadout(frame(), completed(4), true)?.exit).toBeNull();
   });
+  it("adds the bytes lost before a recording window to the leaked part", () => {
+    const view = heapReadout(frame({ leaked_bytes: 48, leaked_blocks: 2, lost_before_window_bytes: 32, lost_before_window_blocks: 1 }), null, false);
+    expect(view?.leaked).toBe("leaked 48 B · 32 B lost before the window");
+  });
 });

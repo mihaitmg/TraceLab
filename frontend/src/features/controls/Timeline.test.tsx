@@ -2,8 +2,8 @@ import { act, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import type { MemoryWarning } from "../../api/contracts";
 import { traceStore } from "../../session/traceStore";
-import { snapshot } from "../../test/builders";
-import { Timeline } from "./Timeline";
+import { completed, snapshot } from "../../test/builders";
+import { LEAD_IN_TITLE, TAIL_TITLE, Timeline } from "./Timeline";
 
 function withHeap(step: number, live: number, leaked = 0, warnings: MemoryWarning[] = []) {
   const base = snapshot(step);
@@ -35,5 +35,28 @@ describe("Timeline", () => {
     });
     render(<Timeline />);
     expect(screen.queryByRole("img", { name: /Heap usage/ })).toBeNull();
+  });
+});
+
+describe("Timeline window caps", () => {
+  it("draws a lead-in and a tail cap for a windowed recording", () => {
+    act(() => {
+      traceStore.setState({
+        frames: [snapshot(1, { window: { start_line: 4, hit: 5 } }), snapshot(2)],
+        completion: completed(2, { window: { start_reached: true, stop_reached: true, stop_line: 9, tail_fast_forwarded: true } }),
+      });
+    });
+    render(<Timeline />);
+    expect(screen.getByRole("img", { name: LEAD_IN_TITLE })).toBeTruthy();
+    expect(screen.getByRole("img", { name: TAIL_TITLE })).toBeTruthy();
+  });
+
+  it("draws no cap for a whole-run recording", () => {
+    act(() => {
+      traceStore.setState({ frames: [snapshot(1), snapshot(2)], completion: null });
+    });
+    render(<Timeline />);
+    expect(screen.queryByRole("img", { name: LEAD_IN_TITLE })).toBeNull();
+    expect(screen.queryByRole("img", { name: TAIL_TITLE })).toBeNull();
   });
 });

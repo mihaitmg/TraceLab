@@ -1,12 +1,14 @@
 /**
  * Breakpoints in the editor's glyph margin (Left lane): a click toggles the line, a faint
  * dot previews it under the pointer, and edits carry breakpoints with their statements
- * (`remapLines`); a deleted line's breakpoint disappears. Breakpoints stay editable while
+ * (`remapLines`), as do the recording window's bounds; a deleted line's breakpoint
+ * disappears. Breakpoints stay editable while
  * the editor is read-only: toggling one never touches the code.
  */
 import { useEffect, useLayoutEffect, useRef } from "react";
 import type * as Monaco from "monaco-editor/editor/editor.api";
 import { normalizeLines, remapLines, toggleLine } from "../../session/breakpoints";
+import { workspaceStore } from "../../session/workspaceStore";
 import { breakpointHintLayer, breakpointLayer } from "./decorations";
 import { type MonacoEditor, setupMonaco } from "./monacoSetup";
 
@@ -86,6 +88,7 @@ export function useBreakpointGutter(editor: MonacoEditor | null, { lines, active
         }
         const maxColumn = (line: number): number => (before[line - 1] ?? 0) + 1;
         commit(normalizeLines(remapLines(linesRef.current, event.changes, maxColumn), lineCount()));
+        workspaceStore.getState().remapWindow(event.changes, maxColumn);
       }),
     ];
     return () => {
