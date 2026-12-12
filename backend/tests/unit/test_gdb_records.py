@@ -5,7 +5,7 @@ from typing import cast
 import pytest
 
 from tracelab.gdb.evaluator import ExpressionEvaluator
-from tracelab.gdb.frames import user_call_stack, user_frames
+from tracelab.gdb.frames import is_user_function
 from tracelab.gdb.mi_transport import MiResult, mi_quote
 from tracelab.gdb.session import GdbSession, StopEvent
 from tracelab.inspect.inferior_layout import InferiorLayout, probe_layout
@@ -83,20 +83,11 @@ def test_frame_line_without_number_is_zero() -> None:
     assert stop.location.file == ""
 
 
-def test_user_call_stack_filters_runtime_and_foreign_frames() -> None:
-    raw = [
-        {"func": "fact", "file": "target.c", "line": "12"},
-        {"func": "printf", "file": "printf.c", "fullname": "/usr/src/glibc/printf.c"},
-        {"frame": {"func": "fact", "file": "target.c", "line": "12"}},
-        {"func": "main", "file": "target.c", "line": "19"},
-        {"func": "__libc_start_call_main"},
-        {"func": "_start"},
-    ]
-    assert user_call_stack(raw, "target.c") == ["main", "fact", "fact"]
-    assert user_call_stack([], "target.c") == []
-    # Each caller is suspended on its call site; a missing line stays unknown.
-    assert user_frames(raw, "target.c") == [("main", 19), ("fact", 12), ("fact", 12)]
-    assert user_frames([{"func": "main", "file": "target.c"}], "target.c") == [("main", None)]
+def test_runtime_entry_and_underscore_functions_are_not_user_frames() -> None:
+    assert is_user_function("main")
+    assert is_user_function("fact")
+    for func in ("", "_start", "__libc_start_call_main", "exit", "_helper"):
+        assert not is_user_function(func)
 
 
 def test_prlimit_argv() -> None:

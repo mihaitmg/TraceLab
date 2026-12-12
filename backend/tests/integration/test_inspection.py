@@ -25,6 +25,7 @@ from tracelab.contracts.snapshot import (
     TraceEvent,
 )
 from tracelab.gdb.evaluator import ExpressionEvaluator
+from tracelab.gdb.mi_transport import MiTransport
 from tracelab.gdb.session import GdbSession
 from tracelab.inspect.classifier import ClassifiedFrame, display_name
 from tracelab.inspect.context import StepFrame
@@ -722,3 +723,34 @@ def test_cancel_event_stops_the_trace_silently(settings: Settings) -> None:
         if seen == 10:
             cancel.set()
     assert seen == 10
+
+
+# MI budget of the AVL trace with the in-GDB extension (M15.5), measured 2026-12-12
+# (2,490 stops) plus 10 % headroom. Command counts are deterministic, unlike wall time.
+# Before the extension: 40,627 evaluations in 11,978 batches.
+AVL_MAX_EVALUATIONS = 3_125  # measured 2,841 (one ``keys`` array read per stop)
+AVL_MAX_BATCHES = 12_837  # measured 11,670 (every extension call is its own batch)
+
+
+def test_avl_mi_budget(settings: Settings, monkeypatch: pytest.MonkeyPatch) -> None:
+    batches: list[list[str]] = []
+    original = MiTransport.send_many
+
+    def spy(self: MiTransport, commands: Iterable[str]) -> list[int]:
+        batch = list(commands)
+        if batch:
+            batches.append(batch)
+        return original(self, batch)
+
+    monkeypatch.setattr(MiTransport, "send_many", spy)
+    events = list(TraceEngine(settings).run(fixture_source("avl_rotations.c")))
+    assert isinstance(events[-1], CompletedEvent)
+    verbs = Counter(command.split(maxsplit=1)[0] for batch in batches for command in batch)
+    assert verbs["-data-evaluate-expression"] <= AVL_MAX_EVALUATIONS
+    assert len(batches) <= AVL_MAX_BATCHES
+    stops = sum(1 for e in events if isinstance(e, ExecutionSnapshot))
+    assert verbs["-tracelab-frames"] == stops  # one frame read per stop
+    assert verbs["-tracelab-crawl"] <= stops
+    assert verbs["-stack-list-variables"] == 0
+    # Struct derefs no longer travel over MI: the crawl reads them inside GDB.
+    assert not [c for b in batches for c in b if c.startswith('-data-evaluate-expression "*((')]

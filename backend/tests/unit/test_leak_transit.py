@@ -20,7 +20,8 @@ from tracelab.inspect.leak_evidence import (
     StopEvidence,
     collect_evidence,
 )
-from tracelab.inspect.snapshot_builder import build_inspectors
+
+from .crawl_fakes import inspectors_with_crawler
 
 SOURCE = "int main(void) { return 0; }\n"
 BLOCK = 0x4052A0
@@ -44,7 +45,7 @@ class NoEvaluator:
 
 def _inspectors() -> Inspectors:
     source = CSourceIndex(SOURCE)
-    ins = build_inspectors(
+    ins = inspectors_with_crawler(
         Settings(workspace_root=Path("/nonexistent")),
         source,
         ScopeFilter(source),

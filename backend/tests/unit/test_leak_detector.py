@@ -33,7 +33,8 @@ from tracelab.inspect.inferior_layout import DATA_END_EXPR, DATA_START_EXPR, WOR
 from tracelab.inspect.leak_detector import LeakDetector, LeakReport, PreviousStop
 from tracelab.inspect.leak_evidence import StopEvidence
 from tracelab.inspect.pointer_crawler import PointerCrawler
-from tracelab.inspect.snapshot_builder import build_inspectors
+
+from .crawl_fakes import inspectors_with_crawler
 
 SOURCE = """\
 struct Node { int value; struct Node *next; };
@@ -158,7 +159,7 @@ class Harness:
         self.ptype_calls: list[str] = []
         """Every ``ptype`` the type resolver sent (a GDB console command each)."""
         source = CSourceIndex(SOURCE)
-        self.ins = build_inspectors(
+        self.ins = inspectors_with_crawler(
             settings or Settings(workspace_root=WORKSPACE),
             source,
             ScopeFilter(source),

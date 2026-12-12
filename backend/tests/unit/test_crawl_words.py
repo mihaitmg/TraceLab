@@ -2,8 +2,7 @@
 
 from __future__ import annotations
 
-import re
-from collections.abc import Collection, Iterable, Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 
 import pytest
@@ -15,10 +14,8 @@ from tracelab.config import Settings
 from tracelab.contracts.snapshot import AllocationSite
 from tracelab.dwarf.type_resolver import TypeResolver
 from tracelab.gdb.errors import TraceCancelled
-from tracelab.gdb.extension import CrawlReply, CrawlRoot, RawBlock
-from tracelab.gdb.mi_values import parse_gdb_struct_body
 from tracelab.heap import address_space
-from tracelab.heap.address_space import AddressLayout, extract_hex_address
+from tracelab.heap.address_space import AddressLayout
 from tracelab.heap.lifecycle import BlockState
 from tracelab.inspect.arrays import typed_slice_expr
 from tracelab.inspect.classifier import ClassifiedFrame
@@ -26,6 +23,8 @@ from tracelab.inspect.context import Inspectors, StepFrame
 from tracelab.inspect.crawl_state import CrawlResult
 from tracelab.inspect.pointer_crawler import PointerCrawler
 from tracelab.inspect.snapshot_builder import build_inspectors
+
+from .crawl_fakes import EvaluatorCrawler
 
 SOURCE = """\
 struct Link { int tag; struct Link *next; };
@@ -104,61 +103,6 @@ def deref(struct: str, addr: str) -> str:
     return f"*(({struct} *){addr})"
 
 
-class FakeExtension:
-    """``-tracelab-crawl`` over the same answer table: each struct's fields as GDB prints
-    them, following ``struct X *`` members (the in-GDB closure) unless released."""
-
-    def __init__(self, evaluator: FakeEvaluator, types: TypeResolver) -> None:
-        self.evaluator = evaluator
-        self.types = types
-        self.calls: list[list[int]] = []
-
-    def crawl(
-        self,
-        roots: Sequence[CrawlRoot],
-        *,
-        skip: Collection[int],
-        max_nodes: int,
-        low_guard: int,
-    ) -> CrawlReply:
-        self.calls.append([root.address for root in roots])
-        queue = [(r.address, r.struct_type) for r in roots if r.address not in skip]
-        seen = {address for address, _ in queue}
-        blocks: list[RawBlock] = []
-        while queue and len(blocks) < max_nodes:
-            address, struct_type = queue.pop(0)
-            raw = self.evaluator.answers.get(deref(struct_type, f"{address:#x}"))
-            fields = parse_gdb_struct_body(raw) if raw else {}
-            decls = self.types.struct_fields(struct_type)
-            for name, text in fields.items():
-                pointee = re.fullmatch(r"(struct \w+) \*", decls.get(name, ""))
-                target = extract_hex_address(text) if pointee else None
-                value = int(target, 16) if target else None
-                pointee_type = pointee.group(1) if pointee else None
-                if (
-                    value is not None
-                    and pointee_type is not None
-                    and value >= low_guard
-                    and value not in skip
-                    and value not in seen
-                ):
-                    seen.add(value)
-                    queue.append((value, pointee_type))
-            blocks.append(RawBlock(address, struct_type, fields or None))
-        return CrawlReply(tuple(blocks), bool(queue))
-
-
-@pytest.fixture(autouse=True, params=["mi", "extension"])
-def read_path(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> str:
-    """Every test runs on the legacy MI struct reads and on the in-GDB closure."""
-    path: str = request.param
-    monkeypatch.setitem(READ_PATH, "path", path)
-    return path
-
-
-READ_PATH = {"path": "mi"}
-
-
 def make(
     answers: Mapping[str, str], settings: Settings | None = None
 ) -> tuple[Inspectors, FakeEvaluator]:
@@ -171,7 +115,7 @@ def make(
         ScopeFilter(source),
         evaluator,
         types,
-        extension=FakeExtension(evaluator, types) if READ_PATH["path"] == "extension" else None,
+        extension=EvaluatorCrawler(evaluator, types),
     )
     return ins, evaluator
 
@@ -435,10 +379,9 @@ def test_untracked_block_freed_out_of_sight_keeps_the_ledger_exact() -> None:
     assert ins.heap.exact is True
 
 
-def test_the_extension_reads_a_whole_chain_in_one_call(read_path: str) -> None:
+def test_the_extension_reads_a_whole_chain_in_one_call() -> None:
     ins, _ = make(LINKED_LIST)
     result = crawl(ins, {"head": (LIST[0], "struct Link")})
     assert result.holders == LIST_HOLDERS
-    if read_path == "extension":
-        assert isinstance(ins.extension, FakeExtension)
-        assert ins.extension.calls == [[int(LIST[0], 16)]]
+    assert isinstance(ins.extension, EvaluatorCrawler)
+    assert ins.extension.calls == [[int(LIST[0], 16)]]

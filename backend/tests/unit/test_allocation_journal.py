@@ -14,7 +14,8 @@ from tracelab.gdb.frames import FrameSnapshot
 from tracelab.heap.journal import EventKind, JournalBatch, JournalEvent, LostFlag
 from tracelab.inspect.allocation_journal import AllocationJournal
 from tracelab.inspect.context import Inspectors
-from tracelab.inspect.snapshot_builder import build_inspectors
+
+from .crawl_fakes import inspectors_with_crawler
 
 SOURCE = """\
 #include <stdlib.h>
@@ -99,7 +100,7 @@ def batch(
 def make(*batches: JournalBatch, journal: bool = True) -> tuple[Inspectors, AllocationJournal]:
     source = CSourceIndex(SOURCE)
     gdb = NoGdb()
-    ins = build_inspectors(
+    ins = inspectors_with_crawler(
         Settings(workspace_root=Path("/nonexistent")),
         source,
         ScopeFilter(source),
@@ -324,7 +325,7 @@ int main(void) {
 
 def test_block_allocated_by_a_return_line_is_in_flight_at_the_closing_brace() -> None:
     source = CSourceIndex(RETURN_SOURCE)
-    ins = build_inspectors(
+    ins = inspectors_with_crawler(
         Settings(workspace_root=Path("/nonexistent")),
         source,
         ScopeFilter(source),

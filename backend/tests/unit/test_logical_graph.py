@@ -23,7 +23,8 @@ from tracelab.dwarf.type_resolver import TypeResolver
 from tracelab.inspect.classifier import ClassifiedFrame
 from tracelab.inspect.context import Inspectors, StepFrame
 from tracelab.inspect.logical_graph import LogicalGraphBuilder, identity_field
-from tracelab.inspect.snapshot_builder import build_inspectors
+
+from .crawl_fakes import inspectors_with_crawler
 
 SOURCE = """\
 int up[4];
@@ -53,7 +54,7 @@ class NoEvaluator:
 @pytest.fixture
 def ins() -> Inspectors:
     source = CSourceIndex(SOURCE)
-    return build_inspectors(
+    return inspectors_with_crawler(
         Settings(workspace_root=Path("/nonexistent")),
         source,
         ScopeFilter(source),
