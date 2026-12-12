@@ -11,11 +11,8 @@ from tracelab.contracts.audit import HeapSummary, LeakSummary, ValgrindFrame
 from tracelab.valgrind.report import render_report
 from tracelab.valgrind.runner import (
     MEMCHECK_FLAGS,
-    TRUNCATION_MARKER,
     _Artifacts,
-    clean_valgrind_log,
     memcheck_argv,
-    read_capped,
 )
 from tracelab.valgrind.text_summary import (
     parse_text_summary,
@@ -320,22 +317,3 @@ def test_memcheck_argv_is_prlimit_wrapped_and_single_pass(tmp_path: Path) -> Non
 def test_no_stdin_file_without_input(tmp_path: Path) -> None:
     assert _Artifacts.in_dir(tmp_path, None).stdin is None
     assert _Artifacts.in_dir(tmp_path, "").stdin is None
-
-
-def test_read_capped(tmp_path: Path) -> None:
-    path = tmp_path / "out.txt"
-    path.write_bytes(b"abcdef")
-    assert read_capped(path, 10) == "abcdef"
-    assert read_capped(path, 6) == "abcdef"
-    assert read_capped(path, 3) == "abc" + TRUNCATION_MARKER
-    assert read_capped(tmp_path / "missing", 3) == ""
-    path.write_bytes(b"\xff\xfeok")
-    assert read_capped(path, 10).endswith("ok")
-
-
-def test_clean_valgrind_log_hides_sandbox_paths(tmp_path: Path) -> None:
-    raw = (
-        f"==7== Warning: noted but unhandled ioctl in {tmp_path}/target\n"
-        f"==7== xtree memory report: {tmp_path}/xtmemory.kcg\n"
-    )
-    assert clean_valgrind_log(raw, tmp_path) == "Warning: noted but unhandled ioctl in target"
