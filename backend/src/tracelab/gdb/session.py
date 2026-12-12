@@ -293,6 +293,26 @@ class GdbSession:
         self.last_stop = stop
         return stop
 
+    def continue_until(self, command: str, waiting_for: str) -> StopEvent:
+        """Run ``command`` natively until the program stops, bounded only by the session
+        deadline (not the per-step timeout); a timeout names ``waiting_for``."""
+        self.transport.discard_stops()
+        result = self.command(command)
+        if result.cls == "error":
+            stop = StopEvent(reason="error", error=result.error_message)
+        else:
+            try:
+                payload = self.transport.wait_stop(max(0.0, self._deadline - time.monotonic()))
+            except TraceTimeout as exc:
+                if self.cancel_event.is_set():
+                    raise
+                raise TraceTimeout(
+                    f"{waiting_for} within the {self.settings.session_timeout_sec:g}s session limit"
+                ) from exc
+            stop = StopEvent.from_mi(payload)
+        self.last_stop = stop
+        return stop
+
     def take_program_output(self) -> str:
         return self.terminal.take()
 

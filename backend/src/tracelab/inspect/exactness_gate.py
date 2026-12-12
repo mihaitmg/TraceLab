@@ -26,7 +26,7 @@ Hidden roots (:meth:`HeapLedger.hide_roots`, sticky ``inconclusive``):
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 
 from tracelab.analysis.c_lexicon import CALL_SITE_RE, IDENT, LOOP_KEYWORD_RE
 from tracelab.analysis.heap_effects import (
@@ -96,6 +96,20 @@ class ExactnessGate:
             bodies = {f: source.function_body(f) for f in self._users}
             self._retaining = retaining_functions(bodies, self._skipped - self._users)
         return self._retaining
+
+    def ran_before_window(self, lines: Collection[int]) -> None:
+        """Retention lines that ran before a recording window opened, unseen: what they
+        handed a library is unknown, so leak verdicts end (a reallocation through an
+        address also ends exactness)."""
+        heap = self.ins.heap
+        for line in sorted(lines):
+            if released_through_address(self.ins.source.statement_text(line), self._skipped):
+                heap.mark_inexact(
+                    f"a library may reallocate memory out of sight on line {line} before the window"
+                )
+            heap.hide_roots(
+                f"a library may retain memory handed to it on line {line} before the window"
+            )
 
     def check(self, line: int, frame: FrameSnapshot) -> None:
         """Before ``line`` is stepped over: hide roots or pin what it may hand away."""

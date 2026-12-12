@@ -282,6 +282,27 @@ class SnapshotBuilder:
             stdout_delta=stdout_delta or None,
         )
 
+    def open_window(
+        self, frame: FrameSnapshot, ran_lines: Collection[int], *, threads: bool = False
+    ) -> None:
+        """At a recording window's first stop, before it is built: replay everything the
+        program did before it as step 0 and close the gaps no stop saw.
+
+        ``ran_lines`` are retention lines that ran out of sight (see
+        :meth:`ExactnessGate.ran_before_window`); ``threads``: a thread started. Frames
+        below ``main`` are suspended mid-line, so a pre-window block may sit in their
+        temporaries only (``both(strdup(x), make(y))``): every block alive now stays an
+        in-flight root until a stop returns to ``main``.
+        """
+        self.allocations.apply(frame, 0, None)
+        self.allocations.allocated = ()  # pre-window blocks are covered below
+        self.gate.ran_before_window(ran_lines)
+        if threads:
+            self.hide_roots("a thread started before the window")
+        if frame.depth > 0:
+            outer = frame.call_stack[0]
+            self._in_flight = [(0, outer, b.address) for b in self.ins.heap.tracked_live()]
+
     def hide_roots(self, reason: str) -> None:
         """Pointers may now live where no scan reads: no leak verdict from now on."""
         self.ins.heap.hide_roots(reason)
