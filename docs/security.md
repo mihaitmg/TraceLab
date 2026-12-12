@@ -67,7 +67,7 @@ to loopback by default.
 | API | Body, message, source and stdin size caps; strict request models; start timeout | Oversized payloads, malformed requests, idle sockets |
 | Admission | Bounded session registry (default 4) | Unbounded parallel debuggers |
 | Process limits | `prlimit` on gcc, gdb, the program and Valgrind | Memory, CPU, file-size, fork and core-dump exhaustion |
-| Time budgets | Compile 5 s, trace 60 s, single step 3 s, audit 8 s | Infinite loops, hangs, slow compiles |
+| Time budgets | Compile 5 s, trace 60 s (a recording window's native runs included), single step 3 s, audit 8 s | Infinite loops, hangs, slow compiles |
 | Teardown | Process groups, SIGTERM then SIGKILL sweeps, `tini` as PID 1, workspace removal | Zombie or orphaned GDB, Valgrind and program processes; leftover files |
 | Filesystem | Read-only root; workspace tmpfs `nosuid,nodev` with a size cap; `/tmp` `noexec` | Tampering with the image, setuid binaries, device nodes, disk exhaustion |
 | Privileges | Non-root uid 10001, `cap_drop: ALL`, `no-new-privileges` | Privilege escalation inside the container |
@@ -139,9 +139,12 @@ trace:
 6. `gdb` must be able to run the probe. Under CPU emulation (QEMU, Rosetta) `ptrace` is
    unavailable, and the container exits with an explanation instead of accepting traces
    it can never complete.
-7. `setarch -R` is tried. If it fails, a warning says the container was started without
+7. `gdb` must have Python with `gdb.MICommand` (GDB ≥ 13): every trace loads TraceLab's
+   in-GDB extension ([section 5](#5-process-isolation-with-prlimit)), so an image whose
+   GDB lacks it would fail every trace.
+8. `setarch -R` is tried. If it fails, a warning says the container was started without
    the TraceLab seccomp profile and that addresses will change between runs.
-8. Anything a previous run left in the workspace is deleted.
+9. Anything a previous run left in the workspace is deleted.
 
 ## 4. Custom seccomp profile
 
@@ -299,6 +302,44 @@ container never takes the lazy path, and outside the container submitted code al
 runs as your own user, without the image's seccomp profile or read-only root
 filesystem.
 
+**Journal lap spill.** When a lap is three quarters full, the shim calls a hook on
+which TraceLab's in-GDB extension keeps a breakpoint that never stops the program. The
+extension copies a fully committed lap out with `Inferior.read_memory`, keeps the raw
+bytes in GDB's memory and zeroes the lap's whole records and the header's `reserved`
+word, then increments the header's `laps` word: those are the only bytes of the program
+it ever writes. It never parses a record; the backend fetches the bytes and validates
+them with the same checks as file records. GDB holds at most
+`TRACELAB_ALLOC_JOURNAL_SPILL_MAX_RECORDS` (4 Mi records, 160 MiB, inside GDB's 2 GiB
+address-space limit) unfetched; past that the journal is marked lost. No syscall,
+descriptor or process is added. A program that forges the header or its records still
+falsifies only its own trace.
+
+**GDB and its Python.** GDB starts as `gdb --nx --quiet -iex "set auto-load off"`: no
+`.gdbinit`, and auto-load off before the binary is read. A binary can carry a
+`.debug_gdb_scripts` section (or ship a `*-gdb.py` next to it) whose Python GDB would
+run with GDB's own privileges and limits, outside the program's `prlimit` wrapper, once
+auto-load trusts it; GDB's default safe-path already declines it, and TraceLab removes
+the mechanism entirely. `gdb_autoload_script.c` embeds such a script and proves it never
+runs (with a positive control that runs it under a permissive safe-path), and the
+container smoke test repeats the check through the service's own GDB start.
+
+TraceLab's own extension (`tracelab_gdb.py`) is `source`d by absolute path from the
+installed package: in the image it lives under `/opt/venv`, root-owned on a read-only
+root filesystem, and the smoke test checks that the service user cannot write it. It
+only reads typed memory and frames for the backend: its arguments are one JSON object
+of integers and DWARF type names (looked up with `gdb.lookup_type`), nothing passes
+through `parse_and_eval` or `exec`, no command selects a frame or resumes the program,
+and every command is bounded by node, byte and frame counts so program data cannot make
+it loop. Values read from the program travel back as ASCII-only JSON, which the backend
+decodes as data; a reply that does not decode ends the session with a `DebuggerError`.
+
+**Recording windows.** A window's fast-forward and tail run the program natively, with
+no per-step timeout; they stay under the session's 60 s wall clock (the timeout names the
+window), the program's `RLIMIT_CPU` and cancellation, which the transport checks on every
+1.5 ms tick, so a client closing the tab during an endless loop before the window reaps
+GDB and the program within one tick. Window lines past the source are refused before a
+session slot is claimed.
+
 **Workspaces.** Each session compiles in its own `trace-XXXX` or `audit-XXXX` directory,
 created by `mkdtemp` with mode 0700 on the workspace tmpfs and removed in a `finally`
 block, however the session ends. Diagnostics shown to the user have the workspace path
@@ -378,7 +419,10 @@ reproducible traces:
 The allocator journal shim shifts `.text` and `.bss` by a fixed amount, so heap
 addresses stay identical from run to run. Its constructor runs before `main` and sizes the
 journal with `lseek` rather than `fstat`, so it leaves no inode or timestamp bytes on the
-stack: a program that reads uninitialised locals prints the same values on every run.
+stack. A program that reads uninitialised locals usually prints the same values on every
+run, but not always: in the hardened container about one run in ten still differs
+(`journal_uninitialised.c`, on `main` as well as M15.5), a known flake whose source is
+not identified yet.
 One per-run value is visible to the program: `TRACELAB_ALLOC_JOURNAL` in its environment
 holds the session workspace path, so a program that prints its environment (or reads
 that variable) gets different output on every run.
@@ -457,6 +501,13 @@ The controls are tested, not only configured:
     profile);
   - a live leak: tracing `leak_and_uaf.c` reports one `leak` warning on the `kept = NULL;`
     line with `leak_check: "complete"`, and the exit report counts 16 lost bytes;
+  - a recording window on `leak_and_uaf.c`: the opening on the start line, the leak on
+    its exact line, the tail run natively and the same 16 lost bytes at exit;
+  - a window after 200,000 allocator events: the journal's laps spilled into GDB keep the
+    ledger exact;
+  - the GDB extension through the service's own GDB start: the handshake, the extension
+    file not writable by uid 10001, and an embedded `.debug_gdb_scripts` script that
+    never runs;
   - a Memcheck audit with an auxiliary stack and a non-empty allocation-sites table;
   - the hardening: uid 10001, a write to the root filesystem fails, `CapEff` is all zeros,
     `NoNewPrivs: 1`, `Seccomp: 2`, `setarch -R` succeeds (only the TraceLab profile allows
@@ -467,10 +518,13 @@ The controls are tested, not only configured:
   production sandbox flags.
 - **Backend tests** cover:
   - budgets: a one-line infinite loop and a call that never returns hit the step timeout;
-    the session timeout and the step budget are enforced; a Valgrind timeout leaves no
-    processes behind;
-  - cancellation: a client disconnect cancels only that session and kills its GDB, and
-    concurrent traces never kill each other;
+    the session timeout and the step budget are enforced; a recording window behind an
+    endless loop times out naming the window and leaves no process; a Valgrind timeout
+    leaves no processes behind;
+  - cancellation: a client disconnect cancels only that session and kills its GDB (also
+    during a window's fast-forward), and concurrent traces never kill each other;
+  - GDB's auto-load stays off for a binary that embeds a GDB script, and a broken or
+    mismatched extension is a `DebuggerError`;
   - the origin, body-size and CORS guards, registry capacity and `ServerBusy`;
   - sandbox paths stripped from diagnostics, and truncated or DTD-bearing Memcheck XML.
 - **CI** runs all of the above on every push to `main` and on pull requests, natively on

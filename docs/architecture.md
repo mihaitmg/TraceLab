@@ -1,9 +1,10 @@
 # TraceLab Architecture
 
 This document describes how a C program travels from the editor to the screen: the
-backend execution, inspection and Valgrind pipelines, the v5 wire contract between them,
-the real-time memory-safety analyzer, live leak detection and heap accounting, the frontend state, array and graph models, the
-editor overlays, the recording file format, and the static demo build.
+backend execution, inspection and Valgrind pipelines, the in-GDB Python extension,
+recording windows, the v6 wire contract between them, the real-time memory-safety
+analyzer, live leak detection and heap accounting, the frontend state, array and graph
+models, the editor overlays, the recording file format, and the static demo build.
 Security controls are covered in [security.md](security.md); the reasoning behind
 individual decisions is recorded milestone by milestone in [PROGRESS.md](PROGRESS.md).
 
@@ -23,7 +24,8 @@ individual decisions is recorded milestone by milestone in [PROGRESS.md](PROGRES
    - [3.9 Real-time memory-safety analyzer](#39-real-time-memory-safety-analyzer)
    - [3.10 Live leak detection](#310-live-leak-detection)
    - [3.11 Valgrind Memcheck pipeline](#311-valgrind-memcheck-pipeline)
-4. [Wire contract v5](#4-wire-contract-v5)
+   - [3.12 In-GDB extension](#312-in-gdb-extension)
+4. [Wire contract v6](#4-wire-contract-v6)
 5. [Frontend](#5-frontend)
    - [5.1 Module map](#51-module-map)
    - [5.2 Trace client](#52-trace-client)
@@ -71,18 +73,24 @@ sequenceDiagram
   participant GDB as gdb --interpreter=mi3
   participant INF as Inferior (target)
 
-  UI->>WS: TraceStartRequest (code, stdin, trace_mode)
+  UI->>WS: TraceStartRequest (code, stdin, trace_mode, window)
   WS->>REG: claim("trace")
   REG-->>WS: SessionHandle (or ServerBusy, close 1013)
   WS->>ENG: stream_trace (one next() per event)
   ENG->>ENG: compile_c (gcc -g3 -O0 -no-pie target.c -lm)
-  ENG->>GDB: setup, -break-insert -t main, -exec-run
+  ENG->>GDB: source extension, -tracelab-hello, setup, -break-insert -t main, -exec-run
   GDB->>INF: exec via prlimit wrapper
+  opt recording window start
+    ENG->>GDB: start breakpoint, sentinels, -exec-continue (native)
+  end
   loop every user-visible stop
-    ENG->>GDB: frames, variables, batched evaluations
-    ENG-->>WS: ExecutionSnapshot (schema v5)
+    ENG->>GDB: -tracelab-frames, -tracelab-crawl, batched evaluations
+    ENG-->>WS: ExecutionSnapshot (schema v6)
     WS-->>UI: snapshot frame
     ENG->>GDB: -exec-step / -exec-next (+ -exec-finish out of libc)
+  end
+  opt recording window stop
+    ENG->>GDB: -exec-finish up to main's return (native)
   end
   ENG-->>WS: CompletedEvent | ErrorEvent | CompileErrorEvent
   WS-->>UI: terminal event, then close 1000
@@ -96,7 +104,8 @@ made ahead of time by the same engine, as static files.
 ## 3. Backend
 
 Python 3.12, FastAPI, uvicorn, Pydantic v2 and `pydantic-settings`. Of `pygdbmi`, only
-the MI grammar parser (`pygdbmi.gdbmiparser`) is used. Tooling: `uv`, `ruff`,
+the MI grammar parser (`pygdbmi.gdbmiparser`) is used, and the in-GDB extension's JSON
+replies bypass it ([§3.4](#34-gdbmi-transport)). Tooling: `uv`, `ruff`,
 `mypy --strict`, `pytest`.
 
 ### 3.1 Package map
@@ -104,13 +113,13 @@ the MI grammar parser (`pygdbmi.gdbmiparser`) is used. Tooling: `uv`, `ruff`,
 | Package | Responsibility | Key modules |
 | --- | --- | --- |
 | `sandbox/` | Workspaces, compilation, rlimits, process-group teardown, the allocator journal shim (C source and build) | `workspace.py`, `compiler.py`, `limits.py`, `alloc_shim.py`, `shim/alloc_journal.c` |
-| `gdb/` | MI transport, value parsing, session budgets, stepping, frames | `mi_transport.py`, `mi_values.py`, `session.py`, `stepper.py`, `frames.py`, `evaluator.py`, `inferior_tty.py`, `line_table.py` |
+| `gdb/` | MI transport, value parsing, session budgets, stepping, frames, the in-GDB extension and its typed client | `mi_transport.py`, `mi_values.py`, `session.py`, `stepper.py`, `frames.py`, `evaluator.py`, `inferior_tty.py`, `line_table.py`, `extension.py`, `ext/tracelab_gdb.py` |
 | `dwarf/` | Type and symbol queries through GDB | `type_resolver.py`, `ptype_parser.py`, `symbols.py` |
-| `analysis/` | Pure syntactic analysis of the C source (no GDB) | `c_source.py`, `declarations.py`, `scope_filter.py`, `index_cursors.py`, `matrix_access.py`, `buffer_bounds.py`, `value_origins.py`, `index_forest.py`, `memory_access.py`, `pointer_usage.py`, `heap_effects.py` |
+| `analysis/` | Pure syntactic analysis of the C source (no GDB) | `c_source.py`, `declarations.py`, `scope_filter.py`, `index_cursors.py`, `matrix_access.py`, `buffer_bounds.py`, `value_origins.py`, `index_forest.py`, `memory_access.py`, `pointer_usage.py`, `heap_effects.py`, `retention_lines.py` |
 | `heap/` | Null guards, address windows, heap ledger and counters, the allocator journal ABI and reader, tcache detection, pure reachability | `address_space.py`, `lifecycle.py`, `accounting.py`, `journal.py`, `tcache.py`, `reachability.py` |
 | `inspect/` | Snapshot passes over one stop | `classifier.py`, `arrays.py`, `pointer_crawler.py` (`crawl_state.py`, `crawl_reads.py`), `logical_graph.py`, `graph_semantics.py`, `memory_safety.py`, `allocation_journal.py`, `exactness_gate.py`, `frame_values.py`, `inferior_layout.py`, `leak_evidence.py`, `leak_detector.py`, `leak_exit.py`, `snapshot_builder.py` |
 | `valgrind/` | Memcheck runner and parsers | `runner.py`, `xml_parser.py`, `text_summary.py`, `callgrind.py`, `xtree_memory.py`, `report.py` |
-| `trace/` | Engine, async bridge, session registry | `engine.py`, `runner.py`, `registry.py` |
+| `trace/` | Engine, recording windows, async bridge, session registry | `engine.py`, `window.py`, `runner.py`, `registry.py` |
 | `contracts/` | Wire models and JSON Schema export | `snapshot.py`, `protocol.py`, `audit.py`, `schema.py` |
 | `api/` | App factory, routes, guards | `app.py`, `ws_trace.py`, `routes_audit.py`, `routes_health.py`, `guards.py`, `services.py` |
 
@@ -135,7 +144,10 @@ sessions, cancels live ones and waits for their worker threads to unwind.
    otherwise the socket is closed with 1008 before it is accepted.
 2. The client has `ws_start_timeout_sec` (30 s) to send one `TraceStartRequest`. A
    timeout, a validation error or empty source is answered with an `ErrorEvent`
-   (`StartTimeout`, `InvalidRequest`, `EmptySourceError`) and close code 1008.
+   (`StartTimeout`, `InvalidRequest`, `EmptySourceError`) and close code 1008. A
+   recording window whose start or stop line lies past the source (lines counted as
+   `CSourceIndex` counts them) is refused the same way (`InvalidWindow`), before a slot
+   is claimed.
 3. `registry.claim("trace")` reserves a slot; when all are taken the client receives
    `ErrorEvent(error_type="ServerBusy")` and close code 1013.
 4. Snapshots stream until exactly one terminal event (`completed`, `error`,
@@ -158,7 +170,7 @@ event and its processes; nothing ever reaches into another session.
 
 ### 3.3 Execution pipeline
 
-`TraceEngine.run(code, stdin, mode)` (`trace/engine.py`):
+`TraceEngine.run(code, stdin, mode, window)` (`trace/engine.py`):
 
 1. **Workspace.** `session_workspace()` creates `<workspace_root>/trace-XXXX` with mode
    0700 and removes it however the block exits.
@@ -174,8 +186,11 @@ event and its processes; nothing ever reaches into another session.
    linker resolves them left to right; that is what lets `<math.h>` calls on runtime
    values (`sqrt`, `pow`, `atan2`) link. Failure yields a `CompileErrorEvent` whose
    diagnostics have the workspace path stripped.
-3. **Session.** `GdbSession` starts `gdb --nx --quiet --interpreter=mi3 target` through
-   `MiTransport`, gives the inferior a private pty, and configures GDB in one batch:
+3. **Session.** `GdbSession` starts
+   `gdb --nx --quiet -iex "set auto-load off" --interpreter=mi3 target` through
+   `MiTransport`, `source`s the in-GDB extension by absolute path and checks its
+   `-tracelab-hello` handshake ([§3.12](#312-in-gdb-extension); a failure is a
+   `DebuggerError`), gives the inferior a private pty, and configures GDB in one batch:
 
    ```text
    -gdb-set confirm off / pagination off / width 0 / height 0
@@ -188,11 +203,29 @@ event and its processes; nothing ever reaches into another session.
    -gdb-set exec-wrapper prlimit --core=0 --as=… --cpu=… --fsize=… --nproc=… --
    -gdb-set environment TRACELAB_ALLOC_JOURNAL=<workdir>/alloc.journal
    -exec-arguments < stdin.txt            # or /dev/null: a read never blocks
+   -tracelab-journal-arm {…}              # the journal's lap spill (§3.8)
    -break-insert -t main
    -exec-run
    ```
 
-4. **Step loop.** For every user-visible stop:
+   **Recording window** (`trace/window.py`, optional). With a `window.start`, the
+   program stopped at `main` is armed with a temporary breakpoint on the start line
+   whose ignore count skips its first `hit - 1` hits, never-stopping *sentinel*
+   breakpoints on every line that may hand memory to a library
+   (`analysis/retention_lines.py`), and run natively with `-exec-continue`
+   (`GdbSession.continue_until`: bounded by the session wall clock and cancellation
+   only, not the per-step timeout). At the opening stop the sentinels' hit counts are
+   read and deleted, the journal is replayed as step 0, and recording continues as
+   below ([§3.10](#310-live-leak-detection) covers the leak rules). A `window.stop` is a
+   never-stopping counter breakpoint armed at `main`; at the recorded stop on its line
+   once its `hit`-th hit ran (both bounds count GDB breakpoint hits since the program
+   started; a loop header is hit once, on entering the loop), recording ends and the
+   *tail* runs natively: frames are finished, library frames included, until the
+   program stops in `main` as the outermost frame, then `main` is finished. The start
+   line never reached ends the run with zero snapshots and
+   `CompletedEvent.window.start_reached == false`.
+
+4. **Step loop.** For every user-visible stop (the first one inside the window, if any):
    `FrameInspector.collect()` → `SnapshotBuilder.build()` (which first replays the
    journal records committed since the previous stop) → yield the snapshot →
    `record_pending_accesses()` → `Stepper.step()`. `record_pending_accesses()` runs while
@@ -204,9 +237,10 @@ event and its processes; nothing ever reaches into another session.
 5. **Completion.** When the stepper reports termination (or `main` returned into libc),
    `run_to_exit()` deletes breakpoints and continues so final output is flushed; the
    engine yields `CompletedEvent(total_steps, exit_code, signal, stdout_delta,
-   heap_exit)`. When `main` returned normally, the process is still alive in the C
-   runtime, so the leak detector builds the exit heap report
-   ([§3.10](#310-live-leak-detection)) *before* `run_to_exit()`.
+   heap_exit, window)`. When `main` returned normally (stepped, or finished by a
+   window's tail), the process is still alive in the C runtime, so the leak detector
+   builds the exit heap report ([§3.10](#310-live-leak-detection)) *before*
+   `run_to_exit()`; after a tail it reads every live block afresh.
    `TraceAbort` subclasses become `ErrorEvent`s (`TimeoutError`, `StepLimitExceeded`,
    `DebuggerError`); cancellation ends the stream silently.
 
@@ -215,9 +249,10 @@ event and its processes; nothing ever reaches into another session.
 | Budget | Default | Enforced by |
 | --- | --- | --- |
 | Recorded stops | 5,000 | `Stepper` (`StepLimitExceeded`) |
-| Session wall clock | 60 s | `GdbSession.check_budget` on every transport tick |
+| Session wall clock | 60 s | `GdbSession.check_budget` on every transport tick; the only clock on a window's fast-forward and tail, whose timeout names the window |
 | One step | 3 s of inactivity | `GdbSession.execute` (an infinite loop on one line) |
 | Pipe poll tick | 1.5 ms | `MiTransport` guard callback |
+| Frames per stop | 12,000 | `-tracelab-frames` (`TRACELAB_MAX_STACK_FRAMES`); deeper is a `DebuggerError` |
 | Program output | 1 MiB per trace | `InferiorTerminal` (then `[output truncated]`) |
 | Inspection caps | 256 elements, 16×16 matrices, 64 struct-buffer elements, 48 graph nodes | Inspection passes |
 
@@ -233,6 +268,11 @@ with a `selectors` loop over non-blocking pipes:
   their tokens. `ExpressionEvaluator.evaluate_many()` builds on this: each distinct
   expression gets its own token, and a `^error` on one yields `None` for that expression
   only. Expressions that would dereference a `0x0` cast are never sent.
+- **JSON fast path.** Every in-GDB extension command replies
+  `<token>^done,json="<c-string>"`. Such a record skips pygdbmi: one regex unescapes
+  GDB's c-string quoting (the extension emits ASCII-only JSON) and `json.loads` decodes
+  it into `MiResult.json`, about 10 times faster than the MI grammar parser on the same
+  record. A record that does not decode is a `GdbProcessError`, latched for the session.
 - The loop wakes every `poll_sec` (1.5 ms) only to run the guard callback (cancellation,
   deadlines); data is consumed as soon as it arrives.
 - The inferior's pty is registered as an extra reader, so program output is drained
@@ -277,14 +317,15 @@ as foreign rather than mistaken for user code.
 
 ### 3.6 Frames and scope-aware locals
 
-**Frames** (`gdb/frames.py`). Only the leaf frame is queried
-(`-stack-list-variables` on frame 0). Caller frames come from a depth-keyed cache
-captured while each caller was the leaf. A suspended caller's variables change only when
-a callee writes through their address (`swap(&x, &y)`), so for *address-taken* locals
-(found syntactically by `address_taken_names`) the address is captured once and the
-value is re-read through `*(T *)(0x7ffe…)` at every deeper stop, still from frame 0. A
-caller pointer shadowed by a leaf variable of the same name is kept as `fn#depth:var` so
-the pointer graph still sees the reference.
+**Frames** (`gdb/frames.py`). One `-tracelab-frames` command per stop reads every user
+frame's variables in place, in `-stack-list-variables --simple-values` shape, through
+`Frame.read_var` without ever selecting a frame, so frame 0 stays selected for the next
+`-exec-*` command. A suspended caller's values are therefore always current, whatever
+wrote them (a callee writing through an alias no syntax shows). Which of a caller's
+variables are *visible* is decided while that caller is the leaf and kept while it is
+suspended, since its line does not move and a declaration it is still executing must
+stay hidden. A caller pointer shadowed by a leaf variable of the same name is kept as
+`fn#depth:var` so the pointer graph still sees the reference.
 
 **Scope filter** (`analysis/scope_filter.py`). GDB reports every local from the function
 prologue on, including block-scoped variables whose block has not been entered and
@@ -301,8 +342,11 @@ statements (`int left = 0, right = n - 1;`), pointer declarators, brace-initiali
 arrays and `for` init clauses. Executed lines are tracked per *activation*:
 `ScopeFilter.sync_call_stack()` starts a fresh set whenever a frame is new, so recursion
 does not leak visibility between calls. Variables the parser cannot attribute (macro
-expansions) fall back to DWARF declaration lines read through GDB's Python API
-(`dwarf/symbols.py`).
+expansions) fall back to DWARF declaration lines read through the extension's
+`-tracelab-symbols` (`dwarf/symbols.py`). Activations entered before a recording window
+opened have no executed-line history: `assume_executed_before` treats every line before
+their current one as executed, which can only show an extra variable (and so keep a
+block reachable), never hide one.
 
 ### 3.7 Inspection passes
 
@@ -315,7 +359,7 @@ pass is wrapped in a guard: an exception drops only that pass's output, while
 | 0. Journal replay | `allocation_journal.py`, `exactness_gate.py` | Allocations (exact size and site line), frees and reallocs journaled since the previous stop, replayed into the heap ledger; blocks a library may retain pinned ([§3.8](#38-heap-lifecycle), [§3.10](#310-live-leak-detection)) |
 | 1. Classify | `classifier.py` | Scope-filtered locals sorted by type shape; pointers null-guarded; stack addresses of fixed arrays and structs resolved in one batch; caller locals |
 | 2. Arrays | `arrays.py` | 1D arrays, compound (struct) arrays, fixed `T[R][C]` matrices, `T **` row-pointer matrices, struct pointer tables; each with `active_indices`, `access` and `frame_depth` |
-| 3. Pointer crawl | `pointer_crawler.py` | BFS over the struct graph, one batched round trip per level; freed blocks replayed from the ledger, never dereferenced; buffers owned by structs (`s->data`) |
+| 3. Pointer crawl | `pointer_crawler.py` | BFS over the struct graph; one `-tracelab-crawl` prefetches the struct closure of the roots (typed fields, bounded by node and byte budgets) and a miss costs one more; tables and buffers stay on batched `evaluate_many`; freed blocks replayed from the ledger, never dereferenced; buffers owned by structs (`s->data`) |
 | 4. Logical projection | `logical_graph.py`, `graph_semantics.py` | `G = (V, E)` from vertex tables, adjacency lists or index forests; variable roles (vertex, metric, traversal pointer) |
 | 5. Value origins | `value_origins.py` | `x = arr[expr]` loads resolved to a slot |
 | 6. Memory safety | `memory_safety.py` | `memory_warnings` and per-local `hazards` |
@@ -442,6 +486,21 @@ with **zero** MI commands, and replays them into the ledger:
   mid-write) is read at the next stop; while a wrapper is in flight the ledger is
   `lagging` and that one stop is `inconclusive`.
 
+**Lap spill (journal ABI v2).** The file holds `alloc_journal_capacity` records (one
+*lap*). Once a commit fills three quarters of it, the shim calls the no-inline hook
+`__tracelab_journal_spill(hdr)`, compiled with debug info in its own translation unit so
+GDB can read its argument. The extension's breakpoint on that hook never stops the
+program (`stop()` returns `False`): when every reserved slot is committed, it copies the
+record region out with `Inferior.read_memory`, keeps the bytes in GDB, zeroes the
+records and `reserved` with `write_memory` and increments the header's `laps` word
+(offset 52). The reader notices a changed `laps` and fetches the spilled laps with
+`-tracelab-journal-spill` (base64, pages of 8), then validates them exactly like file
+records; the extension never parses a record. GDB holds at most
+`alloc_journal_spill_max_records` (4 Mi records, 160 MiB) unfetched; past that it sets
+`LOST_OVERFLOW` and the ledger is inexact for the rest of the run. A window's
+fast-forward over 200,000 allocator events therefore keeps the ledger exact, and normal
+stepping no longer overflows either.
+
 Out-of-bounds checks read proven sizes from the ledger (`proven_size`, `None` while the
 ledger is inexact), so there is one store of sizes. A block the crawler reaches that no
 record created (allocated by an unwrapped call such as `scandir` or `open_memstream`) is
@@ -449,8 +508,11 @@ record created (allocated by an unwrapped call such as `scandir` or `open_memstr
 
 `stats(leak_check)` builds the `HeapStats` sent on every snapshot: live bytes and blocks
 (leaked blocks are still allocated memory, so they count there and in `leaked_bytes`),
-totals of allocations and frees, the peak (measured at stop granularity) and
-`untracked_blocks`, the number of drawn blocks missing from every byte counter.
+totals of allocations and frees, the peak (measured at stop granularity, so a peak
+during a window's fast-forward is not seen) and `untracked_blocks`, the number of drawn
+blocks missing from every byte counter. `lost_before_window_bytes` / `_blocks` count the
+leaked blocks whose loss happened before a recording window opened (included in
+`leaked_*`).
 
 **Exactness.** `HeapLedger.exact` means "the journal is attached and nothing was lost".
 It turns `False` for the rest of the session, keeping the first reason, and every later
@@ -459,7 +521,7 @@ step reports `leak_check: "untracked"`, when:
 | Cause | Detected by |
 | --- | --- |
 | No shim object, a plain compile (the program defines an allocator symbol), or a journal never attached | `AllocationJournal.apply` |
-| The journal lost events: overflow (`TRACELAB_ALLOC_JOURNAL_CAPACITY`), a re-entrant call from a signal handler, an allocation before the shim attached (a user constructor) | header `lost` bits |
+| The journal lost events: overflow (a lap that could not be spilled, or more than `TRACELAB_ALLOC_JOURNAL_SPILL_MAX_RECORDS` unfetched), a re-entrant call from a signal handler, an allocation before the shim attached (a user constructor) | header `lost` bits |
 | A corrupt header or record, or a record still uncommitted at the exit report | `JournalReader`, `AllocationJournal` |
 | A tracked block handed by address to `argz_*` / `envz_*`, which reallocate it inside libc | `ExactnessGate` (`released_through_address`) |
 | A tracked block carries tcache metadata (freed out of sight) | `pointer_crawler.py` |
@@ -588,6 +650,25 @@ reads. Before a line is stepped, `ExactnessGate.check` looks for two cases:
 A tracked block handed by address to `argz_*` / `envz_*` (which reallocate it inside
 libc) turns the ledger inexact instead ([§3.8](#38-heap-lifecycle)).
 
+**Recording windows.** The execution before a window's start runs natively, unseen by
+any stop, so the opening stop closes the gaps conservatively:
+
+- *Step 0.* `SnapshotBuilder.open_window` replays the whole journal with `step = 0`:
+  every allocation and free made before the window, exact as ever.
+- *Retention before the window.* A sentinel hit on any line where `ExactnessGate` could
+  pin or hide roots (`retention_lines`, a static superset) gives sticky `inconclusive`
+  (`ran_before_window`), as does a thread started during the fast-forward.
+- *Suspended callers.* Frames below `main` at the opening are mid-line, so a pre-window
+  block may sit only in their temporaries (`both(strdup(x), make(y))` with the window
+  inside `make`). Every block alive at the opening is a *provisional root* until a stop
+  returns to `main`: it keeps the block alive but never proves it reachable. It covers
+  only a block still allocated before the window and never proven since; a later block
+  at the same address, or one a real root proved, is judged like any block of the window.
+- *Lost before the window.* A pre-window block judged lost without any proof of
+  reachability inside the window was lost out of sight: it is marked leaked with
+  `LeakSite(step=0, line=0)`, gets no line-attributed warning and counts in
+  `lost_before_window_*`.
+
 **Evidence tiers, cheapest first** (`inspect/leak_evidence.py`, `heap/reachability.py`):
 
 | Tier | Source | Cost |
@@ -652,7 +733,8 @@ ledger (their last observed fields and edges), with no memory read, for the rest
 trace. Only the `max_leaked_cards` (8) newest typed ones are drawn, and
 `LogicalGraphBuilder` ignores them.
 
-**Exit report** (`inspect/leak_exit.py`). When `main` returned normally, the detector
+**Exit report** (`inspect/leak_exit.py`). When `main` returned normally (after a
+window's native tail too, reading every live block afresh), the detector
 categorises the tracked blocks still allocated the way Memcheck does. Roots are E4 only
 (the frames are gone); contents are the last stop's decoded words plus fresh E5 reads, in
 one batch under the same budget. A block reached from a start pointer is
@@ -718,7 +800,39 @@ bound as traces.
 6. `is_clean` holds when nothing timed out or crashed, there are no error records, no
    leaked bytes, and nothing is in use at exit.
 
-## 4. Wire contract v5
+### 3.12 In-GDB extension
+
+`gdb/ext/tracelab_gdb.py` runs inside GDB's embedded Python (stdlib and `gdb` only; GDB
+≥ 13 with Python ≥ 3.10). GDB `source`s it by absolute path from the installed package
+at session start; auto-load stays off. It registers `gdb.MICommand`s that answer on the
+existing tokenized MI channel with one JSON string each, so tokens, ordering, the guard
+tick, cancellation and timeouts are unchanged and no extra pipe or descriptor exists.
+`gdb/extension.py` is the backend's typed client (`GdbExtension`), decoding replies into
+frozen dataclasses.
+
+| Command | Reads |
+| --- | --- |
+| `-tracelab-hello` | Protocol number (`PROTOCOL`, checked at start), GDB and Python versions, pointer size, byte order |
+| `-tracelab-frames` | Every user frame's variables, as `-stack-list-variables --simple-values` lists them, through `Frame.read_var`; bounded by `max_stack_frames` |
+| `-tracelab-symbols` | DWARF declaration lines and argument flags of frame 0's locals, innermost binding first |
+| `-tracelab-crawl` | Typed struct fields of the blocks reachable from given roots; one cached layout per type, one `read_memory` per block, bounded by node and byte budgets, released addresses skipped |
+| `-tracelab-journal-arm` / `-tracelab-journal-spill` | Arm the journal's lap spill; return spilled laps as base64 pages ([§3.8](#38-heap-lifecycle)) |
+
+The split is strict: **the extension reads; the backend decides.** Arguments are one JSON
+object of integers and DWARF type names (`gdb.lookup_type`); nothing passes through
+`parse_and_eval` or `exec`, no command selects a frame or resumes the inferior, and
+every command is bounded so program data cannot make it loop. Stepping stays in the
+backend (`-exec-*` from inside an MI command changes how stops are reported). The only
+memory the extension writes is the journal header's `reserved` and `laps` words and the
+records of a lap it just copied out.
+
+**Cost.** On the 24-node AVL trace (2,490 stops, median of 5 local runs without
+coverage) the extension cut `-data-evaluate-expression` commands from 40,627 to 2,841 and
+`-stack-list-frames` from 3,196 to 706; the trace takes 4.56 s, against 6.11 s when the
+plan was measured and 5.55 s for the legacy MI paths on the same machine. CI gates count
+MI commands, not wall time.
+
+## 4. Wire contract v6
 
 All models live in `backend/src/tracelab/contracts/` and inherit `WireModel`
 (`extra="forbid"`, defaults always serialized). `contracts/schema.py` emits one JSON
@@ -732,7 +846,9 @@ committed; `make contracts-check` fails CI on drift.
 
 | Model | Fields |
 | --- | --- |
-| `TraceStartRequest` | `action: "start"`, `code` (≤ 64 KiB), `stdin` (≤ 64 KiB, optional), `trace_mode: "into" \| "over"` |
+| `TraceStartRequest` | `action: "start"`, `code` (≤ 64 KiB), `stdin` (≤ 64 KiB, optional), `trace_mode: "into" \| "over"`, `window: RecordingWindow \| null` |
+| `RecordingWindow` | `start`, `stop`: `WindowBound \| null` (at least one); no `start` records from `main`, no `stop` records to the end |
+| `WindowBound` | `line` (≥ 1), `hit` (1–1,000,000, default 1): the `hit`-th GDB breakpoint hit on `line` since the program started |
 | `AuditRequest` | `code`, `stdin` |
 
 ### Server to client
@@ -741,9 +857,9 @@ committed; `make contracts-check` fails CI on drift.
 
 | Event | Fields |
 | --- | --- |
-| `ExecutionSnapshot` (`event: "snapshot"`) | `schema_version: 5`, `step`, `line`, `source_file`, `call_stack` (outermost first), `arrays`, `graph`, `logical_graph`, `stack_frames`, `value_origins`, `memory_warnings`, `heap: HeapStats` (`null` only in upgraded v4 recordings), `stdout_delta`, `status: "running"` |
-| `CompletedEvent` | `total_steps`, `exit_code`, `signal` (`SIGSEGV`, …), `stdout_delta` (output after the last snapshot), `heap_exit: HeapExitReport \| null` |
-| `ErrorEvent` | `error_type` (`ServerBusy`, `TimeoutError`, `StepLimitExceeded`, `DebuggerError`, `InvalidRequest`, …), `detail` |
+| `ExecutionSnapshot` (`event: "snapshot"`) | `schema_version: 6`, `step`, `line`, `source_file`, `call_stack` (outermost first), `arrays`, `graph`, `logical_graph`, `stack_frames`, `value_origins`, `memory_warnings`, `heap: HeapStats` (`null` only in upgraded v4 recordings), `stdout_delta`, `status: "running"`, `window: WindowOpening \| null` (set on the first snapshot of a window with a start: `start_line` as resolved, `hit`) |
+| `CompletedEvent` | `total_steps`, `exit_code`, `signal` (`SIGSEGV`, …), `stdout_delta` (output after the last snapshot), `heap_exit: HeapExitReport \| null`, `window: WindowOutcome \| null` (`start_reached`, `stop_reached`, `stop_line`, `tail_fast_forwarded`; null without a window) |
+| `ErrorEvent` | `error_type` (`ServerBusy`, `TimeoutError`, `StepLimitExceeded`, `DebuggerError`, `InvalidRequest`, `InvalidWindow`, …), `detail` |
 | `CompileErrorEvent` | `stderr` |
 
 ### Snapshot building blocks
@@ -759,9 +875,9 @@ committed; `make contracts-check` fails CI on drift.
 | `StackFrames` | Leaf `locals` and `hazards`; `callers: CallerFrame[]` (outermost first: `depth`, `function`, `line` of the call site, `locals`, `hazards`) |
 | `LocalHazard` | `kind: "dangling" \| "uaf_read" \| "oob_read"`, `address`, `freed_via`, `line`, `expression` |
 | `MemoryWarning` | `kind: "use_after_free" \| "out_of_bounds" \| "leak"`, `access: "read" \| "write" \| null` (`null` only for `leak`), `line`, `function`, `expression` (for `leak`: the holder, or `block 0x…`), `pointer` (for `leak`: the holder's root variable), `address`, `freed_via`, `index`, `length`, `target`, and for `leak`: `allocation`, `leak_kind: "definite" \| "indirect"`, `last_reachable_step` |
-| `AllocationSite` | `line`, `function`, `size` (requested bytes), `step` (the stop that observed the allocation) |
-| `LeakSite` | `line` (the line that dropped the last reference), `function`, `step`, `kind`, `holder` |
-| `HeapStats` | `live_bytes`, `live_blocks`, `total_allocated_bytes`, `total_allocs`, `total_freed_bytes`, `total_frees`, `leaked_bytes`, `leaked_blocks`, `peak_bytes`, `untracked_blocks`, `leak_check: "complete" \| "truncated" \| "inconclusive" \| "untracked"`. Tracked blocks only |
+| `AllocationSite` | `line`, `function`, `size` (requested bytes), `step` (the stop that observed the allocation; `0`: before a recording window) |
+| `LeakSite` | `line` (the line that dropped the last reference), `function`, `step`, `kind`, `holder`; step and line `0` for a block lost before a recording window |
+| `HeapStats` | `live_bytes`, `live_blocks`, `total_allocated_bytes`, `total_allocs`, `total_freed_bytes`, `total_frees`, `leaked_bytes`, `leaked_blocks`, `peak_bytes`, `untracked_blocks`, `leak_check: "complete" \| "truncated" \| "inconclusive" \| "untracked"`, `lost_before_window_bytes`, `lost_before_window_blocks` (included in `leaked_*`). Tracked blocks only |
 | `HeapExitReport` | `still_reachable_*`, `possibly_lost_*` and `lost_*` bytes and blocks, `blocks: ExitBlock[]` (`address`, `size`, `allocation`, `state`) |
 | `ValueOrigin` | `array`, `index` |
 
@@ -777,13 +893,15 @@ capped `stdout` / `stderr`, the rendered `log`, `heap_summary`, `leak_summary`,
 
 **Versioning.** `SCHEMA_VERSION` is bumped whenever a snapshot field is added, removed or
 changes meaning; v4 added `memory_warnings` and the frames' `hazards`, v5 the `heap`
-stats, leak warnings, leaked nodes, allocation sites and the exit report. The frontend
+stats, leak warnings, leaked nodes, allocation sites and the exit report, v6 recording
+windows (`window` on the request, the first snapshot and the completion, step 0, the
+`lost_before_window_*` counters and `InvalidWindow`). The frontend
 (`api/contracts.ts`) checks only the discriminator and the version at run time, since the
 server validates every model before sending it. A snapshot of any other version raises
 `SchemaMismatchError` and is never rendered; the message says whether to restart the
 backend (older server) or reload the page (newer server). Recorded fixtures can predate a
 field, so newer fields are read through defensive helpers (`callerFrames`, `arrayDepth`,
-`memoryWarnings`, `scopeAt`). Live frames stay strict (a v4 backend still raises
+`memoryWarnings`, `scopeAt`). Live frames stay strict (a v5 backend still raises
 `SchemaMismatchError`); only recordings are upgraded, on import
 ([§5.8](#58-recording-format)).
 
@@ -839,7 +957,7 @@ All stores are vanilla zustand stores created by factories with injectable depen
 
 ```mermaid
 flowchart LR
-  WSP[workspaceStore<br/>code, stdin, preset,<br/>sourceName, breakpoints<br/>persisted] --> RUN((run))
+  WSP[workspaceStore<br/>code, stdin, preset,<br/>sourceName, breakpoints,<br/>window persisted] --> RUN((run))
   RUN --> TS[traceStore<br/>frames, cursor, status,<br/>completion, terminal, failure,<br/>origin, playback, selectedFrame]
   FILE[recording file] --> IMP((import)) --> TS
   IMP --> WSP
@@ -860,7 +978,9 @@ flowchart LR
   (the event that ended the run, kept for export), `failure` (`compile`, `runtime`,
   `connection`, `schema` or `import`, mapped in `runFailure.ts`), retry notice,
   `traceMode`, auto-play (`playing`, `speedMs` 40–1500, default 350), `selectedFrame`
-  and `origin` (`live`, or `import` for a loaded recording). `load(recording)` drops any
+  and `origin` (`live`, or `import` for a loaded recording). `run` sends the workspace's
+  recording window with the start message and keeps it in `lastRequest`, so *Rerun*
+  repeats it. `load(recording)` drops any
   live connection and replaces the trace in one update, bumping `runId` so late events
   of the superseded run are ignored; `reportImportFailure` sets an `import` failure and
   leaves the loaded trace untouched.
@@ -887,6 +1007,21 @@ flowchart LR
   and deduplicated; loading a preset or importing a recording clears them, and editing the
   code remaps them (`remapLines`): lines inserted or deleted above move a breakpoint with
   its statement, a deleted line drops its breakpoint, and none points past the last line.
+  The recording window (`window: RecordingWindow | null`, also additive) is remapped the
+  same way (`session/windowLines.ts`, `remapWindow`): a bound whose line is deleted is
+  dropped, and so is a window left with no bound. Loading a preset clears it; importing a
+  recording restores the recording's.
+- **Recording windows in the UI** (`features/controls/`). The *Window* button beside the
+  trace-granularity menu opens `RecordingWindowControl` (start and stop line and hit,
+  each typed or taken from the editor's caret line, and *Clear*; disabled in demo mode with the
+  demo reason) and reads `Window: L42 → L80` when set. An unsaved draft survives the
+  popover closing (a click in the editor to move the caret) until *Apply*, *Clear*, or a
+  replaced window: the store's non-persisted `windowRevision` is bumped by `setWindow`,
+  a preset load and an import, never by an edit remap. `windowModel.ts` holds the pure
+  wording (`describeWindow`: "Records from line 42 (3rd hit)") and `windowEdges`, which
+  draws hatched caps on the timeline before step 1 and after the last step when a span
+  ran natively. `heapReadout` appends "· 32 B lost before the window"; a start never
+  reached shows `WindowNotice` under the failure banner.
 - **`auditStore`**: one Memcheck request at a time; a newer run or a cancel aborts the
   in-flight request. The last report is kept together with the source it was produced
   from, so `isStale` can tell when the editor has moved on.
@@ -1152,12 +1287,13 @@ later without a backend:
 {
   "format": "tracelab.recording",      // fixed discriminator
   "version": 1,                        // envelope version, bumped on breaking envelope changes
-  "schema_version": 5,                 // wire schema of every frame
+  "schema_version": 6,                 // wire schema of every frame
   "created_at": "2026-12-06T09:05:03.000Z",
   "sources": [{ "name": "main.c", "code": "…" }],   // exactly one today; an array so multi-file needs no v2
   "stdin": null,
   "preset_id": "quicksort",            // null for the user's own program
   "trace_mode": "into",
+  "window": null,                      // the RecordingWindow that produced it (Rerun repeats it)
   "status": "completed",               // completed | failed | cancelled
   "frames": [ /* ExecutionSnapshot, verbatim as received */ ],
   "terminal": { "event": "completed", "total_steps": 312, "exit_code": 0, "signal": null, "stdout_delta": null }
@@ -1170,13 +1306,18 @@ later without a backend:
    is read);
 2. valid JSON (a truncated file fails here, never as a shorter trace);
 3. `format`; then `version` (a newer integer version asks to update TraceLab, anything
-   else is "not a TraceLab recording"); then `schema_version`: 5 is current, 4 is
-   upgraded in memory (every frame gets `schema_version: 5` and `heap: null`, every node
-   `allocation: null` and `leak: null`, every warning `allocation`, `leak_kind` and
-   `last_reachable_step` set to null, a `completed` terminal `heap_exit: null`), and any
-   other version asks to re-record from the source;
+   else is "not a TraceLab recording"); then `schema_version`: 6 is current, and older
+   recordings are upgraded in memory by chained pure functions (`upgradeFrame`).
+   v4 → v5 gives every frame `heap: null`, every node `allocation: null` and
+   `leak: null`, every warning `allocation`, `leak_kind` and `last_reachable_step` set to
+   null, and a `completed` terminal `heap_exit: null`; v5 → v6 gives every frame
+   `window: null`, every non-null `heap` `lost_before_window_bytes: 0` and
+   `lost_before_window_blocks: 0`, and a `completed` terminal `window: null`. Any other
+   version asks to re-record from the source;
 4. the envelope: a non-empty `sources` list of `{ name, code }`, `stdin` and `preset_id`
-   strings or null, `trace_mode` and `status` from their enums, `created_at`;
+   strings or null, `trace_mode` and `status` from their enums, `created_at`, and
+   `window`: missing or null, or a window with at least one bound whose `line` and `hit`
+   are at least 1 ("malformed (window)" otherwise);
 5. at least one frame, and every frame's top-level shape: `event`, `schema_version`,
    integer `step` and `line`, `source_file`, a string `call_stack`, `arrays`, `graph`
    nodes and edges, `stack_frames` with `locals`, `hazards` and every caller's `depth`,
@@ -1419,11 +1560,11 @@ visualizers, the inspector, Export and Import are unchanged. All demo copy lives
 | Layer | Tooling | What it covers |
 | --- | --- | --- |
 | Backend unit | `pytest -m "not integration"` | Parsers (MI values, `ptype`, declarations, scopes, memory accesses, Valgrind XML and text, Callgrind and xtree reports captured from real runs), the allocator journal ABI and reader (uncommitted records, overflow, lost bits, corrupt headers and records), the line table, the shim's link flags and lazy build, heap ledger, accounting, pinning and hidden roots, pure reachability and leak kinds, the leak detector over fake sessions (budget, gates, suspects, attribution), address windows, frame inspector and graph semantics with fakes |
-| Backend integration | `pytest -m integration`, real gcc, gdb and valgrind | C fixtures traced end to end: the showcase (every visualizer, no warning, clean Memcheck), AVL rotations (speed, NULL guards), Dijkstra, DSU array and node table, DP and `int **` matrices, lists, quicksort, `<math.h>` calls linked against libm, out-parameters, out-of-bounds, leaks, use-after-free, segfault, infinite loop, stdin; live leaks and heap counters (`leak_patterns.c` in both modes, `untracked_tables.c`, `one_line_helpers.c`, `one_line_repeat.c`, the AVL trace sending no memory read); the allocator shim against real binaries (every wrapped call, cross-thread ordering, overflow, constructors, forks) and the `journal_*.c` fixtures traced end to end (`strdup`, `getline`, `asprintf`, `realpath`, stdio-only programs, library-retained and computed arguments, threads, `over` mode helpers, exact out-of-bounds on journaled sizes, journal overflow, deterministic uninitialised stack bytes); Memcheck aux stacks and heap sites |
-| API | FastAPI `TestClient`, fake engines and auditors, plus real-toolchain API tests | Protocol, close codes, origin policy, body limits, registry, schema export |
+| Backend integration | `pytest -m integration`, real gcc, gdb and valgrind | C fixtures traced end to end: the showcase (every visualizer, no warning, clean Memcheck), AVL rotations (speed, NULL guards), Dijkstra, DSU array and node table, DP and `int **` matrices, lists, quicksort, `<math.h>` calls linked against libm, out-parameters, out-of-bounds, leaks, use-after-free, segfault, infinite loop, stdin; live leaks and heap counters (`leak_patterns.c` in both modes, `untracked_tables.c`, `one_line_helpers.c`, `one_line_repeat.c`, the AVL trace sending no memory read); the allocator shim against real binaries (every wrapped call, cross-thread ordering, overflow, constructors, forks) and the `journal_*.c` fixtures traced end to end (`strdup`, `getline`, `asprintf`, `realpath`, stdio-only programs, library-retained and computed arguments, threads, `over` mode helpers, exact out-of-bounds on journaled sizes, journal overflow, deterministic uninitialised stack bytes); the in-GDB extension (handshake, frames and crawl parity with the MI paths, typed decoding of real DWARF, an embedded `.debug_gdb_scripts` that never runs) and the journal lap spill; recording windows (`window_*.c`: the opening at the requested hit with the heap before it, parity with the unwindowed trace from the opening, a start never reached, retention and threads before the window, 200,000 events before it, an endless loop before it timing out, cancellation during the fast-forward, pre-window blocks in caller temporaries, a stop deep in a recursion or inside a `qsort` callback, a tail that exits); Memcheck aux stacks and heap sites |
+| API | FastAPI `TestClient`, fake engines and auditors, plus real-toolchain API tests | Protocol, close codes, origin policy, body limits, registry, schema export, window validation before a slot is claimed and cancellation during a fast-forward |
 | Frontend | Vitest, jsdom, Testing Library | Every pure model, including the C IntelliSense engine over inline C sources; Monaco adapters against a real jsdom editor; stores with fake sockets and timers; components, with demo-mode variants in `*.demo.test.tsx` files that mock `lib/demoMode`; fixtures recorded from real preset traces (`src/test/fixtures/*.json`); the committed demo recordings (strict parse, freshness against each preset, size budget) |
 | Contracts | `make contracts-check` | Generated TypeScript matches the Pydantic models |
-| Container | `make docker-test`, `make docker-smoke` | Integration tests under the runtime sandbox flags; a booted stack checked for UI assets, a full AVL trace, deterministic addresses, a live leak with its exit report, a `strdup` block tracked through the prebuilt journal shim, an audit with aux stacks and heap sites, hardening and leftover processes |
+| Container | `make docker-test`, `make docker-smoke` | Integration tests under the runtime sandbox flags; a booted stack checked for UI assets, a full AVL trace, deterministic addresses, a live leak with its exit report, a `strdup` block tracked through the prebuilt journal shim, a recording window with its leak and tail exit report, a fast-forward over 200,000 journaled events, the GDB extension (handshake, read-only to the service user, embedded auto-load scripts never run), an audit with aux stacks and heap sites, hardening and leftover processes |
 
 CI ([`.github/workflows/ci.yml`](../.github/workflows/ci.yml)) runs on every push to
 `main` and on pull requests. The backend, frontend and Docker jobs start in parallel; the

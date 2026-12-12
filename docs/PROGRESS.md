@@ -1,7 +1,7 @@
 # TraceLab Rebuild — Progress Log
 
-**Status: rebuild complete (M0–M12.1), M13, M13.2, M13.5, M14 and M15 done; M15.5–M16 planned.**
-Every milestone from M0 to M15 is done and verified; the locked roadmap for what follows is
+**Status: rebuild complete (M0–M12.1), M13, M13.2, M13.5, M14, M15 and M15.5 done; M15.6–M16 planned.**
+Every milestone from M0 to M15.5 is done and verified; the locked roadmap for what follows is
 [below](#roadmap).
 The user-facing documentation is [README.md](../README.md), [architecture.md](architecture.md)
 and [security.md](security.md); this log keeps the engineering notes behind each decision.
@@ -34,7 +34,8 @@ and [security.md](security.md); this log keeps the engineering notes behind each
 | M13.5 | Static demo for GitHub Pages (wire schema unchanged): a `VITE_DEMO_MODE` build under a configurable base path that replays committed, engine-generated recordings of every preset through the M13 import path, with every backend action disabled and explained; a multi-structure showcase preset (graph, freed queue nodes, DP matrix, recursion) proven by trace and Memcheck tests; a deterministic recording generator; a Pages workflow | ✅ |
 | M14 | Live leak detection & heap accounting (wire schema v5): a `leak` warning on the line that drops the last reference to a tracked block, leaked cards, per-step `HeapStats` with a timeline heap strip and readout, a Memcheck-style exit report, Valgrind aux stacks, a Callgrind reader and an allocation-sites table with an editor *Allocations* heat, v4 recordings upgraded on import | ✅ |
 | M15 | Exact allocation tracking (wire schema v5): a link-time allocator journal shim records every allocation, free and ownership-transfer call the user's code makes with its exact size and site line, read at each stop with no GDB round trip; M14's syntactic capture and line-level exactness gates removed; blocks a library may retain pinned, threads and thread-locals give sticky `inconclusive` | ✅ |
-| M15.5 | In-GDB Python extension & recording windows (wire schema v6) | ⏳ |
+| M15.5 | In-GDB Python extension & recording windows (wire schema v6): a read-only `gdb.MICommand` extension reads every frame's variables and the struct closure of the pointer crawl in one MI command each, and spills full journal laps (ABI v2) so no allocation is lost; server-side recording windows run natively to a start `{line, hit}` and after a stop bound, with the heap ledger exact across the skipped spans, hatched timeline caps, "lost before the window" accounting and v5 recordings upgraded on import | ✅ |
+| M15.6 | Unions, bitfields, `*(p + i)` accesses and a unified byte view (wire schema v7) | ⏳ |
 | M16 | Callgrind deterministic profiler | ⏳ |
 
 ## Roadmap
@@ -45,10 +46,12 @@ own branch off `main` and is verified by `make ci` plus a Playwright MCP pass on
 M13.2's in [§5.9](architecture.md#59-c-intellisense), M13.5's in
 [§5.10](architecture.md#510-static-demo-mode), M14's in
 [§3.8](architecture.md#38-heap-lifecycle), [§3.10](architecture.md#310-live-leak-detection),
-[§3.11](architecture.md#311-valgrind-memcheck-pipeline) and [§4](architecture.md#4-wire-contract-v5),
+[§3.11](architecture.md#311-valgrind-memcheck-pipeline) and [§4](architecture.md#4-wire-contract-v6),
 M15's in [§3.3](architecture.md#33-execution-pipeline), [§3.8](architecture.md#38-heap-lifecycle)
-and [§3.10](architecture.md#310-live-leak-detection), and their decisions in the
-engineering notes below. On 2026-12-10 M15 was re-scoped to the allocator journal alone
+and [§3.10](architecture.md#310-live-leak-detection), M15.5's in
+[§3.3](architecture.md#33-execution-pipeline), [§3.10](architecture.md#310-live-leak-detection),
+[§3.12](architecture.md#312-in-gdb-extension) and [§4](architecture.md#4-wire-contract-v6),
+and their decisions in the engineering notes below. On 2026-12-10 M15 was re-scoped to the allocator journal alone
 (wire schema v5); the In-GDB Python extension and recording windows moved to M15.5.
 
 **M13 — Debugger-grade editor & navigation** (frontend only, no schema change)
@@ -108,7 +111,7 @@ preset with the real engine, and a Pages workflow that forks can reuse as is.
   line-level exactness gates are removed; blocks a library may retain are pinned, and
   threads or thread-locals make leak checks `inconclusive` instead of off.
 
-**M15.5 — In-GDB Python extension & recording windows** (wire schema v6)
+**M15.5 — In-GDB Python extension & recording windows** ✅ (done; wire schema v6)
 
 - A stdlib-only `gdb.MICommand` extension driven through the existing tokenized MI
   transport: caller-frame variables without `--frame N`, a one-call pointer crawl,
@@ -116,7 +119,14 @@ preset with the real engine, and a Pages workflow that forks can reuse as is.
 - Server-side recording windows: run natively to a breakpoint, then record; the M15
   journal already keeps the heap ledger exact for allocations made before the window
   (its records are replayed at the first recorded stop).
-- `union` and bitfield support, `*(p + i)` accesses in `memory_access.py`.
+- Journal ABI v2: full laps are spilled into GDB through a never-stopping breakpoint, so
+  a long fast-forward cannot overflow the ledger.
+
+**M15.6 — Unions, bitfields and the byte view** (wire schema v7; split from M15.5 on
+2026-12-12 to keep that PR reviewable)
+
+- `union` and bitfield support, built on the extension's typed fields.
+- `*(p + i)` accesses in `memory_access.py`.
 - A unified byte view (struct layout, padding, raw bytes) delivered once per type through
   a session-scoped `session` event.
 
@@ -971,3 +981,90 @@ data are still keyed by `(source_file, line)` so multi-file support stays possib
   rerun after the final-review and arm64 fixes. The docker-test
   gate caught two lazy-shim unit tests that read the image's `TRACELAB_ALLOC_SHIM_OBJECT`;
   they now pass `alloc_shim_object=None` explicitly.
+- Decisions (M15.5). D1: the extension answers on the existing MI channel as
+  `^done,json="…"`, unescaped by the transport in one pass; no side pipe, so the inferior
+  inherits no extra descriptor. D2: the extension only reads (`-tracelab-hello`,
+  `-tracelab-frames`, `-tracelab-crawl`, `-tracelab-journal-arm`,
+  `-tracelab-journal-spill`); every verdict stays in the backend. D3: stepping stays in
+  the backend, since moving `-exec-step` into Python changes how `*stopped` is reported.
+  D4: the extension is required (GDB ≥ 13 with Python, checked by both images and
+  `make dev-check`); the legacy MI read paths were deleted once the parity gate passed.
+  D5: `--nx`, `set auto-load off` before the target loads, the script sourced by absolute
+  path from the installed package, every command bounded by nodes, bytes and frames.
+  D6: journal ABI v2 spills a full lap through a breakpoint whose `stop()` returns
+  `False`, zeroing the commit words and `reserved`; the backend parses the laps with the
+  same validating reader, and past `alloc_journal_spill_max_records` the shim's sticky
+  `LOST_OVERFLOW` bit is set. D7: a bound is `{line, hit}` counted in GDB breakpoint hits
+  (a loop header is hit once, on entry); before the window the program runs natively
+  under the session clock only, and records replayed at the opening stop get step 0
+  ("before the first recorded stop"). D8: no false positive across the window: every
+  block alive at the opening is a provisional root while main's caller chain is
+  suspended, a sentinel hit on any retention line gives sticky `inconclusive`, and a
+  pre-window block lost with no in-window proof is counted as lost before the window
+  (`LeakSite(step=0, line=0)`, no line warning).
+- Open questions (M15.5), answered on 2026-12-12: `union` / bitfields, `*(p + i)`
+  accesses and the unified byte view move to M15.6 (wire schema v7, since the byte view
+  adds an event). The other five shipped as recommended: retention before the window is
+  all-or-nothing (`inconclusive`), the ABI v2 spill is kept, bounds count breakpoint hits
+  and the UI says *hit*, the peak before the window is measured at stop granularity, and
+  fresher caller values read live are a fix (`caller_written_through_alias.c`), not a
+  parity break.
+- Performance (M15.5). The first extension crawl was slower than MI (AVL 8.31 s against
+  5.77 s): per-field `Value.__getitem__` and `format_string` inside GDB's Python, not the
+  channel. Each crawl now reads one block with one `read_memory`, decodes plain integers
+  and pointers with `struct` from a cached per-type layout, and still formats every other
+  member (char arrays, enums, bools, floats, bitfields, function pointers, nested
+  aggregates) with GDB, so values print exactly as before. On AVL (median of five, no
+  coverage) `-data-evaluate-expression` fell from 40,627 to 2,841 and
+  `-stack-list-frames` from 3,196 to 706; the trace takes 4.56 s against 5.55 s on the
+  legacy paths. The plan's 4.2 s and ≤ 8,500-batch targets were missed (each extension
+  call is one batch: 11,670); CI pins the MI counts at measured + 10 %, not wall time.
+- Review fixes (M15.5). Three batch reviews: a `const`- or `volatile`-qualified link
+  pointee made `lookup_type` fail and the graph grow one node per stop (fixed with
+  `unqualified()`, `crawl_decoding.c`); the spill cap counted cumulative records rather
+  than held ones; a window stopping inside a libc-called comparator built its exit report
+  inside `qsort` (`window_stop_callback.c`): the tail now finishes until a stop lands in
+  `main` with a stack depth of 1, because the image's libc, with inlined
+  `msort_with_tmp`, leaves two frames per `finish`; provisional roots no longer hide
+  in-window leaks after address reuse; and the stop bound is a never-stopping counter
+  breakpoint, so `start.hit` and `stop.hit` count the same way. A browser pass found that
+  clicking in the editor to move the caret closed the *Window* popover and reopening it
+  discarded the unsaved start line; the draft now lives until *Apply*, *Clear* or a
+  replaced window (`windowRevision`).
+- Known limits (M15.5): a stop line hit only inside stepped-over code ends the window at
+  the next recorded stop on that line (over mode may record past the N-th hit); no node
+  inspector wording for blocks allocated before the window (only the heap readout and
+  the exit report name them); `source_lines` splits on `\f`, `\v` and U+2028 where gcc
+  does not (pre-existing, would misnumber every line). A pre-existing flake,
+  `test_uninitialised_stack_bytes_are_the_same_every_run`, fails in 10–20 % of hardened
+  container runs on `main` too; it is left for a follow-up.
+- Bundle and recordings (M15.5): the normal `index-*.js` is 523,980 B (+8,753 B against
+  M15: the Window control, its model and the v5 → v6 upgrade); `monaco-*.js` is unchanged.
+  `dist/` is 5.23 MB and `dist-demo/` 17.20 MB. The recordings, regenerated at v6, are
+  11.97 MB raw and 142 KB with `gzip -9`, inside the 16 MiB / 384 KiB budget, identical
+  across two runs and identical to `main`'s after the v5 → v6 upgrade. One dev
+  dependency was added, `types-gdb` (type stubs for the extension under `mypy --strict`),
+  with `uv.lock` in sync; `package-lock.json` is unchanged.
+- Browser verification (M15.5), `playwright-core` with the installed Chromium (headless,
+  1440×900, a fresh context per section). `make dev` (`:5173`): on the doubly linked
+  list, *caret* filled the start line (13, hit 3), a click in the editor moved the caret
+  to line 29 and closed the popover, reopening it kept the start, and *caret* filled the
+  stop (29, hit 2); the run of 21 steps showed both hatched caps with their tooltips, and
+  an export and re-import kept the steps, the window, the caps and the exit report. A loop
+  that overwrites `p = malloc(32)` with its window at the 3rd hit showed "leaked 128 B ·
+  32 B lost before the window" and the lead-in cap only; a start at hit 99 showed the
+  amber never-reached notice; `main`'s v5 doubly-list recording imported with 48 steps
+  and no caps. Static demo (`:4173/TraceLab/`): *Window* disabled with the demo hint, and
+  three replays stepped. No console or page error and no response of 400 or more on
+  either target.
+- Verified (M15.5): `make ci` (ruff, `mypy --strict`, 1,187 backend tests at 94 %
+  coverage, the extension omitted since it runs inside GDB's interpreter; ESLint, `tsc`,
+  785 Vitest tests in 86 files, the normal and demo Vite builds, no contract drift,
+  wire schema v6); `make docker-test` (1,019 unit tests in the image build, 156
+  integration tests in the hardened sandbox, the preset regression skipped there as
+  before); `DOCKER_CONTEXT=default make docker-smoke TRACELAB_PORT=18080` (13 checks:
+  UI, AVL trace of 2,490 steps, deterministic addresses, a live leak, the journal, a
+  recording window on lines 13–22 with its leak, a 200,000-allocation journal spill
+  replayed at the opening, the Memcheck audit, the prebuilt shim, the GDB extension
+  handshake with embedded auto-load scripts never run, hardening, no leftover processes);
+  and the browser checks above.

@@ -89,3 +89,6 @@ filterwarnings = [
 [tool.coverage.run]
 source = ["tracelab"]
 branch = true
+# Runs inside GDB's embedded interpreter, which coverage cannot trace; the integration
+# tests exercise it through GDB (tests/integration/test_gdb_extension.py and others).
+omit = ["*/tracelab/gdb/ext/tracelab_gdb.py"]

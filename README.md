@@ -37,9 +37,17 @@ one that calls it `AVLNode`.
 ## Highlights
 
 - **Fast step-by-step tracing.** The GDB/MI transport is a custom non-blocking pipe
-  with tokenized commands and batched expression evaluation. A 24-node AVL insertion
-  trace (about 2,500 recorded stops) takes about 5 to 6 seconds; the test suite fails it past
-  20 seconds (25 on CI or under coverage), far below the minutes a per-step sleep costs.
+  with tokenized commands and batched expression evaluation, and a small Python
+  extension running inside GDB reads every frame's variables and the pointer graph in
+  one command each. A 24-node AVL insertion trace (about 2,500 recorded stops) takes
+  about 4.5 seconds; the test suite fails it past 20 seconds (25 on CI or under
+  coverage), far below the minutes a per-step sleep costs.
+- **Recording windows.** Record only the part of a run you care about: the program runs
+  natively to the *n*-th hit of a start line, records from there, and after the *n*-th
+  hit of a stop line finishes natively. Heap counters stay exact across the skipped
+  part (allocations made before the window are replayed as *before the window*), leak
+  verdicts never blame a line for a loss nobody saw, and the exit heap report is still
+  produced.
 - **Step into or over.** In `into` mode, library frames (`malloc`, `printf`, glibc
   internals, system headers) are left automatically with `-exec-finish`, so only your
   code is recorded. A call left on a line after another call returns (`use(make())`) is
@@ -132,8 +140,8 @@ a local run shows:
   *Pointers & graph* (both views, layout overrides, the node inspector), locals and the
   bit inspector, live memory-safety warnings, the heatmap and dimmed unreached blocks,
   inline and hover values, and *Export* / *Import recording*.
-- **Needs the backend:** editing and running your own C, changing stdin or the trace
-  granularity, and the Valgrind *Memory audit*. In the demo these controls are disabled
+- **Needs the backend:** editing and running your own C, changing stdin, the trace
+  granularity or the recording window, and the Valgrind *Memory audit*. In the demo these controls are disabled
   and explain why; the *Static demo* badge links to the [Quickstart](#quickstart).
 
 The page is a static bundle: it makes no request beyond its own files, and a recording
@@ -151,19 +159,19 @@ flowchart LR
   end
   subgraph Server["Backend · Python 3.12 + FastAPI"]
     WS["WS /ws/trace"] --> Engine["TraceEngine"]
-    Engine --> GDB["GDB/MI session<br/>stepper · frames · DWARF"]
+    Engine --> GDB["GDB/MI session<br/>stepper · in-GDB extension · DWARF"]
     Engine --> Inspect["Inspection passes<br/>arrays · heap crawl · logical graph · memory safety"]
     HTTP["POST /api/audit"] --> VG["Valgrind Memcheck runner"]
   end
   Store -- "start request" --> WS
-  WS -- "v5 snapshots" --> Store
+  WS -- "v6 snapshots" --> Store
   Audit -- "audit request" --> HTTP
 ```
 
 | Layer | Technology | Responsibility |
 | --- | --- | --- |
 | Sandbox | gcc, `prlimit`, per-session tmpfs directories | Compile with `-g3 -O0 -no-pie` and link libm (`-lm`), cap every child process, clean up deterministically |
-| Debugger | GDB/MI 3 over a custom non-blocking transport | Tokenized, batched commands; never changes the selected frame away from frame 0 |
+| Debugger | GDB/MI 3 over a custom non-blocking transport, plus a read-only Python extension inside GDB | Tokenized, batched commands; frames and the pointer graph read in one command each; recording windows run natively; never changes the selected frame away from frame 0 |
 | Analysis | Pure-Python C lexical analyzers | Declarations, block scopes, subscript cursors, matrix accesses, buffer bounds, memory accesses |
 | Inspection | DWARF type resolver and heap ledger | Classify variables, read arrays, crawl the pointer graph, project the logical graph |
 | Audit | Valgrind Memcheck (one run, XML and xtree output) | Leak categories, invalid accesses, a human-readable report |
@@ -204,8 +212,10 @@ emulation and tells you why.
 ### Option 2: Local development (`make dev`, Linux)
 
 Requirements: `uv`, Node.js 24 or newer with `npm`, and, for tracing and audits, `gcc`, `gdb`,
-`valgrind` and `prlimit` (from `util-linux`). Installing `libc6-dbg` (Debian/Ubuntu)
-lets the stepper recognize glibc frames.
+`valgrind` and `prlimit` (from `util-linux`). GDB must be 13 or newer and built with
+Python (`gdb.MICommand`), as distribution packages are: every trace loads TraceLab's GDB
+extension, and `make dev` checks for it. Installing `libc6-dbg` (Debian/Ubuntu) lets the
+stepper recognize glibc frames.
 
 ```bash
 make dev            # backend on :8080 (auto-reload) + Vite on :5173
@@ -259,7 +269,14 @@ date.
 2. **Run** (`Ctrl+Enter`). Choose the granularity first: *into* records every line of
    every user function, *over* records each call as one step. Program input goes in the
    I/O drawer. Snapshots stream in while the program runs. The editor is read-only
-   while a trace is loaded; *Edit source* unlocks it and clears the trace.
+   while a trace is loaded; *Edit source* unlocks it and clears the trace. To record
+   only part of a long run, open *Window* next to the granularity menu and set a start
+   line, a stop line, or both, each with the hit to wait for (the *caret* button fills
+   in the editor's caret line, and the popover keeps what you typed while you click in
+   the editor to move the caret); hits count from the program's start, and a loop header
+   is hit once, on entering the loop. The timeline marks the parts that ran natively and
+   the heap readout adds what was lost before the window. The window is kept with your
+   source, follows your edits like breakpoints, and is saved in exported recordings.
 3. **Step through the recording.** Step over, into and out work on the recorded call
    depth, and you can step back, play and pause at 40–1500 ms per step, or drag the
    timeline. Breakpoints set in the gutter drive *Continue*, *Reverse continue* and *Run
@@ -432,7 +449,9 @@ The backend reads `TRACELAB_*` environment variables
 | `TRACELAB_VALGRIND_TIMEOUT_SEC` | `8` | Wall-clock budget of one audit |
 | `TRACELAB_LEAK_SCAN_MAX_BYTES` | `262144` | Raw bytes one step may read to confirm a leak (globals plus blocks the crawl could not decode); over it the step is `inconclusive` |
 | `TRACELAB_MAX_LEAKED_CARDS` | `8` | Newest leaked blocks drawn on the canvas |
-| `TRACELAB_ALLOC_JOURNAL_CAPACITY` | `65536` | Allocator journal records per trace; more allocator calls turn leak checks off (`untracked`) |
+| `TRACELAB_ALLOC_JOURNAL_CAPACITY` | `65536` | Allocator journal records per lap; each full lap is spilled into GDB, so a long run keeps an exact ledger |
+| `TRACELAB_ALLOC_JOURNAL_SPILL_MAX_RECORDS` | `4194304` | Journal records GDB may hold unfetched (40 B each); past it leak checks turn off (`untracked`) |
+| `TRACELAB_MAX_STACK_FRAMES` | `12000` | Frames one stop may read; a deeper stack ends the trace with an error |
 | `TRACELAB_ALLOC_SHIM_OBJECT` | unset (image: `/usr/lib/tracelab/alloc_journal.o`) | Prebuilt journal shim; unset builds it once under `<workspace_root>/.alloc-shim/` |
 | `TRACELAB_ALLOWED_ORIGINS` | `[]` | Extra browser origins as a JSON list (same-origin is always allowed) |
 | `TRACELAB_STATIC_DIR` | unset | Serve the built frontend at `/` (set in the image) |
@@ -460,13 +479,20 @@ Docker and `make` variables: `TRACELAB_PORT` (host port, default `8080`),
   threads' stacks are not inspected), and encoded pointers (an XOR-linked list) are not
   followed. `exit()`, a crash or a timeout gives no exit heap report. The heap bytes
   count only tracked blocks; the readout's `untracked` blocks are not in them.
+- Recording windows are conservative about what ran unseen: if any line before the
+  window may have handed memory to a library (`putenv`, `setvbuf`, …) or started a
+  thread, leak checks stay `inconclusive` for the whole window. The heap peak is measured
+  at recorded stops only, so a peak reached before the window is not seen. A window
+  bound counts breakpoint hits, so a `for` or `while` header counts once per loop, not
+  once per iteration; in `over` mode a stop line hit only inside a stepped-over call
+  ends the window at its next recorded stop.
 - C types are not part of the recording, so the bit inspector's width is your choice.
   It warns when the value does not fit that width or is an integer beyond 2^53 (already
   rounded on the wire). Values recorded as `∞` cannot be inspected.
 - Dimmed blocks mean *no recorded stop*, not *unreachable*: calls made from library code
   (a `qsort` comparator) and every call in `over` mode leave no stops.
-- Recordings open single-file programs only. Wire schema v5 recordings open as they are;
-  v4 recordings are upgraded on import and show "Heap not recorded".
+- Recordings open single-file programs only. Wire schema v6 recordings open as they are;
+  v5 recordings are upgraded on import, and v4 ones also show "Heap not recorded".
 - Editor IntelliSense is static analysis of the one buffer being edited. Macros are not
   expanded, so types or declarations produced by a macro are not followed. A cast in a
   member receiver (`((Node *)p)->`) does not resolve. The C library catalog has 447
@@ -479,7 +505,8 @@ Docker and `make` variables: `TRACELAB_PORT` (host port, default `8080`),
 ## Further reading
 
 - [docs/architecture.md](docs/architecture.md): the execution, inspection and Valgrind
-  pipelines, the v5 wire contract, the memory-safety analyzer, live leak detection, the
+  pipelines, the in-GDB extension, recording windows, the v6 wire contract, the
+  memory-safety analyzer, live leak detection, the
   frontend stores, the
   array model, the graph layout engine, the editor overlays and the recording format.
 - [docs/security.md](docs/security.md): the threat model, seccomp, `prlimit`, container
