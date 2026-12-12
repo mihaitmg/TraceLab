@@ -61,28 +61,34 @@ export function createOnDemandStore<Req, Res, Source extends RunSource, Actions 
 ): StoreApi<OnDemandState<Res, Source> & OnDemandActions & Actions> {
   let inFlight: AbortController | null = null;
 
-  return createStore<OnDemandState<Res, Source> & OnDemandActions & Actions>()((set, get) => {
+  type Store = OnDemandState<Res, Source> & OnDemandActions & Actions;
+  return createStore<Store>()((set, get) => {
+    // TypeScript cannot relate a partial state to a store with the generic `Actions`
+    // mixed in; every patch below only touches `OnDemandState` fields.
+    const patch = (state: Partial<OnDemandState<Res, Source>>) => {
+      set(state as Partial<Store>);
+    };
     const start: StartRequest<Req, Source> = (request, source) => {
       inFlight?.abort();
       const controller = new AbortController();
       inFlight = controller;
       const started = deps.now();
-      set({ status: "running", failure: null });
+      patch({ status: "running", failure: null });
       deps.request(request, controller.signal).then(
         (result) => {
           if (inFlight !== controller) return;
           inFlight = null;
-          set({ status: "done", result, source, failure: null, durationMs: deps.now() - started });
+          patch({ status: "done", result, source, failure: null, durationMs: deps.now() - started });
         },
         (error: unknown) => {
           if (inFlight !== controller) return;
           inFlight = null;
           const failure = failureFrom(error, titles);
           if (failure.kind === "cancelled") {
-            set({ status: get().result ? "done" : "idle" });
+            patch({ status: get().result ? "done" : "idle" });
             return;
           }
-          set({ status: "failed", failure });
+          patch({ status: "failed", failure });
         },
       );
     };
@@ -93,12 +99,12 @@ export function createOnDemandStore<Req, Res, Source extends RunSource, Actions 
         if (!inFlight) return;
         inFlight.abort();
         inFlight = null;
-        set({ status: get().result ? "done" : "idle", failure: null });
+        patch({ status: get().result ? "done" : "idle", failure: null });
       },
       clear: () => {
         inFlight?.abort();
         inFlight = null;
-        set(initialState<Res, Source>());
+        patch(initialState<Res, Source>());
       },
       ...actions(start),
     };
