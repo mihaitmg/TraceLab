@@ -6,13 +6,15 @@ arrivals; until it fires the program runs natively under the session deadline on
 (:meth:`~tracelab.gdb.session.GdbSession.continue_until`), not the per-step timeout.
 
 Sentinels — breakpoints whose ignore count never runs out — sit on every
-:func:`~tracelab.analysis.retention_lines.retention_lines` line during that run, so
-the opening stop knows whether a line that may hand memory to a library ran unseen.
+:func:`~tracelab.analysis.retention_lines.retention_lines` line during that run, and
+again during the native tail after the stop bound, so the opening stop and the exit
+report know whether a line that may hand memory to a library ran unseen.
 """
 
 from __future__ import annotations
 
 import logging
+from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
 
@@ -229,7 +231,7 @@ class WindowRunner:
 
     def watch_retention(self) -> None:
         """Count the hits of every line that may hand memory to a library unseen."""
-        lines = sorted(retention_lines(self.source))
+        lines = sorted(self._retention_lines())
         commands = [f"-break-insert -i {NEVER_STOP} {self.source_name}:{n}" for n in lines]
         for line, result in zip(lines, self.session.commands(commands), strict=True):
             bkpt = _bkpt(result)
@@ -255,8 +257,19 @@ class WindowRunner:
             )
         return stop
 
-    def sentinel_hits(self) -> frozenset[int]:
-        """Retention lines that ran during the fast-forward; the sentinels are deleted."""
+    def _retention_lines(self) -> frozenset[int]:
+        return frozenset(retention_lines(self.source))
+
+    def retention_among(self, lines: Iterable[int | None]) -> frozenset[int]:
+        """The retention lines among ``lines``: at the stop bound, the lines suspended on
+        the call stack finish natively in the tail, and resuming from a line's own
+        breakpoint address counts no sentinel hit."""
+        return self._retention_lines() & {line for line in lines if line is not None}
+
+    def sentinel_hits(self, *, opening: bool = True) -> frozenset[int]:
+        """Retention lines that ran since :meth:`watch_retention`; the sentinels are
+        deleted. ``opening``: the run was the fast-forward to the start bound (not the
+        tail after the stop bound)."""
         if not self._sentinels:
             return frozenset()
         hits: set[int] = set()
@@ -268,7 +281,7 @@ class WindowRunner:
                 continue
             line, resolved = watched
             ran = _count(bkpt.get("times"))
-            if self._start_bkpt is not None:  # the program ran natively to the start
+            if opening and self._start_bkpt is not None:  # ran natively to the start
                 # The arrival at main was already there when the sentinel was set: it
                 # ran unseen. The arrival that opened the window has not run yet.
                 ran += (resolved == self._main_line) - (resolved == self.start_line)

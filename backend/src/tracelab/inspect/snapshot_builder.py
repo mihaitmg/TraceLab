@@ -294,7 +294,7 @@ class SnapshotBuilder:
         program did before it as step 0 and close the gaps no stop saw.
 
         ``ran_lines`` are retention lines that ran out of sight (see
-        :meth:`ExactnessGate.ran_before_window`); ``threads``: a thread started. Frames
+        :meth:`ExactnessGate.ran_unseen`); ``threads``: a thread started. Frames
         below ``main`` are suspended mid-line, so a pre-window block may sit in their
         temporaries only (``both(strdup(x), make(y))``): every block alive now stays a
         provisional root until a stop returns to ``main``: kept alive, never proven
@@ -304,11 +304,19 @@ class SnapshotBuilder:
         """
         self.allocations.apply(frame, 0, None)
         self.allocations.allocated = ()  # pre-window blocks are covered below
-        self.gate.ran_before_window(ran_lines)
+        self.gate.ran_unseen(ran_lines, "before the window")
         if threads:
             self.hide_roots("a thread started before the window")
         if frame.depth > 0:
             self._provisional = tuple(int(b.address, 16) for b in self.ins.heap.tracked_live())
+
+    def close_window(self, ran_lines: Collection[int], *, threads: bool = False) -> None:
+        """After the native tail that follows a window's stop bound, before the exit
+        report: retention lines that ran in it (``ran_lines``) and a thread started in
+        it leave what libc or another stack holds unknown, never "lost"."""
+        self.gate.ran_unseen(ran_lines, "after the window")
+        if threads:
+            self.hide_roots("a thread started after the window")
 
     def hide_roots(self, reason: str) -> None:
         """Pointers may now live where no scan reads: no leak verdict from now on."""

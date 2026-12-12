@@ -657,13 +657,19 @@ any stop, so the opening stop closes the gaps conservatively:
   every allocation and free made before the window, exact as ever.
 - *Retention before the window.* A sentinel hit on any line where `ExactnessGate` could
   pin or hide roots (`retention_lines`, a static superset) gives sticky `inconclusive`
-  (`ran_before_window`), as does a thread started during the fast-forward.
+  (`ran_unseen`), as does a thread started during the fast-forward.
 - *Suspended callers.* Frames below `main` at the opening are mid-line, so a pre-window
   block may sit only in their temporaries (`both(strdup(x), make(y))` with the window
   inside `make`). Every block alive at the opening is a *provisional root* until a stop
   returns to `main`: it keeps the block alive but never proves it reachable. It covers
   only a block still allocated before the window and never proven since; a later block
   at the same address, or one a real root proved, is judged like any block of the window.
+- *Retention after the window.* The tail after the stop bound is unseen too: the
+  sentinels are armed again for it, every line suspended on the call stack at the stop
+  counts as run (it finishes natively, and resuming from a line's own breakpoint counts
+  no hit), and `SnapshotBuilder.close_window` applies the same sticky rule, as does a
+  thread started in the tail. The exit report is then unknown (`heap_exit: null`),
+  never a false "lost" for a block libc or another thread holds.
 - *Lost before the window.* A pre-window block judged lost without any proof of
   reachability inside the window was lost out of sight: it is marked leaked with
   `LeakSite(step=0, line=0)`, gets no line-attributed warning and counts in

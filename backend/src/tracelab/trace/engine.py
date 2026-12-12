@@ -247,8 +247,18 @@ class TraceEngine:
                         builder.hide_roots(f"a thread started while stepping line {prev_line}")
                 heap_exit: HeapExitReport | None = None
                 if runner is not None and tail_from is not None:
+                    # Every line suspended on the stack finishes natively: count it as run.
+                    suspended = runner.retention_among(
+                        [tail_from.line, *(caller.line for caller in frame.callers)]
+                    )
+                    runner.watch_retention()
                     tail = runner.finish_to_main_return(tail_from)
                     final: StopEvent | None = tail.stop
+                    if not tail.stop.terminal:
+                        builder.close_window(
+                            suspended | runner.sentinel_hits(opening=False),
+                            threads=session.threads_spawned,
+                        )
                     # Only while main has returned and the process is still alive.
                     if tail.main_returned:
                         heap_exit = _exit_report(builder, steps + 1, after_tail=True)
