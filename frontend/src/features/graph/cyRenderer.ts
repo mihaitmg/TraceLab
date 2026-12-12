@@ -191,6 +191,22 @@ function currentPositions(cy: Core): Positions {
   return new Map(cy.nodes().map((n) => [n.id(), { ...n.position() }]));
 }
 
+/** Force-directed pass of the organic strategy, seeded with the lane layout. */
+export const COSE_OPTIONS: LayoutOptions = {
+  name: "cose",
+  animate: false,
+  randomize: false,
+  fit: false,
+  nodeRepulsion: () => 1_000_000,
+  idealEdgeLength: () => 160,
+  edgeElasticity: () => 0.45,
+  gravity: 0.2,
+  componentSpacing: 100,
+  numIter: 1000,
+  nodeDimensionsIncludeLabels: true,
+  padding: FIT_PADDING,
+};
+
 export interface LayoutRun {
   strategy: Strategy;
   /** Deterministic targets (or the `cose` seed for the organic strategy). */
@@ -198,6 +214,8 @@ export interface LayoutRun {
   /** Nodes the user dragged: they stay where they were dropped. */
   pinned: ReadonlyMap<string, Point>;
   animate: boolean;
+  /** `positions` are final (components laid out and packed one by one): no `cose` pass. */
+  packed?: boolean;
   /** Called once every node is in place (the caller frames the camera). */
   onDone?: () => void;
 }
@@ -209,7 +227,7 @@ export function runLayout(cy: Core, run: LayoutRun): void {
     run.onDone?.();
   };
 
-  if (run.strategy !== "organic") {
+  if (run.strategy !== "organic" || run.packed === true) {
     const layout = cy.layout({
       name: "preset",
       positions: target,
@@ -227,20 +245,7 @@ export function runLayout(cy: Core, run: LayoutRun): void {
       node.position(target(node));
     });
   });
-  const cose = cy.layout({
-    name: "cose",
-    animate: false,
-    randomize: false,
-    fit: false,
-    nodeRepulsion: () => 1_000_000,
-    idealEdgeLength: () => 160,
-    edgeElasticity: () => 0.45,
-    gravity: 0.2,
-    componentSpacing: 100,
-    numIter: 1000,
-    nodeDimensionsIncludeLabels: true,
-    padding: FIT_PADDING,
-  });
+  const cose = cy.layout(COSE_OPTIONS);
   cose.one("layoutstop", () => {
     // Radial anti-overlap guard: cose alone can still crush cards together.
     const guarded = separate(currentPositions(cy), sizesOf(cy));

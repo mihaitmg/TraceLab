@@ -932,7 +932,7 @@ Testing Library. Monaco and Cytoscape are split into their own chunks.
 | `features/recording/` | `recordingIo.ts` (export, read, import), `RecordingMenu` (export / import buttons) |
 | `features/demo/` | Static demo ([§5.10](#510-static-demo-mode)): `demoLoader.ts` (load state, stale guard, import), `demoCopy.ts`, `DemoBadge`, `DemoRunSlot`, `DemoAuditNotice` |
 | `features/arrays/` | `arrayModel.ts`, `ArrayVisualizer`, `ArrayCard`, `MatrixCard` |
-| `features/graph/` | `graphModel.ts`, `topology.ts`, `layouts.ts`, `nodeSvg.ts`, `fieldRows.ts`, `cyStyles.ts`, `cyRenderer.ts`, `useGraphCanvas.ts`, toolbar, legend, pointer badges, node inspector |
+| `features/graph/` | `graphModel.ts`, `topology.ts`, `layouts.ts`, `packing.ts`, `layoutPlan.ts`, `nodeSvg.ts`, `fieldRows.ts`, `cyStyles.ts`, `cyRenderer.ts`, `useGraphCanvas.ts`, toolbar, legend, pointer badges, node inspector |
 | `features/safety/` | `memorySafety.ts`, `MemoryWarningBanner` |
 | `features/audit/` | `auditModel.ts`, `AuditPanel`, `DiagnosticCard`, `StackTrace` (main and auxiliary stacks), `HeapSitesTable`, `tones.ts` |
 | `features/visualizer/`, `features/shell/`, `features/io/` | Tabbed visualizer panel (`suggestTab`), splitter, preset picker, status pill, failure banner, stdin and program output drawer |
@@ -1154,6 +1154,34 @@ topology chip uses the same vote, so the drawing changes only on real structural
 - `organic`: Cytoscape `cose` seeded with the lane layout, followed by `separate()`, a
   radial anti-overlap guard enforcing `MIN_RADIAL = 155` px between card centres.
 
+**Independent structures** (`layoutPlan.ts`, `packing.ts`): the drawn graph is split
+into weakly connected components (edges taken undirected, self-loops ignored; pointer
+badges and `[FREED]` tags are overlays of their card, so they stay with it).
+
+- One component: the global strategy above runs unchanged (`planLayout` returns
+  `computePositions` and `computeBends` as they are).
+- Two or more (a BFS `Graph` and its `Queue`, two lists, a tree and a detached freed or
+  leaked card): each component gets its own topology (`detectTopology` on its nodes,
+  with the forest hint when the whole graph is a parent-pointer forest) and its own
+  strategy (`chooseStrategy` for the current mode, so a manual override applies to every
+  component). An organic component settles on a headless Cytoscape core (`cose` from the
+  lane seed, then `separate()`), so every position is final and the canvas applies it
+  with `preset` (`LayoutRun.packed`). Bends are computed per component.
+- Each component's box (`componentExtent`) covers its cards, the widest badge row over
+  each card (`badgeWidth`), a root's self-loop (`LOOP_RESERVE = 56`), the apex of every
+  bent skip edge, and a constant `BADGE_RESERVE = 56` above it, so a badge appearing on
+  a step never moves the components below.
+- Order (`orderComponents`): multi-node structures first, then lone cards, each by
+  anchor: the lowest-addressed root of the component (a node nothing else in it points
+  at), or its lowest address for a ring. A header struct keeps its address while nodes
+  are linked in and out behind it, so components never swap places between steps.
+- Packing (`packOffsets`): when every structure lays out as a tree (a forest, such as a
+  union-find node table), structures sit side by side, top-aligned at y = 0, with lone
+  cards in a two-column grid on their right. Otherwise structures stack downwards,
+  left-aligned at x = 0, `COMPONENT_GAP = 72` px apart, and lone cards wrap in rows
+  below them (at the widest structure, or at least four cards). No two component boxes
+  intersect, so no edge of one structure can cross another.
+
 **Cytoscape adapter** (`cyRenderer.ts`, `useGraphCanvas.ts`):
 
 - `reconcile()` updates the live graph in one `cy.batch`: existing nodes and edges are
@@ -1162,8 +1190,8 @@ topology chip uses the same vote, so the drawing changes only on real structural
 - The layout reruns only when `structureKey` (node ids, card heights and edge pairs),
   the strategy or the layout mode changes. Deterministic layouts are applied through
   Cytoscape's `preset` layout; dragged nodes stay pinned.
-- `fitViewport()` frames all elements inside the canvas area left free by the toolbar
-  and the badge allowance (padding 48, zoom 0.02–3, never zooming in past 1.15). Framing
+- `fitViewport()` frames all elements inside the canvas area left free by the toolbar,
+  the legend in the bottom corner (when shown) and the badge allowance (padding 48, zoom 0.02–3, never zooming in past 1.15). Framing
   runs in `requestAnimationFrame` after every layout, container resize and step, until
   the user pans or zooms.
 - Pointer badges (`head ↓`) are an HTML overlay positioned from `badgeAnchors`, which
