@@ -54,6 +54,9 @@ class CallgrindProfile:
     calls: tuple[CallCost, ...]
     descs: tuple[str, ...] = ()
     """Raw ``desc:`` header values, in file order."""
+    ended: bool = False
+    """The trailing ``totals:`` line was read (``summary:`` heads the file, so a dump cut
+    anywhere in its body still has ``totals`` from it but is not ``ended``)."""
 
 
 def _number(raw: str) -> int | None:
@@ -68,6 +71,7 @@ def _number(raw: str) -> int | None:
 class _Reader:
     events: tuple[str, ...] = ()
     totals: tuple[int, ...] | None = None
+    ended: bool = False
     positions: tuple[str, ...] = ("line",)
     files: dict[str, str] = field(default_factory=dict)
     functions: dict[str, str] = field(default_factory=dict)
@@ -142,6 +146,7 @@ class _Reader:
             numbers = [_number(v) for v in values]
             if all(n is not None for n in numbers):
                 self.totals = tuple(n for n in numbers if n is not None)
+                self.ended = self.ended or key == "totals"
 
     def _position(self, raw: str) -> int | None:
         if raw == "*":
@@ -195,4 +200,5 @@ def parse_callgrind(text: str) -> CallgrindProfile:
         self_costs=tuple(reader.self_costs),
         calls=tuple(reader.calls),
         descs=tuple(reader.descs),
+        ended=reader.ended,
     )

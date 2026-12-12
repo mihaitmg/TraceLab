@@ -274,6 +274,7 @@ def test_text_summary_absent() -> None:
 
 def test_strip_pid_prefixes() -> None:
     assert strip_pid_prefixes("==12== a\n==12==    b\n") == "a\n   b"
+    assert strip_pid_prefixes("--12-- warning: x\n") == "warning: x"
 
 
 # ------------------------------------------------------------------ report

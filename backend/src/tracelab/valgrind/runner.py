@@ -21,9 +21,13 @@ from pathlib import Path
 from tracelab.config import Settings
 from tracelab.contracts.audit import AuditResponse
 from tracelab.sandbox.compiler import SOURCE_NAME, compile_c
-from tracelab.sandbox.limits import ProcessLimits
 from tracelab.sandbox.workspace import session_workspace
-from tracelab.valgrind.process import clean_valgrind_log, read_capped, run_valgrind
+from tracelab.valgrind.process import (
+    clean_valgrind_log,
+    read_capped,
+    run_valgrind,
+    valgrind_prlimit,
+)
 from tracelab.valgrind.report import render_report
 from tracelab.valgrind.text_summary import parse_text_summary
 from tracelab.valgrind.xml_parser import parse_memcheck_xml
@@ -73,14 +77,8 @@ class _Artifacts:
 
 
 def memcheck_argv(binary: Path, artifacts: _Artifacts, settings: Settings) -> list[str]:
-    limits = ProcessLimits(
-        address_space_bytes=settings.valgrind_address_space_bytes,
-        cpu_sec=settings.inferior_cpu_sec,
-        extra_procs=settings.inferior_max_procs,
-        max_file_bytes=settings.inferior_max_file_bytes,
-    )
     return [
-        *limits.prlimit_argv(),
+        *valgrind_prlimit(settings),
         "valgrind",
         *MEMCHECK_FLAGS,
         f"--xml-file={artifacts.xml}",

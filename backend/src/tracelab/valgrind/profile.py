@@ -217,7 +217,7 @@ def reduce_profile(profile: CallgrindProfile, source_name: str) -> ProfileReduct
     for call in profile.calls:
         acc.call(call)
 
-    complete = profile.totals is not None
+    complete = profile.ended
     if profile.totals is not None:
         totals = acc.vector(profile.totals)
     else:

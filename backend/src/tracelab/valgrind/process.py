@@ -13,10 +13,21 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
-from tracelab.sandbox.limits import terminate_process
+from tracelab.config import Settings
+from tracelab.sandbox.limits import ProcessLimits, terminate_process
 from tracelab.valgrind.text_summary import strip_pid_prefixes
 
 TRUNCATION_MARKER = "\n[output truncated]"
+
+
+def valgrind_prlimit(settings: Settings) -> list[str]:
+    """``prlimit`` prefix putting the inferior's limits on Valgrind before it starts."""
+    return ProcessLimits(
+        address_space_bytes=settings.valgrind_address_space_bytes,
+        cpu_sec=settings.inferior_cpu_sec,
+        extra_procs=settings.inferior_max_procs,
+        max_file_bytes=settings.inferior_max_file_bytes,
+    ).prlimit_argv()
 
 
 def read_capped(path: Path, limit: int) -> str:

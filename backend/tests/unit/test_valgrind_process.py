@@ -46,9 +46,9 @@ def test_clean_log_strips_pid_workdir_and_prefixes(tmp_path: Path) -> None:
 
 def test_profile_log_drops_host_cache_detection(tmp_path: Path) -> None:
     raw = (
-        "==9== warning: L3 cache found, using its data for the LL simulation.\n"
-        "==9== warning: specified LL cache: line_size 64  assoc 16  total_size 8,388,608\n"
-        "==9== warning: simulated LL cache: line_size 64  assoc 12  total_size 37,748,736\n"
+        "--9-- warning: L3 cache found, using its data for the LL simulation.\n"
+        "--9-- warning: specified LL cache: line_size 64  assoc 16  total_size 8,388,608\n"
+        "--9-- warning: simulated LL cache: line_size 64  assoc 12  total_size 37,748,736\n"
     )
     assert clean_valgrind_log(raw, tmp_path, drop_prefixes=HOST_CACHE_NOISE) == ""
 

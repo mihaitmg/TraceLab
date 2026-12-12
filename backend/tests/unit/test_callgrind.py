@@ -55,6 +55,7 @@ def test_truncated_tail_keeps_previous_records() -> None:
     assert profile.self_costs == (CostLine("/w/a.c", "f", 10, (1, 1)),)
     assert profile.calls == ()
     assert profile.totals is None
+    assert profile.ended is False
 
 
 def test_inline_file_switch_applies_to_cost_lines() -> None:
@@ -74,8 +75,11 @@ def test_blank_lines_keep_context_and_totals_are_read() -> None:
     assert profile.totals == (4224, 2)
 
 
-def test_summary_header_counts_as_totals() -> None:
-    assert parse_callgrind(HEADER + "summary: 3 4\n").totals == (3, 4)
+def test_summary_header_counts_as_totals_but_not_as_the_end() -> None:
+    profile = parse_callgrind(HEADER + "summary: 3 4\n")
+    assert profile.totals == (3, 4)
+    assert profile.ended is False
+    assert parse_callgrind(HEADER + "summary: 3 4\ntotals: 3 4\n").ended is True
 
 
 def test_line_column_is_found_among_several_positions() -> None:

@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
+
+import pytest
 
 from tracelab.contracts.profile import FunctionCost, LineCost, ProfileCosts
 from tracelab.valgrind.callgrind import parse_callgrind
@@ -190,3 +193,36 @@ def test_real_cache_profile() -> None:
     assert cols.d1mr > 10 * rows.d1mr
     assert cols.dlmr > 10 * rows.dlmr
     assert rows.ir == cols.ir
+
+
+def _without_entry_into_main(text: str) -> str:
+    """Drop the ``(below main) -> main`` call, as a dump cut before it was written."""
+    main_id = re.search(r"^fn=(\(\d+\)) main$", text, re.MULTILINE)
+    assert main_id is not None
+    pattern = rf"^cob=.*\ncfi=.*\ncfn={re.escape(main_id.group(1))}\ncalls=.*\n.*\n"
+    stripped, removed = re.subn(pattern, "", text, flags=re.MULTILINE)
+    assert removed == 1
+    return stripped
+
+
+@pytest.mark.parametrize("fixture", ["callgrind_ir.kcg", "callgrind_cache.kcg"])
+def test_main_without_a_recorded_caller_falls_back_to_totals(fixture: str) -> None:
+    """Valgrind 3.25 always records ``(below main) -> main`` (also on SIGTERM, exit(),
+    SIGSEGV and abort()); only a cut dump loses it. Under ``--toggle-collect=main`` the
+    fallback, main's self cost plus its outermost calls, is then exactly the totals."""
+    text = (FIXTURES / fixture).read_text()
+    entered = reduce_profile(parse_callgrind(text), SOURCE)
+    fallback = reduce_profile(parse_callgrind(_without_entry_into_main(text)), SOURCE)
+    assert _fn(fallback, "main").inclusive_cost == _fn(entered, "main").inclusive_cost
+    assert _fn(fallback, "main").inclusive_cost == fallback.totals
+    assert fallback.lines == entered.lines
+
+
+def test_cut_dump_is_incomplete_and_still_bounded() -> None:
+    text = (FIXTURES / "callgrind_ir.kcg").read_text()
+    cut = text[: text.index("fn=(711) is_odd'2")]
+    r = reduce_profile(parse_callgrind(cut), SOURCE)
+    assert r.complete is False
+    assert r.totals.ir == 376426  # from the leading summary: line
+    for row in _rows(r):
+        assert _within(row.inclusive_cost, r.totals), row
