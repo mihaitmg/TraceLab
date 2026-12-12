@@ -2,7 +2,12 @@ import pytest
 from pydantic import TypeAdapter, ValidationError
 
 from tracelab.contracts.audit import AuditResponse, LeakSummary, ValgrindDiagnostic
-from tracelab.contracts.protocol import MAX_SOURCE_BYTES, TraceStartRequest
+from tracelab.contracts.protocol import (
+    MAX_SOURCE_BYTES,
+    RecordingWindow,
+    TraceStartRequest,
+    WindowBound,
+)
 from tracelab.contracts.schema import build_contract_schema
 from tracelab.contracts.snapshot import (
     AllocationSite,
@@ -12,8 +17,11 @@ from tracelab.contracts.snapshot import (
     ExecutionSnapshot,
     GraphEdge,
     GraphNode,
+    HeapStats,
     MemoryWarning,
     TraceEvent,
+    WindowOpening,
+    WindowOutcome,
 )
 
 
@@ -33,7 +41,7 @@ def test_snapshot_defaults_and_core_field_names() -> None:
     ):
         assert key in dumped
     assert dumped["event"] == "snapshot"
-    assert dumped["schema_version"] == 5
+    assert dumped["schema_version"] == 6
     assert dumped["graph"] == {"nodes": [], "edges": [], "logical_graph": None}
 
 
@@ -83,9 +91,9 @@ def test_audit_helpers() -> None:
     assert "is_leak" not in resp.model_dump()["errors"][0]
 
 
-def test_schema_version_is_5() -> None:
+def test_schema_version_is_6() -> None:
     snap = ExecutionSnapshot(step=1, line=10, source_file="target.c", call_stack=["main"])
-    assert snap.model_dump()["schema_version"] == 5
+    assert snap.model_dump()["schema_version"] == 6
 
 
 def test_snapshot_heap_defaults_to_null() -> None:
@@ -131,4 +139,57 @@ def test_diagnostic_aux_replaces_auxwhat() -> None:
 def test_schema_export_includes_heap_models() -> None:
     defs = build_contract_schema()["$defs"]
     for name in ("HeapStats", "HeapExitReport", "HeapSiteCost", "ValgrindAux"):
+        assert name in defs
+
+
+# --------------------------------------------------------------------- v6 windows
+def test_a_recording_window_needs_a_bound() -> None:
+    with pytest.raises(ValidationError, match="a recording window needs a start or a stop"):
+        RecordingWindow()
+    assert RecordingWindow(stop=WindowBound(line=4)).start is None
+
+
+def test_window_bounds_are_positive_lines_and_hits() -> None:
+    with pytest.raises(ValidationError):
+        WindowBound(line=0)
+    with pytest.raises(ValidationError):
+        WindowBound(line=3, hit=0)
+    with pytest.raises(ValidationError):
+        WindowBound(line=3, hit=1_000_001)
+    assert WindowBound(line=3).hit == 1
+
+
+def test_trace_requests_carry_an_optional_window() -> None:
+    assert TraceStartRequest(code="x").window is None
+    request = TraceStartRequest.model_validate(
+        {"code": "x", "window": {"start": {"line": 12, "hit": 5}}}
+    )
+    assert request.window == RecordingWindow(start=WindowBound(line=12, hit=5))
+
+
+def test_snapshots_and_completions_default_to_no_window() -> None:
+    snap = ExecutionSnapshot(step=1, line=10, source_file="target.c", call_stack=["main"])
+    assert snap.model_dump()["window"] is None
+    assert CompletedEvent(total_steps=0).model_dump()["window"] is None
+    opened = snap.model_copy(update={"window": WindowOpening(start_line=10, hit=2)})
+    assert opened.model_dump()["window"] == {"start_line": 10, "hit": 2}
+    outcome = WindowOutcome(
+        start_reached=False, stop_reached=False, stop_line=None, tail_fast_forwarded=False
+    )
+    assert CompletedEvent(total_steps=0, window=outcome).model_dump()["window"] == {
+        "start_reached": False,
+        "stop_reached": False,
+        "stop_line": None,
+        "tail_fast_forwarded": False,
+    }
+
+
+def test_heap_stats_count_blocks_lost_before_the_window() -> None:
+    stats = HeapStats()
+    assert (stats.lost_before_window_bytes, stats.lost_before_window_blocks) == (0, 0)
+
+
+def test_the_schema_export_lists_the_window_models() -> None:
+    defs = build_contract_schema()["$defs"]
+    for name in ("WindowOpening", "WindowOutcome", "RecordingWindow", "WindowBound"):
         assert name in defs
