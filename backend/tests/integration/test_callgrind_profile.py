@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 from tracelab.config import Settings
-from tracelab.contracts.profile import FunctionCost, ProfileCosts, ProfileResponse
+from tracelab.contracts.profile import FunctionCost, LineCost, ProfileCosts, ProfileResponse
 from tracelab.valgrind.profile import CACHE_GEOMETRY
 from tracelab.valgrind.profile_runner import EMPTY_PROFILE_MESSAGE, run_callgrind
 
@@ -56,7 +56,8 @@ def test_ir_only_profile(settings: Settings) -> None:
     assert odd.inclusive_cost.ir < even.inclusive_cost.ir <= result.totals.ir
     assert all(line.file == "target.c" for line in result.lines)
     assert sum(line.self_cost.ir for line in result.lines) == result.user_self.ir
-    for row in [*result.functions, *result.lines]:
+    rows: list[FunctionCost | LineCost] = [*result.functions, *result.lines]
+    for row in rows:
         assert within(row.inclusive_cost, result.totals), row
 
 

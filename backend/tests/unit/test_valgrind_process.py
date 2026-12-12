@@ -8,6 +8,7 @@ from pathlib import Path
 
 from tracelab.valgrind.process import (
     TRUNCATION_MARKER,
+    ValgrindRun,
     clean_valgrind_log,
     read_capped,
     run_valgrind,
@@ -58,7 +59,7 @@ def test_signal_name_known_and_unknown_number() -> None:
     assert signal_name(-99) == "SIG99"
 
 
-def _run(tmp_path: Path, script: str, timeout: float) -> tuple[float, object]:
+def _run(tmp_path: Path, script: str, timeout: float) -> tuple[float, ValgrindRun]:
     started = time.monotonic()
     run = run_valgrind(
         [sys.executable, "-c", script],
@@ -87,10 +88,10 @@ def test_run_valgrind_reports_exit_code_and_output(tmp_path: Path) -> None:
 
 def test_run_valgrind_reports_a_signal(tmp_path: Path) -> None:
     _, run = _run(tmp_path, "import os, signal; os.kill(os.getpid(), signal.SIGABRT)", 10)
-    assert run == run.__class__(timed_out=False, exit_code=None, signal="SIGABRT")
+    assert run == ValgrindRun(timed_out=False, exit_code=None, signal="SIGABRT")
 
 
 def test_run_valgrind_stops_on_timeout(tmp_path: Path) -> None:
     elapsed, run = _run(tmp_path, "import time; time.sleep(30)", 0.3)
-    assert run == run.__class__(timed_out=True, exit_code=None, signal=None)
+    assert run == ValgrindRun(timed_out=True, exit_code=None, signal=None)
     assert elapsed < 5
