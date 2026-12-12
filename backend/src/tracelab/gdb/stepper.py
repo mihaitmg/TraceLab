@@ -129,7 +129,7 @@ class Stepper:
                 after_finish, user_return = True, False
                 continue
             loc = stop.location
-            if anchor.func == "main" and self.main_returned(stop):
+            if anchor.func == "main" and self._main_returned(stop):
                 self.returned_from_main = True
                 return self._end(None)
             if loc is None or loc.func in SYSTEM_ENTRY_FUNCTIONS:
@@ -197,7 +197,7 @@ class Stepper:
         return span is not None and span.end_line == loc.line
 
     @staticmethod
-    def main_returned(stop: StopEvent) -> bool:
+    def _main_returned(stop: StopEvent) -> bool:
         """A step from ``main`` reached the C runtime frame it returns to.
 
         That frame is named, or unnamed without a line on a stripped libc. A signal stop

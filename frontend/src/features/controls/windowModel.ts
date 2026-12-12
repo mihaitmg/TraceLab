@@ -1,7 +1,7 @@
 /**
  * Recording windows, as the controls and indicators word them. A bound is the `hit`-th
- * time the program reaches a line (a GDB breakpoint hit, which a `for` header can count
- * once per iteration); the backend reports the line it resolved a bound to.
+ * GDB breakpoint hit on a line since the program started (a `for` or `while` header is
+ * hit once, on entering the loop); the backend reports the line it resolved a bound to.
  */
 import type {
   CompletedEvent,

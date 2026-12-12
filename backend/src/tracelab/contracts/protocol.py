@@ -15,7 +15,8 @@ TraceMode = Literal["into", "over"]
 
 
 class WindowBound(WireModel):
-    """The ``hit``-th arrival of the program at source ``line``."""
+    """The ``hit``-th GDB breakpoint hit on source ``line`` since the program started
+    (a loop header is hit once, on entering the loop)."""
 
     line: int = Field(ge=1)
     hit: int = Field(default=1, ge=1, le=1_000_000)

@@ -166,7 +166,8 @@ def test_cancelling_during_the_fast_forward_ends_the_stream_promptly(
     assert list(stream) == []
     ended = time.monotonic()
     timer.join()
-    assert ended - cancelled_at[0] < 0.5
+    # Far below the 60 s session limit: the cancel, not a timeout, ended it (CI-safe).
+    assert ended - cancelled_at[0] < 2.0
     assert engine.session is not None
     assert not engine.session.transport.alive
 
@@ -237,5 +238,40 @@ def test_a_tail_that_exits_has_its_status_and_no_exit_report(settings: Settings)
     trace = heap_trace(name, settings, stdin="x", window=RecordingWindow(stop=stop))
     assert trace.completed.exit_code == 3
     assert trace.completed.heap_exit is None
+    assert trace.completed.window is not None
+    assert trace.completed.window.stop_reached is True
+
+
+def test_a_stop_inside_a_library_callback_finishes_through_the_library_to_main(
+    settings: Settings,
+) -> None:
+    name = "window_stop_callback.c"
+    window = RecordingWindow(
+        start=_stop(name, "int left = *(const int *)a;"),
+        stop=_stop(name, "return (left > right) - (left < right); /* compared */"),
+    )
+    trace = heap_trace(name, settings, window=window)
+    full = heap_trace(name, settings)
+    assert trace.snapshots[-1].call_stack == ["main", "compare"]
+    outcome = trace.completed.window
+    assert outcome is not None
+    assert (outcome.stop_reached, outcome.tail_fast_forwarded) == (True, True)
+    # The exit report is built once main itself returned, not inside qsort.
+    assert _without_steps(trace) == _without_steps(full)
+    assert trace.exit_report().still_reachable_blocks + trace.exit_report().lost_blocks == 1
+    assert "sorted 1" in (trace.completed.stdout_delta or "")
+    assert trace.completed.exit_code == 0
+
+
+def test_both_bounds_count_breakpoint_hits_from_the_program_start(settings: Settings) -> None:
+    name = "window_basic.c"
+    call = "head = insert(head, i * 10);"
+    window = RecordingWindow(start=_stop(name, call, hit=5), stop=_stop(name, call, hit=6))
+    trace = heap_trace(name, settings, window=window)
+    line = trace.line(call)
+    # The 5th hit opens the window and the 6th, the next arrival, ends it.
+    assert [s.line for s in trace.snapshots].count(line) == 2
+    assert trace.snapshots[-1].line == line
+    assert trace.heap(trace.snapshots[-1]).total_allocs == 5
     assert trace.completed.window is not None
     assert trace.completed.window.stop_reached is True

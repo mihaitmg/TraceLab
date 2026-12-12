@@ -167,8 +167,8 @@ export function RecordingWindowControl({
         >
           <p className="text-[11px] leading-snug text-slate-400">
             The program runs natively up to the start and after the stop; only
-            the steps in between are recorded. A hit counts each time the line
-            is reached.
+            the steps in between are recorded. Hits count from the program&apos;s
+            start; a loop header is hit once, on entering the loop.
           </p>
           {bound("start", "Start")}
           {bound("stop", "Stop")}

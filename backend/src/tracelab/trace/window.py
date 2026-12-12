@@ -12,6 +12,8 @@ the opening stop knows whether a line that may hand memory to a library ran unse
 
 from __future__ import annotations
 
+import logging
+from dataclasses import dataclass
 from typing import Any
 
 from tracelab.analysis.c_source import CSourceIndex
@@ -21,6 +23,10 @@ from tracelab.gdb.errors import GdbProcessError, TraceAbort
 from tracelab.gdb.mi_transport import MiResult
 from tracelab.gdb.session import GdbSession, StopEvent, StopLocation
 
+logger = logging.getLogger(__name__)
+
+UNFINISHED_REASONS = frozenset({"error", "signal-received", "breakpoint-hit", "watchpoint-trigger"})
+"""Stops that interrupt a finish rather than complete it."""
 NEVER_STOP = 2_147_483_647
 """Ignore count of a sentinel: GDB counts its hits but never stops on it."""
 
@@ -29,6 +35,15 @@ class InvalidWindow(TraceAbort):
     """A window bound names a line with no code at or after it in the source."""
 
     error_type = "InvalidWindow"
+
+
+@dataclass(frozen=True, slots=True)
+class TailEnd:
+    """How the native run after a window's stop bound ended."""
+
+    stop: StopEvent
+    main_returned: bool
+    """``main`` itself returned and the process is alive in the C runtime."""
 
 
 def _bkpt(result: MiResult) -> dict[str, Any]:
@@ -46,6 +61,15 @@ def _bkpt_line(bkpt: dict[str, Any]) -> int:
     return _count(line)
 
 
+def _table_body(result: MiResult) -> list[Any]:
+    """The entries of a ``-break-info`` reply; :class:`GdbProcessError` without a table."""
+    table = result.payload.get("BreakpointTable") if result.ok else None
+    body = table.get("body") if isinstance(table, dict) else None
+    if not isinstance(body, list):
+        raise GdbProcessError(f"-break-info failed: {result.error_message or 'no table'}")
+    return body
+
+
 def _count(value: object) -> int:
     try:
         return int(str(value))
@@ -61,10 +85,14 @@ class WindowRunner:
         self.start_line: int | None = None
         """The resolved line of the start bound, once armed."""
         self._start_bkpt: str | None = None
+        self._main_line: int | None = None
+        """The line the program waited on at ``main`` when the start bound was armed."""
         self.stop_line: int | None = None
         """The resolved line of the stop bound, once armed."""
+        self._stop_bkpt: str | None = None
         self._stop_hit = 1
         self._stop_seen = 0
+        """Hits of the stop line the counter missed (the arrival at ``main``)."""
         self._sentinels: dict[str, tuple[int, int]] = {}
         """Sentinel breakpoint number -> (the retention line it watches, its resolved line)."""
 
@@ -79,6 +107,7 @@ class WindowRunner:
         line = _bkpt_line(bkpt)
         number = str(bkpt.get("number", ""))
         location = here.location
+        self._main_line = location.line if location is not None else None
         if location is not None and location.line == line:
             if start.hit == 1:
                 self.session.command(f"-break-delete {number}")
@@ -107,35 +136,86 @@ class WindowRunner:
         return bkpt
 
     # ------------------------------------------------------------------ stop
-    def arm_stop(self, stop: WindowBound) -> int:
-        """Resolve the stop bound's line (a disabled breakpoint, deleted at once)."""
-        bkpt = self._insert("-d", stop.line, "stops")
-        self.session.command(f"-break-delete {bkpt.get('number', '')}")
+    def arm_stop(self, stop: WindowBound, here: StopLocation | None) -> int:
+        """Count every hit of the stop bound's line from now on; returns the resolved line.
+
+        A breakpoint that never stops counts the hits, as the start bound's does, so both
+        bounds share one meaning: GDB breakpoint hits since the program started, whether
+        they ran natively or were stepped. ``here`` is the stop at the top of ``main``:
+        on the resolved line, that arrival is the first hit.
+        """
+        bkpt = self._insert(f"-i {NEVER_STOP}", stop.line, "stops")
         self.stop_line = _bkpt_line(bkpt)
+        self._stop_bkpt = str(bkpt.get("number", ""))
         self._stop_hit = stop.hit
+        self._stop_seen = 1 if here is not None and here.line == self.stop_line else 0
         return self.stop_line
 
     def stop_reached(self, location: StopLocation) -> bool:
-        """Count a recorded stop; ``True`` on the stop bound's ``hit``-th one (inclusive)."""
-        if self.stop_line is None or location.line != self.stop_line:
+        """``True`` at a recorded stop on the stop line once its ``hit``-th hit ran
+        (inclusive); the counter is deleted then."""
+        if self.stop_line is None or self._stop_bkpt is None or location.line != self.stop_line:
             return False
-        self._stop_seen += 1
-        return self._stop_seen >= self._stop_hit
+        if self._stop_seen + self._hits(self._stop_bkpt) < self._stop_hit:
+            return False
+        self.session.command(f"-break-delete {self._stop_bkpt}")
+        self._stop_bkpt = None
+        return True
 
-    def finish_to_main_return(self, depth: int) -> StopEvent:
-        """After the stop bound, at stack depth ``depth``: finish every frame natively up to
-        and including ``main``. The returned stop is where ``main`` returned to, or the
-        exit, crash or error that came first."""
+    def _hits(self, number: str) -> int:
+        result = self.session.command(f"-break-info {number}")
+        for bkpt in _table_body(result):
+            if isinstance(bkpt, dict) and str(bkpt.get("number")) == number:
+                return _count(bkpt.get("times"))
+        raise GdbProcessError(f"-break-info {number} did not list the window's stop counter")
+
+    def finish_to_main_return(self, here: StopLocation) -> TailEnd:
+        """After the stop bound, stopped at ``here``: finish every frame natively up to
+        and including ``main``.
+
+        Library frames count too (a stop inside a callback ``qsort`` calls): the stack
+        depth is read from GDB, and only a finish issued from ``main`` itself, the
+        outermost frame, is ``main`` returning. An exit, crash, error or unexpected stop
+        on the way ends the tail with ``main_returned`` false.
+        """
         waiting = f"main did not return after the recording window stopped on line {self.stop_line}"
+        depth = self._stack_depth()  # frames up to main: backtrace past-main is still off
         # GDB ends backtraces at main, where "finish" is "not meaningful in the outermost
         # frame"; nothing is recorded any more, so the setting stays on.
         self.session.command("-gdb-set backtrace past-main on")
+        location: StopLocation | None = here
         stop = StopEvent(reason="error", error="no frame to finish")
-        for _ in range(depth + 1):
+        for remaining in range(depth, 0, -1):
+            if remaining == 1 and not self._is_main(location):
+                logger.warning("the recording window's tail reached %s, not main", location)
+                return TailEnd(stop, main_returned=False)
             stop = self.session.continue_until("-exec-finish", waiting)
-            if stop.terminal or stop.reason == "error":
-                break
-        return stop
+            if stop.terminal:
+                return TailEnd(stop, main_returned=False)
+            # A finish out of a frame without symbols stops with no reason at all.
+            if stop.reason in UNFINISHED_REASONS:
+                logger.warning(
+                    "the recording window's tail stopped (%s): %s",
+                    stop.reason,
+                    stop.error or stop.signal_name or "no detail",
+                )
+                return TailEnd(stop, main_returned=False)
+            location = stop.location
+        return TailEnd(stop, main_returned=True)
+
+    def _stack_depth(self) -> int:
+        result = self.session.command("-stack-info-depth")
+        depth = _count(result.payload.get("depth")) if result.ok else 0
+        if depth <= 0:
+            raise GdbProcessError(
+                f"-stack-info-depth failed: {result.error_message or result.payload}"
+            )
+        return depth
+
+    def _is_main(self, location: StopLocation | None) -> bool:
+        return (
+            location is not None and location.func == "main" and location.file == self.source_name
+        )
 
     def watch_retention(self) -> None:
         """Count the hits of every line that may hand memory to a library unseen."""
@@ -153,31 +233,36 @@ class WindowRunner:
             raise RuntimeError("fast_forward() before arm()")
         if self._start_bkpt is None:
             return here
-        return self.session.continue_until(
+        stop = self.session.continue_until(
             "-exec-continue",
             f"the recording window's start line {self.start_line} was not reached",
         )
+        if stop.reason == "error" and not stop.terminal:
+            # Not an unreached start: GDB could not run the program there.
+            raise GdbProcessError(
+                f"the run to the recording window's start line {self.start_line} failed: "
+                f"{stop.error or 'no detail'}"
+            )
+        return stop
 
     def sentinel_hits(self) -> frozenset[int]:
         """Retention lines that ran during the fast-forward; the sentinels are deleted."""
         if not self._sentinels:
             return frozenset()
-        result = self.session.command("-break-info")
-        table = result.payload.get("BreakpointTable") if result.ok else None
-        body = table.get("body") if isinstance(table, dict) else None
-        if not isinstance(body, list):
-            raise GdbProcessError(f"-break-info failed: {result.error_message or 'no table'}")
         hits: set[int] = set()
-        for bkpt in body:
+        for bkpt in _table_body(self.session.command("-break-info")):
             watched = (
                 self._sentinels.get(str(bkpt.get("number"))) if isinstance(bkpt, dict) else None
             )
             if watched is None:
                 continue
             line, resolved = watched
-            # The arrival that opened the window hit a sentinel on the start line too.
-            opening = 1 if resolved == self.start_line and self._start_bkpt is not None else 0
-            if _count(bkpt.get("times")) > opening:
+            ran = _count(bkpt.get("times"))
+            if self._start_bkpt is not None:  # the program ran natively to the start
+                # The arrival at main was already there when the sentinel was set: it
+                # ran unseen. The arrival that opened the window has not run yet.
+                ran += (resolved == self._main_line) - (resolved == self.start_line)
+            if ran > 0:
                 hits.add(line)
         self.session.command(f"-break-delete {' '.join(self._sentinels)}")
         self._sentinels = {}
