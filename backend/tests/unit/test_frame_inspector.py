@@ -195,7 +195,7 @@ def test_extension_callers_are_read_live_with_frozen_visibility() -> None:
     # Inside next(): main is suspended on line 6, now marked executed. Its visible set
     # is the one it had as the leaf, while values are read live.
     session.extension.frames_reply = (
-        _raw_frame(0, "next", 2, RawVar("i", "0", "int", True, 1)),
+        _raw_frame(0, "next", 2, RawVar("i", "int", "0", True, 1)),
         _raw_frame(1, "main", 6, _raw_var("total", "7", line=5), _raw_var("i", "-99", line=6)),
     )
     inside = inspector.collect(_at("next", 2))
@@ -209,9 +209,37 @@ def test_extension_caller_never_seen_as_leaf_uses_its_suspended_line() -> None:
     session = ExtensionSession()
     inspector = FrameInspector(cast(GdbSession, session), source, ScopeFilter(source), "main.c")
     session.extension.frames_reply = (
-        _raw_frame(0, "next", 2, RawVar("i", "0", "int", True, 1)),
+        _raw_frame(0, "next", 2, RawVar("i", "int", "0", True, 1)),
         _raw_frame(1, "main", 6, _raw_var("total", "3", line=5), _raw_var("i", "-99", line=6)),
     )
     inside = inspector.collect(_at("next", 2))
     (caller,) = inside.callers
     assert {v.name: v.value for v in caller.variables} == {"total": "3"}
+
+
+UNDERSCORE_SOURCE = """\
+int _tick(int x) {
+    return x + 1;
+}
+int main(void) {
+    int total = 0;
+    total = _tick(total);
+    return total;
+}
+"""
+
+
+def test_extension_leaf_variables_come_from_gdb_frame_zero() -> None:
+    """A ``_``-named source function is not a user frame, yet frame 0's variables are the
+    leaf's (as ``-stack-list-variables`` reports them), never its caller's."""
+    source = CSourceIndex(UNDERSCORE_SOURCE)
+    session = ExtensionSession()
+    inspector = FrameInspector(cast(GdbSession, session), source, ScopeFilter(source), "main.c")
+    session.extension.frames_reply = (
+        _raw_frame(0, "_tick", 2, RawVar("x", "int", "4", True, 1)),
+        _raw_frame(1, "main", 6, _raw_var("total", "4", line=5)),
+    )
+    snapshot = inspector.collect(_at("_tick", 2))
+    assert snapshot.call_stack == ("main",)
+    assert [(v.name, v.value, v.owner_func) for v in snapshot.variables] == [("x", "4", "_tick")]
+    assert snapshot.callers == ()

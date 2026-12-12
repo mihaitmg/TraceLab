@@ -115,3 +115,14 @@ def test_symbols_reads_frame_zero_blocks_innermost_first(fake_gdb: FakeGdb) -> N
     ext = load_extension(fake_gdb)
     reply = ext.call("-tracelab-symbols")
     assert reply == {"function": "helper", "symbols": {"i": [5, False], "n": [3, True]}}
+
+
+def test_a_frame_without_a_block_lists_no_variables(fake_gdb: FakeGdb) -> None:
+    """GDB raises a plain ``RuntimeError`` (not ``gdb.error``) for a frame with no block."""
+    fake_gdb.newest = FakeFrame("main", "main.c", 3, None, gdb=fake_gdb)
+    ext = load_extension(fake_gdb)
+    (frame,) = ext.call("-tracelab-frames", json.dumps({"source": "main.c", "max_frames": 8}))[
+        "frames"
+    ]
+    assert frame["variables"] == []
+    assert ext.call("-tracelab-symbols") == {"function": "main", "symbols": {}}

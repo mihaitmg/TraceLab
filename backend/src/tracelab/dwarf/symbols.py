@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 from collections.abc import Mapping
 
+from tracelab.gdb.extension import ExtensionCommandError
 from tracelab.gdb.session import GdbSession
 
 _MARKER = "__TRACELAB_SYMS__"
@@ -40,7 +41,10 @@ class DwarfSymbolLines:
 
     def __call__(self, func: str) -> Mapping[str, tuple[int, bool]]:
         if self.extension_reads:
-            frame_func, symbols = self.session.extension.symbols()
+            try:
+                frame_func, symbols = self.session.extension.symbols()
+            except ExtensionCommandError as exc:  # GDB's ^error: no answer, not a failure
+                raise LookupError(str(exc)) from exc
             if frame_func != func:
                 raise LookupError(f"frame 0 is not {func}")
             return symbols
@@ -48,7 +52,10 @@ class DwarfSymbolLines:
         for chunk in self.session.console(command):
             if _MARKER not in chunk:
                 continue
-            raw = json.loads(chunk.split(_MARKER, 1)[1].strip().splitlines()[0])
+            try:
+                raw = json.loads(chunk.split(_MARKER, 1)[1].strip().splitlines()[0])
+            except (ValueError, IndexError) as exc:
+                raise LookupError("malformed DWARF symbol output") from exc
             if not isinstance(raw, dict):
                 break
             if raw.pop("__func__", None) != func:

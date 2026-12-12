@@ -140,9 +140,23 @@ def test_dwarf_fallback_for_unparsed_symbols() -> None:
     assert calls == ["binary_search"]
 
 
-def test_dwarf_lookup_failure_is_contained() -> None:
+def test_dwarf_lookup_miss_is_contained() -> None:
+    def miss(func: str) -> Mapping[str, tuple[int, bool]]:
+        raise LookupError(func)
+
+    scope = ScopeFilter(CSourceIndex(SOURCE), dwarf_lookup=miss)
+    assert not scope.is_hidden("main", "ghost", 20, 0)
+
+
+def test_dwarf_lookup_failure_is_not_swallowed() -> None:
+    """Only a miss is contained: a dead debugger or a cancelled trace must surface."""
+
+    class Aborted(Exception):
+        pass
+
     def boom(func: str) -> Mapping[str, tuple[int, bool]]:
-        raise RuntimeError(func)
+        raise Aborted(func)
 
     scope = ScopeFilter(CSourceIndex(SOURCE), dwarf_lookup=boom)
-    assert not scope.is_hidden("main", "ghost", 20, 0)
+    with pytest.raises(Aborted):
+        scope.is_hidden("main", "ghost", 20, 0)
