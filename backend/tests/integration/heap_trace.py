@@ -8,6 +8,7 @@ from tracelab.config import Settings
 from tracelab.contracts.protocol import RecordingWindow, TraceMode
 from tracelab.contracts.snapshot import (
     CompletedEvent,
+    ErrorEvent,
     ExecutionSnapshot,
     HeapExitReport,
     HeapStats,
@@ -78,6 +79,9 @@ def heap_trace(
 ) -> HeapTrace:
     source = fixture_source(name)
     events = list(TraceEngine(settings).run(source, mode=mode, stdin=stdin, window=window))
+    # Fail on the trace's own error, not on a missing snapshot further down the test.
+    assert events, f"{name}: the trace emitted no events"
+    assert not isinstance(events[-1], ErrorEvent), f"{name}: the trace failed: {events[-1]!r}"
     return HeapTrace(source, events)
 
 

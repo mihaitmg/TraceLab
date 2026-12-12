@@ -66,12 +66,19 @@ def line_of(fixture: str, text: str) -> int:
     return next(n for n, line in enumerate(lines, start=1) if text in line)
 
 
-def trace(base: str, fixture: str, window: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+def trace(
+    base: str,
+    fixture: str,
+    window: dict[str, Any] | None = None,
+    stdin: str | None = None,
+) -> list[dict[str, Any]]:
     ws_url = base.replace("http", "ws", 1) + "/ws/trace"
     code = (FIXTURES / fixture).read_text()
     request: dict[str, Any] = {"action": "start", "code": code}
     if window is not None:
         request["window"] = window
+    if stdin is not None:
+        request["stdin"] = stdin
     messages: list[dict[str, Any]] = []
     with connect(ws_url, max_size=None, open_timeout=10) as ws:
         ws.send(json.dumps(request))
@@ -199,10 +206,12 @@ def step_window_trace(base: str) -> None:
 
 
 def step_window_spill(base: str) -> None:
-    """200,000 allocator events before the window: the journal spills laps into GDB."""
+    """400,000 allocator events before the window at the default journal capacity: six
+    full laps spill into GDB and come back one page per lap, each under the command timeout."""
     fixture = "window_spill_heavy.c"
     window = {"start": {"line": line_of(fixture, "struct Pair *first = malloc"), "hit": 1}}
-    snapshots = [m for m in trace(base, fixture, window) if m["event"] == "snapshot"]
+    messages = trace(base, fixture, window, stdin="200000\n")
+    snapshots = [m for m in messages if m["event"] == "snapshot"]
     first = snapshots[0]["heap"]
     check(
         (first["total_allocs"], first["total_frees"]) == (200_000, 200_000),

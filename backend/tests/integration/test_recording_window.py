@@ -112,13 +112,15 @@ def test_memory_handed_to_a_library_before_the_window_suspends_leak_verdicts(
 
 
 def test_a_window_after_many_journal_laps_keeps_an_exact_ledger(settings: Settings) -> None:
+    # 60,000 records over 4,096-record laps: 14 laps spilled before the window opens.
+    laps = settings.model_copy(update={"alloc_journal_capacity": 4096})
     window = _start("window_spill_heavy.c", "struct Pair *first = malloc(sizeof *first);")
-    trace = heap_trace("window_spill_heavy.c", settings, window=window)
+    trace = heap_trace("window_spill_heavy.c", laps, stdin="30000\n", window=window)
     first = trace.heap(trace.snapshots[0])
-    assert first.total_allocs == 200_000
-    assert first.total_frees == 200_000
+    assert first.total_allocs == 30_000
+    assert first.total_frees == 30_000
     assert trace.verdicts() == {"complete"}
-    assert trace.heap(trace.snapshots[-1]).total_allocs == 200_002
+    assert trace.heap(trace.snapshots[-1]).total_allocs == 30_002
 
 
 def test_a_thread_started_before_the_window_suspends_leak_verdicts(settings: Settings) -> None:

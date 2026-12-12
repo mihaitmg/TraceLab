@@ -1081,3 +1081,14 @@ data are still keyed by `(source_file, line)` so multi-file support stays possib
   handshake with embedded auto-load scripts never run, hardening, no leftover processes);
   and the browser checks above. `make ci`, `make docker-test` and `docker-smoke` were
   rerun after the final-review fixes.
+- Fix (after M15.5, CI): the journal spill fetched a fixed 8 laps per
+  `-tracelab-journal-spill` reply, 20 MiB of records at the default capacity, which took
+  over a second to encode and parse on a fast machine and passed the 3 s per-command
+  timeout on GitHub Actions under `pytest-cov` (`gdb did not answer command 31 in time`).
+  A page is now bounded at 4 MiB of records (at least one lap): at the default capacity
+  each reply is one lap and answers in under 50 ms, and a 200,000-pair `over` run
+  completes even with a 0.3 s timeout. The spill integration tests run at a 4,096-record
+  capacity (34 laps across two pages, and 14 laps before a window) in under a second, and
+  the smoke check keeps 200,000 pairs at the default capacity (the fixture's count now
+  comes from stdin). `heap_trace` fails on the trace's own `ErrorEvent` instead of a
+  missing snapshot.

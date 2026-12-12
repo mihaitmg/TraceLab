@@ -77,8 +77,15 @@ class CrawlReply:
     """Blocks past ``max_nodes`` are not read: the backend asks again for what it misses."""
 
 
-SPILL_PAGE_LAPS = 8
-"""Laps per ``-tracelab-journal-spill`` reply (a lap is at most capacity x 40 bytes)."""
+SPILL_PAGE_BYTES = 4 * 1024 * 1024
+"""Raw record bytes per ``-tracelab-journal-spill`` reply (at least one lap). A reply is
+encoded, sent and parsed under the per-command timeout, so a page is bounded in bytes:
+a fixed lap count would grow with the journal capacity (8 default laps are 20 MiB)."""
+
+
+def spill_page_laps(capacity: int) -> int:
+    """Laps per spill reply for a journal of ``capacity`` records per lap."""
+    return max(1, SPILL_PAGE_BYTES // (capacity * RECORD_SIZE))
 
 
 @dataclass(frozen=True, slots=True)
@@ -117,6 +124,7 @@ def _field[T](payload: dict[str, Any], key: str, kind: type[T]) -> T:
 class GdbExtension:
     def __init__(self, session: GdbSession) -> None:
         self._session = session
+        self._spill_page_laps = 1
 
     def call(self, command: str, arguments: object | None = None) -> Any:
         """Run one extension command and return its decoded JSON reply."""
@@ -184,6 +192,7 @@ class GdbExtension:
         reply = self.call("-tracelab-journal-arm", journal_layout(capacity, max_records))
         if not isinstance(reply, dict):
             raise GdbProcessError("-tracelab-journal-arm reply is not an object")
+        self._spill_page_laps = spill_page_laps(capacity)
         return _field(reply, "armed", bool)
 
     def journal_spill(self, from_lap: int) -> JournalSpill:
@@ -192,7 +201,7 @@ class GdbExtension:
         while True:
             reply = self.call(
                 "-tracelab-journal-spill",
-                {"from_lap": from_lap + len(laps), "max_laps": SPILL_PAGE_LAPS},
+                {"from_lap": from_lap + len(laps), "max_laps": self._spill_page_laps},
             )
             if not isinstance(reply, dict):
                 raise GdbProcessError("-tracelab-journal-spill reply is not an object")
