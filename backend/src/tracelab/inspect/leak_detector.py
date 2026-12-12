@@ -38,7 +38,13 @@ from tracelab.contracts.snapshot import (
 )
 from tracelab.gdb.errors import TraceAbort
 from tracelab.gdb.frames import FrameSnapshot
-from tracelab.heap.lifecycle import UNKNOWN_BLOCK_TYPE, BlockState, HeapBlock
+from tracelab.heap.lifecycle import (
+    UNKNOWN_BLOCK_TYPE,
+    BlockState,
+    HeapBlock,
+    before_window,
+    before_window_site,
+)
 from tracelab.heap.reachability import BlockIndex, leak_kinds, reach, words_of
 from tracelab.inspect.classifier import path_root
 from tracelab.inspect.context import Inspectors, StepFrame
@@ -166,9 +172,19 @@ class LeakDetector:
         evidence = collect_evidence(stop, self.ins, index, self._type_sizes)
         if evidence.hidden_stack_pointer:
             return "inconclusive", [], []
-        first = reach(index, evidence.roots.keys(), self._contents(evidence, live))
+        provisional = stop.provisional
+        contents = self._contents(evidence, live)
+        first = reach(index, [*evidence.roots, *provisional], contents)
         if first.reached >= live.keys():
-            self._prove(first.reached, evidence, crawl, index=index, live=live, step=step.step)
+            proven = reach(index, evidence.roots, contents).reached if provisional else None
+            self._prove(
+                proven if proven is not None else first.reached,
+                evidence,
+                crawl,
+                index=index,
+                live=live,
+                step=step.step,
+            )
             return "complete", [], []
 
         # A candidate step: confirm with the globals and the opaque blocks' raw words.
@@ -191,7 +207,8 @@ class LeakDetector:
 
         contents = self._contents(evidence, live)
         roots = [*evidence.roots, *globals_words]
-        second = reach(index, roots, contents)
+        second = reach(index, [*roots, *provisional], contents)
+        proven = reach(index, roots, contents).reached if provisional else second.reached
         lost = sorted(live.keys() - second.reached)
         if lost and unreadable_container_reached(
             decoded_by_start(crawl),
@@ -207,11 +224,12 @@ class LeakDetector:
             return "inconclusive", [], []
         verdicts = self._verdicts(lost, index, contents, live=live, step=step, previous=previous)
         # Only now, with every read and decision done, does the ledger change.
-        self._prove(second.reached, evidence, crawl, index=index, live=live, step=step.step)
+        self._prove(proven, evidence, crawl, index=index, live=live, step=step.step)
         for start, site, _ in verdicts:
             heap.mark_leaked(live[start].address, site)
             self._cache.forget(start)
-        return "complete", [w for _, _, w in verdicts], [live[s].address for s, _, _ in verdicts]
+        warnings = [w for _, _, w in verdicts if w is not None]
+        return "complete", warnings, [live[s].address for s, _, _ in verdicts]
 
     def _maintain_cache(self, step: StepFrame, previous: PreviousStop | None) -> None:
         """Drop raw words that the line just executed may have made stale."""
@@ -336,15 +354,22 @@ class LeakDetector:
         live: Mapping[int, HeapBlock],
         step: StepFrame,
         previous: PreviousStop | None,
-    ) -> list[tuple[int, LeakSite, MemoryWarning]]:
-        """The leak site and warning of each lost block (nothing is marked yet)."""
+    ) -> list[tuple[int, LeakSite, MemoryWarning | None]]:
+        """The leak site and warning of each lost block (nothing is marked yet).
+
+        A block allocated before a recording window and never proven reachable inside it
+        was lost out of sight: it gets the step-0 site and no line-attributed warning.
+        """
         if not lost:
             return []
         kinds = leak_kinds(lost, index, contents)
         line, function = _loss_site(step, previous)
-        verdicts: list[tuple[int, LeakSite, MemoryWarning]] = []
+        verdicts: list[tuple[int, LeakSite, MemoryWarning | None]] = []
         for start in lost:
             block, kind = live[start], kinds[start]
+            if before_window(block):
+                verdicts.append((start, before_window_site(kind), None))
+                continue
             holder = block.holder
             site = LeakSite(line=line, function=function, step=step.step, kind=kind, holder=holder)
             warning = MemoryWarning(

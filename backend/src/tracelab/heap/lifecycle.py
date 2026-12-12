@@ -37,6 +37,7 @@ from tracelab.contracts.snapshot import (
     GraphEdge,
     HeapStats,
     LeakCheck,
+    LeakKind,
     LeakSite,
 )
 from tracelab.heap.accounting import HeapCounters
@@ -97,6 +98,18 @@ class HeapBlock:
         if self.release_via is not None:
             return self.release_via
         return "free" if self.freed_by_expr else "tcache"
+
+
+def before_window(block: HeapBlock) -> bool:
+    """Allocated before a recording window opened and never proven reachable since: a
+    loss of such a block may have happened out of sight, on no known line."""
+    allocation = block.allocation
+    return allocation is not None and allocation.step == 0 and block.last_reachable_step is None
+
+
+def before_window_site(kind: LeakKind) -> LeakSite:
+    """The leak site of a block lost before a recording window: step 0, no line."""
+    return LeakSite(line=0, function="", step=0, kind=kind, holder="")
 
 
 class HeapLedger:
@@ -194,6 +207,7 @@ class HeapLedger:
         """
         leaked = [b for b in self.leaked_blocks() if b.size is not None]
         live = [*self.tracked_live(), *leaked]
+        early = [b for b in leaked if b.leak is not None and b.leak.step == 0]
         live_bytes = sum(b.size or 0 for b in live)
         self._counters.observe_live(live_bytes)
         counters = self._counters
@@ -206,6 +220,8 @@ class HeapLedger:
             total_frees=counters.total_frees,
             leaked_bytes=sum(b.size or 0 for b in leaked),
             leaked_blocks=len(leaked),
+            lost_before_window_bytes=sum(b.size or 0 for b in early),
+            lost_before_window_blocks=len(early),
             peak_bytes=counters.peak_bytes,
             untracked_blocks=sum(
                 1

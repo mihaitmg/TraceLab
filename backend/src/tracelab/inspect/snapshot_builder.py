@@ -153,6 +153,8 @@ class SnapshotBuilder:
         self.gate = ExactnessGate(ins)
         self._last_stop: tuple[FrameSnapshot, StopContext] | None = None
         self._in_flight: list[tuple[int, str, str]] = []
+        self._provisional: tuple[int, ...] = ()
+        """Blocks alive when a recording window opened below ``main``."""
 
     # ------------------------------------------------------------------ access tracking
     def record_pending_accesses(self) -> None:
@@ -201,6 +203,8 @@ class SnapshotBuilder:
         )
         # Kept while the frame each value returned into is still mid-line (deeper stop).
         self._in_flight = [r for r in (*self._in_flight, *returned, *pending) if r[0] < frame.depth]
+        if frame.depth == 0:
+            self._provisional = ()  # main is the leaf: every suspended line completed
         self.gate.settle(frame, self.allocations.allocated, [v for _, _, v in returned])
         classified = self._guard(lambda: self.classifier.classify(frame, step_frame), None)
         if classified is None:
@@ -229,6 +233,7 @@ class SnapshotBuilder:
             transit,
             self.allocations.returning,
             tuple((callee, value) for _, callee, value in self._in_flight),
+            self._provisional,
         )
         leaks = self._guard(lambda: self.leaks.judge(evidence, step_frame, previous), None)
         if leaks is None:
@@ -291,8 +296,9 @@ class SnapshotBuilder:
         ``ran_lines`` are retention lines that ran out of sight (see
         :meth:`ExactnessGate.ran_before_window`); ``threads``: a thread started. Frames
         below ``main`` are suspended mid-line, so a pre-window block may sit in their
-        temporaries only (``both(strdup(x), make(y))``): every block alive now stays an
-        in-flight root until a stop returns to ``main``.
+        temporaries only (``both(strdup(x), make(y))``): every block alive now stays a
+        provisional root until a stop returns to ``main``: kept alive, never proven
+        reachable that way (see :func:`~tracelab.heap.lifecycle.before_window`).
         """
         self.allocations.apply(frame, 0, None)
         self.allocations.allocated = ()  # pre-window blocks are covered below
@@ -300,8 +306,7 @@ class SnapshotBuilder:
         if threads:
             self.hide_roots("a thread started before the window")
         if frame.depth > 0:
-            outer = frame.call_stack[0]
-            self._in_flight = [(0, outer, b.address) for b in self.ins.heap.tracked_live()]
+            self._provisional = tuple(int(b.address, 16) for b in self.ins.heap.tracked_live())
 
     def hide_roots(self, reason: str) -> None:
         """Pointers may now live where no scan reads: no leak verdict from now on."""

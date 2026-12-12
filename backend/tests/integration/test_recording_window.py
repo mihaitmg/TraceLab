@@ -169,3 +169,22 @@ def test_cancelling_during_the_fast_forward_ends_the_stream_promptly(
     assert ended - cancelled_at[0] < 0.5
     assert engine.session is not None
     assert not engine.session.transport.alive
+
+
+@pytest.mark.parametrize("hit", [1, 2])
+def test_pre_window_blocks_in_caller_temporaries_are_never_falsely_leaked(
+    settings: Settings, hit: int
+) -> None:
+    name = "window_inflight_caller.c"
+    window = _start(name, "char *copy = malloc(strlen(text) + 1);", hit=hit)
+    trace = heap_trace(name, settings, window=window)
+    assert trace.snapshots[0].call_stack == ["main", "make"]
+    late = trace.line("lost_late = NULL;")
+    assert [(w.line, w.expression) for w in trace.leaks] == [(late, "lost_late")]
+    last = trace.heap(trace.snapshots[-1])
+    assert (last.lost_before_window_blocks, last.lost_before_window_bytes) == (1, 6)
+    assert last.leaked_blocks == 2
+    # Lost out of sight: reported once main is the leaf again, with no line.
+    first_main = next(i for i, s in enumerate(trace.snapshots) if s.call_stack == ["main"])
+    assert all(trace.heap(s).lost_before_window_blocks == 0 for s in trace.snapshots[:first_main])
+    assert trace.verdicts() == {"complete"}

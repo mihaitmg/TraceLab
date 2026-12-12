@@ -54,6 +54,10 @@ class StopEvidence:
     in_flight: tuple[tuple[str, str], ...] = ()
     """``(callee, value)`` returned mid-line into a caller frame whose line has not
     completed (``both(make(a), make(b))``): held only by that frame's temporaries."""
+    provisional: tuple[int, ...] = ()
+    """Blocks alive when a recording window opened below ``main``: the suspended frames'
+    temporaries may hold them, so they are kept alive until ``main`` is the leaf again,
+    but they are never proven reachable that way."""
 
 
 TRANSIT_TYPE = "void *"

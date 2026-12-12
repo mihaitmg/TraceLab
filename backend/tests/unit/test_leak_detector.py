@@ -184,8 +184,11 @@ class Harness:
         self.evaluator.batches.clear()
         return result
 
-    def track(self, addr: int, size: int = 16, type_name: str = "struct Node") -> HeapBlock:
-        site = AllocationSite(line=13, function="make_node", size=size, step=0)
+    def track(
+        self, addr: int, size: int = 16, type_name: str = "struct Node", *, step: int = 1
+    ) -> HeapBlock:
+        """A tracked block; ``step=0``: allocated before a recording window opened."""
+        site = AllocationSite(line=13, function="make_node", size=size, step=step)
         self.ins.heap.record_allocation(hex(addr), size, site)
         return self.ins.heap.ensure(hex(addr), type_name, 0)
 
@@ -210,6 +213,7 @@ class Harness:
         crawled: bool = True,
         struct_roots: Mapping[str, tuple[str, str]] | None = None,
         crawl_result: CrawlResult | None = None,
+        provisional: Sequence[int] = (),
     ) -> LeakReport:
         frame = FrameSnapshot(call_stack=stack, variables=tuple(variables), callers=tuple(callers))
         ctx = StopContext(func=func, line=line, call_stack=stack)
@@ -226,7 +230,13 @@ class Harness:
             else None
         )
         classified = ClassifiedFrame(struct_roots=dict(struct_roots or {}))
-        stop = StopEvidence(frame=frame, classified=classified, arrays=arrays, crawl=crawl)
+        stop = StopEvidence(
+            frame=frame,
+            classified=classified,
+            arrays=arrays,
+            crawl=crawl,
+            provisional=tuple(provisional),
+        )
         report = self.detector.judge(stop, StepFrame(ctx=ctx, step=step), self.previous)
         self.previous = PreviousStop(frame=frame, ctx=ctx)
         return report
@@ -344,6 +354,43 @@ def test_leak_reported_once_with_allocation_and_holder() -> None:
     later = h.stop(32, line=DROP + 1)
     assert later.warnings == []
     assert later.newly_leaked == []
+
+
+# ---------------------------------------------------------------------- recording windows
+def test_a_block_lost_before_the_window_has_no_line_and_no_warning() -> None:
+    h = Harness()
+    h.track(A, step=0)
+    report = h.stop(1, line=20)
+    assert report.warnings == []
+    assert report.newly_leaked == [hex(A)]
+    leak = h.block(A).leak
+    assert leak is not None
+    assert (leak.step, leak.line, leak.function, leak.holder) == (0, 0, "", "")
+    assert report.stats.lost_before_window_blocks == 1
+    assert report.stats.lost_before_window_bytes == 16
+    assert report.stats.leaked_blocks == 1  # counted in the leaked totals too
+
+
+def test_a_pre_window_block_proven_reachable_in_the_window_leaks_on_its_line() -> None:
+    h = Harness()
+    h.track(A, step=0)
+    chain_stop(h, 3)
+    report = h.stop(4, line=20)
+    assert [(w.line, w.address) for w in report.warnings] == [(QUIET, hex(A))]
+    assert report.stats.lost_before_window_blocks == 0
+
+
+def test_provisional_roots_keep_a_block_alive_without_proving_it_reachable() -> None:
+    h = Harness()
+    h.track(A, step=0)
+    inner = ("main", "make")
+    report = h.stop(1, func="make", stack=inner, provisional=[A])
+    assert report.stats.leak_check == "complete"
+    assert report.warnings == []
+    assert h.block(A).last_reachable_step is None
+    report = h.stop(2)  # main is the leaf again: nothing holds A
+    assert report.warnings == []
+    assert report.stats.lost_before_window_blocks == 1
 
 
 def test_leak_after_return_is_attributed_to_caller_call_site() -> None:
