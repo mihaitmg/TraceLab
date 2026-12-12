@@ -32,7 +32,7 @@ from tracelab.gdb.errors import TraceAbort, TraceCancelled
 from tracelab.gdb.evaluator import ExpressionEvaluator
 from tracelab.gdb.frames import FrameInspector
 from tracelab.gdb.line_table import LineTable, load_line_table
-from tracelab.gdb.session import GdbSession, StopEvent
+from tracelab.gdb.session import GdbSession, StopEvent, StopLocation
 from tracelab.gdb.stepper import Stepper
 from tracelab.heap.journal import JournalReader, SpillError, SpillSource, create_journal
 from tracelab.inspect.context import Evaluator
@@ -209,13 +209,13 @@ class TraceEngine:
                 ran_before: frozenset[int] = frozenset()
                 if runner is not None and window is not None and alive:
                     if window.stop is not None:
-                        runner.arm_stop(window.stop)
+                        runner.arm_stop(window.stop, stepper.location)
                     if window.start is not None:
                         opening, ran_before, alive = self._fast_forward(
                             runner, window.start, stepper
                         )
-                # Stack depth of the window's stop: the rest runs natively from there.
-                tail_depth: int | None = None
+                # Where the window's stop bound was reached: the rest runs natively.
+                tail_from: StopLocation | None = None
                 prev_line: int | None = None
                 while alive and stepper.location is not None:
                     location = stepper.location
@@ -237,7 +237,7 @@ class TraceEngine:
                         snapshot.window = opening
                     yield snapshot
                     if runner is not None and runner.stop_reached(location):
-                        tail_depth = frame.depth
+                        tail_from = location
                         break
                     builder.record_pending_accesses()
                     prev_line = location.line
@@ -246,10 +246,11 @@ class TraceEngine:
                         # Backstop for spawns no stepped line shows (``over`` mode, a library).
                         builder.hide_roots(f"a thread started while stepping line {prev_line}")
                 heap_exit: HeapExitReport | None = None
-                if runner is not None and tail_depth is not None:
-                    final: StopEvent | None = runner.finish_to_main_return(tail_depth)
+                if runner is not None and tail_from is not None:
+                    tail = runner.finish_to_main_return(tail_from)
+                    final: StopEvent | None = tail.stop
                     # Only while main has returned and the process is still alive.
-                    if final is not None and Stepper.main_returned(final):
+                    if tail.main_returned:
                         heap_exit = _exit_report(builder, steps + 1, after_tail=True)
                 else:
                     final = stepper.termination
@@ -260,7 +261,7 @@ class TraceEngine:
                 output = session.take_program_output()
                 outcome = None
                 if window is not None:
-                    reached = tail_depth is not None
+                    reached = tail_from is not None
                     outcome = WindowOutcome(
                         start_reached=window.start is None or opening is not None,
                         stop_reached=reached,

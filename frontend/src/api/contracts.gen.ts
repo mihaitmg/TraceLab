@@ -286,7 +286,8 @@ export interface RecordingWindow {
   stop?: WindowBound | null;
 }
 /**
- * The ``hit``-th arrival of the program at source ``line``.
+ * The ``hit``-th GDB breakpoint hit on source ``line`` since the program started
+ * (a loop header is hit once, on entering the loop).
  */
 export interface WindowBound {
   line: number;
