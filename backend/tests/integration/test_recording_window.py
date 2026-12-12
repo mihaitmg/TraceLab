@@ -1,0 +1,171 @@
+"""Recording windows: native fast-forward to the start bound, then an exact trace."""
+
+from __future__ import annotations
+
+import threading
+import time
+
+import pytest
+
+from tracelab.config import Settings
+from tracelab.contracts.protocol import RecordingWindow, WindowBound
+from tracelab.contracts.snapshot import ErrorEvent, ExecutionSnapshot, MemoryWarning
+from tracelab.trace.engine import TraceEngine
+
+from .conftest import fixture_source
+from .heap_trace import HeapTrace, heap_trace, line_of
+
+pytestmark = pytest.mark.integration
+
+
+def _start(name: str, text: str, hit: int = 1) -> RecordingWindow:
+    return RecordingWindow(start=WindowBound(line=line_of(fixture_source(name), text), hit=hit))
+
+
+def _counters(trace: HeapTrace, snap: ExecutionSnapshot) -> tuple[int, ...]:
+    heap = trace.heap(snap)
+    return (
+        heap.live_bytes,
+        heap.live_blocks,
+        heap.total_allocated_bytes,
+        heap.total_allocs,
+        heap.total_freed_bytes,
+        heap.total_frees,
+    )
+
+
+def _leak_key(warning: MemoryWarning) -> tuple[object, ...]:
+    size = warning.allocation.size if warning.allocation else None
+    return (warning.line, warning.expression, size)
+
+
+def _without_steps(trace: HeapTrace) -> dict[str, object]:
+    report = trace.exit_report().model_dump()
+    for block in report["blocks"]:
+        block["allocation"].pop("step")
+    return report
+
+
+def test_window_opens_at_the_requested_hit_with_the_heap_before_it(settings: Settings) -> None:
+    window = _start("window_basic.c", "head = insert(head, i * 10);", hit=5)
+    trace = heap_trace("window_basic.c", settings, window=window)
+    first = trace.snapshots[0]
+    assert first.window is not None
+    assert first.window.start_line == trace.line("head = insert(head, i * 10);")
+    assert first.window.hit == 5
+    assert all(s.window is None for s in trace.snapshots[1:])
+    heap = trace.heap(first)
+    assert heap.total_allocs == 4
+    assert heap.leak_check == "complete"
+    nodes = [n for n in first.graph.nodes if n.allocation is not None]
+    assert len(nodes) == 4
+    assert {n.allocation.step for n in nodes if n.allocation} == {0}
+    assert trace.completed.window is not None
+    assert trace.completed.window.start_reached is True
+
+
+def test_a_window_matches_the_unwindowed_trace_from_its_opening(settings: Settings) -> None:
+    call = "head = insert(head, i * 10);"
+    windowed = heap_trace("window_basic.c", settings, window=_start("window_basic.c", call, 5))
+    full = heap_trace("window_basic.c", settings)
+    line = full.line(call)
+    opening = next(
+        i
+        for i, s in enumerate(full.snapshots)
+        if s.line == line and s.call_stack == ["main"] and full.heap(s).total_allocs == 4
+    )
+    tail = full.snapshots[opening:]
+    assert [s.line for s in windowed.snapshots] == [s.line for s in tail]
+    for mine, theirs in zip(windowed.snapshots, tail, strict=True):
+        assert _counters(windowed, mine) == _counters(full, theirs)
+    assert [_leak_key(w) for w in windowed.leaks] == [
+        _leak_key(w) for s in tail for w in s.memory_warnings if w.kind == "leak"
+    ]
+    assert windowed.leaks  # the fixture drops part of its list inside the window
+    # Equal but for step numbers: the windowed run counts its steps from the opening.
+    assert _without_steps(windowed) == _without_steps(full)
+
+
+def test_a_start_line_never_reached_records_nothing(settings: Settings) -> None:
+    window = _start("window_never_reached.c", "int doubled = x * 2;")
+    trace = heap_trace("window_never_reached.c", settings, window=window)
+    assert trace.snapshots == []
+    assert trace.completed.window is not None
+    assert trace.completed.window.model_dump() == {
+        "start_reached": False,
+        "stop_reached": False,
+        "stop_line": None,
+        "tail_fast_forwarded": False,
+    }
+    assert trace.completed.exit_code == 0
+    assert "3" in (trace.completed.stdout_delta or "")
+
+
+def test_memory_handed_to_a_library_before_the_window_suspends_leak_verdicts(
+    settings: Settings,
+) -> None:
+    window = _start("window_retained_before.c", "int *values = malloc(4 * sizeof *values);")
+    trace = heap_trace("window_retained_before.c", settings, window=window)
+    assert trace.snapshots
+    assert trace.verdicts() == {"inconclusive"}
+    assert trace.leaks == []
+
+
+def test_a_window_after_many_journal_laps_keeps_an_exact_ledger(settings: Settings) -> None:
+    window = _start("window_spill_heavy.c", "struct Pair *first = malloc(sizeof *first);")
+    trace = heap_trace("window_spill_heavy.c", settings, window=window)
+    first = trace.heap(trace.snapshots[0])
+    assert first.total_allocs == 200_000
+    assert first.total_frees == 200_000
+    assert trace.verdicts() == {"complete"}
+    assert trace.heap(trace.snapshots[-1]).total_allocs == 200_002
+
+
+def test_a_thread_started_before_the_window_suspends_leak_verdicts(settings: Settings) -> None:
+    window = _start("window_thread_before.c", "int *copy = malloc(sizeof *copy);")
+    trace = heap_trace("window_thread_before.c", settings, window=window)
+    assert trace.snapshots
+    assert trace.verdicts() == {"inconclusive"}
+
+
+def test_a_start_line_behind_an_endless_loop_times_out_and_reaps_everything(
+    settings: Settings, no_leftovers: None
+) -> None:
+    quick = settings.model_copy(update={"session_timeout_sec": 2.0})
+    source = fixture_source("window_infinite_before.c")
+    line = line_of(source, 'printf("unreachable')
+    engine = TraceEngine(quick)
+    window = RecordingWindow(start=WindowBound(line=line))
+    events = list(engine.run(source, window=window))
+    assert len(events) == 1
+    error = events[0]
+    assert isinstance(error, ErrorEvent)
+    assert error.error_type == "TimeoutError"
+    assert f"start line {line} was not reached" in error.detail
+    assert engine.session is not None
+    assert not engine.session.transport.alive
+
+
+def test_cancelling_during_the_fast_forward_ends_the_stream_promptly(
+    settings: Settings, no_leftovers: None
+) -> None:
+    source = fixture_source("window_infinite_before.c")
+    cancel = threading.Event()
+    engine = TraceEngine(settings, cancel_event=cancel)
+    window = RecordingWindow(start=WindowBound(line=line_of(source, 'printf("unreachable')))
+    stream = engine.run(source, window=window)
+    cancelled_at: list[float] = []
+
+    def cancel_soon() -> None:
+        time.sleep(1.0)
+        cancelled_at.append(time.monotonic())
+        cancel.set()
+
+    timer = threading.Thread(target=cancel_soon)
+    timer.start()
+    assert list(stream) == []
+    ended = time.monotonic()
+    timer.join()
+    assert ended - cancelled_at[0] < 0.5
+    assert engine.session is not None
+    assert not engine.session.transport.alive

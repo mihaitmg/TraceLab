@@ -17,7 +17,7 @@ from concurrent.futures import Executor
 from typing import Protocol
 
 from tracelab.config import Settings
-from tracelab.contracts.protocol import TraceMode, TraceStartRequest
+from tracelab.contracts.protocol import RecordingWindow, TraceMode, TraceStartRequest
 from tracelab.contracts.snapshot import TraceEvent
 from tracelab.trace.engine import TraceEngine
 from tracelab.trace.registry import SessionHandle
@@ -25,7 +25,11 @@ from tracelab.trace.registry import SessionHandle
 
 class TraceSource(Protocol):
     def run(
-        self, code: str, stdin: str | None = None, mode: TraceMode = "into"
+        self,
+        code: str,
+        stdin: str | None = None,
+        mode: TraceMode = "into",
+        window: RecordingWindow | None = None,
     ) -> Generator[TraceEvent]: ...
 
 
@@ -62,7 +66,9 @@ async def stream_trace(
     """Yield the trace's wire events; use with :func:`contextlib.aclosing`."""
     loop = asyncio.get_running_loop()
     engine = engine_factory(settings, handle.cancel_event)
-    pump = _GeneratorPump(engine.run(request.code, request.stdin, request.trace_mode))
+    pump = _GeneratorPump(
+        engine.run(request.code, request.stdin, request.trace_mode, request.window)
+    )
     try:
         while (event := await loop.run_in_executor(executor, pump.next)) is not None:
             yield event

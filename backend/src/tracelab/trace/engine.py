@@ -16,13 +16,15 @@ from pathlib import Path
 from tracelab.analysis.c_source import CSourceIndex
 from tracelab.analysis.scope_filter import ScopeFilter
 from tracelab.config import Settings
-from tracelab.contracts.protocol import TraceMode
+from tracelab.contracts.protocol import RecordingWindow, TraceMode
 from tracelab.contracts.snapshot import (
     CompileErrorEvent,
     CompletedEvent,
     ErrorEvent,
     HeapExitReport,
     TraceEvent,
+    WindowOpening,
+    WindowOutcome,
 )
 from tracelab.dwarf.symbols import DwarfSymbolLines
 from tracelab.dwarf.type_resolver import TypeResolver
@@ -38,6 +40,7 @@ from tracelab.inspect.snapshot_builder import SnapshotBuilder, build_inspectors
 from tracelab.sandbox.alloc_shim import JOURNAL_ENV, JOURNAL_NAME
 from tracelab.sandbox.compiler import SOURCE_NAME, compile_c
 from tracelab.sandbox.workspace import session_workspace
+from tracelab.trace.window import WindowRunner
 
 logger = logging.getLogger(__name__)
 
@@ -65,7 +68,12 @@ def _line_lookup(session: GdbSession) -> Callable[[int], int | None]:
 
 
 def _completion(
-    steps: int, stop: StopEvent | None, output: str, *, heap_exit: HeapExitReport | None = None
+    steps: int,
+    stop: StopEvent | None,
+    output: str,
+    *,
+    heap_exit: HeapExitReport | None = None,
+    window: WindowOutcome | None = None,
 ) -> CompletedEvent:
     signal = None
     exit_code = None
@@ -81,6 +89,7 @@ def _completion(
         signal=signal,
         stdout_delta=output or None,
         heap_exit=heap_exit,
+        window=window,
     )
 
 
@@ -110,7 +119,11 @@ class TraceEngine:
         """The live debugger session (exposed for process-hygiene checks)."""
 
     def run(
-        self, code: str, stdin: str | None = None, mode: TraceMode = "into"
+        self,
+        code: str,
+        stdin: str | None = None,
+        mode: TraceMode = "into",
+        window: RecordingWindow | None = None,
     ) -> Generator[TraceEvent]:
         with session_workspace(self.settings.workspace_root) as workdir:
             compiled = compile_c(code, workdir, self.settings, instrument=True)
@@ -125,15 +138,18 @@ class TraceEngine:
             if compiled.instrumented:
                 journal_path = workdir / JOURNAL_NAME
                 create_journal(journal_path, self.settings.alloc_journal_capacity)
-            yield from self._trace(code, compiled.binary_path, stdin_path, mode, journal_path)
+            yield from self._trace(
+                code, compiled.binary_path, stdin_path, mode, journal_path, window
+            )
 
-    def _trace(
+    def _trace(  # noqa: PLR0917 - one call site, every argument is the run's own
         self,
         code: str,
         binary: Path,
         stdin_path: Path | None,
         mode: TraceMode,
         journal_path: Path | None,
+        window: RecordingWindow | None,
     ) -> Generator[TraceEvent]:
         settings = self.settings
         source = CSourceIndex(code)
@@ -186,12 +202,27 @@ class TraceEngine:
         with session, reader if reader is not None else contextlib.nullcontext():
             try:
                 alive = stepper.begin(session.start())
+                opening: WindowOpening | None = None
+                ran_before: frozenset[int] = frozenset()
+                outcome = WindowOutcome(
+                    start_reached=True,
+                    stop_reached=False,
+                    stop_line=None,
+                    tail_fast_forwarded=False,
+                )
+                if alive and window is not None and window.start is not None:
+                    runner = WindowRunner(session, source, SOURCE_NAME)
+                    opening, ran_before, alive = self._fast_forward(runner, window, stepper)
+                    if opening is None:
+                        outcome = outcome.model_copy(update={"start_reached": False})
                 prev_line: int | None = None
                 while alive and stepper.location is not None:
                     location = stepper.location
-                    frame = frames.collect(location)
+                    frame = frames.collect(location, opening=opening is not None and not steps)
+                    if opening is not None and not steps:
+                        builder.open_window(frame, ran_before, threads=session.threads_spawned)
                     steps += 1
-                    yield builder.build(
+                    snapshot = builder.build(
                         frame,
                         location,
                         step=steps,
@@ -201,6 +232,9 @@ class TraceEngine:
                         transit=stepper.transit,
                         returned=stepper.returned,
                     )
+                    if steps == 1:
+                        snapshot.window = opening
+                    yield snapshot
                     builder.record_pending_accesses()
                     prev_line = location.line
                     alive = stepper.step(frame.depth)
@@ -213,7 +247,13 @@ class TraceEngine:
                 if final is None or not final.terminal:
                     final = session.run_to_exit()
                 output = session.take_program_output()
-                yield _completion(steps, final, output, heap_exit=heap_exit)
+                yield _completion(
+                    steps,
+                    final,
+                    output,
+                    heap_exit=heap_exit,
+                    window=outcome if window is not None else None,
+                )
             except TraceCancelled:
                 return
             except TraceAbort as exc:
@@ -221,6 +261,25 @@ class TraceEngine:
             except Exception as exc:
                 logger.exception("trace failed")
                 yield ErrorEvent(error_type="InternalTracerError", detail=str(exc))
+
+    @staticmethod
+    def _fast_forward(
+        runner: WindowRunner, window: RecordingWindow, stepper: Stepper
+    ) -> tuple[WindowOpening | None, frozenset[int], bool]:
+        """Run natively to the window's start: ``(opening, retention lines that ran,
+        alive)``; no opening when the program ended first."""
+        start = window.start
+        if start is None or stepper.location is None:
+            raise ValueError("a window start and a stop at main are required")
+        here = stepper.session.last_stop
+        if here is None:
+            raise ValueError("the session has not stopped yet")
+        line = runner.arm(start, here)
+        runner.watch_retention()
+        stop = runner.fast_forward(here)
+        if stop.terminal or not stepper.begin(stop):
+            return None, frozenset(), False
+        return WindowOpening(start_line=line, hit=start.hit), runner.sentinel_hits(), True
 
 
 def _spill_source(session: GdbSession) -> SpillSource:

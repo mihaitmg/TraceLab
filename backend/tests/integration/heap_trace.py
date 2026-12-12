@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from tracelab.config import Settings
-from tracelab.contracts.protocol import TraceMode
+from tracelab.contracts.protocol import RecordingWindow, TraceMode
 from tracelab.contracts.snapshot import (
     CompletedEvent,
     ExecutionSnapshot,
@@ -70,10 +70,14 @@ class HeapTrace:
 
 
 def heap_trace(
-    name: str, settings: Settings, mode: TraceMode = "into", stdin: str | None = None
+    name: str,
+    settings: Settings,
+    mode: TraceMode = "into",
+    stdin: str | None = None,
+    window: RecordingWindow | None = None,
 ) -> HeapTrace:
     source = fixture_source(name)
-    events = list(TraceEngine(settings).run(source, mode=mode, stdin=stdin))
+    events = list(TraceEngine(settings).run(source, mode=mode, stdin=stdin, window=window))
     return HeapTrace(source, events)
 
 

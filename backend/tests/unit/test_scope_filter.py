@@ -124,6 +124,16 @@ def test_new_activation_resets_executed_lines(scope: ScopeFilter) -> None:
     assert scope.executed_lines(1) == frozenset()
 
 
+def test_an_activation_entered_out_of_sight_assumes_its_earlier_lines_ran(
+    scope: ScopeFilter,
+) -> None:
+    scope.sync_call_stack(["main", "binary_search"])
+    scope.assume_executed_before(1, "binary_search", 6)  # a window opened on line 6
+    assert scope.executed_lines(1) == frozenset(range(1, 6))
+    assert visible(scope, "binary_search", "mid", 6)  # assigned on line 5, unseen
+    assert scope.executed_lines(0) == frozenset()
+
+
 def test_dwarf_fallback_for_unparsed_symbols() -> None:
     calls: list[str] = []
 

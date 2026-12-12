@@ -253,6 +253,16 @@ class ScopeFilter:
         if line > 0:
             self._executed.setdefault(depth, set()).add(line)
 
+    def assume_executed_before(self, depth: int, func: str, line: int) -> None:
+        """An activation entered out of sight (before a recording window opened) has no
+        line history: assume every line of ``func`` before ``line`` ran. A variable shown
+        too early can only make a block look reachable, never lost."""
+        span = self.source.function_span(func, line)
+        if span is None:
+            return
+        for earlier in range(span.header_line, min(line, span.end_line + 1)):
+            self.mark_executed(depth, earlier)
+
     def executed_lines(self, depth: int) -> frozenset[int]:
         return frozenset(self._executed.get(depth, ()))
 

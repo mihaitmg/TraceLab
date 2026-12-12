@@ -16,7 +16,7 @@ from tracelab.api.app import create_app
 from tracelab.api.services import services_of
 from tracelab.config import Settings
 from tracelab.contracts.audit import AuditResponse
-from tracelab.contracts.protocol import TraceMode
+from tracelab.contracts.protocol import RecordingWindow, TraceMode
 from tracelab.contracts.snapshot import CompletedEvent, ExecutionSnapshot, TraceEvent
 from tracelab.trace.registry import SessionRegistry
 from tracelab.trace.runner import TraceSource
@@ -32,6 +32,8 @@ class EngineProbe:
     closed: threading.Event = field(default_factory=threading.Event)
     cancel_events: list[threading.Event] = field(default_factory=list)
     """The cancel event handed to each session's engine, in creation order."""
+    windows: list[RecordingWindow | None] = field(default_factory=list)
+    """The recording window of each run, in call order."""
 
 
 class FakeEngine:
@@ -47,9 +49,14 @@ class FakeEngine:
         probe.cancel_events.append(cancel_event)
 
     def run(
-        self, code: str, stdin: str | None = None, mode: TraceMode = "into"
+        self,
+        code: str,
+        stdin: str | None = None,
+        mode: TraceMode = "into",
+        window: RecordingWindow | None = None,
     ) -> Generator[TraceEvent]:
         self.probe.calls.append((code, stdin, mode))
+        self.probe.windows.append(window)
         self.probe.started.set()
         try:
             for step in range(1, self.steps + 1):

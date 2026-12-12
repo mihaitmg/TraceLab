@@ -102,7 +102,9 @@ class FrameInspector:
         self._visible: dict[int, tuple[str, frozenset[_VisibleKey]]] = {}
         """Per depth: the frame's function and its visible variables as the leaf."""
 
-    def collect(self, location: StopLocation) -> FrameSnapshot:
+    def collect(self, location: StopLocation, *, opening: bool = False) -> FrameSnapshot:
+        """Frame 0 and every user caller; ``opening``: the first stop of a recording
+        window, whose frames ran lines no stop saw."""
         raw = self.session.extension.frames(self.source_name, self.max_frames)
         user = [f for f in reversed(raw) if is_user_function(f.func)]
         entries: list[tuple[str, int | None, tuple[RawVar, ...]]] = [
@@ -116,6 +118,10 @@ class FrameInspector:
         stack = [func for func, _, _ in entries]
         depth = len(stack) - 1
         self.scopes.sync_call_stack(stack)
+        if opening:  # frames entered before a recording window: no line history
+            for level, (func, line, _) in enumerate(entries):
+                at = location.line if level == depth else line or 0
+                self.scopes.assume_executed_before(level, func, at)
         for stale in [d for d in self._visible if d >= depth]:
             del self._visible[stale]
 
