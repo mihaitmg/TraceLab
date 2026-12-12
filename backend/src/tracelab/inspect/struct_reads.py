@@ -34,11 +34,7 @@ class StructReads:
             return self._read_mi(items)
         types = self.ins.types
         keys = {addr: (int(addr, 16), types.struct_name(stype)) for addr, stype, _ in items}
-        missing = [
-            CrawlRoot(keys[addr][0], keys[addr][1], owner)
-            for addr, _, owner in items
-            if keys[addr] not in self._closure
-        ]
+        missing = [CrawlRoot(*key) for key in keys.values() if key not in self._closure]
         if missing:
             self._fetch(extension, missing, max(room, len(missing)))
         return {addr: self._closure.get(key, {}) for addr, key in keys.items()}
@@ -51,9 +47,7 @@ class StructReads:
         for block in reply.blocks:
             key = (block.address, self.ins.types.struct_name(block.struct_type))
             if key not in self._closure:
-                self._closure[key] = (
-                    {field.name: field.text for field in block.fields} if block.readable else {}
-                )
+                self._closure[key] = block.fields or {}
 
     def _read_mi(self, items: Sequence[WorkItem]) -> dict[str, Fields]:
         types = self.ins.types

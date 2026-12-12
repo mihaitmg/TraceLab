@@ -11,7 +11,7 @@ import pytest
 
 from tracelab.config import Settings
 from tracelab.gdb.errors import GdbProcessError
-from tracelab.gdb.mi_transport import MiTransport, decode_json_record
+from tracelab.gdb.mi_transport import MiTransport, decode_json_record, unescape_c_string
 from tracelab.sandbox.limits import ProcessLimits
 
 _GDB_ESCAPES = {"\\": "\\\\", '"': '\\"', "\n": "\\n", "\t": "\\t"}
@@ -47,6 +47,29 @@ def test_escaped_newlines_and_tabs_round_trip() -> None:
 
 def test_octal_escapes_decode() -> None:
     assert decode_json_record('4^done,json="\\061\\062"') == (4, 12)
+
+
+@pytest.mark.parametrize(
+    ("escape", "char"),
+    [
+        ("r", "\r"),
+        ("a", "\a"),
+        ("b", "\b"),
+        ("f", "\f"),
+        ("v", "\v"),
+        ("e", "\x1b"),
+        ("n", "\n"),
+        ("t", "\t"),
+        ("033", "\x1b"),
+    ],
+)
+def test_every_printchar_escape_decodes(escape: str, char: str) -> None:
+    assert unescape_c_string(f'x\\{escape}y\\\\\\"') == f'x{char}y\\"'
+
+
+def test_unknown_escape_is_a_process_error() -> None:
+    with pytest.raises(GdbProcessError, match=r"unknown escape \\q"):
+        decode_json_record('3^done,json="[1]\\q"')
 
 
 def test_other_records_are_not_json_records() -> None:
@@ -103,3 +126,17 @@ def test_transport_stores_the_decoded_reply() -> None:
     assert result.json == {"frames": [1, 2]}
     assert result.payload == {}
     assert 9 not in transport._pending
+
+
+def test_a_malformed_reply_breaks_the_channel_for_good() -> None:
+    """Lines after a bad record are lost, so waiting on later tokens must not go on."""
+    settings = Settings(workspace_root=Path("/nonexistent"))
+    transport = MiTransport(
+        ["gdb"], cwd=Path("/"), limits=ProcessLimits.for_debugger(settings), poll_sec=0.001
+    )
+    transport._pending.extend([9, 10])
+    transport._buffer = ('9^done,json="{"\n' + _record(10, 1) + "\n").encode()
+    with pytest.raises(GdbProcessError, match="malformed extension reply"):
+        transport._dispatch_lines()
+    with pytest.raises(GdbProcessError, match="channel is out of step"):
+        transport.wait_result(10, timeout=1.0)
