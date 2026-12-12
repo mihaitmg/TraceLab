@@ -51,7 +51,6 @@ def test_crawl_blocks_pair_texts_with_their_layout() -> None:
         RawBlock(0x2000, "struct Node", {"key": "1", "next": "0x0"}),
         RawBlock(0x3000, "struct Node", None),
     )
-    assert reply.truncated is False
 
 
 @pytest.mark.parametrize(

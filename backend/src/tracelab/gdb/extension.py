@@ -74,7 +74,7 @@ class RawBlock:
 @dataclass(frozen=True, slots=True)
 class CrawlReply:
     blocks: tuple[RawBlock, ...]
-    truncated: bool
+    """Blocks past ``max_nodes`` are not read: the backend asks again for what it misses."""
 
 
 SPILL_PAGE_LAPS = 8
@@ -85,8 +85,6 @@ SPILL_PAGE_LAPS = 8
 class JournalSpill:
     laps: tuple[bytes, ...]
     """Raw records of every lap from the requested index on, one entry per lap."""
-    capped: bool
-    """The spill cap was reached: the journal now overflows (``LOST_OVERFLOW``)."""
     error: str | None
     """Why spilling stopped (a forged header, a failed read); the journal is unusable."""
 
@@ -179,7 +177,6 @@ class GdbExtension:
         layouts = _layouts(_field(reply, "layouts", dict))
         return CrawlReply(
             blocks=tuple(_block(entry, layouts) for entry in _field(reply, "blocks", list)),
-            truncated=_field(reply, "truncated", bool),
         )
 
     def journal_arm(self, capacity: int, max_records: int) -> bool:
@@ -209,7 +206,8 @@ class GdbExtension:
             except (TypeError, binascii.Error) as exc:
                 raise GdbProcessError("-tracelab-journal-spill has malformed records") from exc
             if from_lap + len(laps) >= total or not page:
-                return JournalSpill(tuple(laps), _field(reply, "capped", bool), error)
+                # Past the spill cap the journal header carries LOST_OVERFLOW itself.
+                return JournalSpill(tuple(laps), error)
 
     def symbols(self) -> tuple[str, dict[str, tuple[int, bool]]]:
         """Frame 0's function and ``{local: (decl_line, is_argument)}``, innermost first."""

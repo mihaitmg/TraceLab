@@ -112,6 +112,31 @@ def test_past_the_cap_the_journal_overflows_instead_of_dropping_a_lap(
     assert _fetch(ext, 0)["capped"] is True
 
 
+def test_the_cap_bounds_the_records_held_not_the_records_ever_spilled(
+    fake_gdb: FakeGdb, tmp_path: Any
+) -> None:
+    _memory(fake_gdb, tmp_path)
+    ext = _arm(fake_gdb, max_records=12)
+    # 24 records spilled in all; a lap is held until the next fetch starts past it.
+    for lap in range(4):
+        _fill(fake_gdb, [0x1000 * (lap + 1) + i for i in range(6)])
+        _hit(fake_gdb)
+        reply = _fetch(ext, lap)
+        assert len(reply["records"]) == 1
+        assert reply["capped"] is False
+    assert _header(fake_gdb, LAPS_OFFSET, "<I") == 4
+    assert not _header(fake_gdb, 32, "<I") & LostFlag.OVERFLOW
+
+
+def test_an_uncommitted_last_record_skips_reading_the_lap(fake_gdb: FakeGdb, tmp_path: Any) -> None:
+    _memory(fake_gdb, tmp_path)
+    _arm(fake_gdb)
+    _fill(fake_gdb, [0x1000 + i for i in range(6)], commit_all=False)
+    fake_gdb.reads.clear()
+    _hit(fake_gdb)
+    assert HDR + HEADER_SIZE not in fake_gdb.reads  # only the last commit word was read
+
+
 def test_fetched_laps_are_dropped_and_pages_are_bounded(fake_gdb: FakeGdb, tmp_path: Any) -> None:
     _memory(fake_gdb, tmp_path)
     ext = _arm(fake_gdb)

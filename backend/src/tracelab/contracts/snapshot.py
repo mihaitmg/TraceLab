@@ -91,7 +91,8 @@ class AllocationSite(WireModel):
     size: int
     """Requested size in bytes."""
     step: int
-    """Step of the stop that observed the allocation."""
+    """Step of the stop that observed the allocation; ``0`` when it happened before the
+    first recorded stop (before a recording window opened)."""
 
 
 class LeakSite(WireModel):
@@ -101,7 +102,8 @@ class LeakSite(WireModel):
     """The line that dropped the last reference."""
     function: str
     step: int
-    """Step of the stop that proved the block unreachable."""
+    """Step of the stop that proved the block unreachable; ``0`` (with ``line`` 0) when it
+    was lost before a recording window opened."""
     kind: LeakKind
     holder: str | None = None
     """The expression that referenced the block at its last proof (``chain->next``)."""
@@ -318,8 +320,7 @@ class ExecutionSnapshot(WireModel):
     """Heap accounting at this stop; ``None`` only in recordings made before schema v5."""
     stdout_delta: str | None = None
     window: WindowOpening | None = None
-    """Set on the first snapshot of a recording window. Stepping back to step 0 means
-    "before the first recorded stop", not the start of the program."""
+    """Set on the first snapshot of a trace whose recording window has a start."""
     status: Literal["running"] = "running"
 
 
@@ -341,8 +342,9 @@ class CompletedEvent(WireModel):
 class ErrorEvent(WireModel):
     event: Literal["error"] = "error"
     error_type: str
-    """``CompileError``, ``Timeout``, ``InvalidWindow`` (a window bound on a line that is
-    not executable) and the other runner failures."""
+    """``TimeoutError``, ``StepLimitExceeded``, ``DebuggerError``, ``InvalidRequest``,
+    ``InvalidWindow`` (a window bound past the source, or with no code at or after it),
+    ``ServerBusy`` and the other runner failures."""
     detail: str
 
 

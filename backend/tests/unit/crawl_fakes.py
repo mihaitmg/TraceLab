@@ -62,7 +62,7 @@ class EvaluatorCrawler:
                     seen.add(value)
                     following.append((value, shape.target))
             level = following
-        return CrawlReply(tuple(blocks), bool(level))
+        return CrawlReply(tuple(blocks))
 
 
 def inspectors_with_crawler(

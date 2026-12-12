@@ -57,8 +57,9 @@ class Settings(BaseSettings):
     Bounded well below 2**32: a record's 32-bit commit word holds its slot number."""
 
     alloc_journal_spill_max_records: int = Field(default=4 * 1024 * 1024, ge=0)
-    """Journal records GDB may hold for the backend (40 B each): full laps are spilled
-    out of the file up to this many, then the journal overflows and is reported lost."""
+    """Journal records GDB may hold for the backend at once (40 B each): full laps are
+    spilled out of the file while fewer than this many are unfetched; past it the journal
+    overflows and is reported lost for the rest of the run."""
 
     # ---------------------------------------------------------- tracing budgets
     max_steps: int = 5000
