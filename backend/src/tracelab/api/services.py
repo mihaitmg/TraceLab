@@ -11,10 +11,13 @@ from starlette.types import ASGIApp
 
 from tracelab.config import Settings
 from tracelab.contracts.audit import AuditResponse
+from tracelab.contracts.profile import ProfileResponse
 from tracelab.trace.registry import SessionRegistry
 from tracelab.trace.runner import EngineFactory
 
 Auditor = Callable[[str, str | None, Settings], AuditResponse]
+Profiler = Callable[[str, str | None, bool, Settings], ProfileResponse]
+"""``(code, stdin, simulate_cache, settings)``."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -23,6 +26,7 @@ class Services:
     registry: SessionRegistry
     engine_factory: EngineFactory
     auditor: Auditor
+    profiler: Profiler
 
 
 def services_of(app: ASGIApp) -> Services:

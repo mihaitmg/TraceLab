@@ -143,3 +143,18 @@ def test_audit_endpoint_runs_memcheck(client: TestClient) -> None:
     assert {"InvalidRead", "Leak_DefinitelyLost"} <= kinds
     assert body["leak_summary"]["definitely_lost_bytes"] == 16
     assert body["heap_summary"]["total_allocs"] >= 2
+
+
+def test_profile_endpoint_runs_callgrind(client: TestClient) -> None:
+    code = (FIXTURES / "profile_cache_traversal.c").read_text()
+    response = client.post("/api/profile", json={"code": code, "simulate_cache": True})
+    assert response.status_code == 200
+    body = response.json()
+    assert body["status"] == "completed"
+    assert body["complete"] is True
+    assert body["cache"]["simulated"] is True
+    assert [lv["name"] for lv in body["cache"]["levels"]] == ["I1", "D1", "LL"]
+    functions = {f["name"]: f for f in body["functions"]}
+    rows, cols = functions["by_rows"]["self_cost"], functions["by_cols"]["self_cost"]
+    assert cols["d1mr"] > 10 * rows["d1mr"]
+    assert all(line["file"] == "target.c" for line in body["lines"])
