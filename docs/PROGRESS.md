@@ -1069,14 +1069,15 @@ data are still keyed by `(source_file, line)` so multi-file support stays possib
   and no caps. Static demo (`:4173/TraceLab/`): *Window* disabled with the demo hint, and
   three replays stepped. No console or page error and no response of 400 or more on
   either target.
-- Verified (M15.5): `make ci` (ruff, `mypy --strict`, 1,187 backend tests at 94 %
+- Verified (M15.5): `make ci` (ruff, `mypy --strict`, 1,200 backend tests at 94 %
   coverage, the extension omitted since it runs inside GDB's interpreter; ESLint, `tsc`,
   785 Vitest tests in 86 files, the normal and demo Vite builds, no contract drift,
-  wire schema v6); `make docker-test` (1,019 unit tests in the image build, 156
+  wire schema v6); `make docker-test` (1,028 unit tests in the image build, 160
   integration tests in the hardened sandbox, the preset regression skipped there as
   before); `DOCKER_CONTEXT=default make docker-smoke TRACELAB_PORT=18080` (13 checks:
   UI, AVL trace of 2,490 steps, deterministic addresses, a live leak, the journal, a
   recording window on lines 13–22 with its leak, a 200,000-allocation journal spill
   replayed at the opening, the Memcheck audit, the prebuilt shim, the GDB extension
   handshake with embedded auto-load scripts never run, hardening, no leftover processes);
-  and the browser checks above.
+  and the browser checks above. `make ci`, `make docker-test` and `docker-smoke` were
+  rerun after the final-review fixes.
