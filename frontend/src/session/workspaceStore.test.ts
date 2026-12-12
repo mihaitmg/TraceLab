@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { findPreset } from "../presets";
+import { defaultPreset, findPreset } from "../presets";
 import { DEFAULT_SOURCE_NAME } from "./sourceFiles";
 import { workspaceStore } from "./workspaceStore";
 
@@ -37,6 +37,20 @@ describe("workspace store", () => {
     workspaceStore.getState().toggleBreakpoint({ file: "main.c", line: 3 });
     workspaceStore.getState().replaceWorkspace({ code: "int main(void){return 0;}", stdin: "1", presetId: null, sourceName: "prog.c" });
     expect(workspaceStore.getState()).toMatchObject({ code: "int main(void){return 0;}", stdin: "1", presetId: null, sourceName: "prog.c", breakpoints: [] });
+  });
+
+  it("bumps the window revision on a replaced window, not on a remap", () => {
+    const ws = () => workspaceStore.getState();
+    const before = ws().windowRevision;
+    ws().setWindow({ start: { line: 2, hit: 1 }, stop: null });
+    ws().remapWindow([], () => 1);
+    expect(ws().windowRevision).toBe(before + 1);
+    ws().loadPreset(defaultPreset().id);
+    expect(ws().windowRevision).toBe(before + 2);
+    ws().replaceWorkspace({ code: ws().code, stdin: "", presetId: null, sourceName: ws().sourceName });
+    expect(ws().windowRevision).toBe(before + 3);
+    const saved = JSON.parse(window.localStorage.getItem(KEY) ?? "{}") as { state?: Record<string, unknown> };
+    expect(saved.state).not.toHaveProperty("windowRevision");
   });
 
   it("persists breakpoints and the buffer name", () => {
