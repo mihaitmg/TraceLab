@@ -1,7 +1,7 @@
 # TraceLab Rebuild — Progress Log
 
-**Status: rebuild complete (M0–M12.1), M13, M13.2, M13.5, M14, M15 and M15.5 done; M15.6–M16 planned.**
-Every milestone from M0 to M15.5 is done and verified; the locked roadmap for what follows is
+**Status: rebuild complete (M0–M12.1), M13, M13.2, M13.5, M14, M15, M15.5 and M16 done; M15.6 planned.**
+Every milestone from M0 to M15.5, and M16, is done and verified; the locked roadmap for what follows is
 [below](#roadmap).
 The user-facing documentation is [README.md](../README.md), [architecture.md](architecture.md)
 and [security.md](security.md); this log keeps the engineering notes behind each decision.
@@ -36,7 +36,7 @@ and [security.md](security.md); this log keeps the engineering notes behind each
 | M15 | Exact allocation tracking (wire schema v5): a link-time allocator journal shim records every allocation, free and ownership-transfer call the user's code makes with its exact size and site line, read at each stop with no GDB round trip; M14's syntactic capture and line-level exactness gates removed; blocks a library may retain pinned, threads and thread-locals give sticky `inconclusive` | ✅ |
 | M15.5 | In-GDB Python extension & recording windows (wire schema v6): a `gdb.MICommand` extension reads every frame's variables and the struct closure of the pointer crawl in one MI command each, and spills full journal laps (ABI v2) so no allocation is lost; server-side recording windows run natively to a start `{line, hit}` and after a stop bound, with the heap ledger exact across the skipped spans, hatched timeline caps, "lost before the window" accounting and v5 recordings upgraded on import | ✅ |
 | M15.6 | Unions, bitfields, `*(p + i)` accesses and a unified byte view (wire schema v7) | ⏳ |
-| M16 | Callgrind deterministic profiler | ⏳ |
+| M16 | Callgrind deterministic profiler (wire schema v6, unchanged): an on-demand `POST /api/profile` runs the program under Callgrind from `main`, with exact self and inclusive `Ir` per function and per line (exact under mutual recursion), an optional simulated cache with a fixed geometry always labelled as simulated, a *CPU & cache* tab with sortable function and hot-line tables, and a CPU heat mode in the editor | ✅ |
 
 ## Roadmap
 
@@ -51,6 +51,7 @@ M15's in [§3.3](architecture.md#33-execution-pipeline), [§3.8](architecture.md
 and [§3.10](architecture.md#310-live-leak-detection), M15.5's in
 [§3.3](architecture.md#33-execution-pipeline), [§3.10](architecture.md#310-live-leak-detection),
 [§3.12](architecture.md#312-in-gdb-extension) and [§4](architecture.md#4-wire-contract-v6),
+M16's in [§3.13](architecture.md#313-valgrind-callgrind-profiler),
 and their decisions in the engineering notes below. On 2026-12-10 M15 was re-scoped to the allocator journal alone
 (wire schema v5); the In-GDB Python extension and recording windows moved to M15.5.
 
@@ -130,7 +131,7 @@ preset with the real engine, and a Pages workflow that forks can reuse as is.
 - A unified byte view (struct layout, padding, raw bytes) delivered once per type through
   a session-scoped `session` event.
 
-**M16 — Callgrind deterministic profiler.** Exact `Ir` per line and per function with a
+**M16 — Callgrind deterministic profiler** ✅ (done; wire schema v6 unchanged). Exact `Ir` per line and per function with a
 cost table, reusing the M14 parser; an optional simulated cache with a fixed geometry
 (`--I1` / `--D1` / `--LL`), always labelled as simulated.
 
@@ -1117,3 +1118,70 @@ data are still keyed by `(source_file, line)` so multi-file support stays possib
   the legend; the union-find (node table and parent array), AVL, leak and
   use-after-free, doubly and circular list presets showed no intersecting component
   boxes on any sampled stop. No console or page error and no response of 400 or more.
+- Decisions (M16, 2026-12-12). Counting starts at `main` (`--toggle-collect=main`), so
+  the dynamic loader and libc start-up stay out of every figure. The tab is named
+  *CPU & cache*. A profile cut by the time limit is still returned and still drives the
+  CPU heat, labelled *partial* everywhere it shows. The profile is on demand (like the
+  Memcheck audit, through the shared `api/offload.run_in_slot` and the frontend's shared
+  on-demand store); nothing is added to traces or recordings, so the wire schema stays
+  at v6. The cache geometry is fixed (`--I1=32768,8,64 --D1=32768,8,64
+  --LL=8388608,16,64`) so results do not depend on the host, and the frontend only
+  prints the geometry the backend reports.
+- Inclusive costs (M16). Callgrind's default `--separate-recs=2` names deeper recursion
+  levels `fn'2`, and their edges overlap: on the recursion fixture the
+  `is_odd'2 → is_even'2` edge alone is 808,254 `Ir` against a program total of 376,426.
+  A function's inclusive cost is therefore the sum of the call edges into its bare
+  (outermost) name, which is exact even for mutual recursion (`a → b → a`); the fallback
+  when no entry edge exists (self plus outermost calls to other functions) is clamped to
+  the totals. A unit test removes `(below main) → main` from both recorded fixtures and
+  checks the fallback still equals the totals. Real Valgrind records that edge on a
+  normal exit, `exit()` in a helper, SIGTERM, SIGSEGV and `abort()`.
+- Real-data findings (M16). Callgrind writes `summary:` at the top of the file, so a dump
+  cut by the file-size limit looked complete; completeness now requires the trailing
+  `totals:` line. `--pid--` log prefixes were not stripped (Memcheck logs too). A
+  program that ignores SIGTERM is killed after a 2 s grace and leaves no dump; that is
+  reported as a timeout with no profile, never as an empty one. `fib`'s first line is
+  its signature line (the prologue), not the opening brace.
+- Reviewer #1 nuances (M16), documented rather than changed: a line's inclusive cost
+  leaves out recursive calls to its own function but can still over-count a mutual
+  recursion cycle, so it is clamped to its function's inclusive cost and to the totals;
+  inline `fi=`/`fe=` switches could split a function's row, which cannot happen because
+  programs are built with `-O0 -fno-inline`; a client that disconnects releases its
+  slot while the executor job finishes (pre-existing, shared with the audit; the
+  executor's worker count still bounds concurrent runs).
+- Review fixes (M16, Reviewer #1): the SIGTERM-ignoring timeout now has its own detail;
+  internal errors on the wire carry only the exception type, never a message with host
+  paths (the audit too); a partial last line of a capped dump is dropped. Found by the
+  gates: the root `npx tsc --noEmit` checks nothing in this workspace (the real gate is
+  `npm run typecheck`, `tsc -b`), which hid three type errors in the shared store.
+- Known limits (M16): profiling starts at `main`, so constructors and `atexit` handlers
+  are not counted; the function table keeps the 64 costliest functions; `Ir` counts
+  instructions, not time, and the simulated cache is not the host's CPU; a program that
+  ignores SIGTERM returns no profile on timeout.
+- Bundle (M16): the normal `index-*.js` is 547.09 kB (+18.23 kB against `main`'s 528.86 kB;
+  gzip 170.32 kB, +4.78 kB): the tab, its tables and model, the CPU heat and the shared
+  store. CSS 73.45 kB (+0.46 kB); `monaco-*.js` unchanged. No new dependency;
+  `uv.lock` and `package-lock.json` are unchanged, and recordings are untouched.
+- Browser verification (M16), `playwright-core` with the installed Chromium (headless,
+  1440×900, a fresh context per section), 34 checks. `make dev` (`:5173`): the four
+  visualizer tabs fit one row with no clipped label; on the recursion fixture an
+  `Ir`-only profile showed 376,426 `Ir`, `fib` hot at 96 % and no *Simulated* figure;
+  both tables sorted by name, calls (`fib`'s 21,891 first) and self, ascending on a
+  second click; clicking `fib` flashed line 6 and a hot line flashed its line; CPU heat
+  painted 22 lines, and an edit disabled *CPU* with its reason, fell back to *Steps* and
+  marked the profile outdated. With *Simulate cache* the note read the reported geometry
+  (`I1 32 KiB 8-way · D1 32 KiB 8-way · LL 8 MiB 16-way · 64 B lines`), the cards showed
+  simulated L1 and LL miss rates and `by_cols` led by simulated L1 misses. The timeline
+  slider kept its left edge and width while scrubbing. Static demo (`:4273/TraceLab/`):
+  the backend notice in the tab, no *Run profile* button, *CPU* disabled with the demo
+  reason, a stable slider and zero `/api/` requests. No console or page error and no
+  response of 400 or more on either target.
+- Verified (M16): `make ci` (ruff, `mypy --strict`, 1,253 backend tests at 94 % coverage;
+  ESLint, `tsc -b`, 845 Vitest tests in 93 files, the normal and demo Vite builds, no
+  contract drift, wire schema v6); `make docker-test` (1,069 unit tests in the image
+  build, 172 integration tests in the hardened sandbox with 1 skipped as before);
+  `DOCKER_CONTEXT=default make docker-smoke TRACELAB_PORT=18080` (15 checks, among them
+  the Callgrind profile: 400,333 `Ir` with `fib` called 21,891 times, and a simulated
+  cache with D1 misses of 262,144 by rows against 4,194,304 by columns, LL the same,
+  the reported geometry, no host path in the response, no leftover processes and no
+  seccomp change); and the browser checks above.

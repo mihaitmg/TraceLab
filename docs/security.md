@@ -223,8 +223,9 @@ depending on whether the code is trusted:
   `preexec_fn` is avoided because it is unsafe in a multi-threaded server.
 - **Untrusted code only ever starts under `prlimit(1)`.** GDB's `exec-wrapper` is
   `prlimit --core=0 --as=… --cpu=… --fsize=… --nproc=… --`, so the limits are in place
-  before the submitted program's first instruction. Valgrind is exec'd through the same
-  wrapper, so its guest program inherits the limits from the start.
+  before the submitted program's first instruction. Valgrind (Memcheck for audits,
+  Callgrind for profiles) is exec'd through the same wrapper (`valgrind_prlimit`, shared
+  by both tools), so its guest program inherits the limits from the start.
 
 | Limit | Compiler | GDB | Submitted program | Valgrind |
 | --- | --- | --- | --- | --- |
@@ -233,7 +234,7 @@ depending on whether the code is trusted:
 | File size (`RLIMIT_FSIZE`) | 64 MiB | 16 MiB | 16 MiB | 16 MiB |
 | Processes (`RLIMIT_NPROC`) | n/a | current + 96 | current + 64 | current + 64 |
 | Core dumps (`RLIMIT_CORE`) | 0 | 0 | 0 | 0 |
-| Wall clock | 5 s | 60 s per trace, 3 s per step | inside GDB's budget | 8 s |
+| Wall clock | 5 s | 60 s per trace, 3 s per step | inside GDB's budget | 8 s per audit, 15 s per profile (+2 s for Callgrind to write its profile) |
 
 `RLIMIT_NPROC` counts every task (thread) the UID owns, so the budget is computed as
 "tasks this UID owns right now, plus N" (`_uid_task_count()` scans `/proc`). A fork bomb
@@ -351,9 +352,11 @@ The goal is zero zombie or orphaned GDB, Valgrind and program processes, whateve
 exit path.
 
 - **Process groups.** gcc, GDB and Valgrind are each the leader of a new session.
-  `terminate_process()` sends SIGTERM to the whole group, waits 0.5 s, escalates to
+  `terminate_process()` sends SIGTERM to the whole group, waits 0.5 s (2 s for Callgrind,
+  which writes its profile on SIGTERM so a timed-out run keeps its costs), escalates to
   SIGKILL, reaps the leader, and then sweeps the group with SIGKILL anyway, because
-  grandchildren may outlive the leader.
+  grandchildren may outlive the leader. A program that ignores SIGTERM is killed at the
+  end of the grace like any other.
 - **GDB shutdown** (`MiTransport.close()`): `-gdb-exit`, a short grace period, the group
   sweep above, and then a separate SIGKILL to the program's own process group. A ptraced
   process survives its tracer's SIGKILL, so it is killed explicitly.
@@ -370,19 +373,22 @@ exit path.
 
 ## 7. Bounded session registry
 
-`trace/registry.py` bounds how many debuggers and audits can run at once:
+`trace/registry.py` bounds how many debuggers, audits and profiles can run at once:
 
 - **Capacity** is `TRACELAB_MAX_CONCURRENT_SESSIONS` (default 4, set explicitly in
-  `compose.yaml`). Traces and audits share the bound, since both run gcc plus a heavy
-  tool.
+  `compose.yaml`). Traces, audits and profiles share the bound, since each runs gcc plus a
+  heavy tool.
 - **`claim(kind)`** is a context manager that reserves a slot under a lock or raises
   `ServerBusy`. The slot is released however the block exits.
 - **Rejection is explicit.** A trace socket receives `ErrorEvent(error_type="ServerBusy")`
-  and close code **1013** (try again later). An audit receives HTTP **503** with
-  `Retry-After: 2`. The frontend retries with backoff only before the first snapshot.
+  and close code **1013** (try again later). An audit or a profile receives HTTP **503**
+  with `Retry-After: 2` (`api/offload.run_in_slot`). The frontend retries with backoff only before the first snapshot.
 - **One worker per slot.** The registry owns a `ThreadPoolExecutor` with exactly
   `capacity` workers. Blocking GDB and Valgrind work runs there, never on the event loop,
-  so one slow session cannot stall the server's I/O.
+  so one slow session cannot stall the server's I/O. An audit or profile whose HTTP
+  client disconnects releases its slot when the request coroutine ends, while its worker
+  finishes the Valgrind run within its own wall clock; the pool still caps how many run,
+  so a disconnect can at most queue a new request behind it, never run one more.
 - **Per-session isolation of control.** Each `SessionHandle` has its own cancel event and
   its own processes. Starting, cancelling or finishing one session never touches another.
   The prototype this project replaced killed every tracer when a new one started.
@@ -404,7 +410,9 @@ exit path.
 | Strict models | `WireModel` (`extra="forbid"`) | Unknown fields are rejected, not ignored |
 | Start timeout | `ws_start_timeout_sec` (30 s) | A socket that never sends its start request is closed (1008) |
 | XML parsing | `valgrind/xml_parser.py` | Any document declaring a DTD or entity is rejected outright (no entity-expansion attacks); incremental parsing tolerates truncation |
-| Path hygiene | `compiler.py`, `valgrind/runner.py` | Workspace and sandbox paths are stripped from compiler diagnostics and Valgrind logs |
+| Path hygiene | `compiler.py`, `valgrind/process.py`, `valgrind/profile.py` | Workspace and sandbox paths are stripped from compiler diagnostics and Valgrind logs (with `==pid==` and `--pid--` prefixes); Callgrind's `cmd:` line and `fl=` paths never reach the wire (library rows report `file: ""`); internal audit and profile errors report only the exception type, the exception itself goes to the server log |
+| Host details | `valgrind/profile_runner.py` | Callgrind's cache auto-detection lines, which describe the host CPU before the fixed simulated geometry overrides them, are dropped from the log |
+| Profile request | `contracts/protocol.py` `ProfileRequest` | `simulate_cache` is a strict boolean; the cache geometry is a code constant, never taken from a request or a setting |
 | Server header | uvicorn `--no-server-header` | No version banner |
 
 ## 9. Determinism versus hardening
@@ -509,23 +517,29 @@ The controls are tested, not only configured:
     file not writable by uid 10001, and an embedded `.debug_gdb_scripts` script that
     never runs;
   - a Memcheck audit with an auxiliary stack and a non-empty allocation-sites table;
+  - two Callgrind profiles: exact recursion costs, then a simulated cache with the fixed
+    geometry telling row-major from column-major traversal (more than 10× the D1 and LL
+    read misses), with no sandbox path in either response and no host cache detection
+    in the log. Callgrind needs no seccomp addition;
   - the hardening: uid 10001, a write to the root filesystem fails, `CapEff` is all zeros,
     `NoNewPrivs: 1`, `Seccomp: 2`, `setarch -R` succeeds (only the TraceLab profile allows
     it), and the bundled profile matches `docker/seccomp/tracelab.json`;
-  - that no `gdb`, `valgrind`, `memcheck` or program process remains after the sessions
-    end.
+  - that no `gdb`, `valgrind`, `memcheck`, `callgrind` or program process remains after
+    the sessions end.
 - **`make docker-test`** runs the backend integration suite inside the image under the
   production sandbox flags.
 - **Backend tests** cover:
   - budgets: a one-line infinite loop and a call that never returns hit the step timeout;
     the session timeout and the step budget are enforced; a recording window behind an
-    endless loop times out naming the window and leaves no process; a Valgrind timeout
-    leaves no processes behind;
+    endless loop times out naming the window and leaves no process; a Memcheck or
+    Callgrind timeout leaves no processes behind, including a program that ignores
+    SIGTERM;
   - cancellation: a client disconnect cancels only that session and kills its GDB (also
     during a window's fast-forward), and concurrent traces never kill each other;
   - GDB's auto-load stays off for a binary that embeds a GDB script, and a broken or
     mismatched extension is a `DebuggerError`;
   - the origin, body-size and CORS guards, registry capacity and `ServerBusy`;
-  - sandbox paths stripped from diagnostics, and truncated or DTD-bearing Memcheck XML.
+  - sandbox paths stripped from diagnostics, profiles and internal error details, and
+    truncated or DTD-bearing Memcheck XML.
 - **CI** runs all of the above on every push to `main` and on pull requests, natively on
   amd64, with an arm64 leg for public repositories.
