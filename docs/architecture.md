@@ -1231,9 +1231,12 @@ wrapper and never positioned with Tailwind utilities. Node styles keep
   strip under the call-depth strip, sharing its x-scale and peak-preserving downsampling:
   live bytes in emerald, leaked bytes in orange, an orange tick per leak warning. The
   `HeapReadout` chip in `ExecutionBar` (`heapReadout.ts`) shows the live bytes and
-  blocks, the peak, the leaked bytes, why the step gave no leak verdict, and on the last
+  blocks, the peak, the leaked bytes, why the step gave no leak verdict (a compact label
+  such as `inconclusive` inline, the full explanation in the tooltip), and on the last
   step of a completed run the exit split (still reachable, possibly lost, lost). A frame
-  with `heap: null` (an upgraded v4 recording) reads "Heap not recorded".
+  with `heap: null` (an upgraded v4 recording) reads "Heap not recorded". The chip sits in
+  a fixed-width slot and truncates, and the step counter reserves every digit of the step
+  count, so the timeline keeps the same geometry on every step while it is scrubbed.
 - **`auditModel.ts`** derives the verdict, leak categories, heap balance (allocs, frees,
   bytes in use at exit), diagnostics grouped by category, user-code locations, editor
   markers and the allocation-site rows (`heapSiteRows`, sorted by total bytes) from an

@@ -36,6 +36,25 @@ describe("ExecutionBar breakpoint controls", () => {
     expect(screen.getByRole("status", { name: "Heap usage" })).toHaveTextContent("Heap 0 B in 0 blocks · peak 0 B");
   });
 
+  it("shows a compact leak-check label inline and the full explanation in the tooltip", () => {
+    act(() => {
+      traceStore.setState({ frames: REC.map((f) => ({ ...f, heap: { ...f.heap!, leak_check: "inconclusive" as const } })) });
+    });
+    render(<ExecutionBar onRun={vi.fn()} />);
+    const chip = screen.getByRole("status", { name: "Heap usage" });
+    expect(chip).toHaveTextContent("Heap 0 B in 0 blocks · peak 0 B· inconclusive");
+    expect(chip).not.toHaveTextContent("cannot be inspected");
+    expect(chip.getAttribute("title")).toContain("Leak check inconclusive: some references cannot be inspected");
+  });
+
+  it("keeps the heap readout in a fixed-width slot and reserves the step counter's digits", () => {
+    render(<ExecutionBar onRun={vi.fn()} />);
+    const slot = screen.getByTestId("heap-readout-slot");
+    expect(slot).toHaveClass("w-[400px]", "shrink-0");
+    expect(slot).toContainElement(screen.getByRole("status", { name: "Heap usage" }));
+    expect(screen.getByText("1", { selector: "strong" }).style.width).toBe("1ch");
+  });
+
   it("disables continue and reverse continue without breakpoints", () => {
     render(<ExecutionBar onRun={vi.fn()} />);
     expect(button(/^Continue/)).toBeDisabled();

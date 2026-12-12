@@ -217,12 +217,16 @@ export function ExecutionBar({ onRun }: ExecutionBarProps) {
       </div>
 
       <div className={cn("flex items-center gap-3 border-t border-line/60 px-3 py-1.5", !hasFrames && "opacity-60")}>
-        <span className="whitespace-nowrap font-mono text-[11px] text-slate-400">
-          Step <strong className="text-sky-300">{hasFrames ? cursor + 1 : 0}</strong> / {frameCount}
+        <span className="whitespace-nowrap font-mono text-[11px] tabular-nums text-slate-400">
+          {/* Room for every digit of the step count, so the timeline's left edge holds still while stepping. */}
+          Step <strong className="inline-block text-right text-sky-300" style={{ width: `${String(frameCount).length}ch` }}>{hasFrames ? cursor + 1 : 0}</strong> / {frameCount}
           {live && <span className="ml-1 text-slate-500">(recording…)</span>}
         </span>
         <Timeline />
-        <HeapReadout />
+        {/* Fixed width: a longer readout must never resize the timeline under a dragging pointer. */}
+        <div data-testid="heap-readout-slot" className="flex w-[400px] shrink-0">
+          <HeapReadout />
+        </div>
       </div>
     </div>
   );
