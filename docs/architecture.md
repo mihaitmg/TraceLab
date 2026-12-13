@@ -38,6 +38,7 @@ individual decisions is recorded milestone by milestone in [PROGRESS.md](PROGRES
    - [5.8 Recording format](#58-recording-format)
    - [5.9 C IntelliSense](#59-c-intellisense)
    - [5.10 Static demo mode](#510-static-demo-mode)
+   - [5.11 Analysis report export](#511-analysis-report-export)
 6. [Testing strategy](#6-testing-strategy)
 
 ---
@@ -1036,6 +1037,7 @@ Testing Library. Monaco and Cytoscape are split into their own chunks.
 | `features/controls/` | `ExecutionBar` with the `HeapReadout` chip (`heapReadout.ts`), `runProgram.ts` (the one Run entry point), `Timeline` with a call-depth profile, the heap strip (`heapProfile.ts`), leak ticks and breakpoint hit ticks, `shortcuts.ts`, `breakpointActions.ts` (continue, reverse continue, run to cursor, toggle at caret), `timelineMarks.ts` |
 | `features/inspector/` | Call stack (clickable caller frames), Locals (diffs, hazard tags) and the bit inspector (`bitView.ts`, `BitInspector`) |
 | `features/recording/` | `recordingIo.ts` (export, read, import), `RecordingMenu` (export / import buttons) |
+| `features/report/` | Analysis report export ([§5.11](#511-analysis-report-export)): `model/` (section status, reproducibility metadata, trace / audit / profile analytics, `buildReport`, `collectInput`), `format/` (escapers, block model, SVG charts, HTML, Markdown, LaTeX, CSV + stored ZIP, JSON, SARIF, `renderReport`), `run/` (`autoRun.ts` orchestrator, `deliver.ts` download and print), `ui/` (`ExportReportButton`, the lazily loaded `ExportReportDialog`, `SectionRow`, `useReportExport`) |
 | `features/demo/` | Static demo ([§5.10](#510-static-demo-mode)): `demoLoader.ts` (load state, stale guard, import), `demoCopy.ts`, `DemoBadge`, `DemoRunSlot`, `DemoBackendNotice` |
 | `features/arrays/` | `arrayModel.ts`, `ArrayVisualizer`, `ArrayCard`, `MatrixCard` |
 | `features/graph/` | `graphModel.ts`, `topology.ts`, `layouts.ts`, `packing.ts`, `layoutPlan.ts`, `nodeSvg.ts`, `fieldRows.ts`, `cyStyles.ts`, `cyRenderer.ts`, `useGraphCanvas.ts`, toolbar, legend, pointer badges, node inspector |
@@ -1043,6 +1045,7 @@ Testing Library. Monaco and Cytoscape are split into their own chunks.
 | `features/audit/` | `auditModel.ts`, `AuditPanel`, `DiagnosticCard`, `StackTrace` (main and auxiliary stacks), `HeapSitesTable`, `tones.ts` |
 | `features/profile/` | `profileModel.ts` (rows, sorting, summary, CPU heat in the active metric), `profileMetrics.ts` (metrics, start-up frames, scope counts, min-share filter, cost breakdown, simulated access mix), `ProfilePanel` (run options), `ProfileControls` (scope, min share, active metric), `ProfileSummary`, `CostDistribution` (breakdown and access bars, CSS only), `FunctionsTable`, `HotLinesTable`, `costCells` (sortable headers, share bars, dashes, hidden-row count), `profileHelp` (ⓘ copy), `useSort.ts`, `CacheGeometryNote` |
 | `features/visualizer/`, `features/shell/`, `features/io/` | Tabbed visualizer panel (`suggestTab`), splitter, preset picker, status pill, failure banner, stdin and program output drawer |
+| `lib/download.ts` | `downloadBlob`: one file download through a temporary anchor (recordings, reports) |
 | `components/` | `Dropdown` (dark listbox), `ErrorBoundary`, `IconButton`, `OutputDrawer` (collapsible raw text), `useDismiss` / `useEscapeKey` |
 | `presets/` | Bundled C programs, each traced to completion by the backend before shipping, led by the showcase; `defaultPresetId()`; `recordings.test.ts` checks the static demo's recording of each |
 
@@ -1144,7 +1147,8 @@ flowchart LR
   in-flight request and its late reply is ignored. The last result is kept together
   with the source it was produced from (the profile also remembers whether it simulated
   the cache and ran with `LD_BIND_NOW`, which are not part of staleness), so `isStale`
-  can tell when the editor has moved on.
+  can tell when the editor has moved on. While a request is in flight, `pending` holds
+  its source, so the report's auto-run can await a matching run instead of restarting it.
 - **`profileViewStore`**: the *CPU & cache* tab's run options for the next profile
   (`simulateCache`, `bindNow`) and report view (`scope`, `minShare`, `metric`). The active
   metric is shared with `useHeatSources`, so the editor's *CPU* heat ranks lines by the
@@ -1730,6 +1734,82 @@ The header shows a *Static demo* badge linking to the Quickstart, and the status
 reads `Loading recording…`, then `Replay · N steps`. Stepping, breakpoints, the
 visualizers, the inspector, Export and Import are unchanged. All demo copy lives in
 `features/demo/demoCopy.ts`.
+
+### 5.11 Analysis report export
+
+*Export report* in the top bar turns the session into one document, built entirely in
+the browser: no backend endpoint, no new wire field (schema v6 is unchanged) and no new
+dependency. `features/report/` has four layers, each importing only the ones before it:
+
+| Layer | Role |
+| --- | --- |
+| `model/` | Pure. `sectionStatus` judges each section from a store snapshot; `buildReport` turns a `ReportInput` (workspace, trace frames and terminal event, audit and profile results with their sources) and the dialog's choices into `ReportData` |
+| `format/` | Pure. `ReportData` → a string or bytes per format; `renderReport` picks one and names the file `tracelab-report-<stem>-<UTC stamp>.<ext>` |
+| `run/` | `runMissing` drives the existing stores; `deliver` downloads (`lib/download.ts`) or prints |
+| `ui/` | `ExportReportButton` (in `ExecutionBar`, next to `RecordingMenu`) and the dialog, loaded with `React.lazy` so the formatters stay out of the main chunk |
+
+**Section status.** *Source* is always ready. The trace is *Outdated* when the last
+request's code, stdin, trace mode or recording window differs from the workspace and the
+granularity menu; a trace that ended in an error event after recording frames
+(`StepLimitExceeded`, for example), a cancelled trace and a window that never reached its
+start or stop are *Partial*; a compile, connection or schema failure without frames is
+*Failed*. The audit is *Outdated* when `isStale`, *Partial* on `status: "timeout"`. The
+profile is also *Outdated* when the dialog's *Simulate cache* differs from
+`result.cache !== null` or *Resolve symbols before `main`* from `result.bind_now`; its
+options start from a fresh profile's own options, else from `profileViewStore`. In the
+static demo the audit and profile are *Needs backend* and a loaded recording is *Ready*.
+
+**Auto-run.** `runMissing(plan, stores, signal, onProgress)` runs the checked sections
+that are outdated, missing, failed or already running, always in the order trace →
+audit → profile, with progress `i/n Running …`. Every step sends the code and stdin
+captured when the button was pressed, and `collectInput(captured)` checks each result
+against that same program, so an edit made while the runs are in flight cannot mix two
+programs in one report: a result produced from another source is left out and named
+(*Produced from a different source*). An audit or profile already in flight for the same
+program (the on-demand store exposes its `pending` source) is awaited, not restarted.
+The profile step writes its two options to `profileViewStore` first, so the *CPU &
+cache* tab shows how it ran. A failed step does not stop the next one. *Cancel* aborts
+the signal: the running store's own `cancel()` reaps its request or socket, the rest are
+skipped, and the finished sections stay exportable through *Export remaining sections*.
+
+**Report content.** `ReportData` holds the metadata (timestamp, `__TRACELAB_VERSION__`
+injected by `vite.config.ts` from `package.json`, the source's SHA-256 from
+`crypto.subtle`, and `COMPILE_FLAGS`, whose parity with the backend's `gcc_flags` a test
+checks by reading `config.py`), an executive summary, and one section per analysis:
+
+- *Trace*: heap series (live and leaked bytes per stop, downsampled to at most 600
+  points keeping each run's highest stop; every stop kept for the CSV), allocator
+  statistics from the last `HeapStats` (the largest block is the largest tracked
+  allocation seen, never inferred), and *Recorded-stop coverage*: the code lines strictly
+  inside a function body (by `lexC` + `codeBlocks`, lines holding only braces excluded)
+  that a stop in the buffer reached, with untouched lines merged into ranges and a
+  caveat for step-over mode, a window or a partial trace.
+- *Audit*: verdict, leak breakdown, findings by kind (records and occurrences), each
+  finding at its user line with its whole stack and auxiliary stacks, allocation sites.
+- *Profile*: user / library instruction share, your functions and hot lines (top 25,
+  each line with its source text), the nine event counters, the read/write ratio and the
+  I1 (`I1mr / Ir`), D1 (`(D1mr + D1mw) / (Dr + Dw)`) and LL
+  (`(ILmr + DLmr + DLmw) / (Ir + Dr + Dw)`) miss rates. Cache figures exist only when the
+  backend simulated a cache, always labelled *Simulated* with the geometry from
+  `result.cache`. With `call_graph_reliable: false` calls, `Ir / call` and inclusive
+  costs are left out and the arm64 notice is shown.
+
+**Formats.** HTML, Markdown and LaTeX render one format-neutral block list
+(`format/blocks.ts`, `sectionBlocks.ts`), so they state the same facts in the same
+order. HTML is a standalone A4 print document with inline SVG charts, inline styles, a
+`Content-Security-Policy` of `default-src 'none'` and no script. PDF prints that document
+from a hidden `<iframe srcdoc>` sandboxed with `allow-same-origin allow-modals` and
+without `allow-scripts`, then removes it on `afterprint` (or after 60 s); because the
+SHA-256 is computed asynchronously, the dialog always offers *Print / Save PDF* as a
+fresh click. LaTeX targets pdflatex (`booktabs`, `longtable`, `listings`, `xcolor`,
+`hyperref`, `\tl…` summary macros). CSV is a stored ZIP (CRC-32 writer in `format/zip.ts`)
+of tidy tables; simulated miss counts carry `_simulated` in their names. JSON is
+`{ format: "tracelab.report", report_version: 1, schema_version: 6, … , raw }` without
+trace frames (a recording is the format for those). SARIF 2.1.0 has one rule per Memcheck
+kind and one result per record (`error` for memory errors and definite leaks, `warning`
+for indirect and possible leaks, `note` for still reachable), located through the
+`FileMapper` seam under `uriBaseId: "SRCROOT"`, with the whole stack in `stacks`.
+Escaping per format is described in [security.md §8](security.md#8-api-surface).
 
 ## 6. Testing strategy
 

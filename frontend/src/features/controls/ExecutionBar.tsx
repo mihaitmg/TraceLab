@@ -1,6 +1,6 @@
 /**
  * Run/stop, the trace granularity and recording window, debugger stepping and breakpoint
- * navigation over the recorded trace, recording export / import, auto-play speed, the heap readout and the timeline scrubber with its
+ * navigation over the recorded trace, recording export / import, report export, auto-play speed, the heap readout and the timeline scrubber with its
  * call-depth and heap usage strips.
  */
 import {
@@ -33,6 +33,7 @@ import { useWorkspace, workspaceStore } from "../../session/workspaceStore";
 import { DEMO_TRACE_MODE_HINT } from "../demo/demoCopy";
 import { DemoRunSlot } from "../demo/DemoRunSlot";
 import { RecordingMenu } from "../recording/RecordingMenu";
+import { ExportReportButton } from "../report/ui/ExportReportButton";
 import { continueToNextBreakpoint, reverseContinueToBreakpoint, runToCursor, runToCursorState, useBreakpointHits } from "./breakpointActions";
 import { HeapReadout } from "./HeapReadout";
 import { RecordingWindowControl } from "./RecordingWindowControl";
@@ -196,6 +197,7 @@ export function ExecutionBar({ onRun }: ExecutionBarProps) {
 
         <div className="ml-auto flex items-center gap-3">
           <RecordingMenu />
+          <ExportReportButton />
           <label className="flex h-8 items-center gap-2 rounded-md border border-line bg-canvas/60 px-2.5" title={`Auto-play interval (${MIN_SPEED_MS}–${MAX_SPEED_MS} ms per step)`}>
             <Gauge className="size-3.5 text-slate-400" />
             <input

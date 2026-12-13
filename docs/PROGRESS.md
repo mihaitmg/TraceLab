@@ -37,6 +37,7 @@ and [security.md](security.md); this log keeps the engineering notes behind each
 | M15.5 | In-GDB Python extension & recording windows (wire schema v6): a `gdb.MICommand` extension reads every frame's variables and the struct closure of the pointer crawl in one MI command each, and spills full journal laps (ABI v2) so no allocation is lost; server-side recording windows run natively to a start `{line, hit}` and after a stop bound, with the heap ledger exact across the skipped spans, hatched timeline caps, "lost before the window" accounting and v5 recordings upgraded on import | ✅ |
 | M15.6 | Unions, bitfields, `*(p + i)` accesses and a unified byte view (wire schema v7) | ⏳ |
 | M16 | Callgrind deterministic profiler (wire schema v6, unchanged): an on-demand `POST /api/profile` runs the program under Callgrind from `main`, with exact self and inclusive `Ir` per function and per line (exact under mutual recursion), an optional simulated cache with a fixed geometry always labelled as simulated, a *CPU & cache* tab with sortable function and hot-line tables, and a CPU heat mode in the editor | ✅ |
+| M17 | Unified analysis report (frontend only, wire schema v6 unchanged): one *Export report* dialog with per-section status badges, a sequential trace → audit → profile auto-run through the existing stores with progress and cancel, an executive summary, methodology and reproducibility facts (SHA-256, version, compiler flags, simulated cache geometry), trace, audit and CPU & cache analytics with honest *Recorded-stop coverage* and *Simulated* labels, technical appendices, and client-side PDF (print), HTML, LaTeX, Markdown, CSV (stored ZIP), JSON and SARIF 2.1.0 exports | ✅ |
 
 ## Roadmap
 
@@ -1231,3 +1232,24 @@ data are still keyed by `(source_file, line)` so multi-file support stays possib
   `docker-smoke` were rerun after the Reviewer #2 fix and the arm64 fix; the arm64 view
   (note shown, *Calls* and *Inclusive* hidden, totals and CPU heat intact) was checked in
   the browser by flipping `call_graph_reliable` on a real `/api/profile` response.
+- M17 report export is frontend only and reads what the stores already hold; the one
+  session-layer change is the on-demand store's `pending` source, so an export awaits a
+  matching audit or profile already in flight instead of aborting it. Coverage is
+  reported as *Recorded-stop coverage* (code lines inside function bodies that a stop
+  reached), never as statement or branch coverage, and carries a caveat in step-over
+  mode, with a window or for a partial trace. PDF is printed from a hidden `srcdoc`
+  iframe sandboxed `allow-same-origin allow-modals` (no `allow-scripts`), never from
+  `window.open`, so no popup blocker fires after the awaited runs; the dialog keeps a
+  *Print / Save PDF* button for browsers that refuse a print not tied to a click.
+- Verified (M17): `make ci` (ruff, `mypy --strict`, 1,269 backend tests at 94 % coverage;
+  ESLint, `tsc -b`, 1,019 Vitest tests in 113 files, the normal and demo Vite builds, no
+  contract drift, wire schema v6). The report ships as a 63.65 kB lazy chunk (22.55 kB
+  gzip); the main chunk grew by 1.63 kB (0.66 kB gzip). Browser checks on `make dev`
+  with the quicksort and leak presets: auto-run progress 1/3 → 3/3, the print iframe
+  removed after printing with no sandbox warning, all six download formats saved (the
+  CSV ZIP passes `python3 -m zipfile -t`, JSON and SARIF parse, SARIF uris relative to
+  the buffer name), an outdated badge after an option change, cancel leaving the
+  finished sections exportable, and no console or page errors. On the static demo
+  bundle (`make fe-build-demo`, `make fe-preview-demo`) the trace is *Ready*, audit and
+  profile are *Needs backend* with their checkboxes disabled, and the HTML exports.
+  The LaTeX output was not compiled: no TeX distribution was available on the host.

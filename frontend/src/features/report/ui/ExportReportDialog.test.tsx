@@ -1,0 +1,157 @@
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { BackendRequestError } from "../../../api/backendRequest";
+import type { AuditResponse, ProfileResponse } from "../../../api/contracts";
+import { auditStore } from "../../../session/auditStore";
+import { profileStore } from "../../../session/profileStore";
+import { traceStore } from "../../../session/traceStore";
+import { workspaceStore } from "../../../session/workspaceStore";
+import { auditResult } from "../testing/fixtures";
+import { ExportReportButton } from "./ExportReportButton";
+
+interface Pending<T> {
+  signal: AbortSignal | undefined;
+  resolve: (r: T) => void;
+  reject: (e: unknown) => void;
+}
+
+const audits: Pending<AuditResponse>[] = [];
+const profiles: Pending<ProfileResponse>[] = [];
+
+vi.mock("../../../api/auditClient", () => ({
+  requestAudit: (_request: unknown, options: { signal?: AbortSignal } = {}) =>
+    new Promise((resolve, reject) => {
+      audits.push({ signal: options.signal, resolve, reject });
+    }),
+}));
+vi.mock("../../../api/profileClient", () => ({
+  requestProfile: (_request: unknown, options: { signal?: AbortSignal } = {}) =>
+    new Promise((resolve, reject) => {
+      profiles.push({ signal: options.signal, resolve, reject });
+    }),
+}));
+vi.mock("../../../lib/download", () => ({ downloadBlob: vi.fn() }));
+
+const { downloadBlob } = await import("../../../lib/download");
+const CODE = "int main(void) { return 0; }\n";
+
+async function openDialog() {
+  render(<ExportReportButton />);
+  fireEvent.click(screen.getByRole("button", { name: "Export report" }));
+  return screen.findByRole("dialog");
+}
+
+const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+
+beforeEach(() => {
+  audits.length = 0;
+  profiles.length = 0;
+  workspaceStore.setState({ code: CODE, stdin: "", sourceName: "main.c", window: null });
+});
+
+afterEach(() => {
+  traceStore.getState().reset();
+  auditStore.getState().clear();
+  profileStore.getState().clear();
+  vi.mocked(downloadBlob).mockClear();
+});
+
+describe("ExportReportDialog", () => {
+  it("opens from the top bar button and shows each section's status", async () => {
+    auditStore.setState({ status: "done", result: auditResult(), source: { code: CODE, stdin: "" } });
+    const dialog = await openDialog();
+    expect(within(dialog).getByTestId("badge-audit")).toHaveTextContent("Ready");
+    expect(within(dialog).getByTestId("badge-trace")).toHaveTextContent("Not run — will run");
+    expect(within(dialog).getByTestId("badge-profile")).toHaveTextContent("Not run — will run");
+    expect(within(dialog).getByRole("checkbox", { name: "Memory audit (Memcheck)" })).toBeChecked();
+    expect(within(dialog).getByRole("checkbox", { name: "CPU & cache (Callgrind)" })).not.toBeChecked();
+    expect(within(dialog).getByRole("button", { name: "Export" })).toBeEnabled();
+  });
+
+  it("marks a stale audit outdated", async () => {
+    auditStore.setState({ status: "done", result: auditResult(), source: { code: "older", stdin: "" } });
+    const dialog = await openDialog();
+    expect(within(dialog).getByTestId("badge-audit")).toHaveTextContent("Outdated — will re-run");
+  });
+
+  it("offers to run a section that has not run", async () => {
+    const dialog = await openDialog();
+    fireEvent.click(within(dialog).getByRole("checkbox", { name: "CPU & cache (Callgrind)" }));
+    expect(within(dialog).getByRole("button", { name: "Run missing & Export" })).toBeInTheDocument();
+    expect(within(dialog).getByRole("checkbox", { name: "Simulate cache" })).toBeInTheDocument();
+  });
+
+  it("enables SARIF only with the memory audit", async () => {
+    const dialog = await openDialog();
+    const sarif = within(dialog).getByRole("radio", { name: "SARIF" });
+    expect(sarif).toBeDisabled();
+    fireEvent.click(within(dialog).getByRole("checkbox", { name: "Memory audit (Memcheck)" }));
+    expect(sarif).toBeEnabled();
+  });
+
+  it("runs a missing audit with progress, then exports", async () => {
+    const dialog = await openDialog();
+    fireEvent.click(within(dialog).getByRole("checkbox", { name: "Memory audit (Memcheck)" }));
+    fireEvent.click(within(dialog).getByRole("radio", { name: "Markdown" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Run missing & Export" }));
+    expect(await within(dialog).findByText("1/1 Running memory audit…")).toBeInTheDocument();
+    expect(audits).toHaveLength(1);
+    // Choices are fixed at click time: the controls lock while the run is in flight.
+    expect(within(dialog).getByRole("radio", { name: "HTML" })).toBeDisabled();
+    expect(within(dialog).getByRole("checkbox", { name: "Memory audit (Memcheck)" })).toBeDisabled();
+    await act(async () => {
+      audits[0]?.resolve(auditResult());
+      await Promise.resolve();
+    });
+    await vi.waitFor(() => {
+      expect(downloadBlob).toHaveBeenCalledOnce();
+    });
+    expect(vi.mocked(downloadBlob).mock.calls[0]?.[0]).toMatch(/^tracelab-report-main-\d{8}-\d{6}\.md$/);
+    expect(await within(dialog).findByText(/Saved tracelab-report-main/)).toBeInTheDocument();
+  });
+
+  it("cancels a run and keeps the dialog open", async () => {
+    const dialog = await openDialog();
+    fireEvent.click(within(dialog).getByRole("checkbox", { name: "Memory audit (Memcheck)" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Run missing & Export" }));
+    await within(dialog).findByText("1/1 Running memory audit…");
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(await within(dialog).findByText("Cancelled")).toBeInTheDocument();
+    expect(audits[0]?.signal?.aborted).toBe(true);
+    expect(auditStore.getState().status).toBe("idle");
+    expect(within(dialog).getByRole("button", { name: "Export remaining sections" })).toBeInTheDocument();
+    expect(downloadBlob).not.toHaveBeenCalled();
+  });
+
+  it("lists a failed step and still exports the rest", async () => {
+    auditStore.setState({ status: "done", result: auditResult(), source: { code: CODE, stdin: "" } });
+    const dialog = await openDialog();
+    fireEvent.click(within(dialog).getByRole("checkbox", { name: "CPU & cache (Callgrind)" }));
+    fireEvent.click(within(dialog).getByRole("radio", { name: "JSON" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Run missing & Export" }));
+    await within(dialog).findByText("1/1 Running CPU & cache profile…");
+    await act(async () => {
+      profiles[0]?.reject(new BackendRequestError("busy", "All workers are busy."));
+      await Promise.resolve();
+    });
+    expect(await within(dialog).findByText(/Server busy: All workers are busy\./)).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Export remaining sections" }));
+    await vi.waitFor(() => {
+      expect(downloadBlob).toHaveBeenCalledOnce();
+    });
+    const blob = vi.mocked(downloadBlob).mock.calls[0]?.[1];
+    const json = JSON.parse((await blob?.text()) ?? "{}") as { audit: unknown; profile: unknown; failures: { section: string }[] };
+    expect(json.audit).not.toBeNull();
+    expect(json.profile).toBeNull();
+    expect(json.failures.map((f) => f.section)).toEqual(["profile"]);
+  });
+
+  it("closes on Escape while idle", async () => {
+    await openDialog();
+    fireEvent.keyDown(document, { key: "Escape" });
+    await settle();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+});

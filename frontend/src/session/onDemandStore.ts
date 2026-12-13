@@ -28,6 +28,8 @@ export interface OnDemandState<Res, Source extends RunSource> {
   result: Res | null;
   /** Source of `result`. */
   source: Source | null;
+  /** Source of the request in flight, while `status` is `running`. */
+  pending: Source | null;
   failure: RequestFailure | null;
   durationMs: number | null;
 }
@@ -51,7 +53,7 @@ export function failureFrom(error: unknown, titles: FailureTitles): RequestFailu
 }
 
 function initialState<Res, Source extends RunSource>(): OnDemandState<Res, Source> {
-  return { status: "idle", result: null, source: null, failure: null, durationMs: null };
+  return { status: "idle", result: null, source: null, pending: null, failure: null, durationMs: null };
 }
 
 export function createOnDemandStore<Req, Res, Source extends RunSource, Actions extends object>(
@@ -73,22 +75,22 @@ export function createOnDemandStore<Req, Res, Source extends RunSource, Actions 
       const controller = new AbortController();
       inFlight = controller;
       const started = deps.now();
-      patch({ status: "running", failure: null });
+      patch({ status: "running", pending: source, failure: null });
       deps.request(request, controller.signal).then(
         (result) => {
           if (inFlight !== controller) return;
           inFlight = null;
-          patch({ status: "done", result, source, failure: null, durationMs: deps.now() - started });
+          patch({ status: "done", result, source, pending: null, failure: null, durationMs: deps.now() - started });
         },
         (error: unknown) => {
           if (inFlight !== controller) return;
           inFlight = null;
           const failure = failureFrom(error, titles);
           if (failure.kind === "cancelled") {
-            patch({ status: get().result ? "done" : "idle" });
+            patch({ status: get().result ? "done" : "idle", pending: null });
             return;
           }
-          patch({ status: "failed", failure });
+          patch({ status: "failed", pending: null, failure });
         },
       );
     };
@@ -99,7 +101,7 @@ export function createOnDemandStore<Req, Res, Source extends RunSource, Actions 
         if (!inFlight) return;
         inFlight.abort();
         inFlight = null;
-        patch({ status: get().result ? "done" : "idle", failure: null });
+        patch({ status: get().result ? "done" : "idle", pending: null, failure: null });
       },
       clear: () => {
         inFlight?.abort();

@@ -131,6 +131,15 @@ one that calls it `AVLNode`.
   runs the program with `LD_BIND_NOW=1`, so the dynamic loader's lazy binding
   (`_dl_runtime_resolve`, `_dl_fixup`) stays out of a small program's profile; turn it
   off to study PLT/GOT lazy binding.
+- **One-click analysis report.** *Export report* assembles the source, the execution
+  trace, the Memcheck audit and the Callgrind profile into one document: an executive
+  summary, methodology and reproducibility facts (timestamp, version, SHA-256 of the
+  source, compiler flags, trace mode and window, `LD_BIND_NOW`, the simulated cache
+  geometry), a heap chart, allocator statistics, recorded-stop coverage, the leak
+  breakdown, findings and allocation sites, and the CPU & cache tables, with optional
+  appendices. Missing or outdated analyses run first, one after another. The report is
+  built in the browser and saved as PDF (through the print dialog), HTML, LaTeX,
+  Markdown, CSV, JSON or SARIF 2.1.0.
 - **Hardened by default.** Programs run in a non-root, read-only container with no
   capabilities, a custom seccomp profile, `prlimit` resource caps, and a bounded
   session registry. See [docs/security.md](docs/security.md).
@@ -330,6 +339,32 @@ date.
      Every option has an ⓘ note explaining it. A run stopped by the timeout keeps the
      costs counted so far and is marked *partial*. Clicking a function or a line jumps
      to it; the editor's *CPU* heat draws the per-line costs until the source changes.
+5. **Export a report.** *Export report* (top bar, next to the recording buttons) opens a
+   dialog that lists the sections with a status: *Ready*, *Partial*, *Outdated — will
+   re-run*, *Not run — will run*, *Running…*, *Failed* or, in the static demo, *Needs
+   backend*. Check the sections and appendices you want (full function and line tables
+   including libc, complete Memcheck stack traces, raw program output and Valgrind
+   logs), pick a format and press *Export*, or *Run missing & Export* when something
+   has to run first. The runs go trace → audit → profile with progress (`1/3 Running
+   execution trace…`) and a working *Cancel*; each run's result also appears in its
+   tab. Every run uses the source and stdin you had when you pressed the button. A run
+   that fails is listed, and *Export remaining sections* exports the rest with the gap
+   named in the report. Re-running an outdated trace replaces the loaded replay.
+
+   | Format | File | Contents |
+   | --- | --- | --- |
+   | PDF | (print dialog) | The HTML document, printed from a hidden frame; choose *Save as PDF* |
+   | HTML | `.html` | Standalone page with inline SVG charts; no scripts, nothing loaded from the network |
+   | LaTeX | `.tex` | `article` for pdflatex: `booktabs`/`longtable` tables, `listings` code, `\tl…` macros for the headline figures (`\tlTotalIr`, `\tlLeakedBytes`, …) |
+   | Markdown | `.md` | GitHub-flavoured Markdown; charts as data tables |
+   | CSV | `.csv.zip` | Tidy tables, one schema per file: `summary.csv`, `functions.csv`, `hot_lines.csv`, `heap_series.csv`, `audit_findings.csv`, `leaks.csv` |
+   | JSON | `.json` | `tracelab.report` v1: every derived figure plus the raw audit and profile responses |
+   | SARIF | `.sarif.json` | SARIF 2.1.0 of the Memcheck findings, one rule per kind (needs the audit section) |
+
+   Coverage is labelled *Recorded-stop coverage*: the share of code lines inside
+   function bodies that a recorded stop reached, not branch coverage, with a caveat in
+   step-over mode, with a window, or for a partial trace. Every cache figure is labelled
+   *Simulated*.
 
 ## Real-time memory hazard diagnostics
 
@@ -550,6 +585,10 @@ Docker and `make` variables: `TRACELAB_PORT` (host port, default `8080`),
   variants, wide and multibyte characters, and process, signal and network calls the
   sandbox blocks. Its signatures omit `restrict`, and type-generic math macros are shown
   taking `double`. Suggestions and signatures are off while a trace is loaded.
+- The report's PDF comes from the browser's print dialog, so page layout follows the
+  browser's print engine. The LaTeX export targets pdflatex: characters outside ASCII
+  in program text are written as `[U+XXXX]`. A trace's heap chart plots at most 600
+  points (each keeps the highest stop of its run); `heap_series.csv` has every stop.
 
 ## Further reading
 

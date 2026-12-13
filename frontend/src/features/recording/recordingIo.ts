@@ -13,14 +13,12 @@ import {
   serializeRecording,
   type TraceRecording,
 } from "../../api/recording";
+import { downloadBlob } from "../../lib/download";
 import { findPreset } from "../../presets";
 import { selectIsLive, traceStore, type TraceState } from "../../session/traceStore";
 import { type WorkspaceState, workspaceStore } from "../../session/workspaceStore";
 
 export const REPLACE_CODE_MESSAGE = "Importing replaces the code in the editor with the recording's source. Continue?";
-
-/** How long the download's object URL outlives the click (a revoked URL can abort it). */
-const REVOKE_DELAY_MS = 30_000;
 
 /** A finished, failed or stopped trace with a known request can be exported. */
 export function canExport(trace: TraceState): boolean {
@@ -46,17 +44,7 @@ export function currentRecording(trace: TraceState, workspace: Pick<WorkspaceSta
 }
 
 export function downloadRecording(recording: TraceRecording, doc: Document = document): void {
-  const url = URL.createObjectURL(new Blob([serializeRecording(recording)], { type: "application/json" }));
-  const anchor = doc.createElement("a");
-  anchor.href = url;
-  anchor.download = recordingFileName(recording);
-  anchor.hidden = true;
-  doc.body.append(anchor);
-  anchor.click();
-  anchor.remove();
-  setTimeout(() => {
-    URL.revokeObjectURL(url);
-  }, REVOKE_DELAY_MS);
+  downloadBlob(recordingFileName(recording), new Blob([serializeRecording(recording)], { type: "application/json" }), doc);
 }
 
 /** Refuses an oversized file before reading it into memory. */
