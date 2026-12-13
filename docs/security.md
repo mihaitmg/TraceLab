@@ -317,7 +317,8 @@ so Valgrind still sees the program exactly as written.
 The image links the read-only prebuilt object `/usr/lib/tracelab/alloc_journal.o`
 (`TRACELAB_ALLOC_SHIM_OBJECT`). A development checkout without that setting builds the
 object lazily, once, into `<workspace_root>/.alloc-shim/` (written atomically, keyed by a
-hash of the shim source, rebuilt if it disappears). That cache sits outside every session
+hash of the shim source, rebuilt if it disappears; a failed build leaves that trace
+uninstrumented and is retried by the next one). That cache sits outside every session
 workspace but is writable by any program running as the same user, so on a dev machine a
 traced program could replace the object later traces link. This is a dev-only risk: the
 container never takes the lazy path, and outside the container submitted code already

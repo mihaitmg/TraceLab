@@ -112,7 +112,6 @@ def test_lazy_shim_is_rebuilt_when_the_cached_object_disappears(
         dest.write_bytes(b"obj")
 
     monkeypatch.setattr(alloc_shim, "build_shim_object", fake_build)
-    monkeypatch.setattr(alloc_shim, "_built", {})
     # Explicit None: the image sets TRACELAB_ALLOC_SHIM_OBJECT, which would skip the lazy path.
     settings = Settings(workspace_root=tmp_path, alloc_shim_object=None)
     first = shim_object(settings)
@@ -131,8 +130,28 @@ def test_lazy_shim_failure_falls_back_to_plain(
         raise FileNotFoundError("alloc_journal.c")
 
     monkeypatch.setattr(alloc_shim, "shim_sources", missing_source)
-    monkeypatch.setattr(alloc_shim, "_built", {})
     assert shim_object(Settings(workspace_root=tmp_path, alloc_shim_object=None)) is None
+
+
+def test_lazy_shim_is_retried_after_a_failed_build(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    attempts: list[Path] = []
+
+    def flaky_build(dest: Path) -> None:
+        attempts.append(dest)
+        if len(attempts) == 1:
+            raise OSError("no space left on device")
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(b"obj")
+
+    monkeypatch.setattr(alloc_shim, "build_shim_object", flaky_build)
+    settings = Settings(workspace_root=tmp_path, alloc_shim_object=None)
+    assert shim_object(settings) is None
+    built = shim_object(settings)
+    assert built is not None
+    assert shim_object(settings) == built
+    assert len(attempts) == 2
 
 
 def test_source_defining_free_is_compiled_plain(tmp_path: Path) -> None:
