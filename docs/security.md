@@ -374,9 +374,12 @@ exit path.
   Memcheck or Callgrind job, and `run_valgrind` polls it every 50 ms: once it is set, the
   group gets SIGTERM, 0.5 s of grace (never Callgrind's 2 s dump grace, since nobody reads
   a cancelled run's output) and SIGKILL. A request whose task is cancelled sets the
-  event itself and keeps its slot until the worker has stopped, so the registry never
-  counts fewer sessions than busy workers; a second cancellation stops that wait and
-  releases the slot. `CancelledError` always propagates.
+  event itself and keeps its slot until the worker has stopped, which takes at most one
+  poll plus the 0.5 s grace. A second cancellation (a forced shutdown) stops that wait
+  and releases the slot at once, so for up to that grace the registry can count one
+  session fewer than busy workers; a new job then queues on the registry's worker pool,
+  which never runs more jobs than there are slots. `CancelledError` always propagates,
+  and a job that fails after cancellation is logged, never left unretrieved.
 - **Server shutdown.** The FastAPI lifespan calls `SessionRegistry.shutdown()`, which
   refuses new sessions, cancels every live one (stopping a running Memcheck or Callgrind
   within one poll), and waits for their workers to unwind.

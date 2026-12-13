@@ -144,7 +144,8 @@ claims a registry slot of their kind, runs the blocking job on the registry's wo
 with the slot's `cancel_event` (keyword-only) and maps a full registry to HTTP 503 with
 `Retry-After: 2`. If the request's task is cancelled, it sets that event and keeps the
 slot until the worker has stopped; a second cancellation stops the wait and releases
-the slot, and `CancelledError` always propagates. The lifespan hook calls `registry.shutdown()` on exit, which refuses new
+the slot (the worker pool still bounds the running jobs), and `CancelledError` always
+propagates. A job whose event is already set returns before it compiles. The lifespan hook calls `registry.shutdown()` on exit, which refuses new
 sessions, cancels live ones and waits for their worker threads to unwind.
 
 **Trace socket protocol** (`api/ws_trace.py`):
@@ -803,7 +804,8 @@ under the same concurrency bound as traces.
      from the xtree memory report. That keeps the audit to a single run. The xtree file
      is read like a Callgrind profile (`read_whole_lines`): up to 16 MiB and only up to
      its last newline, so a `totals:` line cut by SIGKILL or the file-size limit is
-     never read as a smaller heap total.
+     never read as a smaller heap total. A program that never allocated gets a whole
+     `totals: (null)` line and no cost records, which reads as zero heap totals.
    - Leak categories (`definitely`, `indirectly`, `possibly lost`, `still reachable`,
      `suppressed`) come from loss records; diagnostics carry kind, `what`, the stack with
      `is_user_code` frames, `occurrences` from `<errorcounts>`, and `aux`: each
@@ -833,10 +835,13 @@ under the same concurrency bound as traces.
    familiar human-readable report from the parsed results (it round-trips through the
    text parser), prefixed with Valgrind's own warnings stripped of PID prefixes (`==pid==`
    and `--pid--`) and sandbox paths.
-6. **Outcome.** Valgrind's own out-of-memory message (in its log or stderr) makes the
-   audit `status: "error"` with an out-of-memory detail, keeping the diagnostics read. A
-   report that is not whole (the XML never closed, or the xtree lost its heap totals)
-   stays `completed` with a "cut off" detail. `is_clean` holds only for a whole,
+6. **Outcome.** A report that is not whole (the XML never closed, or the xtree lost its
+   heap totals) stays `completed` with a "cut off" detail, which the Memory Audit tab
+   shows in its verdict (with the *Incomplete* tone when nothing was found). If such a
+   report also carries Valgrind's out-of-memory message (in its log or stderr), the
+   audit is `status: "error"` with an out-of-memory detail; the tab still lists the
+   diagnostics read before the stop. A whole report is never an error, whatever the
+   program prints. `is_clean` holds only for a whole,
    completed report with no crash, no error records, no leaked bytes, and nothing in use
    at exit.
 
