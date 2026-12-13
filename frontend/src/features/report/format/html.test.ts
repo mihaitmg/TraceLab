@@ -25,6 +25,7 @@ describe("renderHtml", () => {
   it("states the hash, the geometry and labels every miss rate Simulated", () => {
     expect(html).toContain(META.sourceSha256);
     expect(html).toContain("D1 48 KiB 12-way");
+    expect(html).toContain(">48 KiB<");
     for (const level of ["I1", "D1", "LL"]) expect(html).toContain(`${level} miss rate (Simulated)`);
     expect(html).toContain("<svg");
     expect(html).toContain("Ir / call");

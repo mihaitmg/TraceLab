@@ -99,3 +99,11 @@ describe("review fixes", () => {
     expect(markdownFence("`;".repeat(200_000))).toBe("```");
   });
 });
+
+describe("markdown cells stay inline", () => {
+  it("does not escape block markers inside a table cell", () => {
+    expect(escapeMarkdownCell("2.42%")).toBe("2.42%");
+    expect(escapeMarkdownCell("-3")).toBe("-3");
+    expect(escapeMarkdownCell("https://x")).not.toContain("https://");
+  });
+});

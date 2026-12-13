@@ -34,6 +34,6 @@ function blockMd(block: Block): string {
 }
 
 export function renderMarkdown(data: ReportData): string {
-  const header = [`# ${escapeMarkdownText(reportTitle(data))}`, `Generated ${escapeMarkdownText(data.meta.generatedAt)} · TraceLab ${escapeMarkdownText(data.meta.tracelabVersion)}`];
+  const header = [`# ${escapeMarkdownText(reportTitle(data))}`, escapeMarkdownText(`Generated ${data.meta.generatedAt} · TraceLab ${data.meta.tracelabVersion}`)];
   return `${[...header, ...reportBlocks(data).map(blockMd)].join("\n\n")}\n`;
 }

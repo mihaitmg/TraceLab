@@ -74,23 +74,25 @@ export function latexListingBody(code: string, [open, close]: [string, string]):
 const MD_SPECIAL = /[\\`*_[\]|#~]/g;
 const MD_ENTITY: Readonly<Record<string, string>> = { "&": "&amp;", "<": "&lt;", ">": "&gt;" };
 
-/**
- * Prose for Markdown: no emphasis, strikethrough, raw HTML, autolinks, or block syntax
- * (lists, setext underlines, headings, quotes) from program text.
- */
-export function escapeMarkdownText(text: string): string {
+/** Inline Markdown: no emphasis, strikethrough, raw HTML or autolinks from program text. */
+function escapeMarkdownInline(text: string): string {
   return text
     .replace(/[&<>]/g, (c) => MD_ENTITY[c] ?? c)
     .replace(MD_SPECIAL, (c) => `\\${c}`)
-    .replace(/^([ \t]*)([-+=])/gm, "$1\\$2")
-    .replace(/^([ \t]*\d+)([.)])/gm, "$1\\$2")
     .replace(/:\/\//g, ":\\/\\/")
     .replace(/\b(www)\./gi, "$1\\.");
 }
 
+/** Prose for Markdown: inline escapes, and no block syntax (lists, setext underlines) at a line start. */
+export function escapeMarkdownText(text: string): string {
+  return escapeMarkdownInline(text)
+    .replace(/^([ \t]*)([-+=])/gm, "$1\\$2")
+    .replace(/^([ \t]*\d+)([.)])/gm, "$1\\$2");
+}
+
 /** A GFM table cell: one line, no column breaks. */
 export function escapeMarkdownCell(text: string): string {
-  return escapeMarkdownText(text).replace(/\r\n?|\n/g, "<br>");
+  return escapeMarkdownInline(text).replace(/\r\n?|\n/g, "<br>");
 }
 
 /** A backtick fence longer than any backtick run inside `content` (at least three). */

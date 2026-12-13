@@ -225,7 +225,8 @@ export function cpuHeat(r: ProfileResponse, file: string, toBuffer: FileMapper, 
     .sort((a, b) => a.line - b.line);
 }
 
-function size(bytes: number): string {
+/** A cache size or line: `32 KiB`, `8 MiB`, `64 B`. */
+export function cacheSize(bytes: number): string {
   if (bytes >= 1 << 20 && bytes % (1 << 20) === 0) return `${String(bytes / (1 << 20))} MiB`;
   if (bytes >= 1 << 10 && bytes % (1 << 10) === 0) return `${String(bytes / (1 << 10))} KiB`;
   return `${String(bytes)} B`;
@@ -234,7 +235,7 @@ function size(bytes: number): string {
 /** The simulated geometry, always labelled as simulated: `I1 32 KiB 8-way · … · 64 B lines`. */
 export function geometryText(geometry: CacheGeometry): string {
   const lines = new Set(geometry.levels.map((level) => level.line_bytes));
-  const levels = geometry.levels.map((level) => `${level.name} ${size(level.size_bytes)} ${String(level.associativity)}-way${lines.size > 1 ? ` ${String(level.line_bytes)} B lines` : ""}`);
+  const levels = geometry.levels.map((level) => `${level.name} ${cacheSize(level.size_bytes)} ${String(level.associativity)}-way${lines.size > 1 ? ` ${String(level.line_bytes)} B lines` : ""}`);
   if (lines.size === 1) levels.push(`${String([...lines][0])} B lines`);
   return `Simulated cache, not your CPU: ${levels.join(" · ")}`;
 }

@@ -92,11 +92,6 @@ export interface ReportData {
   failures: ReportFailure[];
 }
 
-/** A Valgrind log without the `==pid==` / `--pid--` prefix of every line. */
-export function cleanValgrindLog(log: string): string {
-  return log.replace(/^(?:==|--)\d+(?:==|--) ?/gm, "");
-}
-
 function traceExit(terminal: TerminalEvent | null): string {
   if (terminal?.event === "completed") return exitSummary(terminal);
   if (terminal?.event === "error") return terminal.error_type;
@@ -163,7 +158,7 @@ export function buildReport(input: ReportInput, options: ReportOptions, meta: Re
     const { result, source } = input.audit;
     if (!sameProgram(source, workspace)) fail("audit", DIFFERENT_SOURCE, stale);
     else if (result.status === "compile_error" || result.status === "error") fail("audit", verdictOf(result).title, result.compile_error ?? verdictOf(result).detail);
-    else audit = auditSection(result);
+    else audit = auditSection(result, singleSourceMapper(workspace.sourceName));
   }
 
   let profile: ProfileSection | null = null;
@@ -171,7 +166,7 @@ export function buildReport(input: ReportInput, options: ReportOptions, meta: Re
     const { result, source } = input.profile;
     if (!sameProgram(source, workspace)) fail("profile", DIFFERENT_SOURCE, stale);
     else if (result.status === "compile_error" || result.status === "error") fail("profile", result.status === "compile_error" ? "Compilation failed" : "Profile failed", result.compile_error ?? result.detail ?? "");
-    else profile = profileSection(result, workspace.code);
+    else profile = profileSection(result, workspace.code, undefined, singleSourceMapper(workspace.sourceName));
   }
 
   const rates = profile?.cache?.rates ?? null;
@@ -198,12 +193,13 @@ export function buildReport(input: ReportInput, options: ReportOptions, meta: Re
     if (audit && input.audit) {
       add("Program output under Memcheck (stdout)", input.audit.result.stdout);
       add("Program errors under Memcheck (stderr)", input.audit.result.stderr);
-      add("Memcheck log", cleanValgrindLog(input.audit.result.log));
+      // The backend already strips the `==pid==` prefixes and sandbox paths from both logs.
+      add("Memcheck log", input.audit.result.log);
     }
     if (profile && input.profile) {
       add("Program output under Callgrind (stdout)", input.profile.result.stdout);
       add("Program errors under Callgrind (stderr)", input.profile.result.stderr);
-      add("Callgrind log", cleanValgrindLog(input.profile.result.log));
+      add("Callgrind log", input.profile.result.log);
     }
     rawLogs = logs;
   }

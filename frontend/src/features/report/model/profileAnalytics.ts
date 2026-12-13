@@ -16,6 +16,7 @@ import {
   percentOf,
   summarize,
 } from "../../profile/profileModel";
+import type { FileMapper } from "../../../session/sourceFiles";
 import { exitSummary } from "./auditAnalytics";
 
 export const TOP_ROWS = 25;
@@ -68,12 +69,13 @@ export function cacheRates(t: ProfileCosts): MissRates {
   };
 }
 
-export function profileSection(result: ProfileResponse, code: string, topN = TOP_ROWS): ProfileSection {
+/** `toBuffer` maps the files of user code to the editor buffer; library rows keep `""`. */
+export function profileSection(result: ProfileResponse, code: string, topN = TOP_ROWS, toBuffer: FileMapper = (file) => file): ProfileSection {
   const sourceLines = code.split("\n");
   const options = { sort: "self", dir: "desc", metric: "ir" } as const;
-  const files = new Map(result.functions.map((fn) => [`${fn.is_user ? "user" : "lib"}:${fn.name}`, fn.file]));
+  const files = new Map(result.functions.map((fn) => [`${fn.is_user ? "user" : "lib"}:${fn.name}`, fn.is_user && fn.file ? toBuffer(fn.file) : fn.file]));
   const allFunctions = functionRows(result, options).map((row) => ({ ...row, file: files.get(row.key) ?? "" }));
-  const lineFiles = new Map(result.lines.map((line) => [`${line.file}:${String(line.line)}`, line.file]));
+  const lineFiles = new Map(result.lines.map((line) => [`${line.file}:${String(line.line)}`, toBuffer(line.file)]));
   const allLines = hotLineRows(result, options).map((row) => ({ ...row, file: lineFiles.get(row.key) ?? "", snippet: (sourceLines[row.line - 1] ?? "").trim() }));
   const summary = summarize(result);
   const user = percentOf(result.user_self.ir, result.totals.ir);

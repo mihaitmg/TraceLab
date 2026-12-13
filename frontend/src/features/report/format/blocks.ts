@@ -3,8 +3,9 @@
  * blocks, so the three documents state the same facts in the same order; each renderer
  * only escapes and lays out. Every string in a block is plain, unescaped text.
  */
-import { formatBytes, formatCount } from "../../audit/auditModel";
+import { formatCount } from "../../audit/auditModel";
 import { describeWindow } from "../../controls/windowModel";
+import { cacheSize } from "../../profile/profileModel";
 import type { ReportData } from "../model/buildReport";
 import type { SectionId } from "../model/reportTypes";
 import { type Block, bytes, count, DASH, HEADINGS, rate, SECTION_NAMES, table, TITLE } from "./blockTypes";
@@ -54,7 +55,7 @@ function methodologyBlocks(data: ReportData): Block[] {
       table(
         "Simulated cache geometry, as reported by Callgrind",
         [["Level", "left"], ["Size", "right"], ["Line", "right"], ["Associativity", "right"]],
-        m.cache.levels.map((l) => [l.name, formatBytes(l.size_bytes), formatBytes(l.line_bytes), `${String(l.associativity)}-way`]),
+        m.cache.levels.map((l) => [l.name, cacheSize(l.size_bytes), cacheSize(l.line_bytes), `${String(l.associativity)}-way`]),
       ),
       { kind: "notice", tone: "note", label: "Simulated", text: "Every cache figure in this report is Simulated by Callgrind for the geometry above, not measured on your CPU." },
     );

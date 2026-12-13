@@ -4,7 +4,7 @@ import { profileStore } from "../../../session/profileStore";
 import { traceStore } from "../../../session/traceStore";
 import { workspaceStore } from "../../../session/workspaceStore";
 import { auditResult, heapStats, profileResult, snapshot } from "../testing/fixtures";
-import { buildReport, cleanValgrindLog, type ReportInput, type ReportMeta, type ReportOptions } from "./buildReport";
+import { buildReport, type ReportInput, type ReportMeta, type ReportOptions } from "./buildReport";
 import { collectInput, reportMeta } from "./collectInput";
 import type { SectionId } from "./reportTypes";
 
@@ -57,10 +57,9 @@ describe("buildReport", () => {
     expect(logs.map((l) => l.text)).toContain("hi\nbye\n");
   });
 
-  it("cleans the Valgrind pid prefixes from the logs", () => {
+  it("passes the backend's cleaned Valgrind log through unchanged", () => {
     const logs = buildReport(input(), options(["audit"], new Set(["rawLogs"])), meta).appendices.rawLogs ?? [];
-    expect(logs.find((l) => l.label.includes("Memcheck log"))?.text).toBe("Memcheck\nERROR SUMMARY: 1\n");
-    expect(cleanValgrindLog("--7-- warn\n==7==\n")).toBe("warn\n\n");
+    expect(logs.find((l) => l.label.includes("Memcheck log"))?.text).toBe("==12== Memcheck\n==12== ERROR SUMMARY: 1\n");
   });
 
   it("excludes and reports a section produced from another source", () => {
@@ -112,5 +111,22 @@ describe("reportMeta", () => {
   it("hashes the reported source in the browser environment", async () => {
     const meta = await reportMeta(input({ workspace: { code: "abc", stdin: "", sourceName: "x.c", presetId: null, window: null } }), new Date("2026-01-02T03:04:05Z"));
     expect(meta).toMatchObject({ generatedAt: "2026-01-02T03:04:05.000Z", sourceName: "x.c", sourceSha256: "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad" });
+  });
+});
+
+describe("buildReport file names", () => {
+  it("names recorded files by their editor buffer", () => {
+    const base = input();
+    const withRecordedNames = input({
+      workspace: { ...base.workspace, sourceName: "prog.c" },
+      audit: base.audit && { ...base.audit, result: auditResult({ errors: auditResult().errors.map((e) => ({ ...e, file: "target.c" })), heap_sites: auditResult().heap_sites.map((s) => ({ ...s, file: "target.c" })) }) },
+      profile: base.profile && { ...base.profile, result: profileResult({ lines: profileResult().lines.map((l) => ({ ...l, file: "target.c" })), functions: profileResult().functions.map((f) => (f.is_user ? { ...f, file: "target.c" } : f)) }) },
+    });
+    const report = buildReport(withRecordedNames, options(["audit", "profile"]), meta);
+    expect(report.audit?.findings.map((f) => f.file)).toEqual(["prog.c", "prog.c"]);
+    expect(report.audit?.sites.map((s) => s.file)).toEqual(["prog.c"]);
+    expect(report.profile?.allLines.map((l) => l.file)).toEqual(["prog.c", "prog.c"]);
+    expect(report.profile?.allFunctions.filter((f) => f.isUser).map((f) => f.file)).toEqual(["prog.c", "prog.c"]);
+    expect(report.profile?.allFunctions.find((f) => !f.isUser)?.file).toBe("");
   });
 });

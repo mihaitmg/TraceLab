@@ -13,6 +13,7 @@ import {
   type Verdict,
   verdictOf,
 } from "../../audit/auditModel";
+import type { FileMapper } from "../../../session/sourceFiles";
 
 export interface Finding {
   kind: string;
@@ -58,7 +59,8 @@ export function exitSummary(result: { exit_code: number | null; signal: string |
   return "—";
 }
 
-export function auditSection(result: AuditResponse): AuditSection {
+/** `toBuffer`: the recorded file → editor buffer seam (identity when not given). */
+export function auditSection(result: AuditResponse, toBuffer: FileMapper = (file) => file): AuditSection {
   const byKind = new Map<string, KindCount>();
   const findings = result.errors.map((d): Finding => {
     const entry = byKind.get(d.kind) ?? { kind: d.kind, label: kindLabel(d.kind), records: 0, occurrences: 0 };
@@ -70,7 +72,7 @@ export function auditSection(result: AuditResponse): AuditSection {
       kind: d.kind,
       label: kindLabel(d.kind),
       what: d.what,
-      file: at?.file ?? "",
+      file: at ? toBuffer(at.file) : "",
       line: at?.line ?? 0,
       function: at?.fn ?? "",
       occurrences: Math.max(1, d.occurrences),
@@ -89,7 +91,7 @@ export function auditSection(result: AuditResponse): AuditSection {
     lostBytes: lostBytes(result.leak_summary),
     leaks: leakCategories(result.leak_summary),
     byKind: [...byKind.values()],
-    sites: heapSiteRows(result.heap_sites),
+    sites: heapSiteRows(result.heap_sites).map((site) => ({ ...site, file: toBuffer(site.file) })),
     findings,
     partial: result.status === "timeout" ? `${verdict.title}: ${verdict.detail}` : null,
   };
