@@ -63,7 +63,9 @@ def test_profile_when_full_returns_503(api_settings: Settings) -> None:
     gate = threading.Event()
     entered = threading.Event()
 
-    def slow_auditor(code: str, stdin: str | None, settings: Settings) -> AuditResponse:
+    def slow_auditor(
+        code: str, stdin: str | None, settings: Settings, *, cancel_event: threading.Event
+    ) -> AuditResponse:
         entered.set()
         gate.wait(5)
         return AuditResponse(status="completed")
@@ -98,7 +100,13 @@ def test_profile_holds_a_profile_slot(api_settings: Settings) -> None:
     holder: dict[str, object] = {}
 
     def profiler(
-        code: str, stdin: str | None, simulate_cache: bool, settings: Settings, bind_now: bool
+        code: str,
+        stdin: str | None,
+        simulate_cache: bool,
+        settings: Settings,
+        bind_now: bool,
+        *,
+        cancel_event: threading.Event,
     ) -> ProfileResponse:
         app = holder["app"]
         seen.append({h.kind for h in registry_of(app).sessions()})  # type: ignore[arg-type]

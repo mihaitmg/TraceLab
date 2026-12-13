@@ -76,7 +76,9 @@ def test_audit_when_full_returns_503(api_settings: Settings) -> None:
     gate = threading.Event()
     entered = threading.Event()
 
-    def slow_auditor(code: str, stdin: str | None, settings: Settings) -> AuditResponse:
+    def slow_auditor(
+        code: str, stdin: str | None, settings: Settings, *, cancel_event: threading.Event
+    ) -> AuditResponse:
         entered.set()
         gate.wait(5)
         return AuditResponse(status="completed")
@@ -98,6 +100,30 @@ def test_audit_when_full_returns_503(api_settings: Settings) -> None:
     assert busy.status_code == 503
     assert busy.headers["retry-after"] == "2"
     assert results == [200]
+
+
+def test_cancelling_the_registry_stops_a_running_audit(api_settings: Settings) -> None:
+    entered = threading.Event()
+    stopped: list[bool] = []
+
+    def auditor(
+        code: str, stdin: str | None, settings: Settings, *, cancel_event: threading.Event
+    ) -> AuditResponse:
+        entered.set()
+        stopped.append(cancel_event.wait(5))
+        return AuditResponse(status="error", detail="cancelled")
+
+    app = create_app(
+        api_settings, engine_factory=fake_engine_factory(EngineProbe()), auditor=auditor
+    )
+    with TestClient(app) as client:
+        worker = threading.Thread(target=lambda: client.post("/api/audit", json={"code": "x"}))
+        worker.start()
+        assert entered.wait(5)
+        registry_of(app).cancel_all()
+        worker.join(5)
+    assert stopped == [True]
+    assert registry_of(app).active == 0
     assert registry_of(app).active == 0
 
 

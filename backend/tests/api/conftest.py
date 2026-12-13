@@ -82,12 +82,20 @@ def fake_engine_factory(
     return factory
 
 
-def fake_auditor(code: str, stdin: str | None, _settings: Settings) -> AuditResponse:
+def fake_auditor(
+    code: str, stdin: str | None, _settings: Settings, *, cancel_event: threading.Event
+) -> AuditResponse:
     return AuditResponse(status="completed", is_clean=True, stdout=f"{len(code)}:{stdin}")
 
 
 def fake_profiler(
-    code: str, stdin: str | None, simulate_cache: bool, _settings: Settings, bind_now: bool
+    code: str,
+    stdin: str | None,
+    simulate_cache: bool,
+    _settings: Settings,
+    bind_now: bool,
+    *,
+    cancel_event: threading.Event,
 ) -> ProfileResponse:
     return ProfileResponse(
         status="completed",

@@ -22,6 +22,7 @@ from __future__ import annotations
 import logging
 import os
 import platform
+import threading
 from pathlib import Path
 
 from tracelab.config import Settings
@@ -30,13 +31,13 @@ from tracelab.sandbox.compiler import SOURCE_NAME, compile_c
 from tracelab.sandbox.workspace import session_workspace
 from tracelab.valgrind.callgrind import parse_callgrind
 from tracelab.valgrind.process import (
-    TRUNCATION_MARKER,
     VALGRIND_OUT_OF_MEMORY,
     clean_valgrind_log,
     program_stderr,
     read_capped,
+    read_whole_lines,
     run_valgrind,
-    valgrind_prlimit,
+    valgrind_limits,
 )
 from tracelab.valgrind.profile import CACHE_GEOMETRY, parse_cache_geometry, reduce_profile
 
@@ -79,6 +80,7 @@ MAX_PROFILE_BYTES = 1 << 24
 """Matches the inferior's file-size limit, which also bounds Callgrind's output file."""
 DUMP_GRACE_SEC = 2.0
 """Time Callgrind gets between SIGTERM and SIGKILL to write its profile."""
+CANCELLED = "The Callgrind profile was cancelled."
 KILLED_BEFORE_DUMP = (
     "Callgrind was killed before it could write its profile (the program may ignore SIGTERM)"
 )
@@ -111,20 +113,8 @@ def call_graph_reliable(machine: str | None = None) -> bool:
     return (machine or platform.machine()).lower() not in UNRELIABLE_CALL_GRAPH_MACHINES
 
 
-def read_profile_text(path: Path, limit: int) -> str:
-    """The profile file, capped at ``limit`` bytes, up to its last newline. Callgrind ends
-    every line with one, so a line cut by the cap, by the file-size limit (which stops the
-    file at exactly ``limit`` bytes) or by SIGKILL mid-write is dropped, and a cut number
-    is never read as a smaller cost."""
-    text = read_capped(path, limit).removesuffix(TRUNCATION_MARKER)
-    return text[: text.rfind("\n") + 1]
-
-
-def callgrind_argv(
-    binary: Path, out: Path, log: Path, settings: Settings, *, simulate_cache: bool
-) -> list[str]:
+def callgrind_argv(binary: Path, out: Path, log: Path, *, simulate_cache: bool) -> list[str]:
     return [
-        *valgrind_prlimit(settings),
         "valgrind",
         *CALLGRIND_FLAGS,
         *(CACHE_FLAGS if simulate_cache else ()),
@@ -142,6 +132,7 @@ def _execute(
     *,
     simulate_cache: bool,
     bind_now: bool,
+    cancel_event: threading.Event | None = None,
 ) -> ProfileResponse:
     stdin_path = None
     if stdin:
@@ -150,7 +141,7 @@ def _execute(
     out, log = workdir / "callgrind.out", workdir / "callgrind.log"
     stdout, stderr = workdir / "stdout.txt", workdir / "stderr.txt"
     run = run_valgrind(
-        callgrind_argv(binary, out, log, settings, simulate_cache=simulate_cache),
+        callgrind_argv(binary, out, log, simulate_cache=simulate_cache),
         workdir,
         stdin_path,
         stdout,
@@ -158,7 +149,11 @@ def _execute(
         timeout=settings.profile_timeout_sec,
         grace=DUMP_GRACE_SEC,
         env=callgrind_env(bind_now=bind_now),
+        limits=valgrind_limits(settings),
+        cancel_event=cancel_event,
     )
+    if run.cancelled:
+        return ProfileResponse(status="error", detail=CANCELLED, bind_now=bind_now)
 
     cap = settings.max_captured_output_bytes
     reliable = call_graph_reliable()
@@ -170,7 +165,7 @@ def _execute(
         "call_graph_reliable": reliable,
         "bind_now": bind_now,
     }
-    profile = parse_callgrind(read_profile_text(out, MAX_PROFILE_BYTES))
+    profile = parse_callgrind(read_whole_lines(out, MAX_PROFILE_BYTES))
     reduction = reduce_profile(profile, SOURCE_NAME)
     cache = None
     if simulate_cache:
@@ -208,9 +203,16 @@ def _execute(
 
 
 def run_callgrind(
-    code: str, stdin: str | None, simulate_cache: bool, settings: Settings, bind_now: bool = True
+    code: str,
+    stdin: str | None,
+    simulate_cache: bool,
+    settings: Settings,
+    bind_now: bool = True,
+    *,
+    cancel_event: threading.Event | None = None,
 ) -> ProfileResponse:
-    """Compile ``code`` in a private workspace and profile one run with Callgrind."""
+    """Compile ``code`` in a private workspace and profile one run with Callgrind;
+    setting ``cancel_event`` stops Valgrind."""
     if not code.strip():
         return ProfileResponse(
             status="compile_error", compile_error=EMPTY_PROFILE_MESSAGE, bind_now=bind_now
@@ -230,6 +232,7 @@ def run_callgrind(
                 settings,
                 simulate_cache=simulate_cache,
                 bind_now=bind_now,
+                cancel_event=cancel_event,
             )
     except Exception as exc:
         # The exception text may name sandbox paths: it stays in the server log.

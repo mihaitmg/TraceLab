@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+import threading
 from dataclasses import dataclass
-from typing import Annotated
+from typing import Annotated, Protocol
 
 from fastapi import Depends, Request
 from starlette.types import ASGIApp
@@ -15,9 +15,25 @@ from tracelab.contracts.profile import ProfileResponse
 from tracelab.trace.registry import SessionRegistry
 from tracelab.trace.runner import EngineFactory
 
-Auditor = Callable[[str, str | None, Settings], AuditResponse]
-Profiler = Callable[[str, str | None, bool, Settings, bool], ProfileResponse]
-"""``(code, stdin, simulate_cache, settings, bind_now)``."""
+
+class Auditor(Protocol):
+    def __call__(
+        self, code: str, stdin: str | None, settings: Settings, /, *, cancel_event: threading.Event
+    ) -> AuditResponse: ...
+
+
+class Profiler(Protocol):
+    def __call__(
+        self,
+        code: str,
+        stdin: str | None,
+        simulate_cache: bool,
+        settings: Settings,
+        bind_now: bool,
+        /,
+        *,
+        cancel_event: threading.Event,
+    ) -> ProfileResponse: ...
 
 
 @dataclass(frozen=True, slots=True)

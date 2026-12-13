@@ -6,7 +6,6 @@ from pathlib import Path
 
 import pytest
 
-from tracelab.config import Settings
 from tracelab.contracts.audit import HeapSummary, LeakSummary, ValgrindFrame
 from tracelab.valgrind.report import render_report
 from tracelab.valgrind.runner import (
@@ -298,12 +297,11 @@ def test_clean_report_says_no_leaks() -> None:
 
 
 # ------------------------------------------------------------------ runner helpers
-def test_memcheck_argv_is_prlimit_wrapped_and_single_pass(tmp_path: Path) -> None:
-    settings = Settings(workspace_root=tmp_path, valgrind_address_space_bytes=123456789)
+def test_memcheck_argv_is_valgrind_alone_and_single_pass(tmp_path: Path) -> None:
     artifacts = _Artifacts.in_dir(tmp_path, "42\n")
-    argv = memcheck_argv(tmp_path / "target", artifacts, settings)
-    assert argv[0] == "prlimit"
-    assert "--as=123456789" in argv
+    argv = memcheck_argv(tmp_path / "target", artifacts)
+    # run_valgrind owns the limits: the command line is Valgrind's alone.
+    assert argv[0] == "valgrind"
     assert argv.count("valgrind") == 1
     tail = argv[argv.index("valgrind") + 1 :]
     assert tail[: len(MEMCHECK_FLAGS)] == list(MEMCHECK_FLAGS)
