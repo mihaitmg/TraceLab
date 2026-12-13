@@ -132,7 +132,7 @@ replies bypass it ([§3.4](#34-gdbmi-transport)). Tooling: `uv`, `ruff`,
 | --- | --- |
 | `GET /api/health` | Liveness and capacity (`active_sessions`, `capacity`, `schema_version`); used by the container `HEALTHCHECK` |
 | `WS /ws/trace` | One trace session per socket |
-| `POST /api/audit` | Valgrind Memcheck audit (also `/api/analyze/memory`, hidden from OpenAPI) |
+| `POST /api/audit` | Valgrind Memcheck audit |
 | `POST /api/profile` | Valgrind Callgrind profile, optionally with a simulated cache ([§3.13](#313-valgrind-callgrind-profiler)) |
 | `GET /api/openapi.json`, `/api/docs` | OpenAPI document and Swagger UI |
 | `/` | The built frontend, when `TRACELAB_STATIC_DIR` is set (the Docker image) |
@@ -155,10 +155,9 @@ sessions, cancels live ones and waits for their worker threads to unwind.
 2. The client has `ws_start_timeout_sec` (30 s) to send one `TraceStartRequest`. A
    timeout, a validation error or empty source is answered with an `ErrorEvent`
    (`StartTimeout`, `InvalidRequest`, `EmptySourceError`) and close code 1008 (1009 for a
-   message over `max_request_bytes`). A
-   recording window whose start or stop line lies past the source (lines counted as
-   `CSourceIndex` counts them) is refused the same way (`InvalidWindow`), before a slot
-   is claimed.
+   message over `max_request_bytes`). A recording window whose start or stop line lies
+   past the source (lines counted as `CSourceIndex` counts them) is refused the same way
+   (`InvalidWindow`), before a slot is claimed.
 3. `registry.claim("trace")` reserves a slot; when all are taken the client receives
    `ErrorEvent(error_type="ServerBusy")` and close code 1013.
 4. Snapshots stream until exactly one terminal event (`completed`, `error`,

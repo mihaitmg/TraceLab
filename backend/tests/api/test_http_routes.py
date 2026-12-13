@@ -33,10 +33,9 @@ def test_health_reports_capacity(make_client: ClientFactory) -> None:
     }
 
 
-@pytest.mark.parametrize("path", ["/api/audit", "/api/analyze/memory"])
-def test_audit_routes(make_client: ClientFactory, path: str) -> None:
+def test_audit_route(make_client: ClientFactory) -> None:
     client = make_client()
-    response = client.post(path, json={"code": "int main(){}", "stdin": "7"})
+    response = client.post("/api/audit", json={"code": "int main(){}", "stdin": "7"})
     assert response.status_code == 200
     body = response.json()
     assert body["status"] == "completed"
@@ -160,4 +159,3 @@ def test_openapi_lives_under_api(make_client: ClientFactory) -> None:
     client = make_client()
     paths = client.get("/api/openapi.json").json()["paths"]
     assert "/api/audit" in paths
-    assert "/api/analyze/memory" not in paths  # alias hidden from the schema

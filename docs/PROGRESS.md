@@ -246,8 +246,8 @@ analysis, breakpoints, diagnostics and profiling data are still keyed by
   `--xtree-memory-file` and `AuditResponse.log` is rendered by `valgrind/report.py`.
   `AuditResponse` gained `detail` (timeout/internal reason), `signal`, and per-diagnostic
   `occurrences`. M6 must run it in a worker thread under the same concurrency bound as traces.
-- API surface: `GET /api/health`, `POST /api/audit` (alias `/api/analyze/memory`, hidden from
-  OpenAPI), `WS /ws/trace`, OpenAPI at `/api/openapi.json`. App factory:
+- API surface: `GET /api/health`, `POST /api/audit` (its hidden alias
+  `/api/analyze/memory` is gone since the sandbox and API audit), `WS /ws/trace`, OpenAPI at `/api/openapi.json`. App factory:
   `tracelab.api.app:create_app` (`--factory`). WebSocket close codes: 1000 done, 1008 bad
   request/origin/start timeout, 1013 `ServerBusy`. Same-origin only unless
   `TRACELAB_ALLOWED_ORIGINS='["http://localhost:5173"]'`; the Vite dev proxy keeps same-origin.
