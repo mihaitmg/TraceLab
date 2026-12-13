@@ -9,7 +9,6 @@ worker pool sized to that bound, and cancels everything on shutdown.
 from __future__ import annotations
 
 import threading
-import time
 import uuid
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
@@ -29,7 +28,6 @@ class SessionHandle:
     kind: SessionKind
     id: str = field(default_factory=lambda: uuid.uuid4().hex[:12])
     cancel_event: threading.Event = field(default_factory=threading.Event)
-    started_at: float = field(default_factory=time.monotonic)
 
 
 class SessionRegistry:
