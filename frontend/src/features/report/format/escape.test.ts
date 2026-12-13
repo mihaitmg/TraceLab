@@ -19,7 +19,11 @@ describe("escapeLatex", () => {
   });
 
   it("writes non-ASCII as code points pdflatex can always print", () => {
-    expect(escapeLatex("é→")).toBe("[U+00E9][U+2192]");
+    expect(escapeLatex("éΩ\u0007")).toBe("[U+00E9][U+03A9][U+0007]");
+  });
+
+  it("writes the report's own typography as LaTeX commands", () => {
+    expect(escapeLatex("a — b – c · d → e")).toBe("a --- b -- c \\textperiodcentered{} d $\\rightarrow$ e");
   });
 });
 

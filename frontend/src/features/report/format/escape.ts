@@ -21,6 +21,13 @@ const LATEX: Readonly<Record<string, string>> = {
   _: "\\_",
   "%": "\\%",
   "~": "\\textasciitilde{}",
+  // Typography the report itself writes, in commands every T1 font has.
+  "—": "---",
+  "–": "--",
+  "·": "\\textperiodcentered{}",
+  "…": "\\ldots{}",
+  "→": "$\\rightarrow$",
+  "×": "$\\times$",
 };
 
 /** `[U+00E9]`: a code point pdflatex prints with any font, instead of a glyph it may lack. */
