@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { costs, functionCost, lineCost, profileOf, profileResponse } from "../../test/profileFixtures";
 import type { Metric } from "./profileMetrics";
-import { cpuHeat, formatPerCall, formatPercent, functionRows, hasLineCosts, hotLineRows, irPerCall, isPartial, missRates, percentOf, sameCosts, type SortKey, summarize } from "./profileModel";
+import { cpuHeat, formatPerCall, formatPercent, functionRows, hasLineCosts, hotLineRows, irPerCall, isPartial, missColumns, missRates, percentOf, type SortKey, summarize } from "./profileModel";
+import { fallbackSort } from "./useSort";
 
 const identity = (file: string) => file;
 
@@ -41,12 +42,22 @@ describe("profile model", () => {
     expect(names("self", "desc", "ll")[0]).toBe("a");
   });
 
-  it("averages self Ir per call and compares costs", () => {
+  it("averages self Ir per call", () => {
     expect(irPerCall(30, 7)).toBeCloseTo(4.2857);
     expect(irPerCall(30, 0)).toBeNull();
     expect([formatPerCall(4.2857), formatPerCall(5), formatPerCall(12345.6)]).toEqual(["4.3", "5", "12,346"]);
-    expect(sameCosts(costs({ ir: 3 }), costs({ ir: 3 }))).toBe(true);
-    expect(sameCosts(costs({ ir: 3 }), costs({ ir: 3, dr: 1 }))).toBe(false);
+  });
+
+  it("drops the miss column the active metric duplicates, and sorts by Self instead", () => {
+    expect(missColumns(false, "ir")).toEqual({ l1: false, ll: false });
+    expect(missColumns(true, "ir")).toEqual({ l1: true, ll: true });
+    expect(missColumns(true, "data")).toEqual({ l1: true, ll: true });
+    expect(missColumns(true, "l1")).toEqual({ l1: false, ll: true });
+    expect(missColumns(true, "ll")).toEqual({ l1: true, ll: false });
+    expect(fallbackSort({ key: "l1Misses", dir: "asc" }, missColumns(true, "l1"))).toEqual({ key: "self", dir: "asc" });
+    expect(fallbackSort({ key: "llMisses", dir: "desc" }, missColumns(true, "ll"))).toEqual({ key: "self", dir: "desc" });
+    expect(fallbackSort({ key: "llMisses", dir: "desc" }, missColumns(true, "l1"))).toEqual({ key: "llMisses", dir: "desc" });
+    expect(fallbackSort({ key: "calls", dir: "asc" }, missColumns(true, "l1"))).toEqual({ key: "calls", dir: "asc" });
   });
 
   it("computes shares in the active metric", () => {

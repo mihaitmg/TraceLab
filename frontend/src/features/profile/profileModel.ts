@@ -58,9 +58,12 @@ export function formatPerCall(value: number): string {
   return value >= 100 ? formatCount(Math.round(value)) : value.toFixed(1).replace(/\.0$/, "");
 }
 
-/** Self and inclusive costs are the same: the line or function called nothing. */
-export function sameCosts(a: ProfileCosts, b: ProfileCosts): boolean {
-  return (Object.keys(a) as (keyof ProfileCosts)[]).every((key) => a[key] === b[key]);
+/**
+ * Which dedicated simulated-miss columns a table shows: none without a simulated cache,
+ * and never the one the active metric already puts in *Self*.
+ */
+export function missColumns(cache: boolean, metric: Metric): { l1: boolean; ll: boolean } {
+  return { l1: cache && metric !== "l1", ll: cache && metric !== "ll" };
 }
 
 interface CostRow {

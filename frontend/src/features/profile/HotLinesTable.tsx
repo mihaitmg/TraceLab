@@ -10,13 +10,13 @@ import { profileViewStore, useProfileView } from "../../session/profileViewStore
 import { formatCount } from "../audit/auditModel";
 import { Dash, HiddenRows, ShareCell, SortHeader } from "./costCells";
 import { effectiveMetric, meetsShare, metricInfo } from "./profileMetrics";
-import { hotLineRows, l1Misses, llMisses, sameCosts } from "./profileModel";
-import { useSort } from "./useSort";
+import { hotLineRows, l1Misses, llMisses, missColumns } from "./profileModel";
+import { fallbackSort, useSort } from "./useSort";
 
 const LIMIT = 50;
 
 export function HotLinesTable({ result }: { result: ProfileResponse }) {
-  const [sort, onSort] = useSort({ key: "self", dir: "desc" });
+  const [chosen, onSort] = useSort({ key: "self", dir: "desc" });
   const minShare = useProfileView((s) => s.minShare);
   const metric = effectiveMetric(
     useProfileView((s) => s.metric),
@@ -25,11 +25,12 @@ export function HotLinesTable({ result }: { result: ProfileResponse }) {
   const source = useProfile((s) => s.source?.code ?? "");
   // Calls and inclusive costs are hidden where Callgrind cannot tell calls from branches.
   const callGraph = result.call_graph_reliable;
+  const misses = missColumns(result.cache !== null, metric);
+  const sort = fallbackSort(chosen, misses);
   const all = hotLineRows(result, { sort: sort.key, dir: sort.dir, metric });
   const kept = all.filter((row) => meetsShare(row, minShare, callGraph));
   const rows = kept.slice(0, LIMIT);
   if (all.length === 0) return null;
-  const cache = result.cache !== null;
   const unit = metricInfo(metric).unit;
   const sourceLines = source.split("\n");
   return (
@@ -65,8 +66,8 @@ export function HotLinesTable({ result }: { result: ProfileResponse }) {
             {callGraph && <SortHeader label="Calls" column="calls" sort={sort} onSort={onSort} title="Calls made from this line" />}
             <SortHeader label="Self" column="self" sort={sort} onSort={onSort} title={`${unit} on this line`} />
             {callGraph && <SortHeader label="Inclusive" column="inclusive" sort={sort} onSort={onSort} title={`This line plus the functions it called (recursive calls counted once), in ${unit}`} />}
-            {cache && <SortHeader label="Simulated L1 misses" column="l1Misses" sort={sort} onSort={onSort} />}
-            {cache && <SortHeader label="Simulated LL misses" column="llMisses" sort={sort} onSort={onSort} />}
+            {misses.l1 && <SortHeader label="Simulated L1 misses" column="l1Misses" sort={sort} onSort={onSort} />}
+            {misses.ll && <SortHeader label="Simulated LL misses" column="llMisses" sort={sort} onSort={onSort} />}
           </tr>
         </thead>
         <tbody>
@@ -93,15 +94,15 @@ export function HotLinesTable({ result }: { result: ProfileResponse }) {
                 {callGraph && <td className="px-3 py-1">{row.calls === 0 ? <Dash title="This line calls no function" /> : formatCount(row.calls)}</td>}
                 <ShareCell value={row.selfValue} percent={row.selfPercent} metric={metric} />
                 {callGraph &&
-                  (sameCosts(row.self, row.inclusive) ? (
+                  (row.inclusiveValue === row.selfValue ? (
                     <td className="px-3 py-1">
-                      <Dash title="Same as self: nothing beyond this line's own cost (it calls nothing, or only itself recursively)" />
+                      <Dash title={`Same as self: nothing beyond this line's own ${unit} (it calls nothing that adds any, or only itself recursively)`} />
                     </td>
                   ) : (
                     <ShareCell value={row.inclusiveValue} percent={row.inclusivePercent} metric={metric} />
                   ))}
-                {cache && <td className="px-3 py-1">{formatCount(l1Misses(row.self))}</td>}
-                {cache && <td className="px-3 py-1">{formatCount(llMisses(row.self))}</td>}
+                {misses.l1 && <td className="px-3 py-1">{formatCount(l1Misses(row.self))}</td>}
+                {misses.ll && <td className="px-3 py-1">{formatCount(llMisses(row.self))}</td>}
               </tr>
             );
           })}

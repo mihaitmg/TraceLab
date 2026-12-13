@@ -4,7 +4,7 @@ import { editorStore } from "../../session/editorStore";
 import { profileStore } from "../../session/profileStore";
 import { PROFILE_VIEW_DEFAULTS, profileViewStore } from "../../session/profileViewStore";
 import { workspaceStore } from "../../session/workspaceStore";
-import { type ProfileFixture, profileResponse } from "../../test/profileFixtures";
+import { costs, functionCost, lineCost, type ProfileFixture, profileOf, profileResponse } from "../../test/profileFixtures";
 import recursionSource from "../../../../backend/tests/fixtures/c/profile_recursion.c?raw";
 import { ProfilePanel } from "./ProfilePanel";
 
@@ -131,6 +131,66 @@ describe("ProfilePanel", () => {
     expect(profileViewStore.getState().metric).toBe("ir");
     expect(metric("Instructions (Ir)")).toHaveAttribute("aria-checked", "true");
     for (const name of ["Data accesses (Dr+Dw)", "L1 misses", "LL misses"]) expect(metric(name)).toBeDisabled();
+  });
+
+  it("hides the miss column the active metric already shows in Self, and sorts by Self instead", () => {
+    showProfile("cache", true);
+    render(<ProfilePanel />);
+    const headers = (name: string) =>
+      within(screen.getByRole("table", { name }))
+        .getAllByRole("columnheader")
+        .map((th) => th.textContent);
+    const missHeaders = (name: string) => headers(name).filter((h) => h.startsWith("Simulated"));
+    const metric = (name: string) => {
+      fireEvent.click(screen.getByRole("radio", { name }));
+    };
+    for (const table of ["Functions", "Hot lines"]) expect(missHeaders(table)).toEqual(["Simulated L1 misses", "Simulated LL misses"]);
+    metric("Data accesses (Dr+Dw)");
+    for (const table of ["Functions", "Hot lines"]) expect(missHeaders(table)).toEqual(["Simulated L1 misses", "Simulated LL misses"]);
+
+    const functions = screen.getByRole("table", { name: "Functions" });
+    metric("Instructions (Ir)");
+    fireEvent.click(within(functions).getByRole("button", { name: "Simulated L1 misses" }));
+    fireEvent.click(within(functions).getByRole("button", { name: "Simulated L1 misses" }));
+    expect(within(functions).getByRole("columnheader", { name: /Simulated L1 misses/ })).toHaveAttribute("aria-sort", "ascending");
+    const ascendingByL1 = firstColumn(functions);
+
+    metric("L1 misses");
+    for (const table of ["Functions", "Hot lines"]) expect(missHeaders(table)).toEqual(["Simulated LL misses"]);
+    expect(within(functions).getByRole("columnheader", { name: /^Self/ })).toHaveAttribute("aria-sort", "ascending");
+    expect(firstColumn(functions)).toEqual(ascendingByL1);
+
+    metric("LL misses");
+    for (const table of ["Functions", "Hot lines"]) expect(missHeaders(table)).toEqual(["Simulated L1 misses"]);
+    expect(within(functions).getByRole("columnheader", { name: /Simulated L1 misses/ })).toHaveAttribute("aria-sort", "ascending");
+  });
+
+  it("dashes a hot line's Inclusive whenever it equals Self in the active metric", () => {
+    const helperCall = lineCost({ line: 3, calls: 1, self_cost: costs({ ir: 10, d1mr: 2 }), inclusive_cost: costs({ ir: 50, d1mr: 2 }) });
+    const ownWork = lineCost({ line: 4, self_cost: costs({ ir: 40, d1mr: 8 }), inclusive_cost: costs({ ir: 40, d1mr: 8 }) });
+    const missingCall = lineCost({ line: 5, calls: 1, self_cost: costs({ ir: 5, d1mr: 1 }), inclusive_cost: costs({ ir: 30, d1mr: 6 }) });
+    const result = profileOf({
+      cache: profileResponse("cache").cache,
+      totals: costs({ ir: 100, d1mr: 10 }),
+      user_self: costs({ ir: 55, d1mr: 11 }),
+      functions: [functionCost({ self_cost: costs({ ir: 55, d1mr: 11 }), inclusive_cost: costs({ ir: 100, d1mr: 10 }) })],
+      lines: [helperCall, ownWork, missingCall],
+    });
+    profileStore.setState({ status: "done", result, source: { code: CODE, stdin: "", simulateCache: true, bindNow: true }, failure: null, durationMs: 1 });
+    profileViewStore.setState({ minShare: 0 });
+    render(<ProfilePanel />);
+    const lines = screen.getByRole("table", { name: "Hot lines" });
+    const inclusiveByLine = () => Object.fromEntries(firstColumn(lines).map((line, i) => [line, columnTexts(lines, /Inclusive/)[i]]));
+    let shown = inclusiveByLine();
+    expect(shown["4"]).toBe("—");
+    expect(shown["3"]).not.toBe("—");
+    expect(shown["5"]).not.toBe("—");
+    fireEvent.click(screen.getByRole("radio", { name: "L1 misses" }));
+    shown = inclusiveByLine();
+    expect(shown["3"]).toBe("—");
+    expect(shown["4"]).toBe("—");
+    expect(shown["5"]).not.toBe("—");
+    expect(within(lines).getAllByTitle(/^Same as self: nothing beyond this line's own L1 misses/)).toHaveLength(2);
   });
 
   it("shows where the cost went and jumps to a function from the breakdown", () => {

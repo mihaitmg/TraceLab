@@ -7,6 +7,15 @@ export interface SortState {
   dir: SortDir;
 }
 
+/**
+ * `sort`, or *Self* in the same direction when it names a column the table no longer
+ * shows (a miss column the active metric made redundant: *Self* holds the same values).
+ */
+export function fallbackSort(sort: SortState, columns: { l1: boolean; ll: boolean }): SortState {
+  const hidden = (sort.key === "l1Misses" && !columns.l1) || (sort.key === "llMisses" && !columns.ll);
+  return hidden ? { key: "self", dir: sort.dir } : sort;
+}
+
 /** Sort state of one table: a header click sorts by its column, a second click flips the order. */
 export function useSort(initial: SortState): [SortState, (key: SortKey) => void] {
   const [sort, setSort] = useState(initial);
