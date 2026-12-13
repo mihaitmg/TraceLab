@@ -538,20 +538,24 @@ class _Journal:
         inferior.write_memory(address + _LAPS_AT, _WORD32.pack(self.count))
 
     def fetch(self, from_lap: int, max_laps: int) -> dict[str, Any]:
-        """Laps ``from_lap`` on (at most ``max_laps``); laps before it are dropped."""
+        """Laps ``from_lap`` on (at most ``max_laps``), handed out once: the laps returned
+        and every lap before them are dropped, so only unfetched laps count against
+        ``max_records``. A lost reply breaks the MI channel and ends the session, so no
+        lap is ever asked for twice."""
         if from_lap < self.first or from_lap > self.count:
             raise gdb.GdbError(f"lap {from_lap} is not held (laps {self.first}..{self.count})")
-        dropped = self.laps[: from_lap - self.first]
-        self.held -= sum(len(lap) for lap in dropped) // self.record_size
-        del self.laps[: from_lap - self.first]
-        self.first = from_lap
-        chunk = self.laps[:max_laps]
-        return {
+        upto = from_lap - self.first + max(0, max_laps)
+        chunk = self.laps[from_lap - self.first : upto]
+        reply = {
             "laps": self.count,
             "records": [base64.b64encode(lap).decode("ascii") for lap in chunk],
             "capped": self.capped,
             "error": self.error,
         }
+        self.held -= sum(len(lap) for lap in self.laps[:upto]) // self.record_size
+        del self.laps[:upto]
+        self.first = from_lap + len(chunk)
+        return reply
 
 
 class _SpillBreakpoint(gdb.Breakpoint):
