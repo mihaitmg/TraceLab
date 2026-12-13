@@ -119,12 +119,15 @@ describe("buildReport file names", () => {
     const base = input();
     const withRecordedNames = input({
       workspace: { ...base.workspace, sourceName: "prog.c" },
-      audit: base.audit && { ...base.audit, result: auditResult({ errors: auditResult().errors.map((e) => ({ ...e, file: "target.c" })), heap_sites: auditResult().heap_sites.map((s) => ({ ...s, file: "target.c" })) }) },
+      audit: base.audit && { ...base.audit, result: auditResult({ errors: auditResult().errors.map((e) => ({ ...e, file: "target.c", stack: e.stack.map((f) => (f.is_user_code ? { ...f, file: "target.c" } : f)), aux: [{ text: "Block was alloc'd at", stack: e.stack.map((f) => (f.is_user_code ? { ...f, file: "target.c" } : f)) }] })), heap_sites: auditResult().heap_sites.map((s) => ({ ...s, file: "target.c" })) }) },
       profile: base.profile && { ...base.profile, result: profileResult({ lines: profileResult().lines.map((l) => ({ ...l, file: "target.c" })), functions: profileResult().functions.map((f) => (f.is_user ? { ...f, file: "target.c" } : f)) }) },
     });
     const report = buildReport(withRecordedNames, options(["audit", "profile"]), meta);
     expect(report.audit?.findings.map((f) => f.file)).toEqual(["prog.c", "prog.c"]);
     expect(report.audit?.sites.map((s) => s.file)).toEqual(["prog.c"]);
+    const frames = report.audit?.findings.flatMap((f) => [...f.stack, ...f.aux.flatMap((a) => a.stack)]) ?? [];
+    expect(frames.filter((fr) => fr.is_user_code).map((fr) => fr.file)).toEqual(Array(frames.filter((fr) => fr.is_user_code).length).fill("prog.c"));
+    expect(frames.filter((fr) => !fr.is_user_code).every((fr) => fr.file === "")).toBe(true);
     expect(report.profile?.allLines.map((l) => l.file)).toEqual(["prog.c", "prog.c"]);
     expect(report.profile?.allFunctions.filter((f) => f.isUser).map((f) => f.file)).toEqual(["prog.c", "prog.c"]);
     expect(report.profile?.allFunctions.find((f) => !f.isUser)?.file).toBe("");

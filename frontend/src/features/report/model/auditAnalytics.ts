@@ -61,6 +61,8 @@ export function exitSummary(result: { exit_code: number | null; signal: string |
 
 /** `toBuffer`: the recorded file → editor buffer seam (identity when not given). */
 export function auditSection(result: AuditResponse, toBuffer: FileMapper = (file) => file): AuditSection {
+  const userFrames = (stack: ValgrindFrame[]): ValgrindFrame[] =>
+    stack.map((f) => (f.is_user_code ? { ...f, file: toBuffer(f.file) } : f));
   const byKind = new Map<string, KindCount>();
   const findings = result.errors.map((d): Finding => {
     const entry = byKind.get(d.kind) ?? { kind: d.kind, label: kindLabel(d.kind), records: 0, occurrences: 0 };
@@ -77,8 +79,8 @@ export function auditSection(result: AuditResponse, toBuffer: FileMapper = (file
       function: at?.fn ?? "",
       occurrences: Math.max(1, d.occurrences),
       bytesLeaked: d.bytes_leaked,
-      stack: d.stack,
-      aux: d.aux.map((a) => ({ text: a.text, stack: a.stack })),
+      stack: userFrames(d.stack),
+      aux: d.aux.map((a) => ({ text: a.text, stack: userFrames(a.stack) })),
       isLeak: isLeak(d),
     };
   });
