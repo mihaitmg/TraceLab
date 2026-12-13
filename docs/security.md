@@ -264,8 +264,9 @@ program's `pthread_create` or `fork` would fail. The image runs as uid 10001 for
 reason: GitHub's runner user (and the first desktop users) are uid 1000–1001, and the M15
 arm64 CI leg failed thread tests while the image used 1001. If you run the image under a
 UID that host processes also use, raise `TRACELAB_INFERIOR_MAX_PROCS` or pick another UID.
-Limits applied from the parent are clamped to any lower hard limit already in place. All of them are configurable through the `TRACELAB_INFERIOR_*`,
-`TRACELAB_DEBUGGER_*` and `TRACELAB_VALGRIND_*` settings
+Limits applied from the parent are clamped to any lower hard limit already in place. All
+of them are configurable through `TRACELAB_SESSION_TASK_RESERVE` and the
+`TRACELAB_INFERIOR_*`, `TRACELAB_DEBUGGER_*` and `TRACELAB_VALGRIND_*` settings
 (`backend/src/tracelab/config.py`).
 
 **Output caps.** Program output is collected from a private pty and capped at 1 MiB per
@@ -437,8 +438,8 @@ exit path.
 | Loopback binding | `compose.yaml` | Only `127.0.0.1` is published |
 | Same-origin WebSocket | `api/guards.py` `origin_allowed` | Browsers do not apply CORS to WebSockets. `/ws/trace` closes with 1008 unless `Origin` matches `Host` or is listed in `TRACELAB_ALLOWED_ORIGINS`. This defends against cross-site WebSocket hijacking: a malicious page cannot drive a local TraceLab. Clients that send no `Origin` (scripts) are allowed; this is not authentication |
 | CORS | `api/app.py` | Off unless `TRACELAB_ALLOWED_ORIGINS` is set; then only `GET`/`POST`, `Content-Type`, no credentials |
-| Body size | `BodySizeLimit` middleware | HTTP bodies over 256 KiB are rejected with 413 before being read; chunked bodies without `Content-Length` get 411 |
-| WebSocket message size | uvicorn `--ws-max-size 262144` | 256 KiB per frame |
+| Body size | `BodySizeLimit` middleware | HTTP bodies whose `Content-Length` is over 256 KiB (`TRACELAB_MAX_REQUEST_BYTES`) are rejected with 413 before being read; any `Transfer-Encoding` gets 411, even beside a `Content-Length`; bytes are also counted as they arrive, so a body framed any other way stops with 413 at the limit |
+| WebSocket message size | uvicorn `--ws-max-size 262144`, `api/ws_trace.py` | 256 KiB per message. uvicorn's flag bounds what is buffered (the image fixes it; `make dev` passes `TRACELAB_MAX_REQUEST_BYTES`); the start request is checked against `TRACELAB_MAX_REQUEST_BYTES` again and refused with `InvalidRequest` and close code 1009 |
 | Source and stdin | `contracts/protocol.py` | At most 65,536 characters each; empty source is rejected |
 | Strict models | `WireModel` (`extra="forbid"`) | Unknown fields are rejected, not ignored |
 | Start timeout | `ws_start_timeout_sec` (30 s) | A socket that never sends its start request is closed (1008) |

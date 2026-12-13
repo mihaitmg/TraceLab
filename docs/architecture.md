@@ -154,7 +154,8 @@ sessions, cancels live ones and waits for their worker threads to unwind.
    otherwise the socket is closed with 1008 before it is accepted.
 2. The client has `ws_start_timeout_sec` (30 s) to send one `TraceStartRequest`. A
    timeout, a validation error or empty source is answered with an `ErrorEvent`
-   (`StartTimeout`, `InvalidRequest`, `EmptySourceError`) and close code 1008. A
+   (`StartTimeout`, `InvalidRequest`, `EmptySourceError`) and close code 1008 (1009 for a
+   message over `max_request_bytes`). A
    recording window whose start or stop line lies past the source (lines counted as
    `CSourceIndex` counts them) is refused the same way (`InvalidWindow`), before a slot
    is claimed.

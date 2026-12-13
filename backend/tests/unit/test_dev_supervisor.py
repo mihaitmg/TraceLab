@@ -120,3 +120,9 @@ def test_watch_reports_the_first_server_that_exits(launcher: Launcher) -> None:
 def test_watch_returns_nothing_once_a_stop_is_requested(launcher: Launcher) -> None:
     steady = launcher.start("steady", "sleep 30")
     assert dev.watch([steady], stop_requested=lambda: True) is None
+
+
+def test_the_backend_socket_limit_follows_the_request_limit() -> None:
+    commands = dev._commands("127.0.0.1", 8080, max_message_bytes=4321)
+    backend = next(argv for name, argv, _ in commands if name == "backend")
+    assert backend[backend.index("--ws-max-size") + 1] == "4321"

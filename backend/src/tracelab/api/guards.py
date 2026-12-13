@@ -5,8 +5,9 @@ from __future__ import annotations
 from collections.abc import Sequence
 from urllib.parse import urlsplit
 
+from starlette.exceptions import HTTPException
 from starlette.responses import JSONResponse
-from starlette.types import ASGIApp, Receive, Scope, Send
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 
 def origin_allowed(origin: str | None, host: str | None, allowed: Sequence[str]) -> bool:
@@ -24,24 +25,41 @@ def origin_allowed(origin: str | None, host: str | None, allowed: Sequence[str])
 
 
 class BodySizeLimit:
-    """Reject HTTP bodies over ``max_bytes`` before any of them is read."""
+    """Reject HTTP bodies over ``max_bytes``: unread when the headers already tell, else as
+    soon as the bytes received cross the limit (a server may frame a body in other ways
+    than a length, HTTP/2 for one)."""
 
     def __init__(self, app: ASGIApp, max_bytes: int) -> None:
         self.app = app
         self.max_bytes = max_bytes
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] == "http":
-            headers = dict(scope["headers"])
-            length = headers.get(b"content-length")
-            if length is None and b"chunked" in headers.get(b"transfer-encoding", b""):
-                await JSONResponse({"detail": "Content-Length is required"}, 411)(
-                    scope, receive, send
-                )
-                return
-            if length is not None and (not length.isdigit() or int(length) > self.max_bytes):
-                await JSONResponse({"detail": f"Request body exceeds {self.max_bytes} bytes"}, 413)(
-                    scope, receive, send
-                )
-                return
-        await self.app(scope, receive, send)
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        headers = dict(scope["headers"])
+        if b"transfer-encoding" in headers:  # it overrides any length sent beside it
+            await JSONResponse({"detail": "Content-Length is required"}, 411)(scope, receive, send)
+            return
+        length = headers.get(b"content-length")
+        if length is not None and (not length.isdigit() or int(length) > self.max_bytes):
+            await JSONResponse({"detail": self._too_large}, 413)(scope, receive, send)
+            return
+        await self.app(scope, self._counted(receive), send)
+
+    @property
+    def _too_large(self) -> str:
+        return f"Request body exceeds {self.max_bytes} bytes"
+
+    def _counted(self, receive: Receive) -> Receive:
+        received = 0
+
+        async def counted() -> Message:
+            nonlocal received
+            message = await receive()
+            received += len(message.get("body", b""))
+            if received > self.max_bytes:
+                raise HTTPException(413, self._too_large)
+            return message
+
+        return counted
