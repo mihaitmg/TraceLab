@@ -123,7 +123,7 @@ export function tableCsv(table: CsvTable): string {
   return [line(table.header), ...table.rows.map(line)].map((l) => `${l}\r\n`).join("");
 }
 
-export function renderCsvZip(data: ReportData, date: Date = new Date(data.meta.generatedAt)): Uint8Array {
+export function renderCsvZip(data: ReportData, date: Date = new Date(data.meta.generatedAt)): Uint8Array<ArrayBuffer> {
   const encoder = new TextEncoder();
   return storedZip(csvTables(data).map((t) => ({ name: t.name, data: encoder.encode(tableCsv(t)) })), date);
 }

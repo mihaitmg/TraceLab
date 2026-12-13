@@ -34,7 +34,7 @@ function dosDateTime(date: Date): { time: number; day: number } {
 
 const UTF8_NAMES = 0x0800;
 
-export function storedZip(files: readonly { name: string; data: Uint8Array }[], date: Date = new Date()): Uint8Array {
+export function storedZip(files: readonly { name: string; data: Uint8Array }[], date: Date = new Date()): Uint8Array<ArrayBuffer> {
   const { time, day } = dosDateTime(date);
   const encoder = new TextEncoder();
   const locals: Uint8Array[] = [];
