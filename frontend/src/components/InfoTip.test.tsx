@@ -1,0 +1,81 @@
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { InfoTip } from "./InfoTip";
+import { placeNote } from "./placeNote";
+
+function setup() {
+  render(
+    <div>
+      <InfoTip label="About option">Explains the option.</InfoTip>
+      <button type="button">elsewhere</button>
+    </div>,
+  );
+  const button = screen.getByRole("button", { name: "About option" });
+  const note = () => document.getElementById(button.getAttribute("aria-describedby")!)!;
+  return { button, note };
+}
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe("InfoTip", () => {
+  it("describes its button with a hidden note until opened", () => {
+    const { button, note } = setup();
+    expect(button).toHaveAttribute("aria-expanded", "false");
+    expect(note()).toHaveAttribute("role", "tooltip");
+    expect(note()).not.toBeVisible();
+    expect(note()).toHaveTextContent("Explains the option.");
+  });
+
+  it("opens on hover and closes shortly after the pointer leaves", () => {
+    vi.useFakeTimers();
+    const { button, note } = setup();
+    fireEvent.mouseEnter(button);
+    expect(note()).toBeVisible();
+    fireEvent.mouseLeave(button);
+    fireEvent.mouseEnter(note());
+    act(() => {
+      vi.advanceTimersByTime(500);
+    });
+    expect(note()).toBeVisible();
+    fireEvent.mouseLeave(note());
+    act(() => {
+      vi.advanceTimersByTime(500);
+    });
+    expect(button).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("opens on keyboard focus and closes on blur", () => {
+    const { button, note } = setup();
+    fireEvent.focus(button);
+    expect(note()).toBeVisible();
+    fireEvent.blur(button);
+    expect(note()).not.toBeVisible();
+  });
+
+  it("toggles on click and closes on Escape or an outside press, not a press inside the note", () => {
+    const { button, note } = setup();
+    fireEvent.click(button);
+    expect(button).toHaveAttribute("aria-expanded", "true");
+    fireEvent.click(button);
+    expect(button).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(button);
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(button).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(button);
+    fireEvent.mouseDown(note());
+    expect(button).toHaveAttribute("aria-expanded", "true");
+    fireEvent.mouseDown(screen.getByRole("button", { name: "elsewhere" }));
+    expect(button).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("places the note inside the viewport", () => {
+    const viewport = { width: 400, height: 300 };
+    const note = { width: 200, height: 100 };
+    const rect = (left: number, top: number) => ({ left, top, right: left + 14, bottom: top + 14, width: 14, height: 14 }) as DOMRect;
+    expect(placeNote(rect(100, 20), note, viewport)).toEqual({ top: 40, left: 8 });
+    expect(placeNote(rect(390, 20), note, viewport)).toEqual({ top: 40, left: 192 });
+    expect(placeNote(rect(150, 250), note, viewport)).toEqual({ top: 144, left: 57 });
+  });
+});

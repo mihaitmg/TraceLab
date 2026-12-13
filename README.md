@@ -127,7 +127,10 @@ one that calls it `AVLNode`.
   jumping to the editor. *Simulate cache* adds L1 and last-level miss counts from a cache
   of fixed geometry (32 KiB 8-way L1s, 8 MiB 16-way LL, 64 B lines), always labelled
   *simulated*: it is not your CPU's cache, so row-major and column-major traversals of a
-  matrix compare the same everywhere.
+  matrix compare the same everywhere. *Resolve symbols before `main`* (on by default)
+  runs the program with `LD_BIND_NOW=1`, so the dynamic loader's lazy binding
+  (`_dl_runtime_resolve`, `_dl_fixup`) stays out of a small program's profile; turn it
+  off to study PLT/GOT lazy binding.
 - **Hardened by default.** Programs run in a non-root, read-only container with no
   capabilities, a custom seccomp profile, `prlimit` resource caps, and a bounded
   session registry. See [docs/security.md](docs/security.md).
@@ -310,13 +313,23 @@ date.
      verdict, leak categories, the heap balance, the allocation sites table and
      diagnostics grouped by kind, each with its stack and its auxiliary stacks. Clicking
      a frame or a site jumps to that line in the editor.
-   - *CPU & cache*: runs Valgrind Callgrind on the current source and stdin. It shows the
-     instructions executed (and your code's share), the hot function, a *Functions* and
-     a *Hot lines* table sortable by any column, and, with *Simulate cache* checked, the
-     simulated L1 and LL miss rates with the geometry the backend simulated. A run stopped
-     by the timeout keeps the costs counted so far and is marked *partial*. Clicking a
-     function or a line jumps to it; the editor's *CPU* heat draws the same per-line
-     costs until the source changes.
+   - *CPU & cache*: runs Valgrind Callgrind on the current source and stdin. Two run
+     options apply to the next run: *Simulate cache* and *Resolve symbols before `main`*
+     (`LD_BIND_NOW=1`, on by default); changing them does not mark the current profile
+     outdated. The report shows the instructions executed (and your code's share), the
+     hot function, a bar of where the cost went (the top user functions, the rest of
+     your code, library code; click a function to jump to it), and, with *Simulate
+     cache*, the simulated L1 and LL miss rates, the reference mix (`Ir` / `Dr` / `Dw`)
+     and L1 / LL hit-vs-miss bars, with the geometry the backend simulated. A filter
+     bar sets the *Scope* (*Your code* by default, or *All* with library code; the
+     start-up frames above `main` stay at the bottom, dimmed), a *Min share* (0.5% by
+     default; *Show all* resets it) and the *active metric* (*Instructions*, or on a
+     cache run *Data accesses*, *L1 misses*, *LL misses*), which drives the bars, the
+     default sort of both tables and the editor's *CPU* heat. The *Functions* table adds
+     *Ir / call*; the *Hot lines* table shows each line's code as it was when profiled.
+     Every option has an ⓘ note explaining it. A run stopped by the timeout keeps the
+     costs counted so far and is marked *partial*. Clicking a function or a line jumps
+     to it; the editor's *CPU* heat draws the per-line costs until the source changes.
 
 ## Real-time memory hazard diagnostics
 
@@ -519,7 +532,7 @@ Docker and `make` variables: `TRACELAB_PORT` (host port, default `8080`),
   describe the simulated cache, not your CPU.
 - On arm64 (Apple silicon, Graviton), Valgrind mistakes plain branches for calls
   (upstream bug 529455), so the *CPU & cache* tab shows self instruction counts and
-  totals only; call counts and inclusive costs are hidden. An endless `for (;;)` loop
+  totals only; call counts, *Ir / call* and inclusive costs are hidden. An endless `for (;;)` loop
   makes Callgrind run out of memory there instead of reaching the time limit, and the
   tab says so.
 - C types are not part of the recording, so the bit inspector's width is your choice.

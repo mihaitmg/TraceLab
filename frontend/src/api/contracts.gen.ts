@@ -382,6 +382,7 @@ export interface ProfileRequest {
   code: string;
   stdin?: string | null;
   simulate_cache?: boolean;
+  bind_now?: boolean;
 }
 export interface ProfileResponse {
   status: "completed" | "compile_error" | "timeout" | "error";
@@ -394,6 +395,7 @@ export interface ProfileResponse {
   log: string;
   complete: boolean;
   call_graph_reliable: boolean;
+  bind_now: boolean;
   cache: CacheGeometry | null;
   totals: ProfileCosts;
   user_self: ProfileCosts;

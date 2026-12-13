@@ -11,6 +11,7 @@ from __future__ import annotations
 import re
 import signal
 import subprocess
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -87,16 +88,24 @@ def run_valgrind(
     *,
     timeout: float,
     grace: float = 0.5,
+    env: Mapping[str, str] | None = None,
 ) -> ValgrindRun:
     """Run ``argv`` in a new process group, stop it after ``timeout`` seconds, reap it.
 
     ``grace`` is how long the group gets between SIGTERM and SIGKILL on timeout (a tool
-    that dumps its results on SIGTERM needs time to write them).
+    that dumps its results on SIGTERM needs time to write them). ``env`` replaces the
+    inherited environment when given.
     """
     stdin_target = stdin or Path("/dev/null")
     with stdin_target.open("rb") as fin, stdout.open("wb") as fout, stderr.open("wb") as ferr:
         proc = subprocess.Popen(
-            argv, cwd=workdir, stdin=fin, stdout=fout, stderr=ferr, start_new_session=True
+            argv,
+            cwd=workdir,
+            stdin=fin,
+            stdout=fout,
+            stderr=ferr,
+            env=env,
+            start_new_session=True,
         )
     timed_out = False
     try:

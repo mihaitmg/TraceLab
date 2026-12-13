@@ -851,7 +851,7 @@ MI commands, not wall time.
 
 ### 3.13 Valgrind Callgrind profiler
 
-`run_callgrind(code, stdin, simulate_cache, settings)` (`valgrind/profile_runner.py`)
+`run_callgrind(code, stdin, simulate_cache, settings, bind_now)` (`valgrind/profile_runner.py`)
 mirrors the Memcheck audit: a private `profile-XXXX` workspace, `compile_c()` without the
 journal shim, then one Valgrind process exec'd through the same `prlimit` prefix, in its
 own process group, with stdin from a file or `/dev/null`:
@@ -866,12 +866,21 @@ valgrind --tool=callgrind --toggle-collect=main --separate-recs=2 --dump-instr=n
 - **Scope.** `--toggle-collect=main` counts only while `main` is on the stack, so the
   dynamic loader's ~100 k start-up instructions do not drown a small program; libc called
   from `main` is counted, constructors and `atexit` handlers are not.
+- **Symbol binding.** `bind_now` (request field, default `true`, echoed in the
+  response) runs Valgrind with `LD_BIND_NOW=1` in its environment (`callgrind_env`;
+  `run_valgrind` takes an optional `env`). The loader then resolves every library symbol
+  before `main`, so the first `malloc` or `printf` call does not run
+  `_dl_runtime_resolve` / `_dl_fixup` / symbol lookup inside the collected range (678 `Ir`
+  on the recursion fixture, more than half of `main`'s inclusive cost on a small
+  `malloc`/`printf` program). `bind_now: false` removes `LD_BIND_NOW` from the
+  environment, even when the server itself was started with it, to show lazy
+  binding through the PLT/GOT.
 - **Cache.** The geometry is a code constant, never a setting or the host's: 32 KiB
   8-way I1 and D1, an 8 MiB 16-way LL, 64 B lines. The response reports the geometry
   Callgrind echoed in its `desc:` headers (`valgrind/profile.parse_cache_geometry`), or
   the constant when a cut-off file lost them; `cache: null` means an `Ir`-only run, so
   zeros never pass for "no misses". `Ir` totals are identical with and without the
-  simulation, which costs about 3.5× the run time.
+  simulation, which costs about 3× the run time on a memory-heavy program.
 - **Timeout.** `profile_timeout_sec` (15 s, `TRACELAB_PROFILE_TIMEOUT_SEC`). On timeout the
   group gets SIGTERM and 2 s of grace before SIGKILL: Callgrind writes a whole profile on
   SIGTERM, so `status: "timeout"` carries the costs up to the cut-off. A program that
@@ -899,7 +908,8 @@ valgrind --tool=callgrind --toggle-collect=main --separate-recs=2 --dump-instr=n
     line's self cost, so it can over-count; it is capped at its function's inclusive
     cost;
   - every inclusive cost is clamped to the program totals, so no percentage exceeds
-    100 %. The editor heat uses self `Ir`, which sums exactly to the user code's share.
+    100 %. The editor heat uses each line's self cost in the active metric (`Ir` by
+    default), which sums exactly to the user code's share.
   - Functions are keyed by name and user-or-library; under the compile flags
     (`-O0 -fno-inline`) no user function has code inlined from another file, which
     could otherwise split its row. The table keeps every user function plus the
@@ -1031,7 +1041,7 @@ Testing Library. Monaco and Cytoscape are split into their own chunks.
 | `features/graph/` | `graphModel.ts`, `topology.ts`, `layouts.ts`, `packing.ts`, `layoutPlan.ts`, `nodeSvg.ts`, `fieldRows.ts`, `cyStyles.ts`, `cyRenderer.ts`, `useGraphCanvas.ts`, toolbar, legend, pointer badges, node inspector |
 | `features/safety/` | `memorySafety.ts`, `MemoryWarningBanner` |
 | `features/audit/` | `auditModel.ts`, `AuditPanel`, `DiagnosticCard`, `StackTrace` (main and auxiliary stacks), `HeapSitesTable`, `tones.ts` |
-| `features/profile/` | `profileModel.ts`, `ProfilePanel`, `ProfileSummary`, `FunctionsTable`, `HotLinesTable`, `costCells` (sortable headers, share bars), `useSort.ts`, `CacheGeometryNote` |
+| `features/profile/` | `profileModel.ts` (rows, sorting, summary, CPU heat in the active metric), `profileMetrics.ts` (metrics, start-up frames, scope counts, min-share filter, cost breakdown, simulated access mix), `ProfilePanel` (run options), `ProfileControls` (scope, min share, active metric), `ProfileSummary`, `CostDistribution` (breakdown and access bars, CSS only), `FunctionsTable`, `HotLinesTable`, `costCells` (sortable headers, share bars, dashes, hidden-row count), `profileHelp` (ⓘ copy), `useSort.ts`, `CacheGeometryNote` |
 | `features/visualizer/`, `features/shell/`, `features/io/` | Tabbed visualizer panel (`suggestTab`), splitter, preset picker, status pill, failure banner, stdin and program output drawer |
 | `components/` | `Dropdown` (dark listbox), `ErrorBoundary`, `IconButton`, `OutputDrawer` (collapsible raw text), `useDismiss` / `useEscapeKey` |
 | `presets/` | Bundled C programs, each traced to completion by the backend before shipping, led by the showcase; `defaultPresetId()`; `recordings.test.ts` checks the static demo's recording of each |
@@ -1133,8 +1143,15 @@ flowchart LR
   (`onDemandStore.ts`): one request at a time; a newer run or a cancel aborts the
   in-flight request and its late reply is ignored. The last result is kept together
   with the source it was produced from (the profile also remembers whether it simulated
-  the cache, which is not part of staleness), so `isStale` can tell when the editor has
-  moved on.
+  the cache and ran with `LD_BIND_NOW`, which are not part of staleness), so `isStale`
+  can tell when the editor has moved on.
+- **`profileViewStore`**: the *CPU & cache* tab's run options for the next profile
+  (`simulateCache`, `bindNow`) and report view (`scope`, `minShare`, `metric`). The active
+  metric is shared with `useHeatSources`, so the editor's *CPU* heat ranks lines by the
+  same cost as the tables; it resets to `Ir` when a profile without a simulated cache
+  arrives (`effectiveMetric` also falls back for any reader). Start-up frames
+  (`isStartupFrame`) are recognised by shape, not by name: library code with no self
+  `Ir` whose inclusive cost is the whole profile, plus Valgrind's `(below main)` label.
 - **`editorStore`**: reveal-and-flash requests for the editor from other panels; each
   carries a fresh nonce, so jumping to the same line twice flashes it twice. The editor
   also publishes its caret location here, for run to cursor and `F9`. It also holds the
@@ -1723,7 +1740,7 @@ visualizers, the inspector, Export and Import are unchanged. All demo copy lives
 | API | FastAPI `TestClient`, fake engines and auditors, plus real-toolchain API tests | Protocol, close codes, origin policy, body limits, registry, schema export, window validation before a slot is claimed and cancellation during a fast-forward |
 | Frontend | Vitest, jsdom, Testing Library | Every pure model, including the C IntelliSense engine over inline C sources; Monaco adapters against a real jsdom editor; stores with fake sockets and timers; components, with demo-mode variants in `*.demo.test.tsx` files that mock `lib/demoMode`; fixtures recorded from real preset traces, Memcheck audits and Callgrind profiles (`src/test/fixtures/*.json`, `make audit-fixtures`, `make profile-fixtures`); the committed demo recordings (strict parse, freshness against each preset, size budget) |
 | Contracts | `make contracts-check` | Generated TypeScript matches the Pydantic models |
-| Container | `make docker-test`, `make docker-smoke` | Integration tests under the runtime sandbox flags; a booted stack checked for UI assets, a full AVL trace, deterministic addresses, a live leak with its exit report, a `strdup` block tracked through the prebuilt journal shim, a recording window with its leak and tail exit report, a fast-forward over 200,000 journaled events, the GDB extension (handshake, read-only to the service user, embedded auto-load scripts never run), an audit with aux stacks and heap sites, Callgrind profiles (recursion costs, the simulated geometry, row-major against column-major misses, no sandbox path), hardening and leftover processes |
+| Container | `make docker-test`, `make docker-smoke` | Integration tests under the runtime sandbox flags; a booted stack checked for UI assets, a full AVL trace, deterministic addresses, a live leak with its exit report, a `strdup` block tracked through the prebuilt journal shim, a recording window with its leak and tail exit report, a fast-forward over 200,000 journaled events, the GDB extension (handshake, read-only to the service user, embedded auto-load scripts never run), an audit with aux stacks and heap sites, Callgrind profiles (recursion costs, the simulated geometry, row-major against column-major misses, no lazy-binding rows with `bind_now`, no sandbox path), hardening and leftover processes |
 
 CI ([`.github/workflows/ci.yml`](../.github/workflows/ci.yml)) runs on every push to
 `main` and on pull requests. The backend, frontend and Docker jobs start in parallel; the

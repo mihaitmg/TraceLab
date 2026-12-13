@@ -20,15 +20,18 @@ export interface HeatModeToggleProps {
   unavailableReason: Readonly<Record<OptionalHeat, string>>;
   /** The CPU heat comes from a partial profile. */
   cpuPartial: boolean;
+  /** What the CPU heat measures (the profile's active metric); the default says `Ir`. */
+  cpuTitle?: string;
 }
 
-export function HeatModeToggle({ available, unavailableReason, cpuPartial }: HeatModeToggleProps) {
+export function HeatModeToggle({ available, unavailableReason, cpuPartial, cpuTitle }: HeatModeToggleProps) {
   const stored = useEditorRequests((s) => s.heatMode);
   const shown: HeatMode = stored === "execution" || available[stored] ? stored : "execution";
   return (
     <div role="radiogroup" aria-label="Heat" className="flex items-center gap-0.5 rounded-md border border-slate-800 bg-slate-900/90 p-0.5 font-mono text-[10px] shadow-md backdrop-blur">
       <span className="px-1 text-slate-500">Heat</span>
-      {MODES.map(({ mode, label, title }) => {
+      {MODES.map(({ mode, label, title: modeTitle }) => {
+        const title = mode === "cpu" && cpuTitle ? cpuTitle : modeTitle;
         const disabled = mode !== "execution" && !available[mode];
         const partial = mode === "cpu" && cpuPartial && !disabled;
         return (

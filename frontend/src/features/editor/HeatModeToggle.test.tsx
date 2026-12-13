@@ -53,6 +53,11 @@ describe("HeatModeToggle", () => {
     expect(cpu.getAttribute("title")).toMatch(/partial profile/);
   });
 
+  it("titles the CPU heat by the profile's active metric", () => {
+    render(<HeatModeToggle {...props(false, true)} cpuTitle="Simulated L1 misses Callgrind counted on each line" />);
+    expect(screen.getByRole("radio", { name: "CPU" })).toHaveAttribute("title", "Simulated L1 misses Callgrind counted on each line");
+  });
+
   it("shows Steps while the stored source is unavailable", () => {
     act(() => {
       editorStore.getState().setHeatAvailable("cpu", true);

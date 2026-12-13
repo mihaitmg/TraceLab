@@ -1,5 +1,6 @@
 {
   "cache": {
+    "bind_now": true,
     "cache": {
       "levels": [
         {
@@ -33,43 +34,43 @@
         "calls": 1,
         "file": "target.c",
         "inclusive_cost": {
-          "d1mr": 4456530,
-          "d1mw": 33,
-          "dlmr": 4456530,
-          "dlmw": 32,
-          "dr": 33563206,
-          "dw": 16785789,
-          "i1mr": 154,
-          "ilmr": 154,
-          "ir": 117471423
+          "d1mr": 4456481,
+          "d1mw": 24,
+          "dlmr": 4456481,
+          "dlmw": 24,
+          "dr": 33562961,
+          "dw": 16785656,
+          "i1mr": 141,
+          "ilmr": 141,
+          "ir": 117470745
         },
         "is_user": true,
         "name": "main",
         "self_cost": {
-          "d1mr": 3,
-          "d1mw": 1,
-          "dlmr": 3,
+          "d1mr": 1,
+          "d1mw": 0,
+          "dlmr": 1,
           "dlmw": 0,
-          "dr": 7,
-          "dw": 8,
+          "dr": 5,
+          "dw": 6,
           "i1mr": 2,
           "ilmr": 2,
-          "ir": 22
+          "ir": 18
         }
       },
       {
         "calls": 2,
         "file": "",
         "inclusive_cost": {
-          "d1mr": 4456530,
-          "d1mw": 33,
-          "dlmr": 4456530,
-          "dlmw": 32,
-          "dr": 33563206,
-          "dw": 16785789,
-          "i1mr": 154,
-          "ilmr": 154,
-          "ir": 117471423
+          "d1mr": 4456481,
+          "d1mw": 24,
+          "dlmr": 4456481,
+          "dlmw": 24,
+          "dr": 33562961,
+          "dw": 16785656,
+          "i1mr": 141,
+          "ilmr": 141,
+          "ir": 117470745
         },
         "is_user": false,
         "name": "(below main)",
@@ -89,15 +90,15 @@
         "calls": 1,
         "file": "",
         "inclusive_cost": {
-          "d1mr": 4456530,
-          "d1mw": 33,
-          "dlmr": 4456530,
-          "dlmw": 32,
-          "dr": 33563206,
-          "dw": 16785789,
-          "i1mr": 154,
-          "ilmr": 154,
-          "ir": 117471423
+          "d1mr": 4456481,
+          "d1mw": 24,
+          "dlmr": 4456481,
+          "dlmw": 24,
+          "dr": 33562961,
+          "dw": 16785656,
+          "i1mr": 141,
+          "ilmr": 141,
+          "ir": 117470745
         },
         "is_user": false,
         "name": "__libc_start_main@@GLIBC_2.34",
@@ -173,10 +174,10 @@
         "calls": 1,
         "file": "",
         "inclusive_cost": {
-          "d1mr": 29,
-          "d1mw": 8,
-          "dlmr": 29,
-          "dlmw": 8,
+          "d1mr": 32,
+          "d1mw": 24,
+          "dlmr": 32,
+          "dlmw": 24,
           "dr": 324,
           "dw": 236,
           "i1mr": 136,
@@ -186,10 +187,10 @@
         "is_user": false,
         "name": "printf",
         "self_cost": {
-          "d1mr": 2,
-          "d1mw": 0,
-          "dlmr": 2,
-          "dlmw": 0,
+          "d1mr": 3,
+          "d1mw": 3,
+          "dlmr": 3,
+          "dlmw": 3,
           "dr": 7,
           "dw": 12,
           "i1mr": 4,
@@ -201,10 +202,10 @@
         "calls": 1,
         "file": "",
         "inclusive_cost": {
-          "d1mr": 27,
-          "d1mw": 8,
-          "dlmr": 27,
-          "dlmw": 8,
+          "d1mr": 29,
+          "d1mw": 21,
+          "dlmr": 29,
+          "dlmw": 21,
           "dr": 317,
           "dw": 224,
           "i1mr": 132,
@@ -215,9 +216,9 @@
         "name": "__vfprintf_internal",
         "self_cost": {
           "d1mr": 2,
-          "d1mw": 0,
+          "d1mw": 2,
           "dlmr": 2,
-          "dlmw": 0,
+          "dlmw": 2,
           "dr": 12,
           "dw": 10,
           "i1mr": 6,
@@ -230,9 +231,9 @@
         "file": "",
         "inclusive_cost": {
           "d1mr": 10,
-          "d1mw": 4,
+          "d1mw": 6,
           "dlmr": 10,
-          "dlmw": 4,
+          "dlmw": 6,
           "dr": 143,
           "dw": 103,
           "i1mr": 41,
@@ -243,9 +244,9 @@
         "name": "__printf_buffer",
         "self_cost": {
           "d1mr": 6,
-          "d1mw": 3,
+          "d1mw": 5,
           "dlmr": 6,
-          "dlmw": 3,
+          "dlmw": 5,
           "dr": 74,
           "dw": 67,
           "i1mr": 29,
@@ -257,10 +258,10 @@
         "calls": 1,
         "file": "",
         "inclusive_cost": {
-          "d1mr": 15,
-          "d1mw": 3,
-          "dlmr": 15,
-          "dlmw": 3,
+          "d1mr": 17,
+          "d1mw": 12,
+          "dlmr": 17,
+          "dlmw": 12,
           "dr": 158,
           "dw": 102,
           "i1mr": 82,
@@ -285,10 +286,10 @@
         "calls": 1,
         "file": "",
         "inclusive_cost": {
-          "d1mr": 15,
-          "d1mw": 3,
-          "dlmr": 15,
-          "dlmw": 3,
+          "d1mr": 17,
+          "d1mw": 12,
+          "dlmr": 17,
+          "dlmw": 12,
           "dr": 150,
           "dw": 99,
           "i1mr": 80,
@@ -299,9 +300,9 @@
         "name": "__printf_buffer_flush_to_file",
         "self_cost": {
           "d1mr": 1,
-          "d1mw": 0,
+          "d1mw": 1,
           "dlmr": 1,
-          "dlmw": 0,
+          "dlmw": 1,
           "dr": 9,
           "dw": 5,
           "i1mr": 4,
@@ -313,38 +314,10 @@
         "calls": 1,
         "file": "",
         "inclusive_cost": {
-          "d1mr": 50,
-          "d1mw": 24,
-          "dlmr": 50,
-          "dlmw": 24,
-          "dr": 243,
-          "dw": 131,
-          "i1mr": 13,
-          "ilmr": 13,
-          "ir": 674
-        },
-        "is_user": false,
-        "name": "_dl_runtime_resolve_xsave",
-        "self_cost": {
-          "d1mr": 1,
-          "d1mw": 13,
-          "dlmr": 1,
-          "dlmw": 13,
-          "dr": 47,
-          "dw": 51,
-          "i1mr": 4,
-          "ilmr": 4,
-          "ir": 41
-        }
-      },
-      {
-        "calls": 1,
-        "file": "",
-        "inclusive_cost": {
-          "d1mr": 14,
-          "d1mw": 3,
-          "dlmr": 14,
-          "dlmw": 3,
+          "d1mr": 16,
+          "d1mw": 11,
+          "dlmr": 16,
+          "dlmw": 11,
           "dr": 136,
           "dw": 91,
           "i1mr": 76,
@@ -355,9 +328,9 @@
         "name": "_IO_file_xsputn@@GLIBC_2.2.5",
         "self_cost": {
           "d1mr": 0,
-          "d1mw": 0,
+          "d1mw": 1,
           "dlmr": 0,
-          "dlmw": 0,
+          "dlmw": 1,
           "dr": 14,
           "dw": 8,
           "i1mr": 7,
@@ -369,66 +342,10 @@
         "calls": 1,
         "file": "",
         "inclusive_cost": {
-          "d1mr": 49,
-          "d1mw": 11,
-          "dlmr": 49,
-          "dlmw": 11,
-          "dr": 196,
-          "dw": 80,
-          "i1mr": 9,
-          "ilmr": 9,
-          "ir": 633
-        },
-        "is_user": false,
-        "name": "_dl_fixup",
-        "self_cost": {
           "d1mr": 16,
-          "d1mw": 1,
-          "dlmr": 16,
-          "dlmw": 1,
-          "dr": 37,
-          "dw": 12,
-          "i1mr": 9,
-          "ilmr": 9,
-          "ir": 104
-        }
-      },
-      {
-        "calls": 1,
-        "file": "",
-        "inclusive_cost": {
-          "d1mr": 33,
           "d1mw": 10,
-          "dlmr": 33,
+          "dlmr": 16,
           "dlmw": 10,
-          "dr": 159,
-          "dw": 68,
-          "i1mr": 0,
-          "ilmr": 0,
-          "ir": 529
-        },
-        "is_user": false,
-        "name": "_dl_lookup_symbol_x",
-        "self_cost": {
-          "d1mr": 3,
-          "d1mw": 6,
-          "dlmr": 3,
-          "dlmw": 6,
-          "dr": 34,
-          "dw": 22,
-          "i1mr": 0,
-          "ilmr": 0,
-          "ir": 130
-        }
-      },
-      {
-        "calls": 1,
-        "file": "",
-        "inclusive_cost": {
-          "d1mr": 14,
-          "d1mw": 3,
-          "dlmr": 14,
-          "dlmw": 3,
           "dr": 108,
           "dw": 71,
           "i1mr": 63,
@@ -439,9 +356,9 @@
         "name": "_IO_file_overflow@@GLIBC_2.2.5",
         "self_cost": {
           "d1mr": 0,
-          "d1mw": 0,
+          "d1mw": 1,
           "dlmr": 0,
-          "dlmw": 0,
+          "dlmw": 1,
           "dr": 11,
           "dw": 12,
           "i1mr": 5,
@@ -453,10 +370,10 @@
         "calls": 1,
         "file": "",
         "inclusive_cost": {
-          "d1mr": 14,
-          "d1mw": 3,
-          "dlmr": 14,
-          "dlmw": 3,
+          "d1mr": 16,
+          "d1mw": 9,
+          "dlmr": 16,
+          "dlmw": 9,
           "dr": 96,
           "dw": 59,
           "i1mr": 57,
@@ -481,10 +398,10 @@
         "calls": 1,
         "file": "",
         "inclusive_cost": {
-          "d1mr": 13,
-          "d1mw": 3,
-          "dlmr": 13,
-          "dlmw": 3,
+          "d1mr": 15,
+          "d1mw": 9,
+          "dlmr": 15,
+          "dlmw": 9,
           "dr": 90,
           "dw": 56,
           "i1mr": 54,
@@ -494,10 +411,10 @@
         "is_user": false,
         "name": "_IO_file_doallocate",
         "self_cost": {
-          "d1mr": 2,
-          "d1mw": 1,
-          "dlmr": 2,
-          "dlmw": 1,
+          "d1mr": 3,
+          "d1mw": 2,
+          "dlmr": 3,
+          "dlmw": 2,
           "dr": 13,
           "dw": 7,
           "i1mr": 4,
@@ -506,41 +423,13 @@
         }
       },
       {
-        "calls": 130,
-        "file": "",
-        "inclusive_cost": {
-          "d1mr": 30,
-          "d1mw": 4,
-          "dlmr": 30,
-          "dlmw": 4,
-          "dr": 125,
-          "dw": 46,
-          "i1mr": 0,
-          "ilmr": 0,
-          "ir": 399
-        },
-        "is_user": false,
-        "name": "do_lookup_x",
-        "self_cost": {
-          "d1mr": 24,
-          "d1mw": 3,
-          "dlmr": 24,
-          "dlmw": 3,
-          "dr": 89,
-          "dw": 38,
-          "i1mr": 0,
-          "ilmr": 0,
-          "ir": 284
-        }
-      },
-      {
         "calls": 1,
         "file": "",
         "inclusive_cost": {
-          "d1mr": 11,
-          "d1mw": 2,
-          "dlmr": 11,
-          "dlmw": 2,
+          "d1mr": 12,
+          "d1mw": 7,
+          "dlmr": 12,
+          "dlmw": 7,
           "dr": 71,
           "dw": 45,
           "i1mr": 46,
@@ -565,10 +454,10 @@
         "calls": 1,
         "file": "",
         "inclusive_cost": {
-          "d1mr": 10,
-          "d1mw": 2,
-          "dlmr": 10,
-          "dlmw": 2,
+          "d1mr": 11,
+          "d1mw": 7,
+          "dlmr": 11,
+          "dlmw": 7,
           "dr": 70,
           "dw": 45,
           "i1mr": 43,
@@ -579,9 +468,9 @@
         "name": "__libc_malloc2",
         "self_cost": {
           "d1mr": 1,
-          "d1mw": 0,
+          "d1mw": 1,
           "dlmr": 1,
-          "dlmw": 0,
+          "dlmw": 1,
           "dr": 5,
           "dw": 3,
           "i1mr": 3,
@@ -593,10 +482,10 @@
         "calls": 1,
         "file": "",
         "inclusive_cost": {
-          "d1mr": 9,
-          "d1mw": 2,
-          "dlmr": 9,
-          "dlmw": 2,
+          "d1mr": 10,
+          "d1mw": 6,
+          "dlmr": 10,
+          "dlmw": 6,
           "dr": 65,
           "dw": 42,
           "i1mr": 40,
@@ -607,9 +496,9 @@
         "name": "_int_malloc",
         "self_cost": {
           "d1mr": 3,
-          "d1mw": 0,
+          "d1mw": 2,
           "dlmr": 3,
-          "dlmw": 0,
+          "dlmw": 2,
           "dr": 13,
           "dw": 7,
           "i1mr": 12,
@@ -649,10 +538,10 @@
         "calls": 1,
         "file": "",
         "inclusive_cost": {
-          "d1mr": 6,
-          "d1mw": 2,
-          "dlmr": 6,
-          "dlmw": 2,
+          "d1mr": 7,
+          "d1mw": 4,
+          "dlmr": 7,
+          "dlmw": 4,
           "dr": 52,
           "dw": 35,
           "i1mr": 28,
@@ -662,10 +551,10 @@
         "is_user": false,
         "name": "sysmalloc",
         "self_cost": {
-          "d1mr": 2,
-          "d1mw": 2,
-          "dlmr": 2,
-          "dlmw": 2,
+          "d1mr": 3,
+          "d1mw": 3,
+          "dlmr": 3,
+          "dlmw": 3,
           "dr": 28,
           "dw": 23,
           "i1mr": 22,
@@ -674,41 +563,13 @@
         }
       },
       {
-        "calls": 122,
-        "file": "",
-        "inclusive_cost": {
-          "d1mr": 6,
-          "d1mw": 1,
-          "dlmr": 6,
-          "dlmw": 1,
-          "dr": 36,
-          "dw": 8,
-          "i1mr": 0,
-          "ilmr": 0,
-          "ir": 115
-        },
-        "is_user": false,
-        "name": "check_match",
-        "self_cost": {
-          "d1mr": 4,
-          "d1mw": 1,
-          "dlmr": 4,
-          "dlmw": 1,
-          "dr": 22,
-          "dw": 8,
-          "i1mr": 0,
-          "ilmr": 0,
-          "ir": 65
-        }
-      },
-      {
         "calls": 2,
         "file": "",
         "inclusive_cost": {
           "d1mr": 4,
-          "d1mw": 0,
+          "d1mw": 1,
           "dlmr": 4,
-          "dlmw": 0,
+          "dlmw": 1,
           "dr": 24,
           "dw": 12,
           "i1mr": 6,
@@ -719,9 +580,9 @@
         "name": "__glibc_morecore",
         "self_cost": {
           "d1mr": 1,
-          "d1mw": 0,
+          "d1mw": 1,
           "dlmr": 1,
-          "dlmw": 0,
+          "dlmw": 1,
           "dr": 6,
           "dw": 4,
           "i1mr": 1,
@@ -895,34 +756,6 @@
           "i1mr": 3,
           "ilmr": 3,
           "ir": 54
-        }
-      },
-      {
-        "calls": 175,
-        "file": "",
-        "inclusive_cost": {
-          "d1mr": 2,
-          "d1mw": 0,
-          "dlmr": 2,
-          "dlmw": 0,
-          "dr": 14,
-          "dw": 0,
-          "i1mr": 0,
-          "ilmr": 0,
-          "ir": 50
-        },
-        "is_user": false,
-        "name": "strcmp",
-        "self_cost": {
-          "d1mr": 2,
-          "d1mw": 0,
-          "dlmr": 2,
-          "dlmw": 0,
-          "dr": 14,
-          "dw": 0,
-          "i1mr": 0,
-          "ilmr": 0,
-          "ir": 50
         }
       },
       {
@@ -1578,7 +1411,7 @@
         "function": "main",
         "inclusive_cost": {
           "d1mr": 262144,
-          "d1mw": 1,
+          "d1mw": 0,
           "dlmr": 262144,
           "dlmw": 0,
           "dr": 16781316,
@@ -1590,7 +1423,7 @@
         "line": 25,
         "self_cost": {
           "d1mr": 0,
-          "d1mw": 1,
+          "d1mw": 0,
           "dlmr": 0,
           "dlmw": 0,
           "dr": 0,
@@ -1629,31 +1462,31 @@
         }
       },
       {
-        "calls": 2,
+        "calls": 1,
         "file": "target.c",
         "function": "main",
         "inclusive_cost": {
-          "d1mr": 81,
-          "d1mw": 32,
-          "dlmr": 81,
-          "dlmw": 32,
-          "dr": 572,
-          "dw": 370,
-          "i1mr": 149,
-          "ilmr": 149,
-          "ir": 2209
+          "d1mr": 33,
+          "d1mw": 24,
+          "dlmr": 33,
+          "dlmw": 24,
+          "dr": 327,
+          "dw": 237,
+          "i1mr": 136,
+          "ilmr": 136,
+          "ir": 1531
         },
         "line": 27,
         "self_cost": {
-          "d1mr": 2,
+          "d1mr": 1,
           "d1mw": 0,
-          "dlmr": 2,
+          "dlmr": 1,
           "dlmw": 0,
-          "dr": 5,
-          "dw": 3,
+          "dr": 3,
+          "dw": 1,
           "i1mr": 0,
           "ilmr": 0,
-          "ir": 12
+          "ir": 8
         }
       },
       {
@@ -1689,9 +1522,9 @@
         "file": "target.c",
         "function": "main",
         "inclusive_cost": {
-          "d1mr": 1,
+          "d1mr": 0,
           "d1mw": 0,
-          "dlmr": 1,
+          "dlmr": 0,
           "dlmw": 0,
           "dr": 2,
           "dw": 0,
@@ -1701,9 +1534,9 @@
         },
         "line": 29,
         "self_cost": {
-          "d1mr": 1,
+          "d1mr": 0,
           "d1mw": 0,
-          "dlmr": 1,
+          "dlmr": 0,
           "dlmw": 0,
           "dr": 2,
           "dw": 0,
@@ -1713,35 +1546,36 @@
         }
       }
     ],
-    "log": "Events    : Ir Dr Dw I1mr D1mr D1mw ILmr DLmr DLmw\nCollected : 117471423 33563206 16785789 154 4456530 33 154 4456530 32\n\nI   refs:      117,471,423\nI1  misses:            154\nLLi misses:            154\nI1  miss rate:        0.00%\nLLi miss rate:        0.00%\n\nD   refs:       50,348,995  (33,563,206 rd + 16,785,789 wr)\nD1  misses:      4,456,563  ( 4,456,530 rd +         33 wr)\nLLd misses:      4,456,562  ( 4,456,530 rd +         32 wr)\nD1  miss rate:         8.9% (      13.3%   +        0.0%  )\nLLd miss rate:         8.9% (      13.3%   +        0.0%  )\n\nLL refs:         4,456,717  ( 4,456,684 rd +         33 wr)\nLL misses:       4,456,716  ( 4,456,684 rd +         32 wr)\nLL miss rate:          2.7% (       3.0%   +        0.0%  )",
+    "log": "Events    : Ir Dr Dw I1mr D1mr D1mw ILmr DLmr DLmw\nCollected : 117470745 33562961 16785656 141 4456481 24 141 4456481 24\n\nI   refs:      117,470,745\nI1  misses:            141\nLLi misses:            141\nI1  miss rate:        0.00%\nLLi miss rate:        0.00%\n\nD   refs:       50,348,617  (33,562,961 rd + 16,785,656 wr)\nD1  misses:      4,456,505  ( 4,456,481 rd +         24 wr)\nLLd misses:      4,456,505  ( 4,456,481 rd +         24 wr)\nD1  miss rate:         8.9% (      13.3%   +        0.0%  )\nLLd miss rate:         8.9% (      13.3%   +        0.0%  )\n\nLL refs:         4,456,646  ( 4,456,622 rd +         24 wr)\nLL misses:       4,456,646  ( 4,456,622 rd +         24 wr)\nLL miss rate:          2.7% (       3.0%   +        0.0%  )",
     "signal": null,
     "status": "completed",
     "stderr": "",
     "stdout": "0 0\n",
     "totals": {
-      "d1mr": 4456530,
-      "d1mw": 33,
-      "dlmr": 4456530,
-      "dlmw": 32,
-      "dr": 33563206,
-      "dw": 16785789,
-      "i1mr": 154,
-      "ilmr": 154,
-      "ir": 117471423
+      "d1mr": 4456481,
+      "d1mw": 24,
+      "dlmr": 4456481,
+      "dlmw": 24,
+      "dr": 33562961,
+      "dw": 16785656,
+      "i1mr": 141,
+      "ilmr": 141,
+      "ir": 117470745
     },
     "user_self": {
-      "d1mr": 4456451,
-      "d1mw": 1,
-      "dlmr": 4456451,
+      "d1mr": 4456449,
+      "d1mw": 0,
+      "dlmr": 4456449,
       "dlmw": 0,
-      "dr": 33562639,
-      "dw": 16785422,
+      "dr": 33562637,
+      "dw": 16785420,
       "i1mr": 5,
       "ilmr": 5,
-      "ir": 117469226
+      "ir": 117469222
     }
   },
   "compile_error": {
+    "bind_now": true,
     "cache": null,
     "call_graph_reliable": true,
     "compile_error": "target.c: In function \u2018main\u2019:\ntarget.c:1:25: error: \u2018x\u2019 undeclared (first use in this function)\n    1 | int main(void) { return x; }\n      |                         ^\ntarget.c:1:25: note: each undeclared identifier is reported only once for each function it appears in\n",
@@ -1780,6 +1614,7 @@
     }
   },
   "recursion": {
+    "bind_now": true,
     "cache": null,
     "call_graph_reliable": true,
     "compile_error": null,
@@ -1799,7 +1634,7 @@
           "dw": 0,
           "i1mr": 0,
           "ilmr": 0,
-          "ir": 376426
+          "ir": 375748
         },
         "is_user": true,
         "name": "main",
@@ -1812,7 +1647,7 @@
           "dw": 0,
           "i1mr": 0,
           "ilmr": 0,
-          "ir": 27
+          "ir": 23
         }
       },
       {
@@ -1827,7 +1662,7 @@
           "dw": 0,
           "i1mr": 0,
           "ilmr": 0,
-          "ir": 376426
+          "ir": 375748
         },
         "is_user": false,
         "name": "(below main)",
@@ -1855,7 +1690,7 @@
           "dw": 0,
           "i1mr": 0,
           "ilmr": 0,
-          "ir": 376426
+          "ir": 375748
         },
         "is_user": false,
         "name": "__libc_start_main@@GLIBC_2.34",
@@ -2163,90 +1998,6 @@
           "dw": 0,
           "i1mr": 0,
           "ilmr": 0,
-          "ir": 674
-        },
-        "is_user": false,
-        "name": "_dl_runtime_resolve_xsave",
-        "self_cost": {
-          "d1mr": 0,
-          "d1mw": 0,
-          "dlmr": 0,
-          "dlmw": 0,
-          "dr": 0,
-          "dw": 0,
-          "i1mr": 0,
-          "ilmr": 0,
-          "ir": 41
-        }
-      },
-      {
-        "calls": 1,
-        "file": "",
-        "inclusive_cost": {
-          "d1mr": 0,
-          "d1mw": 0,
-          "dlmr": 0,
-          "dlmw": 0,
-          "dr": 0,
-          "dw": 0,
-          "i1mr": 0,
-          "ilmr": 0,
-          "ir": 633
-        },
-        "is_user": false,
-        "name": "_dl_fixup",
-        "self_cost": {
-          "d1mr": 0,
-          "d1mw": 0,
-          "dlmr": 0,
-          "dlmw": 0,
-          "dr": 0,
-          "dw": 0,
-          "i1mr": 0,
-          "ilmr": 0,
-          "ir": 104
-        }
-      },
-      {
-        "calls": 1,
-        "file": "",
-        "inclusive_cost": {
-          "d1mr": 0,
-          "d1mw": 0,
-          "dlmr": 0,
-          "dlmw": 0,
-          "dr": 0,
-          "dw": 0,
-          "i1mr": 0,
-          "ilmr": 0,
-          "ir": 529
-        },
-        "is_user": false,
-        "name": "_dl_lookup_symbol_x",
-        "self_cost": {
-          "d1mr": 0,
-          "d1mw": 0,
-          "dlmr": 0,
-          "dlmw": 0,
-          "dr": 0,
-          "dw": 0,
-          "i1mr": 0,
-          "ilmr": 0,
-          "ir": 130
-        }
-      },
-      {
-        "calls": 1,
-        "file": "",
-        "inclusive_cost": {
-          "d1mr": 0,
-          "d1mw": 0,
-          "dlmr": 0,
-          "dlmw": 0,
-          "dr": 0,
-          "dw": 0,
-          "i1mr": 0,
-          "ilmr": 0,
           "ir": 509
         },
         "is_user": false,
@@ -2317,34 +2068,6 @@
           "i1mr": 0,
           "ilmr": 0,
           "ir": 50
-        }
-      },
-      {
-        "calls": 130,
-        "file": "",
-        "inclusive_cost": {
-          "d1mr": 0,
-          "d1mw": 0,
-          "dlmr": 0,
-          "dlmw": 0,
-          "dr": 0,
-          "dw": 0,
-          "i1mr": 0,
-          "ilmr": 0,
-          "ir": 399
-        },
-        "is_user": false,
-        "name": "do_lookup_x",
-        "self_cost": {
-          "d1mr": 0,
-          "d1mw": 0,
-          "dlmr": 0,
-          "dlmw": 0,
-          "dr": 0,
-          "dw": 0,
-          "i1mr": 0,
-          "ilmr": 0,
-          "ir": 284
         }
       },
       {
@@ -2544,34 +2267,6 @@
         }
       },
       {
-        "calls": 122,
-        "file": "",
-        "inclusive_cost": {
-          "d1mr": 0,
-          "d1mw": 0,
-          "dlmr": 0,
-          "dlmw": 0,
-          "dr": 0,
-          "dw": 0,
-          "i1mr": 0,
-          "ilmr": 0,
-          "ir": 115
-        },
-        "is_user": false,
-        "name": "check_match",
-        "self_cost": {
-          "d1mr": 0,
-          "d1mw": 0,
-          "dlmr": 0,
-          "dlmw": 0,
-          "dr": 0,
-          "dw": 0,
-          "i1mr": 0,
-          "ilmr": 0,
-          "ir": 65
-        }
-      },
-      {
         "calls": 6,
         "file": "",
         "inclusive_cost": {
@@ -2709,34 +2404,6 @@
           "i1mr": 0,
           "ilmr": 0,
           "ir": 51
-        }
-      },
-      {
-        "calls": 175,
-        "file": "",
-        "inclusive_cost": {
-          "d1mr": 0,
-          "d1mw": 0,
-          "dlmr": 0,
-          "dlmw": 0,
-          "dr": 0,
-          "dw": 0,
-          "i1mr": 0,
-          "ilmr": 0,
-          "ir": 50
-        },
-        "is_user": false,
-        "name": "strcmp",
-        "self_cost": {
-          "d1mr": 0,
-          "d1mw": 0,
-          "dlmr": 0,
-          "dlmw": 0,
-          "dr": 0,
-          "dw": 0,
-          "i1mr": 0,
-          "ilmr": 0,
-          "ir": 50
         }
       },
       {
@@ -3499,7 +3166,7 @@
         }
       },
       {
-        "calls": 2,
+        "calls": 1,
         "file": "target.c",
         "function": "main",
         "inclusive_cost": {
@@ -3511,7 +3178,7 @@
           "dw": 0,
           "i1mr": 0,
           "ilmr": 0,
-          "ir": 2679
+          "ir": 2001
         },
         "line": 29,
         "self_cost": {
@@ -3523,7 +3190,7 @@
           "dw": 0,
           "i1mr": 0,
           "ilmr": 0,
-          "ir": 12
+          "ir": 8
         }
       },
       {
@@ -3583,7 +3250,7 @@
         }
       }
     ],
-    "log": "Events    : Ir\nCollected : 376426\n\nI   refs:      376,426",
+    "log": "Events    : Ir\nCollected : 375748\n\nI   refs:      375,748",
     "signal": null,
     "status": "completed",
     "stderr": "",
@@ -3597,7 +3264,7 @@
       "dw": 0,
       "i1mr": 0,
       "ilmr": 0,
-      "ir": 376426
+      "ir": 375748
     },
     "user_self": {
       "d1mr": 0,
@@ -3608,10 +3275,11 @@
       "dw": 0,
       "i1mr": 0,
       "ilmr": 0,
-      "ir": 373759
+      "ir": 373755
     }
   },
   "timeout": {
+    "bind_now": true,
     "cache": null,
     "call_graph_reliable": true,
     "compile_error": null,
@@ -3631,7 +3299,7 @@
           "dw": 0,
           "i1mr": 0,
           "ilmr": 0,
-          "ir": 452909277
+          "ir": 598709019
         },
         "is_user": true,
         "name": "main",
@@ -3659,7 +3327,7 @@
           "dw": 0,
           "i1mr": 0,
           "ilmr": 0,
-          "ir": 452909277
+          "ir": 598709019
         },
         "is_user": false,
         "name": "(below main)",
@@ -3687,7 +3355,7 @@
           "dw": 0,
           "i1mr": 0,
           "ilmr": 0,
-          "ir": 452909277
+          "ir": 598709019
         },
         "is_user": false,
         "name": "__libc_start_main@@GLIBC_2.34",
@@ -3715,7 +3383,7 @@
           "dw": 0,
           "i1mr": 0,
           "ilmr": 0,
-          "ir": 452909274
+          "ir": 598709016
         },
         "is_user": true,
         "name": "spin",
@@ -3728,7 +3396,7 @@
           "dw": 0,
           "i1mr": 0,
           "ilmr": 0,
-          "ir": 452909274
+          "ir": 598709016
         }
       }
     ],
@@ -3775,7 +3443,7 @@
           "dw": 0,
           "i1mr": 0,
           "ilmr": 0,
-          "ir": 226454638
+          "ir": 299354509
         },
         "line": 8,
         "self_cost": {
@@ -3787,7 +3455,7 @@
           "dw": 0,
           "i1mr": 0,
           "ilmr": 0,
-          "ir": 226454638
+          "ir": 299354509
         }
       },
       {
@@ -3803,7 +3471,7 @@
           "dw": 0,
           "i1mr": 0,
           "ilmr": 0,
-          "ir": 226454634
+          "ir": 299354505
         },
         "line": 9,
         "self_cost": {
@@ -3815,7 +3483,7 @@
           "dw": 0,
           "i1mr": 0,
           "ilmr": 0,
-          "ir": 226454634
+          "ir": 299354505
         }
       },
       {
@@ -3859,7 +3527,7 @@
           "dw": 0,
           "i1mr": 0,
           "ilmr": 0,
-          "ir": 452909275
+          "ir": 598709017
         },
         "line": 13,
         "self_cost": {
@@ -3875,7 +3543,7 @@
         }
       }
     ],
-    "log": "Process terminating with default action of signal 15 (SIGTERM)\n   at 0x40111C: spin (target.c:9)\n   by 0x401146: main (target.c:13)\n\nEvents    : Ir\nCollected : 452909277\n\nI   refs:      452,909,277",
+    "log": "Process terminating with default action of signal 15 (SIGTERM)\n   at 0x40111C: spin (target.c:9)\n   by 0x401146: main (target.c:13)\n\nEvents    : Ir\nCollected : 598709019\n\nI   refs:      598,709,019",
     "signal": null,
     "status": "timeout",
     "stderr": "",
@@ -3889,7 +3557,7 @@
       "dw": 0,
       "i1mr": 0,
       "ilmr": 0,
-      "ir": 452909277
+      "ir": 598709019
     },
     "user_self": {
       "d1mr": 0,
@@ -3900,7 +3568,7 @@
       "dw": 0,
       "i1mr": 0,
       "ilmr": 0,
-      "ir": 452909277
+      "ir": 598709019
     }
   }
 }

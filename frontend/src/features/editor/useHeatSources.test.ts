@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { auditStore } from "../../session/auditStore";
 import { editorStore } from "../../session/editorStore";
 import { profileStore } from "../../session/profileStore";
+import { profileViewStore } from "../../session/profileViewStore";
 import { auditResponse } from "../../test/auditFixtures";
 import { costs, lineCost, profileOf, profileResponse } from "../../test/profileFixtures";
 import type { HeatCell } from "./coverage";
@@ -12,7 +13,7 @@ const CODE = "int main(void) { return 0; }\n";
 const EXECUTION: HeatCell[] = [{ line: 1, level: 3, tooltip: "1 stop" }];
 
 function profile(result = profileOf({ totals: costs({ ir: 100 }), lines: [lineCost({ line: 2, self_cost: costs({ ir: 80 }) })] }), code = CODE) {
-  profileStore.setState({ status: "done", result, source: { code, stdin: "", simulateCache: false }, failure: null, durationMs: 1 });
+  profileStore.setState({ status: "done", result, source: { code, stdin: "", simulateCache: false, bindNow: true }, failure: null, durationMs: 1 });
 }
 
 function render(code = CODE) {
@@ -26,6 +27,7 @@ afterEach(() => {
     editorStore.getState().setHeatAvailable("allocations", false);
     editorStore.getState().setHeatAvailable("cpu", false);
     editorStore.getState().setHeatMode("execution");
+    profileViewStore.setState({ metric: "ir" });
   });
 });
 
@@ -46,6 +48,28 @@ describe("useHeatSources", () => {
     });
     expect(result.current.heat).toEqual([{ line: 2, level: 5, tooltip: "Line 2 · 80 Ir (80% of all) in main" }]);
     expect(result.current.toggle.cpuPartial).toBe(false);
+  });
+
+  it("draws CPU heat in the active metric, and Ir for a run without a simulated cache", () => {
+    const lines = [lineCost({ line: 2, self_cost: costs({ ir: 80, d1mr: 1 }) }), lineCost({ line: 3, self_cost: costs({ ir: 20, d1mr: 9 }) })];
+    profile(profileOf({ totals: costs({ ir: 100, d1mr: 10 }), lines, cache: profileResponse("cache").cache }));
+    const { result } = render();
+    act(() => {
+      editorStore.getState().setHeatMode("cpu");
+      profileViewStore.getState().setMetric("l1");
+    });
+    expect(result.current.toggle.cpuTitle).toBe("Simulated L1 misses Callgrind counted on each line");
+    expect(result.current.heat).toEqual([
+      { line: 2, level: 2, tooltip: "Line 2 · simulated 1 L1 misses (10% of all) in main" },
+      { line: 3, level: 5, tooltip: "Line 3 · simulated 9 L1 misses (90% of all) in main" },
+    ]);
+    act(() => {
+      profile(profileOf({ totals: costs({ ir: 100 }), lines }));
+    });
+    expect(profileViewStore.getState().metric).toBe("ir");
+    expect(result.current.heat.map((cell) => cell.line)).toEqual([2, 3]);
+    expect(result.current.heat[0]!.tooltip).toBe("Line 2 · 80 Ir (80% of all) in main");
+    expect(result.current.toggle.cpuTitle).toBe("Instructions (Ir) Callgrind counted on each line");
   });
 
   it("cpu heat falls back when stale", () => {
