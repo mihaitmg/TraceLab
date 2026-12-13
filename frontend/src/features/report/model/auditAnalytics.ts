@@ -1,0 +1,96 @@
+/** What a report says about a Memcheck audit, derived with the audit tab's own view model. */
+import type { AuditResponse, ValgrindFrame } from "../../../api/contracts";
+import {
+  errorCount,
+  heapSiteRows,
+  type HeapSiteRow,
+  isLeak,
+  kindLabel,
+  type LeakCategory,
+  leakCategories,
+  lostBytes,
+  userLocation,
+  type Verdict,
+  verdictOf,
+} from "../../audit/auditModel";
+
+export interface Finding {
+  kind: string;
+  label: string;
+  what: string;
+  /** The user line the record points at (`""` / `0` when it names none). */
+  file: string;
+  line: number;
+  function: string;
+  occurrences: number;
+  bytesLeaked: number;
+  /** The whole stack, library frames included. */
+  stack: ValgrindFrame[];
+  /** Auxiliary notes (where a block was allocated or freed) and their stacks. */
+  aux: { text: string; stack: ValgrindFrame[] }[];
+  isLeak: boolean;
+}
+
+export interface KindCount {
+  kind: string;
+  label: string;
+  records: number;
+  occurrences: number;
+}
+
+export interface AuditSection {
+  verdict: Verdict;
+  exit: string;
+  status: AuditResponse["status"];
+  errorCount: number;
+  lostBytes: number;
+  leaks: LeakCategory[];
+  byKind: KindCount[];
+  sites: HeapSiteRow[];
+  findings: Finding[];
+  partial: string | null;
+}
+
+/** `exit code 0`, `killed by SIGSEGV`, or `—` when the run did not end on its own. */
+export function exitSummary(result: { exit_code: number | null; signal: string | null }): string {
+  if (result.signal) return `killed by ${result.signal}`;
+  if (result.exit_code !== null) return `exit code ${String(result.exit_code)}`;
+  return "—";
+}
+
+export function auditSection(result: AuditResponse): AuditSection {
+  const byKind = new Map<string, KindCount>();
+  const findings = result.errors.map((d): Finding => {
+    const entry = byKind.get(d.kind) ?? { kind: d.kind, label: kindLabel(d.kind), records: 0, occurrences: 0 };
+    entry.records += 1;
+    entry.occurrences += Math.max(1, d.occurrences);
+    byKind.set(d.kind, entry);
+    const at = userLocation(d);
+    return {
+      kind: d.kind,
+      label: kindLabel(d.kind),
+      what: d.what,
+      file: at?.file ?? "",
+      line: at?.line ?? 0,
+      function: at?.fn ?? "",
+      occurrences: Math.max(1, d.occurrences),
+      bytesLeaked: d.bytes_leaked,
+      stack: d.stack,
+      aux: d.aux.map((a) => ({ text: a.text, stack: a.stack })),
+      isLeak: isLeak(d),
+    };
+  });
+  const verdict = verdictOf(result);
+  return {
+    verdict,
+    exit: exitSummary(result),
+    status: result.status,
+    errorCount: errorCount(result.errors),
+    lostBytes: lostBytes(result.leak_summary),
+    leaks: leakCategories(result.leak_summary),
+    byKind: [...byKind.values()],
+    sites: heapSiteRows(result.heap_sites),
+    findings,
+    partial: result.status === "timeout" ? `${verdict.title}: ${verdict.detail}` : null,
+  };
+}
