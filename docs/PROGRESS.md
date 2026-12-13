@@ -37,6 +37,7 @@ and [security.md](security.md); this log keeps the engineering notes behind each
 | M15.5 | In-GDB Python extension & recording windows (wire schema v6): a `gdb.MICommand` extension reads every frame's variables and the struct closure of the pointer crawl in one MI command each, and spills full journal laps (ABI v2) so no allocation is lost; server-side recording windows run natively to a start `{line, hit}` and after a stop bound, with the heap ledger exact across the skipped spans, hatched timeline caps, "lost before the window" accounting and v5 recordings upgraded on import | ✅ |
 | M15.6 | Unions, bitfields, `*(p + i)` accesses and a unified byte view (wire schema v7) | ⏳ |
 | M16 | Callgrind deterministic profiler (wire schema v6, unchanged): an on-demand `POST /api/profile` runs the program under Callgrind from `main`, with exact self and inclusive `Ir` per function and per line (exact under mutual recursion), an optional simulated cache with a fixed geometry always labelled as simulated, a *CPU & cache* tab with sortable function and hot-line tables, and a CPU heat mode in the editor | ✅ |
+| M17 | Unified analysis report (frontend only, wire schema v6 unchanged): one *Export report* dialog with per-section status badges, a sequential trace → audit → profile auto-run through the existing stores with progress and cancel, an executive summary, methodology and reproducibility facts (SHA-256, version, compiler flags, simulated cache geometry), trace, audit and CPU & cache analytics with honest *Recorded-stop coverage* and *Simulated* labels, technical appendices, and client-side PDF (print), HTML, LaTeX, Markdown, CSV (stored ZIP), JSON and SARIF 2.1.0 exports | ✅ |
 
 ## Roadmap
 
@@ -1231,3 +1232,12 @@ data are still keyed by `(source_file, line)` so multi-file support stays possib
   `docker-smoke` were rerun after the Reviewer #2 fix and the arm64 fix; the arm64 view
   (note shown, *Calls* and *Inclusive* hidden, totals and CPU heat intact) was checked in
   the browser by flipping `call_graph_reliable` on a real `/api/profile` response.
+- M17 report export is frontend only and reads what the stores already hold; the one
+  session-layer change is the on-demand store's `pending` source, so an export awaits a
+  matching audit or profile already in flight instead of aborting it. Coverage is
+  reported as *Recorded-stop coverage* (code lines inside function bodies that a stop
+  reached), never as statement or branch coverage, and carries a caveat in step-over
+  mode, with a window or for a partial trace. PDF is printed from a hidden `srcdoc`
+  iframe sandboxed `allow-same-origin allow-modals` (no `allow-scripts`), never from
+  `window.open`, so no popup blocker fires after the awaited runs; the dialog keeps a
+  *Print / Save PDF* button for browsers that refuse a print not tied to a click.

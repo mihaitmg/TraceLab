@@ -416,6 +416,8 @@ exit path.
 | Host details | `valgrind/profile_runner.py` | Callgrind's cache auto-detection lines, which describe the host CPU before the fixed simulated geometry overrides them, are dropped from the log |
 | Profile request | `contracts/protocol.py` `ProfileRequest` | `simulate_cache` is a strict boolean; the cache geometry is a code constant, never taken from a request or a setting |
 | Server header | uvicorn `--no-server-header` | No version banner |
+| Exported reports | `frontend/src/features/report/format/` | Reports are built in the browser from program text that is untrusted (source, stdin, stdout and stderr, symbol and file names, Valgrind messages), and every format escapes it: HTML through `escapeHtml` everywhere, SVG text included, with no `<script>` and a `Content-Security-Policy` of `default-src 'none'` (inline styles only); LaTeX through `escapeLatex` (backslash and `{ } $ & # ^ _ % ~ [ ]`, newlines collapsed in cells, headings and macros, characters outside ASCII written as `[U+XXXX]`), listing bodies with an `escapeinside` pair absent from every listing and any `\end{lstlisting}` broken; Markdown with HTML entities, punctuation escapes, line-start block markers and autolinks neutralised, and code fences longer than any backtick run; CSV quoted per RFC 4180 with a `'` prefix on text cells that start with `=`, `+`, `-`, `@`, tab or CR (numeric cells untouched) |
+| Report printing | `features/report/run/deliver.ts` | PDF printing loads the HTML report into a hidden `<iframe srcdoc>` with `sandbox="allow-same-origin allow-modals"`: no `allow-scripts`, so nothing in the document can run, and the frame is removed after printing |
 
 ## 9. Determinism versus hardening
 
