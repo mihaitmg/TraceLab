@@ -52,11 +52,11 @@ def recording_commands() -> Iterator[list[list[str]]]:
     batches: list[list[str]] = []
     original = MiTransport.send_many
 
-    def send_many(self: MiTransport, commands: Iterable[str]) -> list[int]:
+    def send_many(self: MiTransport, commands: Iterable[str], timeout: float) -> list[int]:
         batch = list(commands)
         if batch:
             batches.append(batch)
-        return original(self, batch)
+        return original(self, batch, timeout)
 
     MiTransport.send_many = send_many  # type: ignore[method-assign]
     try:

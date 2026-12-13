@@ -119,8 +119,7 @@ def test_transport_stores_the_decoded_reply() -> None:
         ["gdb"], cwd=Path("/"), limits=ProcessLimits.for_debugger(settings), poll_sec=0.001
     )
     transport._pending.append(9)
-    transport._buffer = (_record(9, {"frames": [1, 2]}) + "\n").encode()
-    transport._dispatch_lines()
+    transport._receive((_record(9, {"frames": [1, 2]}) + "\n").encode())
     result = transport._results[9]
     assert result.ok
     assert result.json == {"frames": [1, 2]}
@@ -135,8 +134,24 @@ def test_a_malformed_reply_breaks_the_channel_for_good() -> None:
         ["gdb"], cwd=Path("/"), limits=ProcessLimits.for_debugger(settings), poll_sec=0.001
     )
     transport._pending.extend([9, 10])
-    transport._buffer = ('9^done,json="{"\n' + _record(10, 1) + "\n").encode()
     with pytest.raises(GdbProcessError, match="malformed extension reply"):
-        transport._dispatch_lines()
+        transport._receive(('9^done,json="{"\n' + _record(10, 1) + "\n").encode())
     with pytest.raises(GdbProcessError, match="channel is out of step"):
         transport.wait_result(10, timeout=1.0)
+
+
+def test_a_reply_split_over_many_reads_is_decoded_once_complete() -> None:
+    """A spill page (megabytes on one line) arrives in pipe-sized pieces."""
+    settings = Settings(workspace_root=Path("/nonexistent"))
+    transport = MiTransport(
+        ["gdb"], cwd=Path("/"), limits=ProcessLimits.for_debugger(settings), poll_sec=0.001
+    )
+    transport._pending.extend([7, 8])
+    payload = {"records": ["QUJD" * (1 << 18)]}  # a 1 MiB string
+    data = (_record(7, payload) + "\r\n" + _record(8, [1]) + "\n(gdb)\n=thread-").encode()
+    for at in range(0, len(data), 1 << 16):
+        transport._receive(data[at : at + (1 << 16)])
+    assert transport._results[7].json == payload
+    assert transport._results[8].json == [1]
+    transport._receive(b'created,id="1",group-id="i1"\n')  # the held partial line completes
+    assert transport._threads_created == 1

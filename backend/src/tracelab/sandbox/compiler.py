@@ -58,24 +58,37 @@ def gcc_command(
 
 
 def instrumentation_object(
-    source_code: str, settings: Settings, *, instrument: bool
+    source: CSourceIndex, settings: Settings, *, instrument: bool
 ) -> Path | None:
     """The shim object to link, or ``None`` to compile the program plain."""
     if not instrument:
         return None
-    if defines_wrapped_symbol(CSourceIndex(source_code)) is not None:
+    if defines_wrapped_symbol(source) is not None:
         return None
     return shim_object(settings)
 
 
 def compile_c(
-    source_code: str, workdir: Path, settings: Settings, *, instrument: bool = False
+    source_code: str,
+    workdir: Path,
+    settings: Settings,
+    *,
+    instrument: bool = False,
+    source: CSourceIndex | None = None,
 ) -> CompileResult:
+    """Compile ``source_code``; ``source`` is its index when the caller already built one
+    (only an instrumented build reads it)."""
     source_path = workdir / SOURCE_NAME
     binary_path = workdir / BINARY_NAME
     binary_path.unlink(missing_ok=True)
     source_path.write_text(source_code, encoding="utf-8")
-    shim = instrumentation_object(source_code, settings, instrument=instrument)
+    shim: Path | None = None
+    unwrapped: frozenset[str] = frozenset()
+    if instrument:
+        index = source if source is not None else CSourceIndex(source_code)
+        shim = instrumentation_object(index, settings, instrument=True)
+        if shim is not None:
+            unwrapped = user_defined_wrappers(index)
 
     proc = subprocess.Popen(
         gcc_command(
@@ -83,7 +96,7 @@ def compile_c(
             binary_path,
             settings,
             shim=shim,
-            unwrapped=user_defined_wrappers(CSourceIndex(source_code)) if shim else (),
+            unwrapped=unwrapped,
         ),
         cwd=workdir,
         stdin=subprocess.DEVNULL,

@@ -129,7 +129,8 @@ class TraceEngine:
         window: RecordingWindow | None = None,
     ) -> Generator[TraceEvent]:
         with session_workspace(self.settings.workspace_root) as workdir:
-            compiled = compile_c(code, workdir, self.settings, instrument=True)
+            source = CSourceIndex(code)
+            compiled = compile_c(code, workdir, self.settings, instrument=True, source=source)
             if not compiled.ok:
                 yield CompileErrorEvent(stderr=compiled.diagnostics)
                 return
@@ -142,12 +143,12 @@ class TraceEngine:
                 journal_path = workdir / JOURNAL_NAME
                 create_journal(journal_path, self.settings.alloc_journal_capacity)
             yield from self._trace(
-                code, compiled.binary_path, stdin_path, mode, journal_path, window
+                source, compiled.binary_path, stdin_path, mode, journal_path, window
             )
 
     def _trace(  # noqa: PLR0917 - one call site, every argument is the run's own
         self,
-        code: str,
+        source: CSourceIndex,
         binary: Path,
         stdin_path: Path | None,
         mode: TraceMode,
@@ -155,54 +156,59 @@ class TraceEngine:
         window: RecordingWindow | None,
     ) -> Generator[TraceEvent]:
         settings = self.settings
-        source = CSourceIndex(code)
-        session = GdbSession(
-            binary,
-            settings,
-            stdin_path=stdin_path,
-            cancel_event=self.cancel_event,
-            environment={JOURNAL_ENV: str(journal_path)} if journal_path else None,
-            spill_journal=journal_path is not None,
-        )
-        self.session = session
-        scopes = ScopeFilter(source, DwarfSymbolLines(session))
-        frames = FrameInspector(
-            session,
-            source,
-            scopes,
-            SOURCE_NAME,
-            max_frames=settings.max_stack_frames,
-        )
-        stepper = Stepper(
-            session,
-            source,
-            scopes,
-            source_name=SOURCE_NAME,
-            mode=mode,
-            max_steps=settings.max_steps,
-        )
-        reader = (
-            JournalReader(journal_path, spill=_spill_source(session))
-            if journal_path is not None
-            else None
-        )
-        inspectors = build_inspectors(
-            settings,
-            source,
-            scopes,
-            self.evaluator_factory(session),
-            TypeResolver(_ptype_query(session)),
-            mode=mode,
-            extension=session.extension,
-            journal=reader,
-            lines=_line_lookup(session),
-        )
-        builder = SnapshotBuilder(inspectors)
+        # Entered as soon as it exists: a failure while wiring the inspectors below must
+        # still close the session's pty and selector.
+        with contextlib.ExitStack() as stack:
+            session = stack.enter_context(
+                GdbSession(
+                    binary,
+                    settings,
+                    stdin_path=stdin_path,
+                    cancel_event=self.cancel_event,
+                    environment={JOURNAL_ENV: str(journal_path)} if journal_path else None,
+                    spill_journal=journal_path is not None,
+                )
+            )
+            self.session = session
+            scopes = ScopeFilter(source, DwarfSymbolLines(session))
+            frames = FrameInspector(
+                session,
+                source,
+                scopes,
+                SOURCE_NAME,
+                max_frames=settings.max_stack_frames,
+            )
+            stepper = Stepper(
+                session,
+                source,
+                scopes,
+                source_name=SOURCE_NAME,
+                mode=mode,
+                max_steps=settings.max_steps,
+            )
+            reader = (
+                JournalReader(journal_path, spill=_spill_source(session))
+                if journal_path is not None
+                else None
+            )
+            inspectors = build_inspectors(
+                settings,
+                source,
+                scopes,
+                self.evaluator_factory(session),
+                TypeResolver(_ptype_query(session)),
+                mode=mode,
+                extension=session.extension,
+                journal=reader,
+                lines=_line_lookup(session),
+            )
+            builder = SnapshotBuilder(inspectors)
 
-        steps = 0
-        # The reader opens the journal here, before session.start() runs any user code:
-        # the program may replace the file at its path later.
-        with session, reader if reader is not None else contextlib.nullcontext():
+            steps = 0
+            # The reader opens the journal here, before session.start() runs any user code:
+            # the program may replace the file at its path later.
+            if reader is not None:
+                stack.enter_context(reader)
             try:
                 alive = stepper.begin(session.start())
                 runner = WindowRunner(session, source, SOURCE_NAME) if window else None
@@ -269,7 +275,7 @@ class TraceEngine:
                         heap_exit = _exit_report(builder, steps + 1)
                 if final is None or not final.terminal:
                     final = session.run_to_exit()
-                output = session.take_program_output()
+                output = session.take_program_output(final=True)
                 outcome = None
                 if window is not None:
                     reached = tail_from is not None

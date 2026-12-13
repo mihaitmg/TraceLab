@@ -132,20 +132,29 @@ class GdbSession:
         self.stdin_path = stdin_path
         self.cancel_event = cancel_event or threading.Event()
         self._deadline = float("inf")
-        self.terminal = InferiorTerminal(MAX_PROGRAM_OUTPUT_BYTES)
-        self.transport = MiTransport(
-            # Auto-load off: a binary's .debug_gdb_scripts section must never run in GDB.
-            [
-                *("gdb", "--nx", "--quiet", "-iex", "set auto-load off"),
-                *("--interpreter=mi3", str(binary_path)),
-            ],
-            cwd=binary_path.parent,
-            limits=ProcessLimits.for_debugger(settings),
-            poll_sec=settings.pipe_poll_sec,
-            guard=self.check_budget,
-        )
         self.last_stop: StopEvent | None = None
-        self.extension = GdbExtension(self)
+        self.terminal = InferiorTerminal(MAX_PROGRAM_OUTPUT_BYTES)
+        transport: MiTransport | None = None
+        try:
+            transport = MiTransport(
+                # Auto-load off: a binary's .debug_gdb_scripts section must never run in GDB.
+                [
+                    *("gdb", "--nx", "--quiet", "-iex", "set auto-load off"),
+                    *("--interpreter=mi3", str(binary_path)),
+                ],
+                cwd=binary_path.parent,
+                limits=ProcessLimits.for_debugger(settings),
+                poll_sec=settings.pipe_poll_sec,
+                guard=self.check_budget,
+            )
+            self.transport = transport
+            self.extension = GdbExtension(self)
+        except BaseException:
+            # Not entered as a context manager yet: release the pty and the selector here.
+            if transport is not None:
+                transport.close()
+            self.terminal.close()
+            raise
 
     # ------------------------------------------------------------- budget
     def check_budget(self) -> None:
@@ -255,8 +264,8 @@ class GdbSession:
     def commands(self, commands: Sequence[str]) -> list[MiResult]:
         if not commands:
             return []
-        tokens = self.transport.send_many(commands)
-        return self.transport.wait_results(tokens, self.settings.step_inactivity_timeout_sec)
+        limit = self.settings.step_inactivity_timeout_sec
+        return self.transport.wait_results(self.transport.send_many(commands, limit), limit)
 
     def caller_location(self) -> StopLocation | None:
         """Where the selected frame returns to (frame 1), read without selecting it."""
@@ -313,8 +322,9 @@ class GdbSession:
         self.last_stop = stop
         return stop
 
-    def take_program_output(self) -> str:
-        return self.terminal.take()
+    def take_program_output(self, *, final: bool = False) -> str:
+        """Program output since the previous call; ``final`` once the program is done."""
+        return self.terminal.take(final=final)
 
     def run_to_exit(self) -> StopEvent | None:
         """Let the program finish (flushing its output) after the trace ends."""
