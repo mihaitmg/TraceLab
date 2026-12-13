@@ -174,7 +174,7 @@ makes an in-flight `next()` return promptly, then the generator is closed under 
 which kill GDB and the inferior and delete the workspace.
 
 **Session registry** (`trace/registry.py`). A capacity-bounded dictionary of
-`SessionHandle`s (`kind`, `id`, `cancel_event`, `started_at`) plus a `ThreadPoolExecutor`
+`SessionHandle`s (`kind`, `id`, `cancel_event`) plus a `ThreadPoolExecutor`
 with one worker per slot. Traces, audits and profiles share the bound. An HTTP request
 releases its slot when its coroutine ends: if the client disconnects mid-audit or
 mid-profile, the slot is freed while the worker thread finishes the Valgrind run (at most
@@ -288,10 +288,18 @@ with a `selectors` loop over non-blocking pipes:
   it into `MiResult.json`, about 10 times faster than the MI grammar parser on the same
   record. A record that does not decode is a `GdbProcessError`, latched for the session.
 - The loop wakes every `poll_sec` (1.5 ms) only to run the guard callback (cancellation,
-  deadlines); data is consumed as soon as it arrives.
+  deadlines); data is consumed as soon as it arrives. A write that finds GDB's stdin
+  pipe full drains stdout meanwhile and runs the same guard, bounded by the command's
+  timeout, so a GDB that stops reading cannot block cancellation.
+- Only each new read is searched for a line break, and a line is copied out once when it
+  completes, so a reply of megabytes on one line (a spill page) costs linear time.
 - The inferior's pty is registered as an extra reader, so program output is drained
   continuously and never glues itself onto an MI record. libc line-buffers a tty, so
-  output appears step by step.
+  output appears step by step. Past the 1 MiB budget the rest is read and dropped, and
+  `[output truncated]` follows the last byte kept (a character the cut splits becomes
+  U+FFFD); the final read flushes an incomplete trailing character the same way.
+- A session that fails while it is being built closes its pty and selector itself, and
+  the engine enters it before wiring the inspectors, so no descriptor outlives a trace.
 - `close()` exits GDB, kills its process group and the inferior's group, reaps both and
   closes the pipes.
 
@@ -322,7 +330,9 @@ with a `selectors` loop over non-blocking pipes:
   mid-line.
 - `returned_from_main` is set when a step from `main` reaches the C runtime frame it
   returns to (named, or unnamed without a line on a stripped libc; never a
-  `signal-received` stop).
+  `signal-received` stop). An unnamed frame counts only when the step command itself
+  stopped there: a `-exec-finish` out of a library frame lands in that frame's caller,
+  which may be a stripped library `main` called and is still running in.
 - Reaching the libc entry frames (`__libc_start_call_main`, `__libc_start_main`, `exit`,
   …) means `main` has returned.
 
@@ -334,7 +344,9 @@ as foreign rather than mistaken for user code.
 **Frames** (`gdb/frames.py`). One `-tracelab-frames` command per stop reads every user
 frame's variables in place, in `-stack-list-variables --simple-values` shape, through
 `Frame.read_var` without ever selecting a frame, so frame 0 stays selected for the next
-`-exec-*` command. A suspended caller's values are therefore always current, whatever
+`-exec-*` command. A user frame is any named frame of the source file, whatever its name
+(`_helper` included), so the call stack and its depth match the frames the stepper stops
+in. A suspended caller's values are therefore always current, whatever
 wrote them (a callee writing through an alias no syntax shows). Which of a caller's
 variables are *visible* is decided while that caller is the leaf and kept while it is
 suspended, since its line does not move and a declaration it is still executing must
@@ -508,10 +520,11 @@ program (`stop()` returns `False`): when every reserved slot is committed, it co
 record region out with `Inferior.read_memory`, keeps the bytes in GDB, zeroes the
 records and `reserved` with `write_memory` and increments the header's `laps` word
 (offset 52). The reader notices a changed `laps` and fetches the spilled laps with
-`-tracelab-journal-spill` (base64, paged at 4 MiB of records and at least one lap, so a
+`-tracelab-journal-spill`, which hands each lap out once and drops it from GDB (base64, paged at 4 MiB of records and at least one lap, so a
 reply stays well inside the per-command timeout at any capacity; at the default capacity
 a page is one 2.5 MiB lap), then validates them exactly like file records; the extension never parses a record. GDB holds at most
-`alloc_journal_spill_max_records` (4 Mi records, 160 MiB) unfetched; past that it sets
+`alloc_journal_spill_max_records` (4 Mi records, 160 MiB) unfetched (laps already
+fetched no longer count); past that it sets
 `LOST_OVERFLOW` and the ledger is inexact for the rest of the run. A window's
 fast-forward over 200,000 allocator events therefore keeps the ledger exact, and normal
 stepping no longer overflows either.
