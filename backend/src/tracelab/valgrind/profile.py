@@ -117,7 +117,11 @@ def _split_level(name: str) -> tuple[str, bool]:
 
 
 class _Totals:
-    """Per-function and per-user-line sums over a whole profile."""
+    """Per-function and per-user-line sums over a whole profile.
+
+    Only lines from 1 up get a row: Callgrind puts instructions without line info on
+    line 0, and they still count toward the user's own cost (``user_self``).
+    """
 
     def __init__(self, events: Sequence[str], source_name: str) -> None:
         self._slots = [
@@ -128,6 +132,7 @@ class _Totals:
         self.fn_entered: defaultdict[_FnKey, Vector] = defaultdict(_zero)
         self.fn_children: defaultdict[_FnKey, Vector] = defaultdict(_zero)
         self.fn_calls: defaultdict[_FnKey, int] = defaultdict(int)
+        self.user_self: Vector = _zero()
         self.line_self: defaultdict[int, Vector] = defaultdict(_zero)
         self.line_children: defaultdict[int, Vector] = defaultdict(_zero)
         self.line_calls: defaultdict[int, int] = defaultdict(int)
@@ -151,6 +156,8 @@ class _Totals:
         name, _ = _split_level(cost.function)
         _add(self.fn_self[(name, user)], vector)
         if user:
+            _add(self.user_self, vector)
+        if user and line > 0:
             _add(self.line_self[line], vector)
             # Weighted by Ir, plus one so a line costing nothing still names its owner.
             self.line_owner[line][name] += vector[0] + 1
@@ -167,7 +174,7 @@ class _Totals:
         nested = outermost and target != caller
         if nested:
             _add(self.fn_children[caller], vector)
-        if user:
+        if user and line > 0:
             self.line_calls[line] += call.count
             self.line_owner[line].setdefault(caller[0], 0)
             if nested:
@@ -231,11 +238,9 @@ def reduce_profile(profile: CallgrindProfile, source_name: str) -> ProfileReduct
     room = max(0, MAX_PROFILE_FUNCTIONS - len(user_rows))
     functions = _order([*user_rows, *library[:room]])
 
-    user_self = _zero()
     lines: list[LineCost] = []
     for line in sorted(set(acc.line_self) | set(acc.line_children) | set(acc.line_calls)):
         own = acc.line_self.get(line, _zero())
-        _add(user_self, own)
         owners = acc.line_owner[line]
         function = max(sorted(owners), key=lambda n: owners[n]) if owners else ""
         raw = [s + c for s, c in zip(own, acc.line_children.get(line, _zero()), strict=True)]
@@ -257,7 +262,7 @@ def reduce_profile(profile: CallgrindProfile, source_name: str) -> ProfileReduct
     return ProfileReduction(
         complete=complete,
         totals=_costs(totals),
-        user_self=_costs(user_self),
+        user_self=_costs(acc.user_self),
         functions=functions,
         functions_dropped=len(library) - min(room, len(library)),
         lines=lines,

@@ -114,3 +114,51 @@ def test_object_specs_are_ignored() -> None:
     a, b = parse_callgrind(plain), parse_callgrind(with_objects)
     assert a.self_costs == b.self_costs
     assert a.calls == b.calls
+
+
+def test_function_after_an_inlined_block_keeps_the_inline_file() -> None:
+    """Callgrind writes ``fl=`` before ``fn=`` only when the file in effect changes, and
+    ``callgrind_annotate`` reads ``fi=`` as the file of every later cost line until the
+    next ``fl=`` / ``fi=`` / ``fe=``: a ``fn=`` alone does not reset it."""
+    profile = parse_callgrind(
+        HEADER + "fl=(1) /w/a.c\nfn=(1) foo\n1 1\nfi=(2) /w/inc.h\n2 1\nfn=(2) bar\n7 1\n"
+    )
+    assert [(c.file, c.function, c.line) for c in profile.self_costs] == [
+        ("/w/a.c", "foo", 1),
+        ("/w/inc.h", "foo", 2),
+        ("/w/inc.h", "bar", 7),
+    ]
+
+
+def test_empty_totals_and_summary_are_ignored() -> None:
+    profile = parse_callgrind(HEADER + "summary:\nfl=(1) /w/a.c\nfn=(1) f\n1 1\ntotals:\n")
+    assert profile.totals is None
+    assert profile.ended is False
+
+
+def test_call_with_an_unreadable_position_does_not_bind_the_next_line() -> None:
+    profile = parse_callgrind(
+        HEADER + "fl=(1) /w/a.c\nfn=(1) main\ncfi=(2) /lib/m.c\ncfn=(2) malloc\n"
+        "calls=1 40\n12x 16 1\n3 100\ncfn=(3) g\ncalls=1 9\n4 1 1\n"
+    )
+    assert profile.self_costs == (CostLine("/w/a.c", "main", 3, (100, 0)),)
+    # The dropped call's ``cfi=`` does not carry over to the next call.
+    assert profile.calls == (CallCost("/w/a.c", "main", 4, "/w/a.c", "g", (1, 1), 1),)
+
+
+def test_call_with_too_few_columns_does_not_bind_the_next_line() -> None:
+    text = (
+        "positions: instr line\nevents: A\nfl=(1) /w/a.c\nfn=(1) f\n"
+        "cfi=(2) /lib/m.c\ncfn=(2) g\ncalls=1 0x40 9\n0x10\n0x11 7 2\n"
+    )
+    profile = parse_callgrind(text)
+    assert profile.self_costs == (CostLine("/w/a.c", "f", 7, (2,)),)
+    assert profile.calls == ()
+
+
+def test_malformed_call_costs_drop_the_callee_file() -> None:
+    profile = parse_callgrind(
+        HEADER + "fl=(1) /w/a.c\nfn=(1) main\ncfi=(2) /lib/m.c\ncfn=(2) malloc\n"
+        "calls=1 40\n12 x 1\ncfn=(3) g\ncalls=1 9\n4 1 1\n"
+    )
+    assert profile.calls == (CallCost("/w/a.c", "main", 4, "/w/a.c", "g", (1, 1), 1),)
