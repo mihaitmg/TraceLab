@@ -33,7 +33,7 @@ class ProcessLimits:
         return cls(
             address_space_bytes=settings.inferior_address_space_bytes,
             cpu_sec=settings.inferior_cpu_sec,
-            extra_procs=settings.inferior_max_procs,
+            extra_procs=program_task_budget(settings),
             max_file_bytes=settings.inferior_max_file_bytes,
         )
 
@@ -42,12 +42,16 @@ class ProcessLimits:
         return cls(
             address_space_bytes=settings.debugger_address_space_bytes,
             cpu_sec=int(settings.session_timeout_sec) + settings.inferior_cpu_sec,
-            extra_procs=settings.inferior_max_procs + settings.debugger_extra_threads,
+            extra_procs=program_task_budget(settings) + settings.debugger_extra_threads,
             max_file_bytes=settings.inferior_max_file_bytes,
         )
 
-    def prlimit_argv(self) -> list[str]:
-        """``prlimit`` command prefix enforcing these limits on an exec'd program."""
+    def prlimit_argv(self, parent: int = 0) -> list[str]:
+        """``prlimit`` command prefix enforcing these limits on an exec'd program.
+
+        ``parent`` is the pid that will start it (0: this process). Its hard process limit
+        caps the program's: ``prlimit`` may not raise one, and would refuse to run it.
+        """
         argv = ["prlimit", "--core=0"]
         if self.address_space_bytes:
             argv.append(f"--as={self.address_space_bytes}")
@@ -56,9 +60,18 @@ class ProcessLimits:
         if self.max_file_bytes:
             argv.append(f"--fsize={self.max_file_bytes}")
         if self.extra_procs:
-            argv.append(f"--nproc={_uid_task_count() + self.extra_procs}")
+            tasks = _uid_task_count() + self.extra_procs
+            ceiling = _hard_process_limit(parent)
+            argv.append(f"--nproc={tasks if ceiling is None else min(tasks, ceiling)}")
         argv.append("--")
         return argv
+
+
+def program_task_budget(settings: Settings) -> int:
+    """Tasks a submitted program may add: its own, plus a reserve for every other session
+    slot, whose GDB and program may start after this one's limit was computed."""
+    neighbours = settings.max_concurrent_sessions - 1
+    return settings.inferior_max_procs + neighbours * settings.session_task_reserve
 
 
 def prlimit_available() -> bool:
@@ -92,6 +105,15 @@ def _uid_task_count() -> int:
                 if entry.stat().st_uid == uid:
                     count += len(os.listdir(f"/proc/{entry.name}/task"))
     return count
+
+
+def _hard_process_limit(pid: int) -> int | None:
+    """The hard ``RLIMIT_NPROC`` of ``pid``, or ``None`` when unlimited or already gone."""
+    try:
+        _, hard = resource.prlimit(pid, resource.RLIMIT_NPROC)
+    except ProcessLookupError:
+        return None
+    return None if hard == resource.RLIM_INFINITY else hard
 
 
 def _clamp(pid: int, which: int, value: int) -> None:

@@ -24,6 +24,7 @@ from tracelab.sandbox.limits import (
     ProcessLimits,
     apply_limits,
     prlimit_available,
+    program_task_budget,
     terminate_process,
 )
 from tracelab.sandbox.output import TRUNCATION_MARKER, read_capped, strip_workdir
@@ -45,7 +46,7 @@ def valgrind_limits(settings: Settings) -> ProcessLimits:
     return ProcessLimits(
         address_space_bytes=settings.valgrind_address_space_bytes,
         cpu_sec=settings.inferior_cpu_sec,
-        extra_procs=settings.inferior_max_procs,
+        extra_procs=program_task_budget(settings),
         max_file_bytes=settings.inferior_max_file_bytes,
     )
 

@@ -34,7 +34,8 @@ services:
     security_opt:
       - no-new-privileges:true
       - seccomp=./seccomp/tracelab.json
-    pids_limit: 256
+    # Above what two sessions may fork: see the process limits in docs/security.md.
+    pids_limit: 512
     # Docker Desktop VMs can be smaller than a Linux host: lower these if it has fewer
     # than 2 CPUs or little memory (e.g. TRACELAB_CPUS=1 TRACELAB_MEMORY=1g).
     mem_limit: ${TRACELAB_MEMORY:-2g}

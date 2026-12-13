@@ -242,7 +242,7 @@ class GdbSession:
         if not prlimit_available():
             logger.warning("prlimit not found: inferior inherits the debugger's limits")
             return []
-        argv = ProcessLimits.for_inferior(self.settings).prlimit_argv()
+        argv = ProcessLimits.for_inferior(self.settings).prlimit_argv(self.transport.pid or 0)
         return [f"-gdb-set exec-wrapper {' '.join(argv)}"]
 
     def close(self) -> None:
