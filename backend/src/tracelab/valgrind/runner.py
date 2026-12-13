@@ -22,12 +22,12 @@ from pathlib import Path
 from tracelab.config import Settings
 from tracelab.contracts.audit import AuditResponse, AuditStatus
 from tracelab.sandbox.compiler import SOURCE_NAME, compile_c
+from tracelab.sandbox.output import read_capped
 from tracelab.sandbox.workspace import session_workspace
 from tracelab.valgrind.process import (
     VALGRIND_OUT_OF_MEMORY,
     clean_valgrind_log,
     program_stderr,
-    read_capped,
     read_whole_lines,
     run_valgrind,
     valgrind_limits,

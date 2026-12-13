@@ -115,7 +115,7 @@ replies bypass it ([§3.4](#34-gdbmi-transport)). Tooling: `uv`, `ruff`,
 
 | Package | Responsibility | Key modules |
 | --- | --- | --- |
-| `sandbox/` | Workspaces, compilation, rlimits, process-group teardown, the allocator journal shim (C source and build) | `workspace.py`, `compiler.py`, `limits.py`, `alloc_shim.py`, `shim/alloc_journal.c` |
+| `sandbox/` | Workspaces, compilation, rlimits, process-group teardown, the allocator journal shim (C source and build) | `workspace.py`, `compiler.py`, `output.py`, `limits.py`, `alloc_shim.py`, `shim/alloc_journal.c` |
 | `gdb/` | MI transport, value parsing, session budgets, stepping, frames, the in-GDB extension and its typed client | `mi_transport.py`, `mi_values.py`, `session.py`, `stepper.py`, `frames.py`, `evaluator.py`, `inferior_tty.py`, `line_table.py`, `extension.py`, `ext/tracelab_gdb.py` |
 | `dwarf/` | Type and symbol queries through GDB | `type_resolver.py`, `ptype_parser.py`, `symbols.py` |
 | `analysis/` | Pure syntactic analysis of the C source (no GDB) | `c_source.py`, `declarations.py`, `scope_filter.py`, `index_cursors.py`, `matrix_access.py`, `buffer_bounds.py`, `value_origins.py`, `index_forest.py`, `memory_access.py`, `pointer_usage.py`, `heap_effects.py`, `retention_lines.py` |
@@ -199,7 +199,7 @@ event and its processes; nothing ever reaches into another session.
    (`Settings.gcc_link_flags`, default `-lm`) come after the source file because the
    linker resolves them left to right; that is what lets `<math.h>` calls on runtime
    values (`sqrt`, `pow`, `atan2`) link. Failure yields a `CompileErrorEvent` whose
-   diagnostics have the workspace path stripped.
+   diagnostics are capped at 64 KiB and have the workspace path stripped.
 3. **Session.** `GdbSession` starts
    `gdb --nx --quiet -iex "set auto-load off" --interpreter=mi3 target` through
    `MiTransport`, `source`s the in-GDB extension by absolute path and checks its

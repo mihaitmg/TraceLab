@@ -1,4 +1,8 @@
+import gc
+import os
+import subprocess
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -18,6 +22,7 @@ from tracelab.sandbox.compiler import (
     gcc_command,
     instrumentation_object,
 )
+from tracelab.sandbox.output import TRUNCATION_MARKER
 from tracelab.valgrind import runner as valgrind_runner
 
 
@@ -195,3 +200,100 @@ def test_compiling_parses_the_source_at_most_once(
     _CountingIndex.built = 0
     compile_c(code, tmp_path, settings, instrument=instrument, source=index)
     assert _CountingIndex.built == expected
+
+
+WARNING_BOMB = """#define W _Pragma("GCC warning \\"a long warning repeated over and over\\"")
+#define A W W W W W W W W W W
+#define B A A A A A A A A A A
+#define C B B B B B B B B B B
+int main(void) { C C return 0; }
+"""
+"""A few hundred bytes of valid C that gcc answers with megabytes of warnings."""
+
+
+def _fake_gcc(monkeypatch: pytest.MonkeyPatch, script: str) -> None:
+    """Run ``script`` (``$1`` is the source path) in place of gcc."""
+
+    def command(source: Path, binary: Path, *_: object, **__: object) -> list[str]:
+        return ["sh", "-c", script, "sh", str(source), str(binary)]
+
+    monkeypatch.setattr(compiler, "gcc_command", command)
+
+
+def test_endless_warnings_are_capped_without_failing_the_compile(tmp_path: Path) -> None:
+    settings = Settings(workspace_root=tmp_path, max_captured_output_bytes=10_000)
+    result = compile_c(WARNING_BOMB, tmp_path, settings)
+    assert result.ok
+    assert "a long warning" in result.diagnostics
+    assert result.diagnostics.endswith(TRUNCATION_MARKER)
+    assert len(result.diagnostics.encode()) <= 10_000 + len(TRUNCATION_MARKER)
+
+
+def test_short_diagnostics_are_whole(tmp_path: Path) -> None:
+    result = compile_c("int main(void) { return missing; }\n", tmp_path, Settings())
+    assert not result.ok
+    assert result.diagnostics.startswith("target.c:")
+    assert "missing" in result.diagnostics
+    assert TRUNCATION_MARKER not in result.diagnostics
+
+
+def test_diagnostics_leave_no_file_the_program_could_read(tmp_path: Path) -> None:
+    compile_c("int main(void) { return 0; }\n", tmp_path, Settings())
+    assert sorted(os.listdir(tmp_path)) == ["target", "target.c"]
+
+
+def test_the_bare_workspace_path_is_stripped(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _fake_gcc(monkeypatch, 'echo "$1:1: bad" >&2; echo "cannot read ${1%/*}: no" >&2; exit 1')
+    result = compile_c("", tmp_path, Settings())
+    assert result.diagnostics == "target.c:1: bad\ncannot read .: no\n"
+
+
+def test_a_workspace_path_cut_by_the_cap_is_dropped(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _fake_gcc(monkeypatch, 'echo first >&2; echo "$1" >&2; exit 1')
+    cap = len("first\n") + len(str(tmp_path)) - 2
+    result = compile_c("", tmp_path, Settings(max_captured_output_bytes=cap))
+    assert result.diagnostics == "first" + TRUNCATION_MARKER
+
+
+def test_a_child_whose_limits_cannot_be_set_is_killed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    started: list[subprocess.Popen[Any]] = []
+
+    class RecordingPopen(subprocess.Popen[Any]):
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            super().__init__(*args, **kwargs)
+            started.append(self)
+
+    def refuse(*_: object) -> None:
+        raise PermissionError("prlimit refused")
+
+    _fake_gcc(monkeypatch, "sleep 30")
+    monkeypatch.setattr(subprocess, "Popen", RecordingPopen)
+    monkeypatch.setattr(compiler, "apply_limits", refuse)
+    with pytest.raises(PermissionError, match="prlimit refused"):
+        compile_c("", tmp_path, Settings())
+    assert [proc.returncode is not None for proc in started] == [True]
+
+
+@pytest.mark.filterwarnings("error")
+def test_a_timeout_closes_every_descriptor(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    unraisable: list[object] = []
+    monkeypatch.setattr("sys.unraisablehook", lambda info: unraisable.append(info.exc_value))
+    _fake_gcc(monkeypatch, "sleep 30")
+    result = compile_c("", tmp_path, Settings(compile_timeout_sec=0.05))
+    gc.collect()
+    assert not result.ok
+    assert "exceeded 0.05s" in result.diagnostics
+    assert unraisable == []  # no ``ResourceWarning: unclosed file``
+
+
+def test_undecodable_diagnostics_are_replaced(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _fake_gcc(monkeypatch, "printf 'bad \\377 byte' >&2; exit 1")
+    assert compile_c("", tmp_path, Settings()).diagnostics == "bad \ufffd byte"

@@ -13,11 +13,9 @@ import pytest
 from tracelab.sandbox.limits import ProcessLimits, apply_limits
 from tracelab.valgrind import process
 from tracelab.valgrind.process import (
-    TRUNCATION_MARKER,
     ValgrindRun,
     clean_valgrind_log,
     program_stderr,
-    read_capped,
     run_valgrind,
     signal_name,
 )
@@ -27,17 +25,6 @@ HOST_CACHE_NOISE = (
     "warning: specified LL cache",
     "warning: simulated LL cache",
 )
-
-
-def test_read_capped_marks_truncation(tmp_path: Path) -> None:
-    path = tmp_path / "out.txt"
-    path.write_bytes(b"abcdef")
-    assert read_capped(path, 10) == "abcdef"
-    assert read_capped(path, 6) == "abcdef"
-    assert read_capped(path, 3) == "abc" + TRUNCATION_MARKER
-    assert read_capped(tmp_path / "missing", 3) == ""
-    path.write_bytes(b"\xff\xfeok")
-    assert read_capped(path, 10).endswith("ok")
 
 
 def test_clean_log_strips_pid_workdir_and_prefixes(tmp_path: Path) -> None:

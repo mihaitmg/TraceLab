@@ -7,9 +7,11 @@ Trace binaries are *instrumented*: linked with the allocator journal shim (see
 from __future__ import annotations
 
 import subprocess
+import tempfile
 from collections.abc import Collection
 from dataclasses import dataclass
 from pathlib import Path
+from typing import IO
 
 from tracelab.analysis.c_source import CSourceIndex
 from tracelab.config import Settings
@@ -20,6 +22,7 @@ from tracelab.sandbox.alloc_shim import (
     user_defined_wrappers,
 )
 from tracelab.sandbox.limits import ProcessLimits, apply_limits, terminate_process
+from tracelab.sandbox.output import TRUNCATION_MARKER, capped_text, strip_workdir
 
 SOURCE_NAME = "target.c"
 BINARY_NAME = "target"
@@ -32,7 +35,7 @@ class CompileResult:
     source_path: Path
     binary_path: Path
     diagnostics: str
-    """gcc stderr with the workspace directory stripped from file paths."""
+    """gcc stderr, capped at ``max_captured_output_bytes``, without workspace paths."""
     instrumented: bool
     """Linked with the allocator journal shim."""
 
@@ -90,43 +93,47 @@ def compile_c(
         if shim is not None:
             unwrapped = user_defined_wrappers(index)
 
-    proc = subprocess.Popen(
-        gcc_command(
-            source_path,
-            binary_path,
-            settings,
-            shim=shim,
-            unwrapped=unwrapped,
-        ),
-        cwd=workdir,
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        start_new_session=True,
+    command = gcc_command(source_path, binary_path, settings, shim=shim, unwrapped=unwrapped)
+    limits = ProcessLimits(
+        address_space_bytes=COMPILER_ADDRESS_SPACE_BYTES,
+        cpu_sec=max(1, int(settings.compile_timeout_sec) + 1),
+        max_file_bytes=settings.inferior_max_file_bytes * 4,
     )
-    apply_limits(
-        proc.pid,
-        ProcessLimits(
-            address_space_bytes=COMPILER_ADDRESS_SPACE_BYTES,
-            cpu_sec=max(1, int(settings.compile_timeout_sec) + 1),
-            max_file_bytes=settings.inferior_max_file_bytes * 4,
-        ),
-    )
-    try:
-        _, stderr = proc.communicate(timeout=settings.compile_timeout_sec)
-    except subprocess.TimeoutExpired:
-        terminate_process(proc)
-        return CompileResult(
-            False,
-            source_path,
-            binary_path,
-            f"Compilation exceeded {settings.compile_timeout_sec:g}s and was stopped.",
-            False,
+    # A file, not a pipe: a few hundred bytes of C can make gcc write tens of megabytes of
+    # warnings, which RLIMIT_FSIZE bounds only in a file. Unnamed, so no program sees it.
+    with tempfile.TemporaryFile(dir=workdir) as stderr:
+        proc = subprocess.Popen(
+            command,
+            cwd=workdir,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=stderr,
+            start_new_session=True,
         )
-    finally:
-        terminate_process(proc)
+        try:
+            apply_limits(proc.pid, limits)
+            proc.wait(timeout=settings.compile_timeout_sec)
+        except subprocess.TimeoutExpired:
+            return CompileResult(
+                False,
+                source_path,
+                binary_path,
+                f"Compilation exceeded {settings.compile_timeout_sec:g}s and was stopped.",
+                False,
+            )
+        finally:
+            terminate_process(proc)
+        stderr.seek(0)
+        diagnostics = _diagnostics(stderr, workdir, settings.max_captured_output_bytes)
 
-    diagnostics = stderr.replace(f"{workdir}/", "")
     ok = proc.returncode == 0 and binary_path.exists()
     return CompileResult(ok, source_path, binary_path, diagnostics, shim is not None)
+
+
+def _diagnostics(stderr: IO[bytes], workdir: Path, limit: int) -> str:
+    """gcc's output, capped at ``limit`` bytes, without workspace paths."""
+    text = capped_text(stderr, limit)
+    if text.endswith(TRUNCATION_MARKER):
+        # The cap may have cut a workspace path short of matching: drop the cut line.
+        text = text.removesuffix(TRUNCATION_MARKER).rpartition("\n")[0] + TRUNCATION_MARKER
+    return strip_workdir(text, workdir)
