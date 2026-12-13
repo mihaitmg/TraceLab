@@ -4,7 +4,7 @@ import pytest
 
 from tracelab.analysis.c_source import CSourceIndex
 from tracelab.config import Settings
-from tracelab.sandbox import alloc_shim
+from tracelab.sandbox import alloc_shim, compiler
 from tracelab.sandbox.alloc_shim import (
     WRAPPED_SYMBOLS,
     defines_wrapped_symbol,
@@ -12,7 +12,12 @@ from tracelab.sandbox.alloc_shim import (
     shim_object,
     user_defined_wrappers,
 )
-from tracelab.sandbox.compiler import CompileResult, gcc_command, instrumentation_object
+from tracelab.sandbox.compiler import (
+    CompileResult,
+    compile_c,
+    gcc_command,
+    instrumentation_object,
+)
 from tracelab.valgrind import runner as valgrind_runner
 
 
@@ -84,7 +89,7 @@ def test_source_defining_an_ownership_call_only_drops_that_wrap(tmp_path: Path) 
     index = CSourceIndex(code)
     assert defines_wrapped_symbol(index) is None
     assert user_defined_wrappers(index) == frozenset({"strdup"})
-    assert instrumentation_object(code, settings, instrument=True) == shim
+    assert instrumentation_object(index, settings, instrument=True) == shim
     argv = gcc_command(tmp_path / "t.c", tmp_path / "t", settings, shim=shim, unwrapped={"strdup"})
     wrap = next(arg for arg in argv if arg.startswith("-Wl,--wrap="))
     assert "--wrap=strdup" not in wrap.split(",")
@@ -134,9 +139,9 @@ def test_source_defining_free_is_compiled_plain(tmp_path: Path) -> None:
 
     assert defines_wrapped_symbol(CSourceIndex(defining)) == "free"
     assert defines_wrapped_symbol(CSourceIndex(plain)) is None
-    assert instrumentation_object(defining, settings, instrument=True) is None
-    assert instrumentation_object(plain, settings, instrument=True) == shim
-    assert instrumentation_object(plain, settings, instrument=False) is None
+    assert instrumentation_object(CSourceIndex(defining), settings, instrument=True) is None
+    assert instrumentation_object(CSourceIndex(plain), settings, instrument=True) == shim
+    assert instrumentation_object(CSourceIndex(plain), settings, instrument=False) is None
 
 
 def test_missing_configured_shim_falls_back_to_plain(tmp_path: Path) -> None:
@@ -161,3 +166,32 @@ def test_valgrind_compile_is_never_instrumented(
     )
     assert response.status == "compile_error"
     assert seen == [False]
+
+
+class _CountingIndex(CSourceIndex):
+    built = 0
+
+    def __init__(self, text: str) -> None:
+        type(self).built += 1
+        super().__init__(text)
+
+
+@pytest.mark.parametrize(
+    ("instrument", "given", "expected"), [(True, False, 1), (True, True, 0), (False, False, 0)]
+)
+def test_compiling_parses_the_source_at_most_once(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    instrument: bool,
+    given: bool,
+    expected: int,
+) -> None:
+    shim = tmp_path / "shim.o"
+    shim.write_bytes(b"")
+    settings = Settings(workspace_root=tmp_path, alloc_shim_object=shim)
+    code = "#include <stdlib.h>\nint main(void) { free(malloc(4)); return 0; }\n"
+    index = CSourceIndex(code) if given else None
+    monkeypatch.setattr(compiler, "CSourceIndex", _CountingIndex)
+    _CountingIndex.built = 0
+    compile_c(code, tmp_path, settings, instrument=instrument, source=index)
+    assert _CountingIndex.built == expected

@@ -59,10 +59,10 @@ def test_deep_recursion_is_read_in_one_command(
     sent: list[str] = []
     original = MiTransport.send_many
 
-    def spy(self: MiTransport, commands: list[str]) -> list[int]:
+    def spy(self: MiTransport, commands: list[str], timeout: float) -> list[int]:
         batch = list(commands)
         sent.extend(batch)
-        return original(self, batch)
+        return original(self, batch, timeout)
 
     monkeypatch.setattr(MiTransport, "send_many", spy)
     run = run_trace(RECURSION, settings)

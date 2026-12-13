@@ -736,11 +736,11 @@ def test_avl_mi_budget(settings: Settings, monkeypatch: pytest.MonkeyPatch) -> N
     batches: list[list[str]] = []
     original = MiTransport.send_many
 
-    def spy(self: MiTransport, commands: Iterable[str]) -> list[int]:
+    def spy(self: MiTransport, commands: Iterable[str], timeout: float) -> list[int]:
         batch = list(commands)
         if batch:
             batches.append(batch)
-        return original(self, batch)
+        return original(self, batch, timeout)
 
     monkeypatch.setattr(MiTransport, "send_many", spy)
     events = list(TraceEngine(settings).run(fixture_source("avl_rotations.c")))

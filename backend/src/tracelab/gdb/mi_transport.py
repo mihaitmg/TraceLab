@@ -164,7 +164,8 @@ class MiTransport:
         self._proc: subprocess.Popen[bytes] | None = None
         self._selector = selectors.DefaultSelector()
         self._aux_readers: dict[int, Callable[[], None]] = {}
-        self._buffer = b""
+        self._buffer = bytearray()
+        """The incomplete last line read so far."""
         self._token = 0
         self._pending: deque[int] = deque()
         self._console: dict[int, list[str]] = {}
@@ -239,10 +240,11 @@ class MiTransport:
             self._selector.close()
 
     # ------------------------------------------------------------- sending
-    def send(self, command: str) -> int:
-        return self.send_many([command])[0]
+    def send(self, command: str, timeout: float) -> int:
+        return self.send_many([command], timeout)[0]
 
-    def send_many(self, commands: Iterable[str]) -> list[int]:
+    def send_many(self, commands: Iterable[str], timeout: float) -> list[int]:
+        """Write ``commands`` (one write); ``timeout`` bounds a wait on a full stdin pipe."""
         tokens: list[int] = []
         lines: list[str] = []
         for command in commands:
@@ -251,10 +253,10 @@ class MiTransport:
             self._pending.append(self._token)
             lines.append(f"{self._token}{command}\n")
         if lines:
-            self._write("".join(lines).encode())
+            self._write("".join(lines).encode(), time.monotonic() + timeout)
         return tokens
 
-    def _write(self, data: bytes) -> None:
+    def _write(self, data: bytes, deadline: float) -> None:
         stdin, _ = self._pipes(self._require_proc())
         fd = stdin.fileno()
         view = memoryview(data)
@@ -263,7 +265,12 @@ class MiTransport:
                 written = os.write(fd, view)
                 view = view[written:]
             except BlockingIOError:
-                # gdb's stdout may be full: drain it so gdb can consume stdin.
+                # gdb's stdout may be full: drain it so gdb can consume stdin. A gdb that
+                # stopped reading altogether must still yield to cancel and deadlines.
+                if self._guard is not None:
+                    self._guard()
+                if time.monotonic() >= deadline:
+                    raise TraceTimeout("gdb stopped reading its commands") from None
                 self.pump(self._poll_sec)
             except (BrokenPipeError, OSError) as exc:
                 raise GdbProcessError("gdb closed its input pipe") from exc
@@ -287,11 +294,24 @@ class MiTransport:
                 continue
             if not chunk:
                 raise GdbProcessError("gdb exited unexpectedly")
-            self._buffer += chunk
-            self._dispatch_lines()
+            self._receive(chunk)
 
-    def _dispatch_lines(self) -> None:
-        *lines, self._buffer = self._buffer.split(b"\n")
+    def _receive(self, chunk: bytes) -> None:
+        """Buffer ``chunk`` and dispatch every line it completes.
+
+        Only the new chunk is searched for a line break, and a line is copied out once
+        complete, so a reply of megabytes on one line costs linear time.
+        """
+        end = chunk.rfind(b"\n")
+        if end < 0:
+            self._buffer += chunk
+            return
+        self._buffer += chunk[:end]
+        complete = bytes(self._buffer)
+        self._buffer = bytearray(chunk[end + 1 :])
+        self._dispatch_lines(complete.split(b"\n"))
+
+    def _dispatch_lines(self, lines: list[bytes]) -> None:
         for raw in lines:
             text = raw.decode("utf-8", errors="replace").rstrip("\r")
             if not text or text.startswith("(gdb)"):
@@ -383,7 +403,7 @@ class MiTransport:
         self._stops.clear()
 
     def command(self, command: str, timeout: float) -> MiResult:
-        return self.wait_result(self.send(command), timeout)
+        return self.wait_result(self.send(command, timeout), timeout)
 
     @staticmethod
     def _pipes(proc: subprocess.Popen[bytes]) -> tuple[IO[bytes], IO[bytes]]:
