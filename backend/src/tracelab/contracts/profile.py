@@ -91,6 +91,8 @@ class ProfileResponse(WireModel):
     call_graph_reliable: bool = True
     """Call counts and inclusive costs can be trusted. ``False`` on arm64, where Valgrind
     decodes a plain branch as a call, so only self costs and totals are exact there."""
+    bind_now: bool = True
+    """The run had ``LD_BIND_NOW=1``: no lazy symbol binding was collected inside ``main``."""
     cache: CacheGeometry | None = None
     """``None`` for an instructions-only run: cache counters were not simulated."""
     totals: ProfileCosts = Field(default_factory=ProfileCosts)

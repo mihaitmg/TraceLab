@@ -12,11 +12,13 @@ from tracelab.valgrind import profile_runner
 from tracelab.valgrind.process import VALGRIND_OUT_OF_MEMORY, ValgrindRun
 from tracelab.valgrind.profile_runner import (
     ARM64_OUT_OF_MEMORY_HINT,
+    BIND_NOW_ENV,
     CACHE_FLAGS,
     CALLGRIND_FLAGS,
     OUT_OF_MEMORY,
     call_graph_reliable,
     callgrind_argv,
+    callgrind_env,
     read_profile_text,
 )
 
@@ -96,7 +98,9 @@ def test_out_of_memory_is_an_error_without_paths(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, machine: str, hint: str
 ) -> None:
     _out_of_memory_run(tmp_path, machine, monkeypatch)
-    result = profile_runner._execute(tmp_path / "target", tmp_path, None, False, Settings())
+    result = profile_runner._execute(
+        tmp_path / "target", tmp_path, None, Settings(), simulate_cache=False, bind_now=True
+    )
     assert result.status == "error"
     assert result.detail == OUT_OF_MEMORY + hint
     assert result.exit_code is None
@@ -105,3 +109,39 @@ def test_out_of_memory_is_an_error_without_paths(
     assert result.stderr == "own\n"
     assert str(tmp_path) not in result.log
     assert VALGRIND_OUT_OF_MEMORY in result.log
+
+
+@pytest.mark.parametrize("inherited", [None, "1", "0"])
+def test_bind_now_env_is_set_or_removed(
+    monkeypatch: pytest.MonkeyPatch, inherited: str | None
+) -> None:
+    monkeypatch.setenv("TRACELAB_PROBE", "kept")
+    if inherited is None:
+        monkeypatch.delenv(BIND_NOW_ENV, raising=False)
+    else:
+        monkeypatch.setenv(BIND_NOW_ENV, inherited)
+    on, off = callgrind_env(bind_now=True), callgrind_env(bind_now=False)
+    assert on[BIND_NOW_ENV] == "1"
+    assert BIND_NOW_ENV not in off
+    assert on["TRACELAB_PROBE"] == off["TRACELAB_PROBE"] == "kept"
+
+
+@pytest.mark.parametrize("bind_now", [True, False])
+def test_execute_passes_the_bind_now_env_to_valgrind(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, bind_now: bool
+) -> None:
+    seen: list[dict[str, str] | None] = []
+
+    def fake_run(argv: list[str], cwd: Path, *_: object, **kwargs: object) -> ValgrindRun:
+        seen.append(kwargs.get("env"))  # type: ignore[arg-type]
+        return ValgrindRun(timed_out=False, exit_code=0, signal=None)
+
+    monkeypatch.setattr(profile_runner, "run_valgrind", fake_run)
+    result = profile_runner._execute(
+        tmp_path / "target", tmp_path, None, Settings(), simulate_cache=False, bind_now=bind_now
+    )
+    assert result.bind_now is bind_now
+    [env] = seen
+    assert env is not None
+    assert (env.get(BIND_NOW_ENV) == "1") is bind_now
+    assert (BIND_NOW_ENV in env) is bind_now

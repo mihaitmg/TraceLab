@@ -87,9 +87,13 @@ def fake_auditor(code: str, stdin: str | None, _settings: Settings) -> AuditResp
 
 
 def fake_profiler(
-    code: str, stdin: str | None, simulate_cache: bool, _settings: Settings
+    code: str, stdin: str | None, simulate_cache: bool, _settings: Settings, bind_now: bool
 ) -> ProfileResponse:
-    return ProfileResponse(status="completed", stdout=f"{len(code)}:{stdin}:{simulate_cache}")
+    return ProfileResponse(
+        status="completed",
+        stdout=f"{len(code)}:{stdin}:{simulate_cache}:{bind_now}",
+        bind_now=bind_now,
+    )
 
 
 def wait_until(predicate: Callable[[], bool], timeout: float = 5.0) -> bool:

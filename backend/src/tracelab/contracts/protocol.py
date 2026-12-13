@@ -56,6 +56,10 @@ class ProfileRequest(WireModel):
     stdin: str | None = Field(default=None, max_length=MAX_STDIN_BYTES)
     simulate_cache: bool = Field(default=False, strict=True)
     """Also simulate a fixed-geometry cache (slower; adds the miss counters)."""
+    bind_now: bool = Field(default=True, strict=True)
+    """Run with ``LD_BIND_NOW=1``: the dynamic loader resolves every library symbol before
+    ``main``, so lazy-binding work (``_dl_fixup``, ``_dl_runtime_resolve``) stays out of the
+    profile. ``False`` leaves lazy binding on, to study PLT/GOT resolution."""
 
 
 class HealthResponse(WireModel):
