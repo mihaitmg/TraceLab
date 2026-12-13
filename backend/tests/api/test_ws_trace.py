@@ -234,3 +234,40 @@ def test_a_disconnect_during_a_fast_forward_cancels_and_frees_the_slot(
         assert probe.started.wait(5)
     assert probe.cancelled.wait(5)
     assert wait_until(lambda: registry_of(client.app).active == 0)  # type: ignore[arg-type]
+
+
+def _start_of_size(size: int, filler: str = " ") -> str:
+    """A valid start request of exactly ``size`` UTF-8 bytes."""
+    empty = json.dumps({**START, "stdin": ""}, ensure_ascii=False)
+    room = size - len(empty.encode())
+    width = len(filler.encode())
+    stdin = filler * (room // width) + " " * (room % width)
+    return json.dumps({**START, "stdin": stdin}, ensure_ascii=False)
+
+
+@pytest.mark.parametrize("binary", [False, True])
+@pytest.mark.parametrize("filler", [" ", "€"])
+def test_an_oversized_start_request_is_refused(
+    make_client: ClientFactory, probe: EngineProbe, filler: str, binary: bool
+) -> None:
+    client = make_client(max_request_bytes=1024)
+    payload = _start_of_size(1025, filler)
+    with client.websocket_connect("/ws/trace") as ws:
+        if binary:
+            ws.send_bytes(payload.encode())
+        else:
+            ws.send_text(payload)
+        messages, code = receive_all(ws)
+    assert code == 1009
+    assert [m["error_type"] for m in messages] == ["InvalidRequest"]
+    assert "1024 bytes" in messages[0]["detail"]
+    assert probe.calls == []
+
+
+def test_a_start_request_of_exactly_the_limit_runs(make_client: ClientFactory) -> None:
+    client = make_client(max_request_bytes=1024)
+    with client.websocket_connect("/ws/trace") as ws:
+        ws.send_text(_start_of_size(1024, "€"))
+        messages, code = receive_all(ws)
+    assert code == 1000
+    assert messages[-1]["event"] == "completed"

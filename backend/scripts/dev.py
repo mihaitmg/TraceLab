@@ -27,6 +27,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from types import FrameType
 
+from tracelab.config import get_settings
+
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 FRONTEND_DIR = BACKEND_DIR.parent / "frontend"
 DEFAULT_WORKSPACE_ROOT = "/tmp/tracelab-workspace"  # noqa: S108 - local development only
@@ -91,7 +93,7 @@ def watch(servers: Sequence[Server], stop_requested: Callable[[], bool]) -> Serv
     return None
 
 
-def _commands(host: str, port: int) -> list[tuple[str, list[str], Path]]:
+def _commands(host: str, port: int, *, max_message_bytes: int) -> list[tuple[str, list[str], Path]]:
     backend = [
         sys.executable,
         "-m",
@@ -105,6 +107,8 @@ def _commands(host: str, port: int) -> list[tuple[str, list[str], Path]]:
         host,
         "--port",
         str(port),
+        "--ws-max-size",
+        str(max_message_bytes),
     ]
     return [("backend", backend, BACKEND_DIR), ("frontend", ["npm", "run", "dev"], FRONTEND_DIR)]
 
@@ -120,6 +124,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     workspace.mkdir(parents=True, exist_ok=True)
     env.setdefault("TRACELAB_BACKEND_URL", f"http://{args.host}:{args.port}")  # Vite proxy
 
+    commands = _commands(args.host, args.port, max_message_bytes=get_settings().max_request_bytes)
+
     received: list[int] = []
 
     def request_stop(signum: int, _frame: FrameType | None) -> None:
@@ -132,7 +138,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     servers: list[Server] = []
     exited: Server | None = None
     try:
-        for name, command, cwd in _commands(args.host, args.port):
+        for name, command, cwd in commands:
             servers.append(start_server(name, command, cwd, env))
         exited = watch(servers, stop_requested=lambda: bool(received))
         if exited is not None:

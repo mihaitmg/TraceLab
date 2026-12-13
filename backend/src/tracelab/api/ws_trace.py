@@ -41,26 +41,31 @@ async def _reject(websocket: WebSocket, event: ErrorEvent, code: int) -> None:
     await _close(websocket, code)
 
 
-async def _receive_text(websocket: WebSocket) -> str:
+async def _receive_payload(websocket: WebSocket) -> bytes:
     message = await websocket.receive()
     if message["type"] == "websocket.disconnect":
         raise WebSocketDisconnect(message.get("code", status.WS_1000_NORMAL_CLOSURE))
     text = message.get("text")
-    if text is None:
-        text = (message.get("bytes") or b"").decode("utf-8", errors="replace")
-    return str(text)
+    return message.get("bytes") or b"" if text is None else text.encode()
 
 
 async def _read_start(websocket: WebSocket, services: Services) -> TraceStartRequest | None:
     timeout = services.settings.ws_start_timeout_sec
     try:
-        raw = await asyncio.wait_for(_receive_text(websocket), timeout)
+        payload = await asyncio.wait_for(_receive_payload(websocket), timeout)
     except TimeoutError:
         detail = f"No start request received within {timeout:g}s."
         await _reject(websocket, ErrorEvent(error_type="StartTimeout", detail=detail), 1008)
         return None
+    # uvicorn's --ws-max-size bounds what is buffered; this holds whatever it is set to.
+    limit = services.settings.max_request_bytes
+    if len(payload) > limit:
+        detail = f"The start request exceeds {limit} bytes."
+        event = ErrorEvent(error_type="InvalidRequest", detail=detail)
+        await _reject(websocket, event, status.WS_1009_MESSAGE_TOO_BIG)
+        return None
     try:
-        request = TraceStartRequest.model_validate_json(raw)
+        request = TraceStartRequest.model_validate_json(payload.decode("utf-8", errors="replace"))
     except ValidationError as exc:
         detail = "; ".join(
             f"{'.'.join(str(p) for p in err['loc']) or 'body'}: {err['msg']}"
