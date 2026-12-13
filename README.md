@@ -599,5 +599,5 @@ Docker and `make` variables: `TRACELAB_PORT` (host port, default `8080`),
   array model, the graph layout engine, the editor overlays and the recording format.
 - [docs/security.md](docs/security.md): the threat model, seccomp, `prlimit`, container
   hardening and the session registry.
-- [docs/PROGRESS.md](docs/PROGRESS.md): the milestone log, with the engineering notes
-  behind each decision.
+- [docs/PROGRESS.md](docs/PROGRESS.md): the milestone log and the roadmap of planned
+  milestones, with the engineering notes behind each decision.

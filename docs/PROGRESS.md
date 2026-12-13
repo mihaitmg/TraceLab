@@ -1,7 +1,7 @@
 # TraceLab Rebuild — Progress Log
 
-**Status: rebuild complete (M0–M12.1), M13, M13.2, M13.5, M14, M15, M15.5 and M16 done; M15.6 planned.**
-Every milestone from M0 to M15.5, and M16, is done and verified; the locked roadmap for what follows is
+**Status: rebuild complete (M0–M12.1), M13, M13.2, M13.5, M14, M15, M15.5, M16 and M17 done; M15.6 and M18–M22 planned.**
+Every milestone from M0 to M15.5, plus M16 and M17, is done and verified; the roadmap for what follows is
 [below](#roadmap).
 The user-facing documentation is [README.md](../README.md), [architecture.md](architecture.md)
 and [security.md](security.md); this log keeps the engineering notes behind each decision.
@@ -38,6 +38,11 @@ and [security.md](security.md); this log keeps the engineering notes behind each
 | M15.6 | Unions, bitfields, `*(p + i)` accesses and a unified byte view (wire schema v7) | ⏳ |
 | M16 | Callgrind deterministic profiler (wire schema v6, unchanged): an on-demand `POST /api/profile` runs the program under Callgrind from `main`, with exact self and inclusive `Ir` per function and per line (exact under mutual recursion), an optional simulated cache with a fixed geometry always labelled as simulated, a *CPU & cache* tab with sortable function and hot-line tables, and a CPU heat mode in the editor | ✅ |
 | M17 | Unified analysis report (frontend only, wire schema v6 unchanged): one *Export report* dialog with per-section status badges, a sequential trace → audit → profile auto-run through the existing stores with progress and cancel, an executive summary, methodology and reproducibility facts (SHA-256, version, compiler flags, simulated cache geometry), trace, audit and CPU & cache analytics with honest *Recorded-stop coverage* and *Simulated* labels, technical appendices, and client-side PDF (print), HTML, LaTeX, Markdown, CSV (stored ZIP), JSON and SARIF 2.1.0 exports | ✅ |
+| M18 | Optimization-level profiling (`-O2` / `-O3` for Callgrind only) and A/B comparison of two profiles | ⏳ |
+| M19 | Weighted call graph with hot-path highlighting from `main` | ⏳ |
+| M20 | Multi-file C programs (`.c` + `.h` tabs compiled into one binary) | ⏳ |
+| M21 | Struct layout and padding inspector from DWARF | ⏳ |
+| M22 | Read-only disassembly view correlated with the editor and Callgrind costs | ⏳ |
 
 ## Roadmap
 
@@ -140,9 +145,62 @@ cost table, reusing the M14 parser; an optional simulated cache with a fixed geo
 filter bar (the metric also drives the editor's CPU heat), a cost breakdown and a
 simulated access distribution, *Ir / call*, and source text in *Hot lines*.
 
-**Deferred:** multi-file workspaces, disassembly and registers. **Cut:** the file
-dependency and linkage graph. New source analysis, breakpoints, diagnostics and profiling
-data are still keyed by `(source_file, line)` so multi-file support stays possible.
+**M17 — Unified analysis report export** ✅ (done; frontend only, wire schema v6
+unchanged). Design in [architecture.md §5.11](architecture.md#511-analysis-report-export).
+
+**Planned after M17** (proposed 2026-12-13; scope and order are not locked yet, and each
+milestone gets its own design review before work starts)
+
+**M18 — Optimization-level profiling & A/B comparison**
+
+- An optional optimization level (`-O0`, `-O2` or `-O3`) for the Callgrind profile only,
+  so instruction and cache figures reflect realistic code generation instead of
+  unoptimized stack traffic. GDB traces keep `-O0 -fno-inline`, which the line-accurate
+  stepping and locals depend on.
+- A side-by-side comparison of two runs (row-major against column-major traversal, or
+  `-O0` against `-O2`) showing the deltas in `Ir`, `D1mr`, `DLmr` and peak heap. Cache
+  deltas stay labelled *Simulated*.
+
+**M19 — Weighted call graph & hot path**
+
+- Expose the caller → callee records the Callgrind parser already reads (`CallCost`) on
+  the wire as call edges, only when `call_graph_reliable` holds (never on arm64).
+- Render them as a Cytoscape graph whose edges are weighted by `Ir` or by simulated
+  cache misses, with the hottest path from `main` highlighted automatically.
+
+**M20 — Multi-file C programs**
+
+- A small set of `.c` and `.h` tabs compiled together into one binary, lifting the
+  single-file ceiling for modular data structures and coursework labs. Source analysis,
+  breakpoints, diagnostics and profiles are already keyed by `(source_file, line)`;
+  the editor, recordings and the report's file mapping gain real multi-file support.
+
+**M21 — Struct layout & padding inspector**
+
+- A byte-offset layout of each user `struct` type read from DWARF: field offsets and
+  alignment, compiler-inserted padding, and 64 B cache-line boundaries. It builds on
+  M15.6's typed fields and byte view.
+
+**M22 — Disassembly view**
+
+- A read-only x86-64 / arm64 disassembly panel (`objdump -d -S`) mapped to source lines,
+  correlated with the C editor and with Callgrind costs per instruction range. Most
+  useful next to an `-O2` profile from M18.
+
+**Deferred:** registers. **Cut:** the file dependency and linkage graph. New source
+analysis, breakpoints, diagnostics and profiling data are still keyed by
+`(source_file, line)` so multi-file support (M20) stays possible.
+
+**M17 follow-ups** (polish for a later cleanup PR, not a milestone)
+
+- Compile a full `.tex` export with pdflatex and check its layout, in particular the
+  8-column function table against the right margin.
+- Fall back gracefully when `crypto.subtle` is missing: a plain-HTTP page served from a
+  host other than localhost (LAN or Tailscale self-hosting) cannot compute the SHA-256.
+- In the JSON export, omit or `null` the cache-miss fields when no cache was simulated,
+  and `calls` / `inclusive` when `call_graph_reliable` is false.
+- Disable SARIF cleanly when the Memcheck audit failed, and guard the export button
+  against a double-click when no auto-run is needed.
 
 ## Engineering notes
 
