@@ -21,7 +21,7 @@ import type { WorkspaceState } from "../../../session/workspaceStore";
 import { type AuditSection, auditSection, exitSummary } from "./auditAnalytics";
 import { type ProfileSection, profileSection } from "./profileAnalytics";
 import type { AppendixId, SectionId } from "./reportTypes";
-import { type AllocatorStats, allocatorStats, type HeapSeries, heapSeries, recordedStopCoverage, type StopCoverage } from "./traceAnalytics";
+import { type AllocatorStats, allocatorStats, type HeapPoint, type HeapSeries, heapSeries, recordedStopCoverage, type StopCoverage } from "./traceAnalytics";
 
 export interface ReportInput {
   workspace: Pick<WorkspaceState, "code" | "stdin" | "sourceName" | "presetId" | "window">;
@@ -65,6 +65,8 @@ export interface TraceSection {
   exit: string;
   partial: string | null;
   heap: HeapSeries;
+  /** Every stop's heap figures (the chart's series is downsampled). */
+  heapPoints: HeapPoint[];
   allocator: AllocatorStats;
   coverage: StopCoverage;
   stdout: string;
@@ -118,6 +120,7 @@ function buildTrace(trace: NonNullable<ReportInput["trace"]>, workspace: ReportI
     exit: traceExit(trace.terminal),
     partial: trace.partial,
     heap: heapSeries(trace.frames),
+    heapPoints: heapSeries(trace.frames, Number.MAX_SAFE_INTEGER).points,
     allocator: allocatorStats(trace.frames, trace.terminal),
     coverage: recordedStopCoverage({
       code: workspace.code,

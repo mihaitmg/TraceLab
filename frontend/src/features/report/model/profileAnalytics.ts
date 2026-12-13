@@ -33,6 +33,11 @@ export interface MissRates {
   l1Combined: number;
 }
 
+/** A function row with the source file Callgrind named (`""` when it named none). */
+export type ReportFunction = FunctionRow & { file: string };
+/** A line row with its file and the trimmed source text of the line. */
+export type ReportLine = HotLineRow & { file: string; snippet: string };
+
 export interface ProfileSection {
   status: ProfileResponse["status"];
   exit: string;
@@ -42,11 +47,11 @@ export interface ProfileSection {
   totals: ProfileCosts;
   /** Shares of all instructions, 0–100. */
   userShare: { user: number; library: number };
-  functions: FunctionRow[];
-  allFunctions: FunctionRow[];
+  functions: ReportFunction[];
+  allFunctions: ReportFunction[];
   functionsDropped: number;
-  hotLines: (HotLineRow & { snippet: string })[];
-  allLines: (HotLineRow & { snippet: string })[];
+  hotLines: ReportLine[];
+  allLines: ReportLine[];
   cache: { geometry: CacheGeometry; geometryText: string; rates: MissRates; readWriteRatio: number | null } | null;
   hotFunction: { name: string; selfIr: number; percent: number } | null;
   notices: string[];
@@ -66,8 +71,10 @@ export function cacheRates(t: ProfileCosts): MissRates {
 export function profileSection(result: ProfileResponse, code: string, topN = TOP_ROWS): ProfileSection {
   const sourceLines = code.split("\n");
   const options = { sort: "self", dir: "desc", metric: "ir" } as const;
-  const allFunctions = functionRows(result, options);
-  const allLines = hotLineRows(result, options).map((row) => ({ ...row, snippet: (sourceLines[row.line - 1] ?? "").trim() }));
+  const files = new Map(result.functions.map((fn) => [`${fn.is_user ? "user" : "lib"}:${fn.name}`, fn.file]));
+  const allFunctions = functionRows(result, options).map((row) => ({ ...row, file: files.get(row.key) ?? "" }));
+  const lineFiles = new Map(result.lines.map((line) => [`${line.file}:${String(line.line)}`, line.file]));
+  const allLines = hotLineRows(result, options).map((row) => ({ ...row, file: lineFiles.get(row.key) ?? "", snippet: (sourceLines[row.line - 1] ?? "").trim() }));
   const summary = summarize(result);
   const user = percentOf(result.user_self.ir, result.totals.ir);
   const partial = isPartial(result)
