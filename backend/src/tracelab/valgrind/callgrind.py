@@ -144,7 +144,7 @@ class _Reader:
             self.positions = tuple(values) or ("line",)
         elif key in ("totals", "summary"):
             numbers = [_number(v) for v in values]
-            if all(n is not None for n in numbers):
+            if numbers and all(n is not None for n in numbers):
                 self.totals = tuple(n for n in numbers if n is not None)
                 self.ended = self.ended or key == "totals"
 
@@ -158,20 +158,27 @@ class _Reader:
             return self.last_line + (delta if raw[0] == "+" else -delta)
         return _number(raw)
 
+    def _drop_call(self) -> None:
+        """Forget a pending call whose cost line was malformed, with its ``cfi=``."""
+        if self.pending_call is not None:
+            self.pending_call, self.callee_file = None, None
+
     def _cost(self, parts: list[str]) -> None:
         width = len(self.positions)
         if len(parts) < width:
+            self._drop_call()
             return
         line_col = self.positions.index("line") if "line" in self.positions else None
         line = self.last_line
         if line_col is not None:
             position = self._position(parts[line_col])
             if position is None:
+                self._drop_call()
                 return
             line = position
         numbers = [_number(v) for v in parts[width:]]
         if any(n is None for n in numbers) or len(numbers) > max(len(self.events), 1):
-            self.pending_call = None
+            self._drop_call()
             return
         costs = tuple(n for n in numbers if n is not None)
         costs += (0,) * (len(self.events) - len(costs))

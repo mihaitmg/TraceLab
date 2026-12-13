@@ -226,3 +226,23 @@ def test_cut_dump_is_incomplete_and_still_bounded() -> None:
     assert r.totals.ir == 376426  # from the leading summary: line
     for row in _rows(r):
         assert _within(row.inclusive_cost, r.totals), row
+
+
+def test_line_zero_counts_toward_user_self_but_is_never_a_row() -> None:
+    """Instructions without line info sit on line 0: they are still the user's own cost,
+    but no source line can show them."""
+    r = _reduce(
+        "fl=(1) /w/target.c\nfn=(1) main\n0 10\n3 5\n"
+        "cfi=(2) /lib/m.c\ncfn=(2) malloc\ncalls=1 1\n0 20\n"
+        "fl=(2)\nfn=(2)\n1 20\n",
+        totals="35",
+    )
+    assert [line.line for line in r.lines] == [3]
+    assert r.user_self.ir == 15
+    assert _fn(r, "main").self_cost.ir == 15
+
+
+def test_negative_line_from_a_bad_relative_position_is_never_a_row() -> None:
+    r = _reduce("fl=(1) /w/target.c\nfn=(1) main\n2 1\n-5 4\n", totals="5")
+    assert [line.line for line in r.lines] == [2]
+    assert r.user_self.ir == 5
