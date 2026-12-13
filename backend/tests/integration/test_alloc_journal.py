@@ -301,3 +301,19 @@ def test_instrumented_heap_addresses_are_deterministic(settings: Settings) -> No
     first, second = ([e.result for e in run.events] for run in runs)
     assert first == second
     assert Counter(_kinds(runs[0])) == Counter(_kinds(runs[1]))
+
+
+@pytest.mark.skipif(shutil.which("valgrind") is None, reason="valgrind is required")
+def test_getline_never_reads_a_size_the_program_left_unset(settings: Settings) -> None:
+    with session_workspace(settings.workspace_root) as workdir:
+        compiled = _compile(workdir, "journal_getline_failure.c", settings, instrument=True)
+        proc = subprocess.run(
+            ["valgrind", "-q", "--error-exitcode=9", str(compiled.binary_path)],
+            capture_output=True,
+            text=True,
+            cwd=workdir,
+            timeout=30,
+            check=False,
+        )
+    assert proc.stdout == "-1\n"
+    assert proc.returncode == 0, proc.stderr

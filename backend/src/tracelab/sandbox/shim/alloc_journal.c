@@ -412,7 +412,8 @@ __attribute__((noinline)) int __wrap_asprintf(char **strp, const char *fmt, ...)
  * (a deadlock would be worse than a reordered record: the replay's "allocator returned
  * a live address" backstop turns such a reorder into an inexact ledger, never a false
  * verdict). A changed buffer or size is journaled as a realloc with the new *n, the
- * exact size glibc passed to malloc/realloc.
+ * exact size glibc passed to malloc/realloc. *n means nothing while *lineptr is NULL (the
+ * program may leave it unset), so it is read only beside a buffer.
  */
 static ssize_t read_delimited(char **lineptr, size_t *n, int delim, FILE *stream, int is_line,
                               uintptr_t caller) {
@@ -423,11 +424,11 @@ static ssize_t read_delimited(char **lineptr, size_t *n, int delim, FILE *stream
         return rc;
     }
     char *before = lineptr != NULL ? *lineptr : NULL;
-    size_t before_n = n != NULL ? *n : 0;
+    size_t before_n = before != NULL && n != NULL ? *n : 0;
     ssize_t rc = is_line ? __real_getline(lineptr, n, stream)
                          : __real_getdelim(lineptr, n, delim, stream);
-    if (lineptr != NULL && n != NULL && (*lineptr != before || *n != before_n) &&
-        *lineptr != NULL) {
+    if (lineptr != NULL && n != NULL && *lineptr != NULL &&
+        (*lineptr != before || *n != before_n)) {
         lock_acquire();
         journal_append(EV_GETDELIM, 0, (uintptr_t)*lineptr, (uintptr_t)before, *n, caller);
         lock_release();

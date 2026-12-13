@@ -70,7 +70,6 @@ SHIM_FILES: tuple[str, ...] = ("alloc_journal.h", "alloc_journal.c", "alloc_jour
 BUILD_TIMEOUT_SEC = 60.0
 
 _build_lock = threading.Lock()
-_built: dict[Path, Path | None] = {}
 
 
 def shim_sources() -> dict[str, bytes]:
@@ -161,18 +160,15 @@ def shim_object(settings: Settings) -> Path | None:
         return None
     dest = settings.workspace_root / SHIM_CACHE_DIR / f"alloc_journal-{digest}.o"
     with _build_lock:
-        if dest in _built and (_built[dest] is None or dest.is_file()):
-            return _built[dest]
-        # First use, or the cached object was deleted (a cleaned workspace): build it.
-        result: Path | None = dest
-        if not dest.is_file():
-            try:
-                build_shim_object(dest)
-            except (OSError, RuntimeError, subprocess.SubprocessError):
-                logger.exception("allocator shim build failed; tracing uninstrumented")
-                result = None
-        _built[dest] = result
-        return result
+        if dest.is_file():
+            return dest
+        # First use, a cleaned workspace, or a failed build, which is never remembered.
+        try:
+            build_shim_object(dest)
+        except (OSError, RuntimeError, subprocess.SubprocessError):
+            logger.exception("allocator shim build failed; tracing uninstrumented")
+            return None
+        return dest
 
 
 def main(argv: list[str] | None = None) -> int:
