@@ -117,7 +117,7 @@ def test_the_cap_bounds_the_records_held_not_the_records_ever_spilled(
 ) -> None:
     _memory(fake_gdb, tmp_path)
     ext = _arm(fake_gdb, max_records=12)
-    # 24 records spilled in all; a lap is held until the next fetch starts past it.
+    # 24 records spilled in all; a lap is held only until it is fetched.
     for lap in range(4):
         _fill(fake_gdb, [0x1000 * (lap + 1) + i for i in range(6)])
         _hit(fake_gdb)
@@ -126,6 +126,33 @@ def test_the_cap_bounds_the_records_held_not_the_records_ever_spilled(
         assert reply["capped"] is False
     assert _header(fake_gdb, LAPS_OFFSET, "<I") == 4
     assert not _header(fake_gdb, 32, "<I") & LostFlag.OVERFLOW
+
+
+def test_a_fetched_lap_no_longer_counts_against_the_cap(fake_gdb: FakeGdb, tmp_path: Any) -> None:
+    _memory(fake_gdb, tmp_path)
+    ext = _arm(fake_gdb, max_records=8)
+    _fill(fake_gdb, [0x1000 + i for i in range(6)])
+    _hit(fake_gdb)
+    assert len(_fetch(ext, 0)["records"]) == 1
+    _fill(fake_gdb, [0x2000 + i for i in range(6)])  # 6 records held, not 12
+    _hit(fake_gdb)
+    assert not _header(fake_gdb, 32, "<I") & LostFlag.OVERFLOW
+    reply = _fetch(ext, 1)
+    assert reply["capped"] is False
+    assert len(reply["records"]) == 1
+
+
+def test_a_fetched_lap_is_handed_out_once(fake_gdb: FakeGdb, tmp_path: Any) -> None:
+    _memory(fake_gdb, tmp_path)
+    ext = _arm(fake_gdb)
+    for lap in range(3):
+        _fill(fake_gdb, [0x1000 * (lap + 1) + i for i in range(6)])
+        _hit(fake_gdb)
+    assert len(_fetch(ext, 0, max_laps=2)["records"]) == 2
+    with pytest.raises(fake_gdb.module.GdbError, match="not held"):
+        _fetch(ext, 1)  # lap 1 went out with the first page
+    assert len(_fetch(ext, 2)["records"]) == 1
+    assert _fetch(ext, 3)["records"] == []
 
 
 def test_an_uncommitted_last_record_skips_reading_the_lap(fake_gdb: FakeGdb, tmp_path: Any) -> None:
