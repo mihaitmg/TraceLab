@@ -1327,3 +1327,25 @@ analysis, breakpoints, diagnostics and profiling data are still keyed by
   bundle (`make fe-build-demo`, `make fe-preview-demo`) the trace is *Ready*, audit and
   profile are *Needs backend* with their checkboxes disabled, and the HTML exports.
   The LaTeX output was not compiled: no TeX distribution was available on the host.
+- Valgrind audit pass 1 (fix branch, wire schema v6 unchanged), from an audit of
+  `valgrind/`: Memcheck and Callgrind runs are cancellable (`run_valgrind` polls the
+  slot's cancel event every 50 ms; `run_in_slot` passes it keyword-only, and a cancelled
+  request keeps its slot until the worker stops, releasing it on a second cancellation,
+  with `CancelledError` always propagated), so server shutdown no longer waits up to
+  17 s for a profile. `run_valgrind` owns the limits (`valgrind_limits`), falling back to
+  `prlimit(2)` after spawn when `prlimit(1)` is missing instead of failing with
+  `FileNotFoundError`. Memcheck no longer calls an out-of-memory or cut-off report clean:
+  Valgrind's out-of-memory message gives `status: "error"`, and `is_clean` needs a closed
+  XML and the xtree heap totals. The xtree report is read only up to its last newline
+  (`read_whole_lines`, shared with Callgrind). The Callgrind reader ignores an empty
+  `totals:` / `summary:` (which had hidden Callgrind's out-of-memory error and zeroed
+  every inclusive cost) and drops a call, with its `cfi=`, whose cost line is malformed.
+  Line 0 costs count toward `user_self` but never become a line row. Log cleaning also
+  strips the bare workspace path. One reported issue was a false positive: a `fi=`
+  file holds across `fn=` (Callgrind writes `fl=` whenever the file in effect changes,
+  and `callgrind_annotate` reads it that way), now pinned by a test.
+- Verified (Valgrind audit pass 1): `make ci` (ruff, `mypy --strict`, 1,292 backend
+  tests at 94 % coverage; ESLint, `tsc -b`, 1,019 Vitest tests in 113 files, both Vite
+  builds, no contract drift) and `DOCKER_CONTEXT=default make docker-smoke
+  TRACELAB_PORT=18080` (every check passed, including the Memcheck audit, the Callgrind
+  profile, the hardening checks and no leftover `gdb` / `valgrind` processes).

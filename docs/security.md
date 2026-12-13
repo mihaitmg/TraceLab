@@ -224,10 +224,14 @@ depending on whether the code is trusted:
 - **Untrusted code only ever starts under `prlimit(1)`.** GDB's `exec-wrapper` is
   `prlimit --core=0 --as=… --cpu=… --fsize=… --nproc=… --`, so the limits are in place
   before the submitted program's first instruction. Valgrind (Memcheck for audits,
-  Callgrind for profiles) is exec'd through the same wrapper (`valgrind_prlimit`, shared
-  by both tools), so its guest program inherits the limits from the start. A profile adds
-  only `LD_BIND_NOW=1` (or removes it) to the inherited environment; the request carries
-  a strict boolean, never an environment string.
+  Callgrind for profiles) is exec'd through the same wrapper: `run_valgrind` in
+  `valgrind/process.py` owns the limits (`valgrind_limits`, shared by both tools), so
+  its guest program inherits them from the start. If `prlimit` is missing (never in the
+  image), `run_valgrind` logs a warning and applies the same limits with `prlimit(2)`
+  right after spawn instead of failing; Valgrind's own start-up runs long before the
+  guest program's first instruction. A profile adds only `LD_BIND_NOW=1` (or removes
+  it) to the inherited environment; the request carries a strict boolean, never an
+  environment string.
 
 | Limit | Compiler | GDB | Submitted program | Valgrind |
 | --- | --- | --- | --- | --- |
@@ -366,8 +370,16 @@ exit path.
   socket closes. The transport checks it on every 1.5 ms tick, so an in-flight step
   returns promptly. The trace generator is then closed on a worker thread, which unwinds
   its `with` blocks: GDB and the program are killed and the workspace is deleted.
+- **Audit and profile cancellation.** `run_in_slot` hands the slot's cancel event to the
+  Memcheck or Callgrind job, and `run_valgrind` polls it every 50 ms: once it is set, the
+  group gets SIGTERM, 0.5 s of grace (never Callgrind's 2 s dump grace, since nobody reads
+  a cancelled run's output) and SIGKILL. A request whose task is cancelled sets the
+  event itself and keeps its slot until the worker has stopped, so the registry never
+  counts fewer sessions than busy workers; a second cancellation stops that wait and
+  releases the slot. `CancelledError` always propagates.
 - **Server shutdown.** The FastAPI lifespan calls `SessionRegistry.shutdown()`, which
-  refuses new sessions, cancels every live one, and waits for their workers to unwind.
+  refuses new sessions, cancels every live one (stopping a running Memcheck or Callgrind
+  within one poll), and waits for their workers to unwind.
   `tini -g` forwards the container's stop signal to the whole group and reaps anything
   left.
 - **Container start.** The entrypoint wipes the workspace, in case a persistent mount
@@ -542,7 +554,10 @@ The controls are tested, not only configured:
     Callgrind timeout leaves no processes behind, including a program that ignores
     SIGTERM;
   - cancellation: a client disconnect cancels only that session and kills its GDB (also
-    during a window's fast-forward), and concurrent traces never kill each other;
+    during a window's fast-forward), and concurrent traces never kill each other; a
+    cancelled Valgrind run is stopped and reaped, and a cancelled audit request keeps its
+    slot until its worker stops;
+  - Valgrind limits are in force with and without `prlimit(1)` on the host;
   - GDB's auto-load stays off for a binary that embeds a GDB script, and a broken or
     mismatched extension is a `DebuggerError`;
   - the origin, body-size and CORS guards, registry capacity and `ServerBusy`;
