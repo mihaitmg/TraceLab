@@ -1378,3 +1378,26 @@ analysis, breakpoints, diagnostics and profiling data are still keyed by
   `main` stops there, not after finishing a library frame called from `main`. The
   source is parsed once per trace instead of three times, and an unused registry field
   is gone.
+- Sandbox and API audit (fix branch, wire schema v6 unchanged), from an audit of
+  `sandbox/` and `api/`: a session workspace is removed even when the program left
+  directories without permissions or nested them thousands deep (on the image's Python
+  3.12 `shutil.rmtree` raised `RecursionError` out of the session). gcc writes its
+  diagnostics to an unnamed file instead of a pipe and they are capped at 64 KiB: 244
+  bytes of nested macros made it emit 77 MB, all buffered by the backend; `-fmax-errors`
+  does not limit warnings. gcc is reaped when its limits cannot be applied. Process
+  limits reserve 24 tasks for every other session slot (`TRACELAB_SESSION_TASK_RESERVE`)
+  and the program's limit never exceeds GDB's hard limit: with four sessions starting
+  together, programs wanting 20 threads had got as few as none. `pids_limit` went from
+  256 to 512 to keep the fork-bomb margin. Any `Transfer-Encoding` is refused and bodies
+  are counted as they arrive (`Transfer-Encoding: Chunked` had passed unchecked, and so
+  had a chunked body beside a `Content-Length` under h11). The trace socket enforces
+  `max_request_bytes` itself (close code 1009), and `make dev` passes it to uvicorn. A
+  failed lazy shim build is retried by the next trace, and the `getline` wrapper no
+  longer reads a size the program left unset. The hidden `POST /api/analyze/memory`
+  alias is gone.
+- Verified (sandbox and API audit): `make ci` (ruff, `mypy --strict`, 1,365 backend tests
+  at 95 % coverage; ESLint, `tsc -b`, 1,024 Vitest tests in 113 files, both Vite builds, no
+  contract drift), `DOCKER_CONTEXT=default make docker-test` and `DOCKER_CONTEXT=default
+  make docker-smoke TRACELAB_PORT=18080`. Known flake, also on `main`: on a development
+  host, a Memcheck run of a crashing program occasionally hangs until its 8 s timeout
+  (`test_segfault_reports_signal_and_invalid_write`); the cause was not established.
