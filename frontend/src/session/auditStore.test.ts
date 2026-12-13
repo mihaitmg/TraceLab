@@ -88,3 +88,22 @@ describe("audit store", () => {
     expect(isStale({ source: null }, "a", "")).toBe(false);
   });
 });
+
+describe("audit store pending source", () => {
+  it("names the source of the request in flight until it settles or is cancelled", async () => {
+    const { store, pending, settle } = setup();
+    expect(store.getState().pending).toBeNull();
+    store.getState().run("a", "in");
+    expect(store.getState().pending).toEqual({ code: "a", stdin: "in" });
+    pending[0]!.resolve(auditResponse("clean"));
+    await settle();
+    expect(store.getState().pending).toBeNull();
+    store.getState().run("b", "");
+    store.getState().cancel();
+    expect(store.getState().pending).toBeNull();
+    store.getState().run("c", "");
+    pending[2]!.reject(new BackendRequestError("busy", "full"));
+    await settle();
+    expect(store.getState().pending).toBeNull();
+  });
+});
