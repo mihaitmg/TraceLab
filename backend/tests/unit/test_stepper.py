@@ -316,3 +316,25 @@ def test_signal_stop_in_an_unnamed_frame_is_not_main_returning() -> None:
     stepper = stepper_at(session, user("main", LINES["use(make());"]))
     stepper.step(0)
     assert not stepper.returned_from_main
+
+
+def test_finishing_a_library_frame_into_an_unnamed_caller_is_not_main_returning() -> None:
+    # main -> stripped library (``??``) -> libc with line info: finishing the libc frame
+    # lands in the stripped one while main is live. Only a step issued from main itself
+    # reaching ``??`` is main's return.
+    call_line = LINES["use(make());"]
+    libc = StopLocation(func="memcpy", file="memcpy.c", fullname="/usr/src/memcpy.c", line=7)
+    unnamed = StopLocation(func="??", file="", fullname="", line=0)
+    session = ScriptedSession(
+        [
+            stop(libc),
+            finished(unnamed),
+            finished(user("main", call_line)),
+            stop(user("make", 3)),
+        ]
+    )
+    stepper = stepper_at(session, user("main", call_line))
+    assert stepper.step(0)
+    assert not stepper.returned_from_main
+    assert stepper.location == user("make", 3)
+    assert session.sent == ["-exec-step", "-exec-finish", "-exec-finish", "-exec-step"]

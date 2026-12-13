@@ -22,10 +22,6 @@ from tracelab.gdb.extension import RawVar
 from tracelab.gdb.session import GdbSession, StopLocation
 from tracelab.heap.address_space import extract_hex_address
 
-SYSTEM_ENTRY_FUNCTIONS = frozenset(
-    {"__libc_start_call_main", "__libc_start_main", "_start", "exit", "__GI_exit", "_dl_fini"}
-)
-
 
 @dataclass(frozen=True, slots=True)
 class FrameVar:
@@ -67,11 +63,6 @@ _VisibleKey = tuple[str, str, int]
 """``(name, type, occurrence)``: one declaration in a frame's variable list."""
 
 
-def is_user_function(func: str) -> bool:
-    """A function of the program (not the C runtime's entry or exit path)."""
-    return bool(func) and func not in SYSTEM_ENTRY_FUNCTIONS and not func.startswith("_")
-
-
 def _keyed[T: (RawVar, FrameVar)](
     variables: list[T] | tuple[T, ...],
 ) -> list[tuple[_VisibleKey, T]]:
@@ -105,15 +96,16 @@ class FrameInspector:
     def collect(self, location: StopLocation, *, opening: bool = False) -> FrameSnapshot:
         """Frame 0 and every user caller; ``opening``: the first stop of a recording
         window, whose frames ran lines no stop saw."""
+        # The extension returns only frames of the source file: each named one is the
+        # program's own, whatever its name (``_helper`` included).
         raw = self.session.extension.frames(self.source_name, self.max_frames)
-        user = [f for f in reversed(raw) if is_user_function(f.func)]
+        user = [f for f in reversed(raw) if f.func]
         entries: list[tuple[str, int | None, tuple[RawVar, ...]]] = [
             (f.func, f.line or None, f.variables) for f in user
         ]
         if not entries:
             entries = [(location.func, location.line, ())]
-        # The leaf's variables are GDB frame 0's, as ``-stack-list-variables`` lists them,
-        # even when frame 0 is not a user function (``_helper`` in the source).
+        # The leaf's variables are GDB frame 0's; none when frame 0 is outside the source.
         leaf_vars = raw[0].variables if raw and raw[0].level == 0 else ()
         stack = [func for func, _, _ in entries]
         depth = len(stack) - 1

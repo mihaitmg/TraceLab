@@ -54,6 +54,22 @@ def test_into_mode_enters_calls_left_on_the_line_after_a_return(settings: Settin
     assert run.termination.exit_code == 0
 
 
+def test_an_underscore_named_function_is_a_user_frame(settings: Settings) -> None:
+    # ``show(_twice(3))``: ``_twice`` is on the call stack, and returning from it
+    # mid-line still steps into ``show`` (the depth counts the ``_``-named frame).
+    code = fixture_source("underscore_helper.c")
+    line = {text.strip(): n for n, text in enumerate(code.splitlines(), start=1)}
+    run = run_trace(code, settings, mode="into")
+    assert run.error is None
+    inside = run.steps.index(("_twice", line["int doubled = x * 2;"]))
+    assert run.frames[inside].call_stack == ("main", "_twice")
+    # ``doubled`` and main's ``r`` are both still being declared on their lines.
+    assert {v.name: v.owner_func for v in run.frames[inside].variables} == {"x": "_twice"}
+    assert ("show", line['printf("v=%d\\n", v);']) in run.steps[inside:]
+    assert run.termination is not None
+    assert run.termination.exit_code == 0
+
+
 def test_over_mode_treats_calls_as_one_step(settings: Settings) -> None:
     run = run_trace(fixture_source("calls.c"), settings, mode="over")
     assert run.error is None
