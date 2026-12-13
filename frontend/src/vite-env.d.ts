@@ -13,3 +13,6 @@ interface ImportMetaEnv {
 interface ImportMeta {
   readonly env: ImportMetaEnv;
 }
+
+/** `frontend/package.json` version, injected by `vite.config.ts`. */
+declare const __TRACELAB_VERSION__: string;

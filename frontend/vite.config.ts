@@ -1,9 +1,11 @@
 /// <reference types="vitest/config" />
-import { rmSync } from "node:fs";
+import { readFileSync, rmSync } from "node:fs";
 import path from "node:path";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig, loadEnv, type Plugin } from "vite";
+
+const packageVersion = (JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8")) as { version: string }).version;
 
 const backendTarget = process.env.TRACELAB_BACKEND_URL ?? "http://127.0.0.1:8080";
 
@@ -40,6 +42,8 @@ export default defineConfig(({ mode }) => {
   return {
     // Assets, Monaco workers, codicon fonts and recording URLs all resolve under it.
     base: basePath(env.VITE_BASE_PATH),
+    // The version an exported report states (see features/report/model/methodology.ts).
+    define: { __TRACELAB_VERSION__: JSON.stringify(packageVersion) },
     plugins: [react(), tailwindcss(), demoRecordingsOnly(demo)],
     server: {
       port: 5173,
