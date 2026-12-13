@@ -1,0 +1,75 @@
+import { describe, expect, it } from "vitest";
+import { HOSTILE } from "../testing/reports";
+import { csvCell, escapeHtml, escapeLatex, escapeMarkdownCell, escapeMarkdownText, latexListingBody, latexListingDelims, markdownFence } from "./escape";
+
+describe("escapeHtml", () => {
+  it("leaves no markup in hostile text", () => {
+    const out = escapeHtml(HOSTILE);
+    expect(out).not.toContain("<script");
+    expect(out).not.toContain("</script");
+    expect(out).not.toContain("<img");
+    expect(escapeHtml(`a&b"'<>`)).toBe("a&amp;b&quot;&#39;&lt;&gt;");
+  });
+});
+
+describe("escapeLatex", () => {
+  it("escapes every special character, backslash first", () => {
+    expect(escapeLatex("100% & $x_1^#~\\")).toBe("100\\% \\& \\$x\\_1\\^{}\\#\\textasciitilde{}\\textbackslash{}");
+    expect(escapeLatex("{a}")).toBe("\\{a\\}");
+  });
+
+  it("writes non-ASCII as code points pdflatex can always print", () => {
+    expect(escapeLatex("é→")).toBe("[U+00E9][U+2192]");
+  });
+});
+
+describe("listings", () => {
+  it("picks escape delimiters the source does not contain", () => {
+    expect(latexListingDelims("int x;")).toEqual(["(*@", "@*)"]);
+    expect(latexListingDelims("/* (*@ */")).toEqual(["(*!", "!*)"]);
+    const all = "(*@ (*! (*| (*;";
+    const [open, close] = latexListingDelims(all);
+    expect(all.includes(open) || all.includes(close)).toBe(false);
+  });
+
+  it("cannot be closed early by the source", () => {
+    const code = "/* \\end{lstlisting} \\input{/etc/passwd} */\nint é;";
+    const delims = latexListingDelims(code);
+    const body = latexListingBody(code, delims);
+    expect(body).not.toContain("\\end{lstlisting}");
+    expect(body).toContain("[U+00E9]");
+    expect(body).toContain("int ");
+  });
+});
+
+describe("markdown", () => {
+  it("escapes table cells", () => {
+    expect(escapeMarkdownCell("a|b\nc")).toBe("a\\|b<br>c");
+    expect(escapeMarkdownCell("<img onerror=x>")).not.toContain("<img");
+  });
+
+  it("escapes prose", () => {
+    expect(escapeMarkdownText("*x* _y_ <b>")).toBe("\\*x\\* \\_y\\_ &lt;b&gt;");
+  });
+
+  it("fences code with more backticks than it contains", () => {
+    expect(markdownFence("a ```` b")).toBe("`````");
+    expect(markdownFence("plain")).toBe("```");
+  });
+});
+
+describe("csvCell", () => {
+  it("quotes per RFC 4180", () => {
+    expect(csvCell('"a,b\nc"', false)).toBe('"""a,b\nc"""');
+    expect(csvCell("plain", false)).toBe("plain");
+    expect(csvCell(null, true)).toBe("");
+  });
+
+  it("neutralises formulas in text cells only", () => {
+    expect(csvCell("=SUM(A1)", false)).toBe("'=SUM(A1)");
+    expect(csvCell("@cmd", false)).toBe("'@cmd");
+    expect(csvCell("+1", false)).toBe("'+1");
+    expect(csvCell(-3, true)).toBe("-3");
+    expect(csvCell(0.125, true)).toBe("0.125");
+  });
+});
