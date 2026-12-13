@@ -141,7 +141,10 @@ replies bypass it ([§3.4](#34-gdbmi-transport)). Tooling: `uv`, `ruff`,
 bundle: settings, a `SessionRegistry`, an engine factory, an auditor and a profiler, so
 tests can inject fakes. Both on-demand routes go through `api/offload.run_in_slot`, which
 claims a registry slot of their kind, runs the blocking job on the registry's worker pool
-and maps a full registry to HTTP 503 with `Retry-After: 2`. The lifespan hook calls `registry.shutdown()` on exit, which refuses new
+with the slot's `cancel_event` (keyword-only) and maps a full registry to HTTP 503 with
+`Retry-After: 2`. If the request's task is cancelled, it sets that event and keeps the
+slot until the worker has stopped; a second cancellation stops the wait and releases
+the slot, and `CancelledError` always propagates. The lifespan hook calls `registry.shutdown()` on exit, which refuses new
 sessions, cancels live ones and waits for their worker threads to unwind.
 
 **Trace socket protocol** (`api/ws_trace.py`):
@@ -767,14 +770,18 @@ one MI batch per step, and none on steps whose typed evidence reaches every bloc
 
 ### 3.11 Valgrind Memcheck pipeline
 
-`run_memcheck(code, stdin, settings)` (`valgrind/runner.py`) is synchronous and
-self-contained, built on the process handling shared with Callgrind (`valgrind/process.py`:
-`valgrind_prlimit`, `run_valgrind`, `read_capped`, `clean_valgrind_log`); the audit route runs it on a registry worker under the same concurrency
-bound as traces.
+`run_memcheck(code, stdin, settings, *, cancel_event)` (`valgrind/runner.py`) is
+synchronous and self-contained, built on the process handling shared with Callgrind
+(`valgrind/process.py`: `valgrind_limits`, `run_valgrind`, `read_capped`,
+`read_whole_lines`, `clean_valgrind_log`); the audit route runs it on a registry worker
+under the same concurrency bound as traces.
 
 1. A private `audit-XXXX` workspace; the same `compile_c()` as traces.
-2. One Valgrind process, exec'd through `prlimit` (1 GiB address space, because Memcheck
-   keeps shadow memory) in its own process group, with stdin from a file or `/dev/null`:
+2. One Valgrind process under the inferior's limits (1 GiB address space, because
+   Memcheck keeps shadow memory) in its own process group, with stdin from a file or
+   `/dev/null`. `run_valgrind` owns the limits: it execs Valgrind through `prlimit`, or,
+   on a host without it, applies the same limits right after spawn
+   ([security.md §5](security.md#5-process-isolation-with-prlimit)):
 
    ```text
    valgrind --tool=memcheck --leak-check=full --show-leak-kinds=all --track-origins=yes
@@ -783,14 +790,20 @@ bound as traces.
    ```
 
 3. An 8 s wall clock; on timeout the whole group is killed and `status: "timeout"` keeps
-   every diagnostic written before the cut-off.
+   every diagnostic written before the cut-off. `run_valgrind` also polls the slot's
+   cancel event every 50 ms; a cancelled run is killed after 0.5 s of grace, nothing is
+   parsed, and the result is `status: "error"` with a "cancelled" detail (no client
+   reads it).
 4. **Parsing.**
    - `xml_parser.py` feeds the XML (protocol 4) to an incremental pull parser and
      consumes each complete top-level element as it closes, so a file cut off mid-write
      still yields every complete record (at most 500). Any input declaring a DTD or
      entity is rejected outright.
    - In XML mode Valgrind suppresses its text `HEAP SUMMARY`, so exact heap totals come
-     from the xtree memory report. That keeps the audit to a single run.
+     from the xtree memory report. That keeps the audit to a single run. The xtree file
+     is read like a Callgrind profile (`read_whole_lines`): up to 16 MiB and only up to
+     its last newline, so a `totals:` line cut by SIGKILL or the file-size limit is
+     never read as a smaller heap total.
    - Leak categories (`definitely`, `indirectly`, `possibly lost`, `still reachable`,
      `suppressed`) come from loss records; diagnostics carry kind, `what`, the stack with
      `is_user_code` frames, `occurrences` from `<errorcounts>`, and `aux`: each
@@ -802,7 +815,12 @@ bound as traces.
      `desc:` headers, `fl=` / `fi=` / `fe=` / `fn=` / `cfi=` / `cfl=` / `cfn=` with `(id) name`
      compression, `calls=<count>` lines bound to the one cost line that follows, relative
      positions and missing trailing costs. Blank lines never reset context and a malformed
-     line is skipped, so a cut-off report keeps every record before the cut.
+     line is skipped, so a cut-off report keeps every record before the cut; an empty
+     `totals:` / `summary:` is ignored, and a malformed cost line after `calls=` drops
+     that call (and its `cfi=`) instead of binding the next line. A `fi=` / `fe=` file
+     holds for every later cost line until the next `fl=` / `fi=` / `fe=`, across
+     `fn=` too: Callgrind writes `fl=` before `fn=` only when the file in effect changes,
+     and `callgrind_annotate` reads it the same way.
      `valgrind/xtree_memory.py` reduces it to the heap totals and to
      `AuditResponse.heap_sites`: the heap cost charged to each user-source line, summed
      per `(file, line)`. A *site* is a call from a user line into non-user code
@@ -815,8 +833,12 @@ bound as traces.
    familiar human-readable report from the parsed results (it round-trips through the
    text parser), prefixed with Valgrind's own warnings stripped of PID prefixes (`==pid==`
    and `--pid--`) and sandbox paths.
-6. `is_clean` holds when nothing timed out or crashed, there are no error records, no
-   leaked bytes, and nothing is in use at exit.
+6. **Outcome.** Valgrind's own out-of-memory message (in its log or stderr) makes the
+   audit `status: "error"` with an out-of-memory detail, keeping the diagnostics read. A
+   report that is not whole (the XML never closed, or the xtree lost its heap totals)
+   stays `completed` with a "cut off" detail. `is_clean` holds only for a whole,
+   completed report with no crash, no error records, no leaked bytes, and nothing in use
+   at exit.
 
 ### 3.12 In-GDB extension
 
@@ -852,10 +874,11 @@ MI commands, not wall time.
 
 ### 3.13 Valgrind Callgrind profiler
 
-`run_callgrind(code, stdin, simulate_cache, settings, bind_now)` (`valgrind/profile_runner.py`)
-mirrors the Memcheck audit: a private `profile-XXXX` workspace, `compile_c()` without the
-journal shim, then one Valgrind process exec'd through the same `prlimit` prefix, in its
-own process group, with stdin from a file or `/dev/null`:
+`run_callgrind(code, stdin, simulate_cache, settings, bind_now, *, cancel_event)`
+(`valgrind/profile_runner.py`) mirrors the Memcheck audit: a private `profile-XXXX`
+workspace, `compile_c()` without the journal shim, then one Valgrind process under the
+same limits and cancellation (`run_valgrind`), in its own process group, with stdin
+from a file or `/dev/null`:
 
 ```text
 valgrind --tool=callgrind --toggle-collect=main --separate-recs=2 --dump-instr=no
@@ -910,7 +933,11 @@ valgrind --tool=callgrind --toggle-collect=main --separate-recs=2 --dump-instr=n
     cost;
   - every inclusive cost is clamped to the program totals, so no percentage exceeds
     100 %. The editor heat uses each line's self cost in the active metric (`Ir` by
-    default), which sums exactly to the user code's share.
+    default);
+  - user instructions without line info sit on line 0: they count toward `user_self`
+    and their function's self cost, but never get a line row (neither does a line
+    below 1 from a malformed relative position), so the line rows can sum to slightly
+    less than `user_self`.
   - Functions are keyed by name and user-or-library; under the compile flags
     (`-O0 -fno-inline`) no user function has code inlined from another file, which
     could otherwise split its row. The table keeps every user function plus the

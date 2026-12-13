@@ -439,8 +439,9 @@ container is treated as a hostile-code sandbox:
   `exec-wrapper`, so they are in place before its first instruction.
 - **Deterministic cleanup.** Each child runs in its own process group, which is killed
   as a whole. `tini` reaps orphans as PID 1, and each session's workspace is removed
-  however it ends. The smoke test checks that no `gdb` or `valgrind` process survives a
-  session.
+  however it ends; server shutdown also stops a running audit or profile instead of
+  waiting for its time limit. The smoke test checks that no `gdb` or `valgrind` process
+  survives a session.
 - **Bounded session registry.** At most `TRACELAB_MAX_CONCURRENT_SESSIONS` (default 4)
   traces, audits and profiles run at once. Extra requests get `ServerBusy` (WebSocket close
   code 1013, HTTP 503).
