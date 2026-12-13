@@ -5,19 +5,42 @@
  * counted so far, marked partial.
  */
 import { AlertTriangle, Gauge, Info, Loader2, Play, Square, Terminal, TimerOff } from "lucide-react";
-import { useState } from "react";
 import type { ProfileResponse } from "../../api/contracts";
 import { EmptyState } from "../../components/EmptyState";
 import { IconButton } from "../../components/IconButton";
+import { InfoTip } from "../../components/InfoTip";
 import { OutputDrawer } from "../../components/OutputDrawer";
 import { isStale } from "../../session/onDemandStore";
 import { profileStore, useProfile } from "../../session/profileStore";
+import { profileViewStore, useProfileView } from "../../session/profileViewStore";
 import { useWorkspace } from "../../session/workspaceStore";
 import { CacheGeometryNote } from "./CacheGeometryNote";
 import { FunctionsTable } from "./FunctionsTable";
 import { HotLinesTable } from "./HotLinesTable";
+import { ProfileControls } from "./ProfileControls";
+import { BindNowHelp, SimulateCacheHelp } from "./profileHelp";
 import { CALL_GRAPH_UNRELIABLE, isPartial } from "./profileModel";
 import { ProfileSummary } from "./ProfileSummary";
+
+function RunOption({ label, checked, disabled, onChange, help }: { label: string; checked: boolean; disabled: boolean; onChange: (value: boolean) => void; help: React.ReactNode }) {
+  return (
+    <span className="flex items-center gap-1">
+      <label className="flex cursor-pointer items-center gap-1.5 font-mono text-[11px] text-slate-300">
+        <input
+          type="checkbox"
+          checked={checked}
+          disabled={disabled}
+          onChange={(event) => {
+            onChange(event.target.checked);
+          }}
+          className="accent-emerald-500"
+        />
+        {label}
+      </label>
+      <InfoTip label={`About ${label}`}>{help}</InfoTip>
+    </span>
+  );
+}
 
 function Chip({ tone, title, children }: { tone: "amber" | "sky"; title: string; children: React.ReactNode }) {
   const styles = tone === "amber" ? "border-amber-500/50 bg-amber-950/50 text-amber-200" : "border-sky-500/50 bg-sky-950/50 text-sky-200";
@@ -36,12 +59,13 @@ export function ProfilePanel() {
   const source = useProfile((s) => s.source);
   const code = useWorkspace((s) => s.code);
   const stdin = useWorkspace((s) => s.stdin);
-  const [simulateCache, setSimulateCache] = useState(() => profileStore.getState().source?.simulateCache ?? false);
+  const simulateCache = useProfileView((s) => s.simulateCache);
+  const bindNow = useProfileView((s) => s.bindNow);
   const stale = isStale({ source }, code, stdin);
   const running = status === "running";
 
   const run = () => {
-    profileStore.getState().run(code, stdin, simulateCache);
+    profileStore.getState().run(code, stdin, simulateCache, bindNow);
   };
 
   return (
@@ -63,18 +87,8 @@ export function ProfilePanel() {
               </Chip>
             )}
           </div>
-          <label className="flex cursor-pointer items-center gap-1.5 font-mono text-[11px] text-slate-300" title="Also simulate a fixed-geometry cache (slower; adds simulated miss counts)">
-            <input
-              type="checkbox"
-              checked={simulateCache}
-              disabled={running}
-              onChange={(event) => {
-                setSimulateCache(event.target.checked);
-              }}
-              className="accent-emerald-500"
-            />
-            Simulate cache
-          </label>
+          <RunOption label="Simulate cache" checked={simulateCache} disabled={running} onChange={profileViewStore.getState().setSimulateCache} help={<SimulateCacheHelp geometry={result?.cache ?? null} />} />
+          <RunOption label="Resolve symbols before main" checked={bindNow} disabled={running} onChange={profileViewStore.getState().setBindNow} help={<BindNowHelp />} />
           {running ? (
             <IconButton tone="danger" showLabel label="Cancel profile" icon={<Square className="size-3.5" />} onClick={profileStore.getState().cancel} />
           ) : (
@@ -148,6 +162,7 @@ export function ProfileReport({ result }: { result: ProfileResponse }) {
         </section>
       )}
       {hasCosts && <ProfileSummary result={result} />}
+      {hasCosts && result.functions.length > 0 && <ProfileControls result={result} />}
       {hasCosts && <FunctionsTable result={result} />}
       {hasCosts && <HotLinesTable result={result} />}
       <OutputDrawer title="Program output (stdout)" text={result.stdout} />

@@ -11,9 +11,11 @@ import { useAudit } from "../../session/auditStore";
 import { editorStore, useEditorRequests } from "../../session/editorStore";
 import { isStale } from "../../session/onDemandStore";
 import { useProfile } from "../../session/profileStore";
+import { useProfileView } from "../../session/profileViewStore";
 import { singleSourceMapper } from "../../session/sourceFiles";
 import { allocationHeat } from "../audit/auditModel";
 import { DEMO_AUDIT_UNAVAILABLE, DEMO_PROFILE_UNAVAILABLE } from "../demo/demoCopy";
+import { effectiveMetric, type Metric, metricInfo } from "../profile/profileMetrics";
 import { cpuHeat, hasLineCosts, isPartial } from "../profile/profileModel";
 import type { HeatCell } from "./coverage";
 import type { HeatModeToggleProps } from "./HeatModeToggle";
@@ -24,6 +26,12 @@ export const CPU_HEAT_HINT = "Run the CPU profile on this code to see CPU heat";
 const REASONS: HeatModeToggleProps["unavailableReason"] = IS_DEMO_MODE
   ? { allocations: DEMO_AUDIT_UNAVAILABLE, cpu: DEMO_PROFILE_UNAVAILABLE }
   : { allocations: ALLOCATION_HEAT_HINT, cpu: CPU_HEAT_HINT };
+
+/** The CPU heat toggle's title for the profile's active metric. */
+export function cpuHeatTitle(metric: Metric): string {
+  const info = metricInfo(metric);
+  return `${info.needsCache ? `Simulated ${info.unit}` : "Instructions (Ir)"} Callgrind counted on each line`;
+}
 
 export function useHeatSources(code: string, stdin: string, sourceName: string, executionHeat: HeatCell[]): { heat: HeatCell[]; toggle: HeatModeToggleProps } {
   const audit = useAudit((s) => s.result);
@@ -45,13 +53,14 @@ export function useHeatSources(code: string, stdin: string, sourceName: string, 
   }, [cpu]);
 
   const allocationCells = useMemo(() => (audited ? allocationHeat(audited.heap_sites, sourceName, singleSourceMapper(sourceName)) : []), [audited, sourceName]);
-  const cpuCells = useMemo(() => (profiled ? cpuHeat(profiled, sourceName, singleSourceMapper(sourceName)) : []), [profiled, sourceName]);
+  const metric = effectiveMetric(useProfileView((s) => s.metric), profiled);
+  const cpuCells = useMemo(() => (profiled ? cpuHeat(profiled, sourceName, singleSourceMapper(sourceName), metric) : []), [profiled, sourceName, metric]);
 
   let heat = executionHeat;
   if (mode === "allocations" && allocations) heat = allocationCells;
   if (mode === "cpu" && cpu) heat = cpuCells;
   return {
     heat,
-    toggle: { available: { allocations, cpu }, unavailableReason: REASONS, cpuPartial: profiled !== null && isPartial(profiled) },
+    toggle: { available: { allocations, cpu }, unavailableReason: REASONS, cpuPartial: profiled !== null && isPartial(profiled), cpuTitle: cpuHeatTitle(metric) },
   };
 }

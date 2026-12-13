@@ -1,18 +1,20 @@
 /**
  * View model of a Callgrind profile: summary figures, sortable function and hot-line
- * rows with percentage shares, simulated miss rates, and the editor's CPU heat (self
- * `Ir` per line, which sums exactly to the user code's share of the total).
+ * rows with percentage shares of the active metric, simulated miss rates, and the
+ * editor's CPU heat (each line's self cost in the active metric, which sums exactly to
+ * the user code's share of the total).
  */
 import type { CacheGeometry, FunctionCost, LineCost, ProfileCosts, ProfileResponse } from "../../api/contracts";
 import type { FileMapper } from "../../session/sourceFiles";
 import { formatCount } from "../audit/auditModel";
 import { type HeatCell, heatLevel } from "../editor/coverage";
+import { isStartupFrame, type Metric, metricInfo, metricValue } from "./profileMetrics";
 
 /** Why calls and inclusive costs are hidden when the backend flags the call graph unreliable. */
 export const CALL_GRAPH_UNRELIABLE =
   "On arm64, Valgrind's Callgrind cannot tell plain branches from calls, so call counts and inclusive costs are hidden. Instruction counts per function and per line, and the totals, are exact.";
 
-export type SortKey = "inclusive" | "self" | "calls" | "name" | "l1Misses" | "llMisses";
+export type SortKey = "inclusive" | "self" | "calls" | "perCall" | "name" | "l1Misses" | "llMisses";
 export type SortDir = "asc" | "desc";
 
 /** `part` as a percentage of `total`, clamped to [0, 100]; 0 when there is no total. */
@@ -27,10 +29,6 @@ export function formatPercent(value: number): string {
   return `${value.toFixed(value < 10 ? 1 : 0)}%`;
 }
 
-export function formatIr(value: number): string {
-  return `${formatCount(value)} Ir`;
-}
-
 /** Simulated misses per memory reference (instruction fetches, reads and writes). */
 export function missRates(c: ProfileCosts): { l1: number; ll: number } {
   const refs = c.ir + c.dr + c.dw;
@@ -39,11 +37,30 @@ export function missRates(c: ProfileCosts): { l1: number; ll: number } {
 }
 
 export function l1Misses(c: ProfileCosts): number {
-  return c.i1mr + c.d1mr + c.d1mw;
+  return metricValue(c, "l1");
 }
 
 export function llMisses(c: ProfileCosts): number {
-  return c.ilmr + c.dlmr + c.dlmw;
+  return metricValue(c, "ll");
+}
+
+/** `count unit` of the active metric: `1,234 Ir`, `56 L1 misses`. */
+export function formatMetric(value: number, metric: Metric): string {
+  return `${formatCount(value)} ${metricInfo(metric).unit}`;
+}
+
+/** Average self `Ir` per call, or `null` for a function never called. */
+export function irPerCall(selfIr: number, calls: number): number | null {
+  return calls > 0 ? selfIr / calls : null;
+}
+
+export function formatPerCall(value: number): string {
+  return value >= 100 ? formatCount(Math.round(value)) : value.toFixed(1).replace(/\.0$/, "");
+}
+
+/** Self and inclusive costs are the same: the line or function called nothing. */
+export function sameCosts(a: ProfileCosts, b: ProfileCosts): boolean {
+  return (Object.keys(a) as (keyof ProfileCosts)[]).every((key) => a[key] === b[key]);
 }
 
 interface CostRow {
@@ -52,12 +69,17 @@ interface CostRow {
   calls: number;
   self: ProfileCosts;
   inclusive: ProfileCosts;
+  /** Self and inclusive cost in the active metric, and their shares of its total. */
+  selfValue: number;
+  inclusiveValue: number;
   selfPercent: number;
   inclusivePercent: number;
 }
 
 export interface FunctionRow extends CostRow {
   isUser: boolean;
+  /** A synthetic start-up frame above `main` (see `isStartupFrame`). */
+  isStartup: boolean;
   /** First user line charged to the function (click-to-jump), or `null` for library code. */
   line: number | null;
 }
@@ -66,14 +88,22 @@ export interface HotLineRow extends CostRow {
   line: number;
 }
 
+export interface RowOptions {
+  sort: SortKey;
+  dir: SortDir;
+  metric: Metric;
+}
+
 function sortValue(row: CostRow, key: SortKey): number | string {
   switch (key) {
     case "inclusive":
-      return row.inclusive.ir;
+      return row.inclusiveValue;
     case "self":
-      return row.self.ir;
+      return row.selfValue;
     case "calls":
       return row.calls;
+    case "perCall":
+      return irPerCall(row.self.ir, row.calls) ?? -1;
     case "name":
       return row.name;
     case "l1Misses":
@@ -93,36 +123,50 @@ function sortRows<T extends CostRow>(rows: T[], key: SortKey, dir: SortDir): T[]
   });
 }
 
-function costRow(key: string, name: string, item: FunctionCost | LineCost, total: number): CostRow {
+function costRow(key: string, name: string, item: FunctionCost | LineCost, totals: ProfileCosts, metric: Metric): CostRow {
+  const total = metricValue(totals, metric);
+  const selfValue = metricValue(item.self_cost, metric);
+  const inclusiveValue = metricValue(item.inclusive_cost, metric);
   return {
     key,
     name,
     calls: item.calls,
     self: item.self_cost,
     inclusive: item.inclusive_cost,
-    selfPercent: percentOf(item.self_cost.ir, total),
-    inclusivePercent: percentOf(item.inclusive_cost.ir, total),
+    selfValue,
+    inclusiveValue,
+    selfPercent: percentOf(selfValue, total),
+    inclusivePercent: percentOf(inclusiveValue, total),
   };
 }
 
-export function functionRows(r: ProfileResponse, sort: SortKey, dir: SortDir): FunctionRow[] {
+/** The first user line charged to each user function (click-to-jump target). */
+export function firstLines(r: ProfileResponse): Map<string, number> {
   const firstLine = new Map<string, number>();
   for (const line of r.lines) {
     const known = firstLine.get(line.function);
     if (known === undefined || line.line < known) firstLine.set(line.function, line.line);
   }
-  const rows = r.functions.map((fn) => ({
-    ...costRow(`${fn.is_user ? "user" : "lib"}:${fn.name}`, fn.name, fn, r.totals.ir),
-    isUser: fn.is_user,
-    line: fn.is_user ? (firstLine.get(fn.name) ?? null) : null,
-  }));
-  return sortRows(rows, sort, dir);
+  return firstLine;
 }
 
-/** The `limit` hottest user lines under `sort`. */
-export function hotLineRows(r: ProfileResponse, sort: SortKey, dir: SortDir, limit = 50): HotLineRow[] {
-  const rows = r.lines.map((line) => ({ ...costRow(`${line.file}:${String(line.line)}`, line.function, line, r.totals.ir), line: line.line }));
-  return sortRows(rows, sort, dir).slice(0, limit);
+/** Every function under `sort`; start-up frames always sink to the bottom. */
+export function functionRows(r: ProfileResponse, { sort, dir, metric }: RowOptions): FunctionRow[] {
+  const firstLine = firstLines(r);
+  const rows = r.functions.map((fn) => ({
+    ...costRow(`${fn.is_user ? "user" : "lib"}:${fn.name}`, fn.name, fn, r.totals, metric),
+    isUser: fn.is_user,
+    isStartup: isStartupFrame(fn, r.totals),
+    line: fn.is_user ? (firstLine.get(fn.name) ?? null) : null,
+  }));
+  const sorted = sortRows(rows, sort, dir);
+  return [...sorted.filter((row) => !row.isStartup), ...sorted.filter((row) => row.isStartup)];
+}
+
+/** Every user line under `sort`. */
+export function hotLineRows(r: ProfileResponse, { sort, dir, metric }: RowOptions): HotLineRow[] {
+  const rows = r.lines.map((line) => ({ ...costRow(`${line.file}:${String(line.line)}`, line.function, line, r.totals, metric), line: line.line }));
+  return sortRows(rows, sort, dir);
 }
 
 export interface ProfileSummary {
@@ -158,16 +202,22 @@ export function hasLineCosts(r: ProfileResponse): boolean {
   return (r.status === "completed" || r.status === "timeout") && r.lines.some((line) => line.self_cost.ir > 0);
 }
 
-/** CPU heat of buffer `file`: logarithmic in each line's self `Ir` against the hottest line. */
-export function cpuHeat(r: ProfileResponse, file: string, toBuffer: FileMapper): HeatCell[] {
-  const own = r.lines.filter((line) => line.line > 0 && line.self_cost.ir > 0 && toBuffer(line.file) === file);
-  const hottest = Math.log1p(Math.max(0, ...own.map((line) => line.self_cost.ir)));
+/**
+ * CPU heat of buffer `file`: logarithmic in each line's self cost in `metric` against the
+ * hottest line. Cache metrics are labelled simulated.
+ */
+export function cpuHeat(r: ProfileResponse, file: string, toBuffer: FileMapper, metric: Metric = "ir"): HeatCell[] {
+  const value = (line: LineCost) => metricValue(line.self_cost, metric);
+  const own = r.lines.filter((line) => line.line > 0 && value(line) > 0 && toBuffer(line.file) === file);
+  const hottest = Math.log1p(Math.max(0, ...own.map(value)));
+  const total = metricValue(r.totals, metric);
+  const simulated = metricInfo(metric).needsCache ? "simulated " : "";
   const suffix = isPartial(r) ? " · partial profile" : "";
   return own
     .map((line) => ({
       line: line.line,
-      level: heatLevel(line.self_cost.ir, hottest),
-      tooltip: `Line ${String(line.line)} · ${formatIr(line.self_cost.ir)} (${formatPercent(percentOf(line.self_cost.ir, r.totals.ir))} of all) in ${line.function}${suffix}`,
+      level: heatLevel(value(line), hottest),
+      tooltip: `Line ${String(line.line)} · ${simulated}${formatMetric(value(line), metric)} (${formatPercent(percentOf(value(line), total))} of all) in ${line.function}${suffix}`,
     }))
     .sort((a, b) => a.line - b.line);
 }
