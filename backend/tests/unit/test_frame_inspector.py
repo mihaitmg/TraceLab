@@ -107,9 +107,9 @@ int main(void) {
 """
 
 
-def test_extension_leaf_variables_come_from_gdb_frame_zero() -> None:
-    """A ``_``-named source function is not a user frame, yet frame 0's variables are the
-    leaf's (as ``-stack-list-variables`` reports them), never its caller's."""
+def test_an_underscore_named_source_function_is_a_user_frame() -> None:
+    """Frames come filtered to the source file: a ``_``-named function there is the
+    program's own, so it is on the call stack and counts in the depth."""
     source = CSourceIndex(UNDERSCORE_SOURCE)
     session = ExtensionSession()
     inspector = FrameInspector(cast(GdbSession, session), source, ScopeFilter(source), "main.c")
@@ -118,6 +118,31 @@ def test_extension_leaf_variables_come_from_gdb_frame_zero() -> None:
         _raw_frame(1, "main", 6, _raw_var("total", "4", line=5)),
     )
     snapshot = inspector.collect(_at("_tick", 2))
-    assert snapshot.call_stack == ("main",)
-    assert [(v.name, v.value, v.owner_func) for v in snapshot.variables] == [("x", "4", "_tick")]
-    assert snapshot.callers == ()
+    assert snapshot.call_stack == ("main", "_tick")
+    assert snapshot.depth == 1
+    assert [(v.name, v.value, v.owner_func) for v in snapshot.variables] == [
+        ("x", "4", "_tick"),
+        ("total", "4", "main"),
+    ]
+    (caller,) = snapshot.callers
+    assert (caller.depth, caller.func, caller.line) == (0, "main", 6)
+
+
+def test_an_underscore_named_callee_keeps_its_callers_visibility() -> None:
+    source = CSourceIndex(UNDERSCORE_SOURCE)
+    session = ExtensionSession()
+    scopes = ScopeFilter(source)
+    inspector = FrameInspector(cast(GdbSession, session), source, scopes, "main.c")
+    # main on line 6 as the leaf: ``total`` is visible; ``hidden`` is declared later.
+    session.extension.frames_reply = (
+        _raw_frame(0, "main", 6, _raw_var("total", "0", line=5), _raw_var("hidden", "9", line=7)),
+    )
+    assert [v.name for v in inspector.collect(_at("main", 6)).variables] == ["total"]
+    scopes.mark_executed(0, 6)
+    session.extension.frames_reply = (
+        _raw_frame(0, "_tick", 2, RawVar("x", "int", "0", True, 1)),
+        _raw_frame(1, "main", 6, _raw_var("total", "0", line=5), _raw_var("hidden", "9", line=7)),
+    )
+    inside = inspector.collect(_at("_tick", 2))
+    (caller,) = inside.callers
+    assert [v.name for v in caller.variables] == ["total"]  # main's leaf-time set, kept

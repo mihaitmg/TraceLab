@@ -29,9 +29,12 @@ from tracelab.analysis.c_source import CSourceIndex
 from tracelab.analysis.scope_filter import ScopeFilter
 from tracelab.contracts.protocol import TraceMode
 from tracelab.gdb.errors import StepBudgetExceeded
-from tracelab.gdb.frames import SYSTEM_ENTRY_FUNCTIONS
 from tracelab.gdb.session import GdbSession, StopEvent, StopLocation
 
+SYSTEM_ENTRY_FUNCTIONS = frozenset(
+    {"__libc_start_call_main", "__libc_start_main", "_start", "exit", "__GI_exit", "_dl_fini"}
+)
+"""The C runtime's entry and exit path: reaching one ends the trace."""
 FOREIGN_PATH_PREFIXES = ("/usr/include/", "/usr/lib/", "/usr/src/", "/lib/", "/build/")
 MAX_HOPS_PER_STEP = 64
 RUNTIME_CALLERS_OF_MAIN = frozenset({"__libc_start_call_main", "__libc_start_main"})
@@ -129,7 +132,7 @@ class Stepper:
                 after_finish, user_return = True, False
                 continue
             loc = stop.location
-            if anchor.func == "main" and self._main_returned(stop):
+            if anchor.func == "main" and self._main_returned(stop, after_finish=after_finish):
                 self.returned_from_main = True
                 return self._end(None)
             if loc is None or loc.func in SYSTEM_ENTRY_FUNCTIONS:
@@ -197,18 +200,22 @@ class Stepper:
         return span is not None and span.end_line == loc.line
 
     @staticmethod
-    def _main_returned(stop: StopEvent) -> bool:
+    def _main_returned(stop: StopEvent, *, after_finish: bool) -> bool:
         """A step from ``main`` reached the C runtime frame it returns to.
 
         That frame is named, or unnamed without a line on a stripped libc. A signal stop
         is never a return: it can halt anywhere inside a library call made from ``main``.
+        An unnamed frame counts only when the step command itself stopped there (with
+        step-mode off a step never stops inside code without line info, so it left
+        ``main``): a finish out of a library frame lands in that frame's caller, which may
+        be a stripped library called from ``main``, still live.
         """
         loc = stop.location
         if loc is None or stop.reason == "signal-received":
             return False
         if loc.func in RUNTIME_CALLERS_OF_MAIN:
             return True
-        return loc.func in UNNAMED_FRAMES and loc.line <= 0
+        return not after_finish and loc.func in UNNAMED_FRAMES and loc.line <= 0
 
     def _end(self, stop: StopEvent | None) -> bool:
         self.termination = stop
