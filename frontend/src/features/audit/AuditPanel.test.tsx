@@ -152,6 +152,15 @@ describe("AuditPanel", () => {
     expect(screen.queryByRole("region", { name: "Audit summary" })).toBeNull();
   });
 
+  it("still lists the diagnostics reported before a timeout", () => {
+    const timedOut = { ...auditResponse("categories"), status: "timeout" as const, is_clean: false, detail: "Memcheck exceeded 8s and was stopped; only diagnostics reported before the cut-off are shown." };
+    auditStore.setState({ status: "done", result: timedOut, source: { code: CODE, stdin: "" }, failure: null, durationMs: 1 });
+    render(<AuditPanel />);
+    expect(screen.getByRole("region", { name: "Audit verdict" })).toHaveTextContent("Audit timed out");
+    expect(within(screen.getByRole("region", { name: "Diagnostics" })).getAllByRole("article")).toHaveLength(5);
+    expect(screen.queryByRole("region", { name: "Audit summary" })).toBeNull();
+  });
+
   it("explains a completed report that was cut off", () => {
     const cut = { ...auditResponse("clean"), is_clean: false, detail: "The Memcheck report was cut off; only the diagnostics read are shown." };
     auditStore.setState({ status: "done", result: cut, source: { code: CODE, stdin: "" }, failure: null, durationMs: 1 });
