@@ -16,10 +16,12 @@ import {
 export interface ProfiledSource extends RunSource {
   /** Whether the profile simulated the cache (a choice, not part of staleness). */
   simulateCache: boolean;
+  /** Whether it ran with `LD_BIND_NOW=1` (a choice, not part of staleness). */
+  bindNow: boolean;
 }
 
 export type ProfileState = OnDemandState<ProfileResponse, ProfiledSource>;
-export type ProfileStore = ProfileState & OnDemandActions & { run: (code: string, stdin: string, simulateCache: boolean) => void };
+export type ProfileStore = ProfileState & OnDemandActions & { run: (code: string, stdin: string, simulateCache: boolean, bindNow: boolean) => void };
 export type ProfileStoreDeps = OnDemandDeps<ProfileRequest, ProfileResponse>;
 
 const browserDeps: ProfileStoreDeps = {
@@ -42,8 +44,8 @@ export function profileFailureOf(error: unknown): RequestFailure {
 
 export function createProfileStore(deps: ProfileStoreDeps = browserDeps) {
   return createOnDemandStore<ProfileRequest, ProfileResponse, ProfiledSource, Pick<ProfileStore, "run">>(deps, FAILURE_TITLES, (start) => ({
-    run: (code, stdin, simulateCache) => {
-      start({ code, stdin: stdin === "" ? null : stdin, simulate_cache: simulateCache }, { code, stdin, simulateCache });
+    run: (code, stdin, simulateCache, bindNow) => {
+      start({ code, stdin: stdin === "" ? null : stdin, simulate_cache: simulateCache, bind_now: bindNow }, { code, stdin, simulateCache, bindNow });
     },
   }));
 }

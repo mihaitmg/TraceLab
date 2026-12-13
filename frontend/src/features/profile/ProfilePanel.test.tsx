@@ -2,15 +2,27 @@ import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { editorStore } from "../../session/editorStore";
 import { profileStore } from "../../session/profileStore";
+import { PROFILE_VIEW_DEFAULTS, profileViewStore } from "../../session/profileViewStore";
 import { workspaceStore } from "../../session/workspaceStore";
 import { type ProfileFixture, profileResponse } from "../../test/profileFixtures";
+import recursionSource from "../../../../backend/tests/fixtures/c/profile_recursion.c?raw";
 import { ProfilePanel } from "./ProfilePanel";
 
 const CODE = "int main(void) { return 0; }\n";
 const actions = { run: profileStore.getState().run, cancel: profileStore.getState().cancel };
 
-function showProfile(name: ProfileFixture, simulateCache = false) {
-  profileStore.setState({ status: "done", result: profileResponse(name), source: { code: CODE, stdin: "", simulateCache }, failure: null, durationMs: 1500 });
+function showProfile(name: ProfileFixture, simulateCache = false, code = CODE) {
+  workspaceStore.setState({ code });
+  profileStore.setState({ status: "done", result: profileResponse(name), source: { code, stdin: "", simulateCache, bindNow: true }, failure: null, durationMs: 1500 });
+}
+
+function columnTexts(table: HTMLElement, header: RegExp): string[] {
+  const headers = within(table).getAllByRole("columnheader");
+  const index = headers.findIndex((th) => header.test(th.textContent));
+  return within(table)
+    .getAllByRole("row")
+    .slice(1)
+    .map((row) => row.querySelectorAll("td")[index]?.textContent ?? "");
 }
 
 function firstColumn(table: HTMLElement): string[] {
@@ -23,6 +35,7 @@ function firstColumn(table: HTMLElement): string[] {
 beforeEach(() => {
   workspaceStore.setState({ code: CODE, stdin: "" });
   profileStore.getState().clear();
+  profileViewStore.setState(PROFILE_VIEW_DEFAULTS);
 });
 
 afterEach(() => {
@@ -31,17 +44,141 @@ afterEach(() => {
 });
 
 describe("ProfilePanel", () => {
-  it("runs a profile with the Simulate cache choice", () => {
+  it("runs a profile with the Simulate cache and LD_BIND_NOW choices", () => {
     const run = vi.fn();
     profileStore.setState({ run });
     render(<ProfilePanel />);
     expect(screen.getByText("No CPU profile yet")).toBeInTheDocument();
+    const bindNow = screen.getByRole("checkbox", { name: "Resolve symbols before main" });
+    expect(bindNow).toBeChecked();
     fireEvent.click(screen.getByRole("button", { name: "Run profile" }));
-    expect(run).toHaveBeenLastCalledWith(CODE, "", false);
+    expect(run).toHaveBeenLastCalledWith(CODE, "", false, true);
     fireEvent.click(screen.getByRole("checkbox", { name: "Simulate cache" }));
     expect(screen.getByTestId("cache-geometry")).toHaveTextContent("Simulated cache, not your CPU");
+    fireEvent.click(bindNow);
     fireEvent.click(screen.getByRole("button", { name: "Run profile" }));
-    expect(run).toHaveBeenLastCalledWith(CODE, "", true);
+    expect(run).toHaveBeenLastCalledWith(CODE, "", true, false);
+  });
+
+  it("explains every option in an info tip", () => {
+    showProfile("cache", true);
+    render(<ProfilePanel />);
+    const tips = ["About Simulate cache", "About Resolve symbols before main", "About scope", "About min share", "About metric"];
+    for (const name of tips) {
+      const button = screen.getByRole("button", { name });
+      expect(button).toHaveAttribute("aria-expanded", "false");
+      fireEvent.click(button);
+      expect(button).toHaveAttribute("aria-expanded", "true");
+      expect(document.getElementById(button.getAttribute("aria-describedby")!)).toBeVisible();
+      fireEvent.click(button);
+      expect(button).toHaveAttribute("aria-expanded", "false");
+    }
+    fireEvent.click(screen.getByRole("button", { name: "About Simulate cache" }));
+    expect(screen.getByRole("tooltip")).toHaveTextContent("I1 32 KiB 8-way · D1 32 KiB 8-way · LL 8 MiB 16-way · 64 B lines");
+    fireEvent.click(screen.getByRole("button", { name: "About Simulate cache" }));
+    fireEvent.click(screen.getByRole("button", { name: "About Resolve symbols before main" }));
+    expect(screen.getByRole("tooltip")).toHaveTextContent("LD_BIND_NOW=1");
+  });
+
+  it("does not mark the profile outdated when only a run option changes", () => {
+    showProfile("recursion");
+    render(<ProfilePanel />);
+    fireEvent.click(screen.getByRole("checkbox", { name: "Simulate cache" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Resolve symbols before main" }));
+    expect(screen.queryByText("outdated: source changed")).not.toBeInTheDocument();
+  });
+
+  it("scopes the functions table to your code, or everything with start-up frames last", () => {
+    showProfile("recursion");
+    render(<ProfilePanel />);
+    const table = screen.getByRole("table", { name: "Functions" });
+    expect(firstColumn(table)).toEqual(["fib", "sum_to", "is_even", "is_odd", "main"]);
+    const all = screen.getByRole("radio", { name: /^All \(\+\d+ library\)$/ });
+    expect(screen.getByRole("radio", { name: "Your code (5)" })).toHaveAttribute("aria-checked", "true");
+    fireEvent.click(all);
+    expect(all).toHaveAttribute("aria-checked", "true");
+    const names = firstColumn(table);
+    expect(names).toContain("printf");
+    expect(new Set(names.slice(-2).map((name) => name.replace("start-up", "")))).toEqual(new Set(["(below main)", "__libc_start_main@@GLIBC_2.34"]));
+    expect(table.querySelectorAll("tr[data-startup]")).toHaveLength(2);
+  });
+
+  it("hides rows under the minimum share and shows them all on request", () => {
+    showProfile("recursion");
+    render(<ProfilePanel />);
+    const lines = screen.getByRole("table", { name: "Hot lines" });
+    expect(within(lines).getByText(/showing 10 of 22/)).toBeInTheDocument();
+    fireEvent.change(screen.getByRole("slider", { name: "Minimum share" }), { target: { value: "5" } });
+    expect(within(lines).getByText(/showing 4 of 22/)).toBeInTheDocument();
+    fireEvent.click(within(lines).getByRole("button", { name: "Show all" }));
+    expect(profileViewStore.getState().minShare).toBe(0);
+    expect(within(lines).queryByText(/showing/)).not.toBeInTheDocument();
+    expect(within(lines).getAllByRole("row")).toHaveLength(23);
+  });
+
+  it("switches the active metric on a cache run, and only Ir on an Ir-only run", () => {
+    showProfile("cache", true);
+    render(<ProfilePanel />);
+    const metric = (name: string) => screen.getByRole("radio", { name });
+    expect(metric("Instructions (Ir)")).toHaveAttribute("aria-checked", "true");
+    fireEvent.click(metric("L1 misses"));
+    expect(profileViewStore.getState().metric).toBe("l1");
+    expect(firstColumn(screen.getByRole("table", { name: "Functions" }))[0]).toBe("by_cols");
+    expect(screen.getByRole("region", { name: "Cost breakdown" })).toHaveTextContent("Where the simulated L1 misses went");
+    act(() => {
+      profileStore.setState({ result: profileResponse("recursion") });
+    });
+    expect(profileViewStore.getState().metric).toBe("ir");
+    expect(metric("Instructions (Ir)")).toHaveAttribute("aria-checked", "true");
+    for (const name of ["Data accesses (Dr+Dw)", "L1 misses", "LL misses"]) expect(metric(name)).toBeDisabled();
+  });
+
+  it("shows where the cost went and jumps to a function from the breakdown", () => {
+    showProfile("recursion");
+    render(<ProfilePanel />);
+    const breakdown = screen.getByRole("region", { name: "Cost breakdown" });
+    expect(breakdown).toHaveTextContent("Where the Ir went");
+    expect(breakdown).toHaveTextContent("Library");
+    expect(screen.queryByRole("region", { name: "Simulated access distribution" })).not.toBeInTheDocument();
+    fireEvent.click(within(breakdown).getByRole("button", { name: /^fib: .* Show line 6 in the editor$/ }));
+    expect(editorStore.getState().reveal?.line).toBe(6);
+  });
+
+  it("shows the simulated reference mix and hit/miss split for a cache run", () => {
+    showProfile("cache", true);
+    render(<ProfilePanel />);
+    const mix = screen.getByRole("region", { name: "Simulated access distribution" });
+    expect(mix).toHaveTextContent("Simulated memory references");
+    for (const label of ["Instruction fetches (Ir)", "Data reads (Dr)", "Data writes (Dw)", "L1 hits", "L1 misses", "LL hits", "LL misses"]) expect(mix).toHaveTextContent(label);
+  });
+
+  it("shows Ir per call and dashes for figures that say nothing", () => {
+    showProfile("recursion");
+    render(<ProfilePanel />);
+    const functions = screen.getByRole("table", { name: "Functions" });
+    const header = within(functions).getByRole("columnheader", { name: /Ir \/ call/ });
+    expect(within(header).getByRole("button")).toHaveAttribute("title", expect.stringContaining("divided by its number of calls"));
+    expect(columnTexts(functions, /Ir \/ call/)[0]).toBe("16.5");
+    fireEvent.change(screen.getByRole("slider", { name: "Minimum share" }), { target: { value: "0" } });
+    const lines = screen.getByRole("table", { name: "Hot lines" });
+    const calls = columnTexts(lines, /Calls/);
+    const inclusive = columnTexts(lines, /Inclusive/);
+    expect(calls).toContain("—");
+    expect(calls).not.toContain("0");
+    expect(inclusive).toContain("—");
+  });
+
+  it("shows each hot line's code from the profiled source, even after edits", () => {
+    showProfile("recursion", false, recursionSource);
+    render(<ProfilePanel />);
+    const lines = screen.getByRole("table", { name: "Hot lines" });
+    const codes = within(lines).getAllByTestId("hot-line-code");
+    expect(codes[0]).toHaveTextContent("return n < 2 ? n : fib(n - 1) + fib(n - 2);");
+    expect(codes[0]).toHaveAttribute("title", "return n < 2 ? n : fib(n - 1) + fib(n - 2);");
+    act(() => {
+      workspaceStore.setState({ code: `// a new first line\n${recursionSource}` });
+    });
+    expect(within(lines).getAllByTestId("hot-line-code")[0]).toHaveTextContent("return n < 2 ? n : fib(n - 1) + fib(n - 2);");
   });
 
   it("shows progress and lets the user cancel", () => {
@@ -57,7 +194,7 @@ describe("ProfilePanel", () => {
     showProfile("recursion");
     render(<ProfilePanel />);
     const summary = screen.getByRole("region", { name: "Profile summary" });
-    expect(summary).toHaveTextContent("Instructions (Ir)376,426");
+    expect(summary).toHaveTextContent("Instructions (Ir)375,748");
     expect(within(summary).getByRole("button", { name: "fib" })).toBeInTheDocument();
     expect(screen.queryByText(/Simulated/)).not.toBeInTheDocument();
     expect(screen.queryByRole("columnheader", { name: /Simulated L1 misses/ })).not.toBeInTheDocument();
@@ -124,10 +261,11 @@ describe("ProfilePanel", () => {
     for (const name of ["Functions", "Hot lines"]) {
       const table = screen.getByRole("table", { name });
       expect(within(table).queryByRole("columnheader", { name: /Calls/ })).not.toBeInTheDocument();
+      expect(within(table).queryByRole("columnheader", { name: /Ir \/ call/ })).not.toBeInTheDocument();
       expect(within(table).queryByRole("columnheader", { name: /Inclusive/ })).not.toBeInTheDocument();
       expect(within(table).getByRole("columnheader", { name: /Self/ })).toBeInTheDocument();
     }
-    expect(screen.getByRole("region", { name: "Profile summary" })).toHaveTextContent("Instructions (Ir)376,426");
+    expect(screen.getByRole("region", { name: "Profile summary" })).toHaveTextContent("Instructions (Ir)375,748");
   });
 
   it("keeps calls and inclusive costs on a reliable call graph", () => {
@@ -143,7 +281,7 @@ describe("ProfilePanel", () => {
     profileStore.setState({
       status: "done",
       result: { ...profileResponse("compile_error"), status: "error", compile_error: null, call_graph_reliable: false, detail: "Callgrind ran out of memory and stopped before writing a profile." },
-      source: { code: CODE, stdin: "", simulateCache: false },
+      source: { code: CODE, stdin: "", simulateCache: false, bindNow: true },
       failure: null,
       durationMs: 900,
     });

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { costs, functionCost, lineCost, profileOf, profileResponse } from "../../test/profileFixtures";
-import { cpuHeat, formatPercent, functionRows, hasLineCosts, hotLineRows, isPartial, missRates, percentOf, summarize } from "./profileModel";
+import type { Metric } from "./profileMetrics";
+import { cpuHeat, formatPerCall, formatPercent, functionRows, hasLineCosts, hotLineRows, irPerCall, isPartial, missRates, percentOf, sameCosts, type SortKey, summarize } from "./profileModel";
 
 const identity = (file: string) => file;
 
@@ -27,18 +28,46 @@ describe("profile model", () => {
         functionCost({ name: "printf", is_user: false, file: "", calls: 1, self_cost: costs({ ir: 20 }), inclusive_cost: costs({ ir: 20 }) }),
       ],
     });
-    const names = (key: Parameters<typeof functionRows>[1], dir: "asc" | "desc") => functionRows(r, key, dir).map((row) => row.name);
+    const names = (sort: SortKey, dir: "asc" | "desc", metric: Metric = "ir") => functionRows(r, { sort, dir, metric }).map((row) => row.name);
     expect(names("inclusive", "desc")).toEqual(["b", "a", "printf"]);
     expect(names("self", "desc")).toEqual(["a", "printf", "b"]);
     expect(names("calls", "asc")).toEqual(["printf", "b", "a"]);
     expect(names("name", "asc")).toEqual(["a", "b", "printf"]);
     expect(names("l1Misses", "desc")[0]).toBe("b");
     expect(names("llMisses", "desc")[0]).toBe("a");
+    expect(names("perCall", "desc")).toEqual(["printf", "a", "b"]);
+    // Self and inclusive follow the active metric.
+    expect(names("self", "desc", "l1")[0]).toBe("b");
+    expect(names("self", "desc", "ll")[0]).toBe("a");
+  });
+
+  it("averages self Ir per call and compares costs", () => {
+    expect(irPerCall(30, 7)).toBeCloseTo(4.2857);
+    expect(irPerCall(30, 0)).toBeNull();
+    expect([formatPerCall(4.2857), formatPerCall(5), formatPerCall(12345.6)]).toEqual(["4.3", "5", "12,346"]);
+    expect(sameCosts(costs({ ir: 3 }), costs({ ir: 3 }))).toBe(true);
+    expect(sameCosts(costs({ ir: 3 }), costs({ ir: 3, dr: 1 }))).toBe(false);
+  });
+
+  it("computes shares in the active metric", () => {
+    const r = profileResponse("cache");
+    const [top] = functionRows(r, { sort: "self", dir: "desc", metric: "ll" }).filter((row) => row.isUser);
+    expect(top!.name).toBe("by_cols");
+    expect(top!.selfValue).toBe(top!.self.ilmr + top!.self.dlmr + top!.self.dlmw);
+    expect(top!.selfPercent).toBeGreaterThan(50);
+  });
+
+  it("sinks the start-up frames above main to the bottom", () => {
+    const rows = functionRows(profileResponse("recursion"), { sort: "inclusive", dir: "desc", metric: "ir" });
+    expect(rows[0]!.name).toBe("main");
+    const startup = rows.filter((row) => row.isStartup).map((row) => row.name);
+    expect(startup).toEqual(expect.arrayContaining(["(below main)"]));
+    expect(rows.slice(-startup.length).every((row) => row.isStartup)).toBe(true);
   });
 
   it("never shows a recursive function above 100 % and links user functions to their first line", () => {
     const r = profileResponse("recursion");
-    const rows = functionRows(r, "inclusive", "desc");
+    const rows = functionRows(r, { sort: "inclusive", dir: "desc", metric: "ir" });
     expect(rows.every((row) => row.inclusivePercent <= 100 && row.selfPercent <= 100)).toBe(true);
     const fib = rows.find((row) => row.name === "fib")!;
     expect(fib.calls).toBe(21891);
@@ -47,17 +76,18 @@ describe("profile model", () => {
     expect(rows[0]!.inclusivePercent).toBe(100);
   });
 
-  it("keeps the hottest lines first, capped", () => {
+  it("keeps the hottest lines first", () => {
     const r = profileResponse("cache");
-    const lines = hotLineRows(r, "self", "desc", 3);
-    expect(lines).toHaveLength(3);
+    const lines = hotLineRows(r, { sort: "self", dir: "desc", metric: "ir" });
+    expect(lines).toHaveLength(r.lines.length);
     expect(lines[0]!.self.ir).toBeGreaterThanOrEqual(lines[1]!.self.ir);
-    expect(hotLineRows(r, "l1Misses", "desc", 1)[0]!.name).toBe("by_cols");
+    expect(hotLineRows(r, { sort: "l1Misses", dir: "desc", metric: "ir" })[0]!.name).toBe("by_cols");
+    expect(hotLineRows(r, { sort: "self", dir: "desc", metric: "l1" })[0]!.name).toBe("by_cols");
   });
 
   it("summarizes totals, the hot function and simulated miss rates only with a cache", () => {
     const cache = summarize(profileResponse("cache"));
-    expect(cache.totalIr).toBe(117471423);
+    expect(cache.totalIr).toBe(117470745);
     expect(["by_rows", "by_cols"]).toContain(cache.hot?.name);
     expect(cache.cache?.l1).toBeGreaterThan(0);
     expect(cache.partial).toBe(false);
@@ -87,5 +117,15 @@ describe("profile model", () => {
     ]);
     expect(heat[0]!.tooltip).toBe("Line 3 · 900 Ir (90% of all) in main");
     expect(cpuHeat(profileResponse("timeout"), "target.c", identity)[0]!.tooltip).toMatch(/partial profile$/);
+  });
+
+  it("draws CPU heat in the active metric, labelled simulated for cache metrics", () => {
+    const r = profileOf({
+      totals: costs({ ir: 1000, d1mr: 10 }),
+      lines: [lineCost({ line: 3, self_cost: costs({ ir: 900 }) }), lineCost({ line: 7, self_cost: costs({ ir: 100, d1mr: 10 }) })],
+    });
+    const heat = cpuHeat(r, "target.c", identity, "l1");
+    expect(heat.map((cell) => [cell.line, cell.level])).toEqual([[7, 5]]);
+    expect(heat[0]!.tooltip).toBe("Line 7 · simulated 10 L1 misses (100% of all) in main");
   });
 });
