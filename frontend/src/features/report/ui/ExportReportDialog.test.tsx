@@ -96,6 +96,9 @@ describe("ExportReportDialog", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Run missing & Export" }));
     expect(await within(dialog).findByText("1/1 Running memory audit…")).toBeInTheDocument();
     expect(audits).toHaveLength(1);
+    // Choices are fixed at click time: the controls lock while the run is in flight.
+    expect(within(dialog).getByRole("radio", { name: "HTML" })).toBeDisabled();
+    expect(within(dialog).getByRole("checkbox", { name: "Memory audit (Memcheck)" })).toBeDisabled();
     await act(async () => {
       audits[0]?.resolve(auditResult());
       await Promise.resolve();

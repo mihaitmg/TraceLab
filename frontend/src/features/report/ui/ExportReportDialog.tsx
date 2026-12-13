@@ -77,8 +77,9 @@ function Checkbox({ label, checked, onChange, hint, disabled = false }: { label:
 
 function Configure({ state }: { state: ReportExport }) {
   const { statuses, sections, profileOptions } = state;
+  // Choices are fixed when the run starts (like the captured source), so they lock until it ends.
   return (
-    <div className="space-y-4">
+    <fieldset disabled={state.phase.kind === "running"} className="min-w-0 space-y-4">
       <Fieldset legend="Sections">
         <ul className="space-y-1.5">
           {SECTION_IDS.map((id) => (
@@ -154,7 +155,7 @@ function Configure({ state }: { state: ReportExport }) {
           })}
         </div>
       </Fieldset>
-    </div>
+    </fieldset>
   );
 }
 

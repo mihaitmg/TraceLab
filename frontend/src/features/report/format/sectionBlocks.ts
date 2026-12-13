@@ -97,6 +97,7 @@ export function auditBlocks(a: AuditSection): Block[] {
         "Findings",
         [["Kind", "left"], ["Location", "left"], ["Function", "left"], ["Occurrences", "right"], ["Leaked", "right"], ["Message", "left"]],
         a.findings.map((f) => [f.label, f.line > 0 ? `${f.file}:${String(f.line)}` : DASH, f.function || DASH, formatCount(f.occurrences), f.bytesLeaked > 0 ? formatBytes(f.bytesLeaked) : DASH, f.what]),
+        true,
       ),
     );
   }
@@ -106,6 +107,7 @@ export function auditBlocks(a: AuditSection): Block[] {
         "Allocation sites",
         [["Line", "right"], ["Function", "left"], ["Allocations", "right"], ["Allocated", "right"], ["Freed", "right"], ["In use at exit", "right"], ["Via", "left"]],
         a.sites.map((s) => [String(s.line), s.fn || DASH, s.allocs, s.allocated, s.freed, s.inUseAtExit, s.callees || DASH]),
+        true,
       ),
     );
   }

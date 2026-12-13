@@ -95,3 +95,14 @@ describe("renderLatex review fixes", () => {
     expect(renderLatex(fullReport())).toMatch(/^%.*\\tlIOneMiss.*Simulated/m);
   });
 });
+
+describe("renderLatex long audit tables", () => {
+  it("lets the findings and allocation-site tables break across pages", () => {
+    const tex = renderLatex(fullReport());
+    for (const caption of ["Findings", "Allocation sites"]) {
+      const start = tex.indexOf(`\\textbf{${caption}}`);
+      expect(start).toBeGreaterThan(-1);
+      expect(tex.slice(start, start + 200)).toMatch(/\\begin\{longtable\}/);
+    }
+  });
+});
