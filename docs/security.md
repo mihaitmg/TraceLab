@@ -72,7 +72,7 @@ to loopback by default.
 | Filesystem | Read-only root; workspace tmpfs `nosuid,nodev` with a size cap; `/tmp` `noexec` | Tampering with the image, setuid binaries, device nodes, disk exhaustion |
 | Privileges | Non-root uid 10001, `cap_drop: ALL`, `no-new-privileges` | Privilege escalation inside the container |
 | Kernel attack surface | Docker's default seccomp allow-list plus one `personality` value | Dangerous syscalls (`mount`, `bpf`, `kexec_load`, module loading, …) |
-| Container resources | `pids_limit: 256`, 2 GiB memory without swap, 2 CPUs, `nofile` 4096 | Host-level exhaustion when everything else fails |
+| Container resources | `pids_limit: 512`, 2 GiB memory without swap, 2 CPUs, `nofile` 4096 | Host-level exhaustion when everything else fails |
 
 ## 3. Container hardening
 
@@ -113,7 +113,7 @@ together form the sandbox. The same settings ship in the portable archive
 | `tmpfs /tmp` | `size=64m,mode=1777,noexec,nosuid,nodev` | Scratch space that can never hold an executable |
 | `cap_drop` | `ALL` | No capabilities at all: no `CAP_SYS_PTRACE`, `CAP_NET_RAW`, `CAP_CHOWN`, … |
 | `security_opt` | `no-new-privileges:true`, `seccomp=./seccomp/tracelab.json` | Block setuid escalation; restrict syscalls |
-| `pids_limit` | `256` | Container-wide fork-bomb ceiling |
+| `pids_limit` | `512` | Container-wide fork-bomb ceiling |
 | `mem_limit` / `memswap_limit` | `${TRACELAB_MEMORY:-2g}` (equal, so no swap) | Memory ceiling for everything in the container |
 | `cpus` | `${TRACELAB_CPUS:-2}` | CPU ceiling |
 | `ulimits` | `core: 0`, `nofile: 4096` | No core files; bounded descriptors |
@@ -238,22 +238,33 @@ depending on whether the code is trusted:
 | Address space (`RLIMIT_AS`) | 1 GiB | 2 GiB | 512 MiB | 1 GiB (shadow memory) |
 | CPU time (`RLIMIT_CPU`) | 6 s | 90 s (session + program) | 30 s | 30 s |
 | File size (`RLIMIT_FSIZE`) | 64 MiB | 16 MiB | 16 MiB | 16 MiB |
-| Processes (`RLIMIT_NPROC`) | n/a | current + 96 | current + 64 | current + 64 |
+| Processes (`RLIMIT_NPROC`) | n/a | current + 168 | current + 136 | current + 136 |
 | Core dumps (`RLIMIT_CORE`) | 0 | 0 | 0 | 0 |
 | Wall clock | 5 s | 60 s per trace, 3 s per step | inside GDB's budget | 8 s per audit, 15 s per profile (+2 s for Callgrind to write its profile) |
 
 `RLIMIT_NPROC` counts every task (thread) the UID owns, so the budget is computed as
-"tasks this UID owns right now, plus N" (`_uid_task_count()` scans `/proc`). A fork bomb
-in the program stops at its own budget, and `pids_limit: 256` stops the container as a
-whole. Inside a container, `/proc` lists only the container's tasks, while the kernel
-counts every task the UID owns on the host (Docker does not remap UIDs by default). A
-host account with the container's UID would therefore use up the "+ N" headroom unseen,
-and the program's `pthread_create` or `fork` would fail. The image runs as uid 10001 for
-that reason: GitHub's runner user (and the first desktop users) are uid 1000–1001, and
-the M15 arm64 CI leg failed thread tests while the image used 1001. If you run the image
-under a UID that host processes also use, raise `TRACELAB_INFERIOR_MAX_PROCS` or
-pick another UID. Limits applied from the parent are clamped to any lower hard limit already in
-place. All of them are configurable through the `TRACELAB_INFERIOR_*`,
+"tasks this UID owns right now, plus N" (`_uid_task_count()` scans `/proc`). For the
+program N is 64 (`inferior_max_procs`) plus a reserve of 24 (`session_task_reserve`) for
+each other session slot, 136 with four slots; GDB gets 32 more. Without the reserve, the
+GDB processes and programs of sessions starting at the same time used up each other's
+budget, and an innocent program's `pthread_create` failed with `EAGAIN`. The reserve covers
+the image's GDB (9 tasks) plus a program of about 14 threads per neighbour; GDB builds with
+Guile run up to 24 tasks, so raise it there. The program's limit is also capped at GDB's
+hard limit, which `prlimit` may not exceed.
+
+The kernel cannot tell the reserve's purpose, so it is also what a fork bomb may use: one
+bomb stops at about 150 tasks in an otherwise idle container, and each later session's
+limit starts from the tasks already there. `pids_limit: 512` stops the container as a
+whole; several simultaneous bombs can still fill it until their sessions time out.
+
+Inside a container, `/proc` lists only the container's tasks, while the kernel counts
+every task the UID owns on the host (Docker does not remap UIDs by default). A host
+account with the container's UID would therefore use up the "+ N" headroom unseen, and the
+program's `pthread_create` or `fork` would fail. The image runs as uid 10001 for that
+reason: GitHub's runner user (and the first desktop users) are uid 1000–1001, and the M15
+arm64 CI leg failed thread tests while the image used 1001. If you run the image under a
+UID that host processes also use, raise `TRACELAB_INFERIOR_MAX_PROCS` or pick another UID.
+Limits applied from the parent are clamped to any lower hard limit already in place. All of them are configurable through the `TRACELAB_INFERIOR_*`,
 `TRACELAB_DEBUGGER_*` and `TRACELAB_VALGRIND_*` settings
 (`backend/src/tracelab/config.py`).
 

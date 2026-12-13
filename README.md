@@ -515,6 +515,7 @@ The backend reads `TRACELAB_*` environment variables
 | --- | --- | --- |
 | `TRACELAB_WORKSPACE_ROOT` | `/sandbox/workspace` | Where per-session directories are created (`make dev` uses `/tmp/tracelab-workspace`) |
 | `TRACELAB_MAX_CONCURRENT_SESSIONS` | `4` | Traces, audits and profiles running at once |
+| `TRACELAB_SESSION_TASK_RESERVE` | `24` | Tasks added to each session's process limit per other session slot (the kernel counts them per UID); raise it if concurrent multi-threaded programs fail to start threads |
 | `TRACELAB_MAX_STEPS` | `5000` | Recorded stops per trace |
 | `TRACELAB_SESSION_TIMEOUT_SEC` | `60` | Wall-clock budget of one trace |
 | `TRACELAB_STEP_INACTIVITY_TIMEOUT_SEC` | `3` | Longest a single step may run (catches infinite loops on one line) |

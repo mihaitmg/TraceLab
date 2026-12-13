@@ -86,6 +86,9 @@ class Settings(BaseSettings):
     inferior_address_space_bytes: int = 512 * 1024 * 1024
     inferior_cpu_sec: int = 30
     inferior_max_procs: int = 64
+    session_task_reserve: int = Field(default=24, ge=0)
+    """Tasks added to every process limit for each *other* session slot: the kernel counts
+    per UID, so a neighbour's GDB and program use up this session's own budget."""
     inferior_max_file_bytes: int = 16 * 1024 * 1024
 
     # ---------------------------------------------------------- debugger rlimits
