@@ -26,11 +26,11 @@ from tracelab.sandbox.limits import (
     prlimit_available,
     terminate_process,
 )
+from tracelab.sandbox.output import TRUNCATION_MARKER, read_capped, strip_workdir
 from tracelab.valgrind.text_summary import strip_pid_prefixes
 
 logger = logging.getLogger(__name__)
 
-TRUNCATION_MARKER = "\n[output truncated]"
 VALGRIND_OUT_OF_MEMORY = "Valgrind's memory management: out of memory"
 """Valgrind's own fatal message when the tool exhausts its address-space limit."""
 _VALGRIND_DEBUG_LINE_RE = re.compile(r"^--\d+:\d+:")
@@ -50,17 +50,6 @@ def valgrind_limits(settings: Settings) -> ProcessLimits:
     )
 
 
-def read_capped(path: Path, limit: int) -> str:
-    """Read at most ``limit`` bytes of ``path`` as text, marking any truncation."""
-    try:
-        with path.open("rb") as handle:
-            data = handle.read(limit + 1)
-    except OSError:
-        return ""
-    text = data[:limit].decode("utf-8", errors="replace")
-    return text + TRUNCATION_MARKER if len(data) > limit else text
-
-
 def read_whole_lines(path: Path, limit: int) -> str:
     """``path``, capped at ``limit`` bytes, up to its last newline. Valgrind ends every
     line of its Callgrind-format files with one, so a line cut by the cap, by the
@@ -73,7 +62,7 @@ def read_whole_lines(path: Path, limit: int) -> str:
 def clean_valgrind_log(raw: str, workdir: Path, *, drop_prefixes: tuple[str, ...] = ()) -> str:
     """Valgrind's own messages without PID prefixes, sandbox paths or ``drop_prefixes`` lines."""
     lines = [
-        line.replace(f"{workdir}/", "").replace(str(workdir), ".")
+        strip_workdir(line, workdir)
         for line in strip_pid_prefixes(raw).splitlines()
         if not line.startswith(drop_prefixes)
     ]

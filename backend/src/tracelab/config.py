@@ -102,7 +102,8 @@ class Settings(BaseSettings):
     """Wall clock for one Callgrind profile (cache simulation is ~3.5x slower than Ir
     only); a profile cut by it still returns the costs counted so far."""
     max_captured_output_bytes: int = 64 * 1024
-    """Cap on program stdout/stderr and Valgrind log text returned by an audit."""
+    """Cap on compiler diagnostics, and on program stdout/stderr and Valgrind log text
+    returned by an audit or a profile."""
 
 
 @lru_cache(maxsize=1)
