@@ -5,7 +5,8 @@ loads), a full WebSocket trace of the 24-node AVL fixture, deterministic heap
 addresses across runs (GDB's ASLR switch works under the seccomp profile), a live
 leak on its exact line with the exit heap report, a Memcheck audit (aux stacks and
 allocation sites), Callgrind profiles (exact recursion costs, then a simulated cache
-that tells row-major from column-major traversal, with no sandbox path on the wire),
+that tells row-major from column-major traversal, with no sandbox path on the wire, and
+no lazy-binding rows under `LD_BIND_NOW=1`),
 recording windows (a leak trace and a fast-forward past many journal
 laps), and, when a compose file is given, the prebuilt allocator journal shim, the GDB
 extension (handshake, read-only to the service user, embedded auto-load scripts never
@@ -242,8 +243,12 @@ def step_audit(base: str) -> None:
     print(f"ok  memcheck audit: {sorted(kinds)}, {len(result['heap_sites'])} allocation sites")
 
 
-def _profile(base: str, fixture: str, *, simulate_cache: bool) -> Any:
-    payload = {"code": (FIXTURES / fixture).read_text(), "simulate_cache": simulate_cache}
+def _profile(base: str, fixture: str, *, simulate_cache: bool, bind_now: bool = True) -> Any:
+    payload = {
+        "code": (FIXTURES / fixture).read_text(),
+        "simulate_cache": simulate_cache,
+        "bind_now": bind_now,
+    }
     result = http_json(f"{base}/api/profile", payload)
     check(CONTAINER_WORKSPACE not in json.dumps(result), f"profile of {fixture} leaks a path")
     check(result["status"] == "completed", f"profile: {result['status']} {result.get('detail')}")
@@ -279,8 +284,18 @@ def step_profile(base: str) -> None:
     cols = next(f for f in cached["functions"] if f["name"] == "by_cols")["self_cost"]
     check(cols["d1mr"] > 10 * rows["d1mr"], f"D1mr rows {rows['d1mr']} cols {cols['d1mr']}")
     check(cols["dlmr"] > 10 * rows["dlmr"], f"DLmr rows {rows['dlmr']} cols {cols['dlmr']}")
+
+    def resolver_rows(result: Any) -> list[str]:
+        return [f["name"] for f in result["functions"] if f["name"].startswith("_dl_fixup")]
+
+    eager = _profile(base, "profile_lazy_binding.c", simulate_cache=False)
+    lazy = _profile(base, "profile_lazy_binding.c", simulate_cache=False, bind_now=False)
+    check(eager["bind_now"] is True and lazy["bind_now"] is False, "bind_now not echoed")
+    check(not resolver_rows(eager), f"LD_BIND_NOW run kept lazy binding: {resolver_rows(eager)}")
+    check(bool(resolver_rows(lazy)), "lazy-binding run shows no _dl_fixup")
     print(
-        f"ok  callgrind profile: {total:,} Ir ({calls}); simulated "
+        f"ok  callgrind profile: {total:,} Ir ({calls}); LD_BIND_NOW {eager['totals']['ir']:,} Ir "
+        f"vs lazy {lazy['totals']['ir']:,} Ir; simulated "
         f"D1mr by_rows {rows['d1mr']:,} vs by_cols {cols['d1mr']:,}, "
         f"DLmr {rows['dlmr']:,} vs {cols['dlmr']:,}"
     )

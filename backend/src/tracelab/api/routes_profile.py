@@ -22,4 +22,5 @@ async def profile(body: ProfileRequest, services: ServicesDep) -> ProfileRespons
         body.stdin,
         body.simulate_cache,
         services.settings,
+        body.bind_now,
     )

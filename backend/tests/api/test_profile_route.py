@@ -22,11 +22,12 @@ ClientFactory = Callable[..., TestClient]
 @pytest.mark.parametrize(
     ("payload", "stdout"),
     [
-        ({"code": "int main(){}"}, "12:None:False"),
-        ({"code": "int main(){}", "stdin": "7", "simulate_cache": True}, "12:7:True"),
+        ({"code": "int main(){}"}, "12:None:False:True"),
+        ({"code": "int main(){}", "stdin": "7", "simulate_cache": True}, "12:7:True:True"),
+        ({"code": "int main(){}", "bind_now": False}, "12:None:False:False"),
     ],
 )
-def test_profile_route_passes_simulate_cache(
+def test_profile_route_passes_the_run_options(
     make_client: ClientFactory, payload: object, stdout: str
 ) -> None:
     response = make_client().post("/api/profile", json=payload)
@@ -34,6 +35,7 @@ def test_profile_route_passes_simulate_cache(
     body = response.json()
     assert body["status"] == "completed"
     assert body["stdout"] == stdout
+    assert body["bind_now"] is stdout.endswith("True")
     assert set(body) >= {"totals", "user_self", "functions", "lines", "cache", "complete"}
     assert body["cache"] is None
 
@@ -45,6 +47,8 @@ def test_profile_route_passes_simulate_cache(
         {"code": 5},
         {"code": "x", "simulate_cache": "yes"},
         {"code": "x", "simulate_cache": 1},
+        {"code": "x", "bind_now": "no"},
+        {"code": "x", "bind_now": 0},
         {"code": "x", "extra": 1},
         {"code": "x" * (MAX_SOURCE_BYTES + 1)},
     ],
@@ -94,7 +98,7 @@ def test_profile_holds_a_profile_slot(api_settings: Settings) -> None:
     holder: dict[str, object] = {}
 
     def profiler(
-        code: str, stdin: str | None, simulate_cache: bool, settings: Settings
+        code: str, stdin: str | None, simulate_cache: bool, settings: Settings, bind_now: bool
     ) -> ProfileResponse:
         app = holder["app"]
         seen.append({h.kind for h in registry_of(app).sessions()})  # type: ignore[arg-type]

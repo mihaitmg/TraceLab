@@ -7,6 +7,11 @@ fixed geometry (``--cache-sim``), never the host's. Collection is scoped to ``ma
 small program's own work. Callgrind dumps a whole profile when its process group gets
 SIGTERM, so a timed-out run still returns the costs counted up to the cut-off.
 
+By default the program runs with ``LD_BIND_NOW=1``: the dynamic loader resolves every
+library symbol before ``main``, so the first call to ``malloc`` or ``printf`` does not
+bring lazy-binding work (``_dl_runtime_resolve``, ``_dl_fixup``, symbol lookup) into the
+collected costs. Turning it off keeps lazy binding, to study PLT/GOT resolution.
+
 On arm64, Valgrind decodes a plain ``B`` branch as a call (KDE bug 529455, unfixed in
 releases up to at least 3.28): call counts and the call graph drift, so profiles there
 mark the call graph unreliable and only self costs and totals are shown as exact.
@@ -15,6 +20,7 @@ mark the call graph unreliable and only self costs and totals are shown as exact
 from __future__ import annotations
 
 import logging
+import os
 import platform
 from pathlib import Path
 
@@ -78,6 +84,18 @@ KILLED_BEFORE_DUMP = (
 )
 
 
+BIND_NOW_ENV = "LD_BIND_NOW"
+
+
+def callgrind_env(*, bind_now: bool) -> dict[str, str]:
+    """The inherited environment with ``LD_BIND_NOW=1`` set, or with it removed (so a
+    server started with it set still profiles lazy binding when asked)."""
+    env = {key: value for key, value in os.environ.items() if key != BIND_NOW_ENV}
+    if bind_now:
+        env[BIND_NOW_ENV] = "1"
+    return env
+
+
 UNRELIABLE_CALL_GRAPH_MACHINES = frozenset({"aarch64", "arm64"})
 """Machines where Valgrind mistakes plain branches for calls (see the module docstring)."""
 OUT_OF_MEMORY = "Callgrind ran out of memory and stopped before writing a profile."
@@ -117,7 +135,13 @@ def callgrind_argv(
 
 
 def _execute(
-    binary: Path, workdir: Path, stdin: str | None, simulate_cache: bool, settings: Settings
+    binary: Path,
+    workdir: Path,
+    stdin: str | None,
+    settings: Settings,
+    *,
+    simulate_cache: bool,
+    bind_now: bool,
 ) -> ProfileResponse:
     stdin_path = None
     if stdin:
@@ -133,6 +157,7 @@ def _execute(
         stderr,
         timeout=settings.profile_timeout_sec,
         grace=DUMP_GRACE_SEC,
+        env=callgrind_env(bind_now=bind_now),
     )
 
     cap = settings.max_captured_output_bytes
@@ -143,6 +168,7 @@ def _execute(
         "stderr": program_stderr(raw_stderr),
         "log": clean_valgrind_log(raw_log, workdir, drop_prefixes=CALLGRIND_LOG_NOISE),
         "call_graph_reliable": reliable,
+        "bind_now": bind_now,
     }
     profile = parse_callgrind(read_profile_text(out, MAX_PROFILE_BYTES))
     reduction = reduce_profile(profile, SOURCE_NAME)
@@ -182,21 +208,34 @@ def _execute(
 
 
 def run_callgrind(
-    code: str, stdin: str | None, simulate_cache: bool, settings: Settings
+    code: str, stdin: str | None, simulate_cache: bool, settings: Settings, bind_now: bool = True
 ) -> ProfileResponse:
     """Compile ``code`` in a private workspace and profile one run with Callgrind."""
     if not code.strip():
-        return ProfileResponse(status="compile_error", compile_error=EMPTY_PROFILE_MESSAGE)
+        return ProfileResponse(
+            status="compile_error", compile_error=EMPTY_PROFILE_MESSAGE, bind_now=bind_now
+        )
     try:
         with session_workspace(settings.workspace_root, prefix="profile-") as workdir:
             # Profile the program as written: never link the journal shim.
             compiled = compile_c(code, workdir, settings, instrument=False)
             if not compiled.ok:
-                return ProfileResponse(status="compile_error", compile_error=compiled.diagnostics)
-            return _execute(compiled.binary_path, workdir, stdin, simulate_cache, settings)
+                return ProfileResponse(
+                    status="compile_error", compile_error=compiled.diagnostics, bind_now=bind_now
+                )
+            return _execute(
+                compiled.binary_path,
+                workdir,
+                stdin,
+                settings,
+                simulate_cache=simulate_cache,
+                bind_now=bind_now,
+            )
     except Exception as exc:
         # The exception text may name sandbox paths: it stays in the server log.
         logger.exception("callgrind profile failed")
         return ProfileResponse(
-            status="error", detail=f"Internal Callgrind profile error ({type(exc).__name__})."
+            status="error",
+            detail=f"Internal Callgrind profile error ({type(exc).__name__}).",
+            bind_now=bind_now,
         )

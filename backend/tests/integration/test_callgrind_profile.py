@@ -34,10 +34,15 @@ RELIABLE = call_graph_reliable()
 
 
 def profile(
-    name_or_code: str, settings: Settings, *, cache: bool = False, stdin: str | None = None
+    name_or_code: str,
+    settings: Settings,
+    *,
+    cache: bool = False,
+    stdin: str | None = None,
+    bind_now: bool = True,
 ) -> ProfileResponse:
     code = fixture_source(name_or_code) if name_or_code.endswith(".c") else name_or_code
-    return run_callgrind(code, stdin, cache, settings)
+    return run_callgrind(code, stdin, cache, settings, bind_now)
 
 
 def fn(result: ProfileResponse, name: str) -> FunctionCost:
@@ -72,6 +77,27 @@ def test_ir_only_profile(settings: Settings) -> None:
     rows: list[FunctionCost | LineCost] = [*result.functions, *result.lines]
     for row in rows:
         assert within(row.inclusive_cost, result.totals), row
+
+
+LAZY_BINDING_FRAMES = ("_dl_fixup", "_dl_runtime_resolve")
+
+
+def lazy_binding_rows(result: ProfileResponse) -> list[str]:
+    return [f.name for f in result.functions if f.name.startswith(LAZY_BINDING_FRAMES)]
+
+
+def test_bind_now_keeps_lazy_binding_out_of_the_profile(settings: Settings) -> None:
+    eager = profile("profile_lazy_binding.c", settings)
+    lazy = profile("profile_lazy_binding.c", settings, bind_now=False)
+    for result in (eager, lazy):
+        assert result.status == "completed"
+        assert result.stdout == "225\n"
+    assert eager.bind_now is True
+    assert lazy.bind_now is False
+    assert lazy_binding_rows(eager) == []
+    assert any(name.startswith("_dl_fixup") for name in lazy_binding_rows(lazy))
+    assert any(name.startswith("_dl_runtime_resolve") for name in lazy_binding_rows(lazy))
+    assert eager.totals.ir < lazy.totals.ir
 
 
 def test_ir_is_deterministic(settings: Settings) -> None:

@@ -16,8 +16,8 @@ from tracelab.trace.registry import SessionRegistry
 from tracelab.trace.runner import EngineFactory
 
 Auditor = Callable[[str, str | None, Settings], AuditResponse]
-Profiler = Callable[[str, str | None, bool, Settings], ProfileResponse]
-"""``(code, stdin, simulate_cache, settings)``."""
+Profiler = Callable[[str, str | None, bool, Settings, bool], ProfileResponse]
+"""``(code, stdin, simulate_cache, settings, bind_now)``."""
 
 
 @dataclass(frozen=True, slots=True)

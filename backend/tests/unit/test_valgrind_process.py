@@ -87,6 +87,21 @@ def test_run_valgrind_reports_exit_code_and_output(tmp_path: Path) -> None:
     assert (tmp_path / "out.txt").read_text().strip() == "hello"
 
 
+def test_run_valgrind_passes_the_given_environment(tmp_path: Path) -> None:
+    script = "import os; print(os.environ.get('PROBE'), 'HOME' in os.environ)"
+    run = run_valgrind(
+        [sys.executable, "-c", script],
+        tmp_path,
+        None,
+        tmp_path / "out.txt",
+        tmp_path / "err.txt",
+        timeout=10,
+        env={"PROBE": "seen"},
+    )
+    assert run.exit_code == 0
+    assert (tmp_path / "out.txt").read_text().strip() == "seen False"
+
+
 def test_run_valgrind_reports_a_signal(tmp_path: Path) -> None:
     _, run = _run(tmp_path, "import os, signal; os.kill(os.getpid(), signal.SIGABRT)", 10)
     assert run == ValgrindRun(timed_out=False, exit_code=None, signal="SIGABRT")
