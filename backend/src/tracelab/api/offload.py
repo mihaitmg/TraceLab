@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import functools
+import logging
 from collections.abc import Callable
 from typing import Any
 
@@ -11,6 +12,8 @@ from fastapi import HTTPException, status
 
 from tracelab.api.services import Services
 from tracelab.trace.registry import ServerBusy, SessionKind
+
+logger = logging.getLogger(__name__)
 
 
 async def run_in_slot[T](
@@ -34,6 +37,8 @@ async def run_in_slot[T](
             except asyncio.CancelledError:
                 handle.cancel_event.set()
                 await asyncio.wait({worker})
+                if not worker.cancelled() and (failure := worker.exception()) is not None:
+                    logger.error("%s job failed after cancellation", kind, exc_info=failure)
                 raise
     except ServerBusy as exc:
         raise HTTPException(

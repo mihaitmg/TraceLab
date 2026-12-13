@@ -97,7 +97,8 @@ class ProfileResponse(WireModel):
     """``None`` for an instructions-only run: cache counters were not simulated."""
     totals: ProfileCosts = Field(default_factory=ProfileCosts)
     user_self: ProfileCosts = Field(default_factory=ProfileCosts)
-    """Self cost of every line of the user's source."""
+    """Self cost of all the user's code, including instructions without line info
+    (line 0), which no ``LineCost`` row shows: the rows can sum to slightly less."""
     functions: list[FunctionCost] = Field(default_factory=list)
     functions_dropped: int = 0
     """Library functions beyond the row cap that were left out."""

@@ -175,3 +175,21 @@ def test_execute_passes_the_limits_and_the_cancel_event(
     assert seen["limits"] == valgrind_limits(settings)
     assert seen["cancel_event"] is cancel
     assert (result.status, result.detail) == ("error", CANCELLED)
+
+
+def test_cancelled_profile_never_compiles(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def no_compile(*_: object, **__: object) -> None:
+        raise AssertionError("compiled after cancellation")
+
+    monkeypatch.setattr(profile_runner, "compile_c", no_compile)
+    cancel = threading.Event()
+    cancel.set()
+    result = profile_runner.run_callgrind(
+        "int main(void) { return 0; }",
+        None,
+        False,
+        Settings(workspace_root=tmp_path),
+        False,
+        cancel_event=cancel,
+    )
+    assert (result.status, result.detail, result.bind_now) == ("error", CANCELLED, False)

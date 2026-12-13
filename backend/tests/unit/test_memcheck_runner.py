@@ -52,6 +52,18 @@ def test_whole_report_of_a_clean_program_is_clean(execute: Execute) -> None:
     assert result.heap_summary.total_frees == 16
 
 
+def test_program_without_heap_allocations_is_clean(execute: Execute) -> None:
+    no_allocation = XTREE_HEADER + "totals: (null)\n"
+    result = execute({"memcheck.xml": CLOSED_XML, "xtmemory.kcg": no_allocation}, EXITED)
+    assert (result.status, result.detail, result.is_clean) == ("completed", None, True)
+
+
+def test_cut_null_totals_are_not_read_as_no_allocation(execute: Execute) -> None:
+    cut = XTREE_HEADER + "totals: (nul"
+    result = execute({"memcheck.xml": CLOSED_XML, "xtmemory.kcg": cut}, EXITED)
+    assert (result.detail, result.is_clean) == (REPORT_CUT_OFF, False)
+
+
 def test_out_of_memory_is_an_error_without_paths(tmp_path: Path, execute: Execute) -> None:
     log = f"==7== \n==7==     {VALGRIND_OUT_OF_MEMORY}: \n==7==   {tmp_path}/target\n"
     result = execute(
@@ -63,6 +75,16 @@ def test_out_of_memory_is_an_error_without_paths(tmp_path: Path, execute: Execut
     assert result.is_clean is False
     assert VALGRIND_OUT_OF_MEMORY in result.log
     assert str(tmp_path) not in result.log
+
+
+def test_program_printing_the_out_of_memory_message_still_completes(execute: Execute) -> None:
+    files = {
+        "memcheck.xml": CLOSED_XML,
+        "xtmemory.kcg": CLEAN_XTREE,
+        "stderr.txt": f"{VALGRIND_OUT_OF_MEMORY}\n",
+    }
+    result = execute(files, EXITED)
+    assert (result.status, result.detail, result.is_clean) == ("completed", None, True)
 
 
 def test_unclosed_report_is_never_clean(execute: Execute) -> None:
@@ -102,3 +124,16 @@ def test_execute_passes_the_limits_and_the_cancel_event(
     assert seen["limits"] == valgrind_limits(settings)
     assert seen["cancel_event"] is cancel
     assert (result.status, result.detail, result.is_clean) == ("error", CANCELLED, False)
+
+
+def test_cancelled_audit_never_compiles(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def no_compile(*_: object, **__: object) -> None:
+        raise AssertionError("compiled after cancellation")
+
+    monkeypatch.setattr(runner, "compile_c", no_compile)
+    cancel = threading.Event()
+    cancel.set()
+    result = runner.run_memcheck(
+        "int main(void) { return 0; }", None, Settings(workspace_root=tmp_path), cancel_event=cancel
+    )
+    assert (result.status, result.detail) == ("error", CANCELLED)

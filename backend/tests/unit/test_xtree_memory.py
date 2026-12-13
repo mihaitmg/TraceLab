@@ -129,7 +129,23 @@ def test_xtree_totals_map_columns_by_event_name() -> None:
         "events: curB curBk totB totBk totFdB totFdBk\n",  # killed before totals
         "events: curB curBk\ntotals: 1 2\n",  # missing columns
         "events: curB curBk totB totBk totFdB totFdBk\ntotals: 1 2 3\n",  # ragged
+        "events: curB curBk totB totBk totFdB totFdBk\ntotals: (nu",  # cut "(null)"
+        # "(null)" claims no allocation, so it never stands beside cost records.
+        "events: curB curBk totB totBk totFdB totFdBk\nfl=(1) /w/target.c\nfn=(1) main\n"
+        "3 16 1 16 1 0 0\ntotals: (null)\n",
     ],
 )
 def test_partial_xtree_reports_yield_none(report: str) -> None:
     assert parse_xtree_memory(report, SOURCE).totals is None
+
+
+def test_null_totals_mean_no_heap_allocation() -> None:
+    """Valgrind's own report for a program that never allocates (``int main(void)``)."""
+    report = (
+        "# callgrind format\nversion: 1\ncreator: xtree-1\npositions: line\n"
+        "event: curB : currently allocated Bytes\n"
+        "events: curB  curBk  totB  totBk  totFdB  totFdBk \ntotals: (null)\n"
+    )
+    parsed = parse_xtree_memory(report, SOURCE)
+    assert parsed.totals == HeapSummary()
+    assert parsed.sites == []

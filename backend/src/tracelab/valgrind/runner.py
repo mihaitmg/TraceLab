@@ -130,7 +130,9 @@ def _execute(
         leaks = text_leaks
     # A whole report closes its XML and ends its xtree with the heap totals.
     whole = parsed.complete and heap is not None
-    out_of_memory = VALGRIND_OUT_OF_MEMORY in raw_log + raw_stderr
+    # Only a report Valgrind did not finish can be cut by its out-of-memory stop: the
+    # program's own stderr may print the same words.
+    out_of_memory = not whole and VALGRIND_OUT_OF_MEMORY in raw_log + raw_stderr
 
     status: AuditStatus = "completed"
     detail = None
@@ -183,6 +185,8 @@ def run_memcheck(
     ``cancel_event`` stops Valgrind."""
     if not code.strip():
         return AuditResponse(status="compile_error", compile_error=EMPTY_SOURCE_MESSAGE)
+    if cancel_event is not None and cancel_event.is_set():
+        return AuditResponse(status="error", detail=CANCELLED)
     try:
         with session_workspace(settings.workspace_root, prefix="audit-") as workdir:
             # Memcheck must see the program as written: never link the journal shim.

@@ -110,7 +110,13 @@ export function verdictOf(result: AuditResponse): Verdict {
   const parts = [plural(errors, "memory error")];
   if (lost > 0) parts.push(`${formatBytes(lost)} leaked`);
   if (reachable > 0) parts.push(`${formatBytes(reachable)} still reachable`);
-  return { tone: "issues", title: parts.join(" · "), detail: exit };
+  // Not clean yet nothing found: the report itself is incomplete, and `detail` says why.
+  const found = result.errors.length > 0 || lost > 0 || reachable > 0;
+  return {
+    tone: found || !result.detail ? "issues" : "warning",
+    title: parts.join(" · "),
+    detail: [result.detail, exit].filter(Boolean).join(" "),
+  };
 }
 
 // ------------------------------------------------------------------ summary cards

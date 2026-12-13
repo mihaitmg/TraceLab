@@ -60,6 +60,22 @@ describe("verdict", () => {
     const crashed = { ...auditResponse("leak_and_uaf"), signal: "SIGSEGV", exit_code: null };
     expect(verdictOf(crashed).detail).toBe("The program was killed by SIGSEGV.");
   });
+
+  it("says why a completed report that found nothing is not clean", () => {
+    const cut = { ...auditResponse("clean"), is_clean: false, detail: "The Memcheck report was cut off; only the diagnostics read are shown." };
+    expect(verdictOf(cut)).toEqual({
+      tone: "warning",
+      title: "0 memory errors",
+      detail: "The Memcheck report was cut off; only the diagnostics read are shown. The program exited with code 0.",
+    });
+  });
+
+  it("keeps the issues tone for a cut report with findings, and says it was cut", () => {
+    const cut = { ...auditResponse("categories"), detail: "The Memcheck report was cut off." };
+    const verdict = verdictOf(cut);
+    expect(verdict.tone).toBe("issues");
+    expect(verdict.detail).toBe("The Memcheck report was cut off. The program exited with code 0.");
+  });
 });
 
 describe("summary", () => {
