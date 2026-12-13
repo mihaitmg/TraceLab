@@ -143,6 +143,24 @@ describe("AuditPanel", () => {
     expect(screen.queryByRole("region", { name: "Audit summary" })).toBeNull();
   });
 
+  it("still lists the diagnostics read before Valgrind failed", () => {
+    const stopped = { ...auditResponse("categories"), status: "error" as const, is_clean: false, detail: "Memcheck ran out of memory and stopped before finishing its report." };
+    auditStore.setState({ status: "done", result: stopped, source: { code: CODE, stdin: "" }, failure: null, durationMs: 1 });
+    render(<AuditPanel />);
+    expect(screen.getByRole("region", { name: "Audit verdict" })).toHaveTextContent("Audit failedMemcheck ran out of memory");
+    expect(within(screen.getByRole("region", { name: "Diagnostics" })).getAllByRole("article")).toHaveLength(5);
+    expect(screen.queryByRole("region", { name: "Audit summary" })).toBeNull();
+  });
+
+  it("explains a completed report that was cut off", () => {
+    const cut = { ...auditResponse("clean"), is_clean: false, detail: "The Memcheck report was cut off; only the diagnostics read are shown." };
+    auditStore.setState({ status: "done", result: cut, source: { code: CODE, stdin: "" }, failure: null, durationMs: 1 });
+    render(<AuditPanel />);
+    const banner = screen.getByRole("region", { name: "Audit verdict" });
+    expect(banner).toHaveTextContent("INCOMPLETE");
+    expect(banner).toHaveTextContent("The Memcheck report was cut off");
+  });
+
   it("flags a report whose source has changed since", () => {
     showReport("clean", { code: "int main(void) { return 1; }\n", stdin: "" });
     render(<AuditPanel />);

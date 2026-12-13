@@ -97,7 +97,10 @@ class AuditResponse(WireModel):
     is_clean: bool = False
     compile_error: str | None = None
     detail: str | None = None
-    """Why the audit did not complete normally (timeout, internal failure)."""
+    """Why the audit did not complete normally (timeout, out of memory, cancellation,
+    internal failure), or, on a ``completed`` audit, why its report is not whole (the
+    Memcheck XML never closed or the heap totals are missing): such an audit is never
+    clean."""
     exit_code: int | None = None
     signal: str | None = None
     """Set when the program was killed by a signal (``SIGSEGV``) instead of exiting."""

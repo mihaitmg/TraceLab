@@ -217,6 +217,8 @@ def run_callgrind(
         return ProfileResponse(
             status="compile_error", compile_error=EMPTY_PROFILE_MESSAGE, bind_now=bind_now
         )
+    if cancel_event is not None and cancel_event.is_set():
+        return ProfileResponse(status="error", detail=CANCELLED, bind_now=bind_now)
     try:
         with session_workspace(settings.workspace_root, prefix="profile-") as workdir:
             # Profile the program as written: never link the journal shim.

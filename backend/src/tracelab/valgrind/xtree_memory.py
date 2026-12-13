@@ -53,6 +53,8 @@ REPLACED_ALLOCATORS = (
 )
 """The libc heap functions Memcheck replaces, hence hides from xtree stacks."""
 _ALLOCATOR_CALL_RE = re.compile(rf"\b({'|'.join(REPLACED_ALLOCATORS)})\s*\(")
+_NULL_TOTALS_RE = re.compile(r"^totals:\s*\(null\)\s*$", re.MULTILINE)
+"""Valgrind's whole ``totals:`` line for a program that never allocated."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -117,4 +119,8 @@ def parse_xtree_memory(text: str, source_name: str, *, source: str = "") -> Xtre
         for line, site in sites.items()
     ]
     result.sort(key=lambda s: (-s.total_bytes, -s.freed_bytes, s.file, s.line))
-    return XtreeMemory(totals=_totals(profile.events, profile.totals), sites=result)
+    totals = _totals(profile.events, profile.totals)
+    no_records = not profile.self_costs and not profile.calls
+    if totals is None and no_records and _NULL_TOTALS_RE.search(text):
+        totals = HeapSummary()
+    return XtreeMemory(totals=totals, sites=result)

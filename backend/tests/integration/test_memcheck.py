@@ -137,6 +137,14 @@ def test_clean_program(settings: Settings) -> None:
     assert "no leaks are possible" in result.log
 
 
+def test_program_without_heap_allocations_is_clean(settings: Settings) -> None:
+    """Valgrind writes ``totals: (null)`` when nothing was allocated."""
+    result = audit("int main(void) { return 0; }\n", settings)
+    assert (result.status, result.detail, result.is_clean) == ("completed", None, True)
+    assert result.heap_summary.total_allocs == 0
+    assert result.heap_sites == []
+
+
 def test_math_library_calls_link_under_memcheck(settings: Settings) -> None:
     result = audit("libm_calls.c", settings)
     assert result.status == "completed"
