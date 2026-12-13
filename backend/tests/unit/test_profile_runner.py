@@ -3,23 +3,29 @@
 from __future__ import annotations
 
 import platform
+import threading
 from pathlib import Path
 
 import pytest
 
 from tracelab.config import Settings
 from tracelab.valgrind import profile_runner
-from tracelab.valgrind.process import VALGRIND_OUT_OF_MEMORY, ValgrindRun
+from tracelab.valgrind.process import (
+    VALGRIND_OUT_OF_MEMORY,
+    ValgrindRun,
+    read_whole_lines,
+    valgrind_limits,
+)
 from tracelab.valgrind.profile_runner import (
     ARM64_OUT_OF_MEMORY_HINT,
     BIND_NOW_ENV,
     CACHE_FLAGS,
     CALLGRIND_FLAGS,
+    CANCELLED,
     OUT_OF_MEMORY,
     call_graph_reliable,
     callgrind_argv,
     callgrind_env,
-    read_profile_text,
 )
 
 
@@ -28,16 +34,15 @@ def _argv(simulate_cache: bool) -> list[str]:
         Path("/w/target"),
         Path("/w/callgrind.out"),
         Path("/w/callgrind.log"),
-        Settings(),
         simulate_cache=simulate_cache,
     )
 
 
-def test_argv_is_prlimit_wrapped_and_geometry_fixed() -> None:
+def test_argv_is_valgrind_alone_and_geometry_fixed() -> None:
     for simulate in (False, True):
         argv = _argv(simulate)
-        assert argv[0] == "prlimit"
-        assert f"--as={Settings().valgrind_address_space_bytes}" in argv
+        # run_valgrind owns the limits: the command line is Valgrind's alone.
+        assert argv[0] == "valgrind"
         start = argv.index("valgrind")
         assert argv[start + 1 : start + 1 + len(CALLGRIND_FLAGS)] == list(CALLGRIND_FLAGS)
         assert all((flag in argv) is simulate for flag in CACHE_FLAGS)
@@ -58,9 +63,9 @@ def test_collection_is_scoped_to_main_with_separated_recursion() -> None:
 def test_capped_profile_read_drops_the_cut_line(tmp_path: Path) -> None:
     path = tmp_path / "callgrind.out"
     path.write_text("events: Ir\n16 123456\n17 9\n")
-    assert read_profile_text(path, 1 << 10) == "events: Ir\n16 123456\n17 9\n"
-    assert read_profile_text(path, 16) == "events: Ir\n"
-    assert read_profile_text(tmp_path / "missing", 16) == ""
+    assert read_whole_lines(path, 1 << 10) == "events: Ir\n16 123456\n17 9\n"
+    assert read_whole_lines(path, 16) == "events: Ir\n"
+    assert read_whole_lines(tmp_path / "missing", 16) == ""
 
 
 def test_profile_cut_at_exactly_the_limit_drops_the_unterminated_line(tmp_path: Path) -> None:
@@ -68,8 +73,8 @@ def test_profile_cut_at_exactly_the_limit_drops_the_unterminated_line(tmp_path: 
     # mid-line: neither leaves a truncation marker, but the last line is still cut.
     path = tmp_path / "callgrind.out"
     path.write_bytes(b"fn=main\n16 1234")
-    assert read_profile_text(path, len(b"fn=main\n16 1234")) == "fn=main\n"
-    assert read_profile_text(path, 1 << 10) == "fn=main\n"
+    assert read_whole_lines(path, len(b"fn=main\n16 1234")) == "fn=main\n"
+    assert read_whole_lines(path, 1 << 10) == "fn=main\n"
 
 
 def test_call_graph_is_unreliable_only_on_arm64() -> None:
@@ -145,3 +150,28 @@ def test_execute_passes_the_bind_now_env_to_valgrind(
     assert env is not None
     assert (env.get(BIND_NOW_ENV) == "1") is bind_now
     assert (BIND_NOW_ENV in env) is bind_now
+
+
+def test_execute_passes_the_limits_and_the_cancel_event(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: dict[str, object] = {}
+
+    def fake_run(argv: list[str], cwd: Path, *_: object, **kwargs: object) -> ValgrindRun:
+        seen.update(kwargs)
+        return ValgrindRun(timed_out=False, exit_code=None, signal=None, cancelled=True)
+
+    monkeypatch.setattr(profile_runner, "run_valgrind", fake_run)
+    settings, cancel = Settings(), threading.Event()
+    result = profile_runner._execute(
+        tmp_path / "target",
+        tmp_path,
+        None,
+        settings,
+        simulate_cache=False,
+        bind_now=True,
+        cancel_event=cancel,
+    )
+    assert seen["limits"] == valgrind_limits(settings)
+    assert seen["cancel_event"] is cancel
+    assert (result.status, result.detail) == ("error", CANCELLED)
