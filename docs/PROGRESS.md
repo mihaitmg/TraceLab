@@ -133,7 +133,11 @@ preset with the real engine, and a Pages workflow that forks can reuse as is.
 
 **M16 — Callgrind deterministic profiler** ✅ (done; wire schema v6 unchanged). Exact `Ir` per line and per function with a
 cost table, reusing the M14 parser; an optional simulated cache with a fixed geometry
-(`--I1` / `--D1` / `--LL`), always labelled as simulated.
+(`--I1` / `--D1` / `--LL`), always labelled as simulated. Refined on the same branch:
+`bind_now` (`LD_BIND_NOW=1`, default on) keeps lazy-binding noise out of `main`, and the
+*CPU & cache* tab gained ⓘ notes on every option, a scope / min-share / active-metric
+filter bar (the metric also drives the editor's CPU heat), a cost breakdown and a
+simulated access distribution, *Ir / call*, and source text in *Hot lines*.
 
 **Deferred:** multi-file workspaces, disassembly and registers. **Cut:** the file
 dependency and linkage graph. New source analysis, breakpoints, diagnostics and profiling
@@ -1142,6 +1146,19 @@ data are still keyed by `(source_file, line)` so multi-file support stays possib
   program that ignores SIGTERM is killed after a 2 s grace and leaves no dump; that is
   reported as a timeout with no profile, never as an empty one. `fib`'s first line is
   its signature line (the prologue), not the opening brace.
+- Profiler refinement (M16, 2026-12-13). `LD_BIND_NOW=1` is the default because, with
+  lazy binding, the first call to each libc function runs the loader's resolver inside
+  `main`: on a 10-line `malloc`/`printf` program `main`'s inclusive cost fell from 4,131
+  to 1,916 `Ir` with it on, and both recorded frontend fixtures lost exactly 678 `Ir`
+  (`_dl_fixup`, `_dl_runtime_resolve_xsave`, `check_match` rows gone). The request field
+  stays optional and the response echoes it, so wire schema v6 is unchanged. On the UI
+  side, start-up frames are recognised by shape (no self cost, inclusive equal to the
+  totals) rather than by glibc names; the min-share filter keeps a row whose self or
+  (trusted) inclusive share reaches the threshold, so `main` is never hidden; the cache
+  ⓘ note shows the geometry the backend last reported instead of a frontend copy;
+  the distribution bars use CSS only (no chart dependency), with categorical colours
+  checked for colour-blind separation on the dark panel. Cache simulation measured
+  about 3.1× slower on the matrix traversal fixture.
 - Reviewer #1 nuances (M16), documented rather than changed: a line's inclusive cost
   leaves out recursive calls to its own function but can still over-count a mutual
   recursion cycle, so it is clamped to its function's inclusive cost and to the totals;

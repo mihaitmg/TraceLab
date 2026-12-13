@@ -225,7 +225,9 @@ depending on whether the code is trusted:
   `prlimit --core=0 --as=… --cpu=… --fsize=… --nproc=… --`, so the limits are in place
   before the submitted program's first instruction. Valgrind (Memcheck for audits,
   Callgrind for profiles) is exec'd through the same wrapper (`valgrind_prlimit`, shared
-  by both tools), so its guest program inherits the limits from the start.
+  by both tools), so its guest program inherits the limits from the start. A profile adds
+  only `LD_BIND_NOW=1` (or removes it) to the inherited environment; the request carries
+  a strict boolean, never an environment string.
 
 | Limit | Compiler | GDB | Submitted program | Valgrind |
 | --- | --- | --- | --- | --- |
@@ -521,7 +523,9 @@ The controls are tested, not only configured:
     `call_graph_reliable` holds; on arm64 the flag must be false), then a simulated cache with the fixed
     geometry telling row-major from column-major traversal (more than 10× the D1 and LL
     read misses), with no sandbox path in either response and no host cache detection
-    in the log. Callgrind needs no seccomp addition;
+    in the log, and a `malloc`/`printf` program profiled with and without `bind_now`
+    (no `_dl_fixup` row with `LD_BIND_NOW=1`, one without it). Callgrind needs no seccomp
+    addition;
   - the hardening: uid 10001, a write to the root filesystem fails, `CapEff` is all zeros,
     `NoNewPrivs: 1`, `Seccomp: 2`, `setarch -R` succeeds (only the TraceLab profile allows
     it), and the bundled profile matches `docker/seccomp/tracelab.json`;
