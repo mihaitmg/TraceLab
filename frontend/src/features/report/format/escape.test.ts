@@ -77,3 +77,25 @@ describe("csvCell", () => {
     expect(csvCell(0.125, true)).toBe("0.125");
   });
 });
+
+describe("review fixes", () => {
+  it("escapes square brackets so a table row cannot start an optional argument", () => {
+    expect(escapeLatex("[x]")).toBe("{[}x{]}");
+  });
+
+  it("turns a lone CR into a Markdown cell break", () => {
+    expect(escapeMarkdownCell("a\rb\r\nc")).toBe("a<br>b<br>c");
+  });
+
+  it("neutralises Markdown block syntax and autolinks in prose", () => {
+    const out = escapeMarkdownText("see https://evil.example/x and www.evil.com ~~s~~\n---\n- item\n+ x\n1. x\n== y");
+    expect(out).not.toContain("https://");
+    expect(out).not.toContain("www.evil");
+    expect(out).not.toContain("~~");
+    expect(out.split("\n").map((l) => l.slice(0, 2))).toEqual(["se", "\\-", "\\-", "\\+", "1\\", "\\="]);
+  });
+
+  it("measures very long backtick runs without overflowing the stack", () => {
+    expect(markdownFence("`;".repeat(200_000))).toBe("```");
+  });
+});

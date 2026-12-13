@@ -75,3 +75,23 @@ describe("renderLatex cells", () => {
     for (const t of tables) expect(t).not.toMatch(/\n\s*\n/);
   });
 });
+
+describe("renderLatex review fixes", () => {
+  it("keeps a row starting with [ or * from being read as \\\\[dimen] or \\\\*", () => {
+    const data = fullReport();
+    if (data.profile) data.profile.functions = data.profile.functions.map((f, i) => (i === 0 ? { ...f, name: "[x]" } : i === 1 ? { ...f, name: "*y" } : f));
+    const tex = renderLatex(data);
+    expect(tex).toContain("{}{[}x{]} &");
+    expect(tex).toContain("{}*y &");
+  });
+
+  it("never lets a CR end a heading's paragraph", () => {
+    const data = fullReport();
+    if (data.audit?.findings[0]) data.audit.findings[0] = { ...data.audit.findings[0], file: "a\r\rb.c" };
+    expect(renderLatex(data)).not.toMatch(/\\subsection\{[^}]*\r/);
+  });
+
+  it("notes that the miss-rate macros are simulated", () => {
+    expect(renderLatex(fullReport())).toMatch(/^%.*\\tlIOneMiss.*Simulated/m);
+  });
+});

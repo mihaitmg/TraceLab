@@ -62,3 +62,11 @@ describe("renderJson", () => {
     expect(parsed.source.code).toContain(HOSTILE);
   });
 });
+
+describe("renderMarkdown headings", () => {
+  it("keeps a heading on one line", () => {
+    const data = fullReport();
+    if (data.audit?.findings[0]) data.audit.findings[0] = { ...data.audit.findings[0], label: "Invalid read\n# injected" };
+    expect(renderMarkdown(data)).not.toMatch(/^# injected/m);
+  });
+});

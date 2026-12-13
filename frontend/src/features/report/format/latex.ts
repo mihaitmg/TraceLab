@@ -41,11 +41,12 @@ function columnSpec(block: TableBlock): string {
 
 /** One-line text: a blank line inside a cell, heading or macro would be a paragraph break. */
 function inline(text: string): string {
-  return escapeLatex(text.replace(/\s*\n\s*/g, " "));
+  return escapeLatex(text.replace(/\s*[\r\n]+\s*/g, " "));
 }
 
+/** A table row; the leading `{}` stops the previous row's `\\\\` from reading `*` or `[` as its own. */
 function row(cells: readonly string[]): string {
-  return `${cells.map(inline).join(" & ")} \\\\`;
+  return `{}${cells.map(inline).join(" & ")} \\\\`;
 }
 
 function tableTex(block: TableBlock, long = block.long === true): string {
@@ -118,6 +119,7 @@ export function renderLatex(data: ReportData): string {
   return `${PREAMBLE}
 ${lstset}
 % Headline figures, citable as \\tlTotalIr and so on.
+% \\tlIOneMiss, \\tlDOneMiss and \\tlLLMiss are Simulated cache miss rates (Callgrind), not measured ones.
 ${macros(data)}
 
 \\title{${escapeLatex(reportTitle(data))}}

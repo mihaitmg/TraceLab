@@ -74,7 +74,7 @@ describe("csv", () => {
     const functions = csvTables(data).find((t) => t.name === "functions.csv");
     const header = functions?.header ?? [];
     const row = functions?.rows[0] ?? [];
-    for (const column of ["calls", "inclusive_ir", "ir_per_call", "self_i1mr", "self_dlmw"]) expect(row[header.indexOf(column)]).toBeNull();
+    for (const column of ["calls", "inclusive_ir", "ir_per_call", "self_i1mr_simulated", "self_dlmw_simulated"]) expect(row[header.indexOf(column)]).toBeNull();
   });
 
   it("writes RFC 4180 with CRLF and neutralised formulas", () => {
@@ -93,5 +93,18 @@ describe("csv", () => {
     expect(entries.map((e) => e.name)).toContain("heap_series.csv");
     const heap = new TextDecoder().decode(entries.find((e) => e.name === "heap_series.csv")?.data);
     expect(heap.split("\r\n")[0]).toBe("step,line,live_bytes,leaked_bytes");
+  });
+});
+
+describe("csv labelling", () => {
+  it("names simulated miss figures as simulated and keeps the compile flags unguarded", () => {
+    const tables = csvTables(fullReport(["fullTables"]));
+    const functions = tables.find((t) => t.name === "functions.csv");
+    expect(functions?.header).toContain("self_i1mr_simulated");
+    expect(functions?.header).not.toContain("self_i1mr");
+    const summary = tables.find((t) => t.name === "summary.csv");
+    expect(summary?.rows.find((r) => r[1] === "i1mr")?.[0]).toBe("cache_simulated");
+    const flags = summary?.rows.find((r) => r[1] === "compile_flags");
+    expect(tableCsv({ name: "", header: ["section", "metric", "value", "unit"], rows: [flags ?? []] })).toContain("\r\nsource,compile_flags,gcc -g3 ");
   });
 });

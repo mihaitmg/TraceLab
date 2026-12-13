@@ -14,7 +14,7 @@ function tableMd(block: TableBlock): string {
 function blockMd(block: Block): string {
   switch (block.kind) {
     case "heading":
-      return `${"#".repeat(block.level)} ${escapeMarkdownText(block.text)}`;
+      return `${"#".repeat(block.level)} ${escapeMarkdownText(block.text.replace(/\s*[\r\n]+\s*/g, " "))}`;
     case "paragraph":
       return escapeMarkdownText(block.text);
     case "notice":

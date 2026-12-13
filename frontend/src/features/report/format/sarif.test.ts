@@ -58,3 +58,12 @@ describe("renderSarif", () => {
     expect(() => renderSarif(fullReport([], ["trace"]))).toThrow("SARIF needs the memory audit section");
   });
 });
+
+describe("renderSarif uris", () => {
+  it("maps recorded files to the buffer through the file seam and keeps uris relative", () => {
+    const data = fullReport([], ["audit"]);
+    const sarif = JSON.parse(renderSarif({ ...data, meta: { ...data.meta, sourceName: "/abs/dir/x.c" } })) as Sarif;
+    const uri = sarif.runs[0]?.results[0]?.locations?.[0]?.physicalLocation.artifactLocation.uri;
+    expect(uri).toBe("abs/dir/x.c");
+  });
+});

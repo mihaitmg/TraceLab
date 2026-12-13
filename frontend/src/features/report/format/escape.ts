@@ -21,6 +21,9 @@ const LATEX: Readonly<Record<string, string>> = {
   _: "\\_",
   "%": "\\%",
   "~": "\\textasciitilde{}",
+  // A row of a table must not start with `[`: `\\` would read it as `\\[<dimen>]`.
+  "[": "{[}",
+  "]": "{]}",
   // Typography the report itself writes, in commands every T1 font has.
   "—": "---",
   "–": "--",
@@ -39,7 +42,7 @@ const NON_ASCII = /[^\t\n\r -~]/gu;
 
 /** Text for LaTeX body and table cells (one pass, so an escape is never escaped again). */
 export function escapeLatex(text: string): string {
-  return text.replace(/[\\{}$&#^_%~]|[^\t\n\r -~]/gu, (c) => LATEX[c] ?? codePoint(c));
+  return text.replace(/[\\{}$&#^_%~[\]]|[^\t\n\r -~]/gu, (c) => LATEX[c] ?? codePoint(c));
 }
 
 const LISTING_DELIMS: readonly [string, string][] = [
@@ -68,22 +71,32 @@ export function latexListingBody(code: string, [open, close]: [string, string]):
   return code.replace(NON_ASCII, codePoint).replaceAll("\\end{lstlisting}", `\\end${open}${close}{lstlisting}`);
 }
 
-const MD_SPECIAL = /[\\`*_[\]|#]/g;
+const MD_SPECIAL = /[\\`*_[\]|#~]/g;
 const MD_ENTITY: Readonly<Record<string, string>> = { "&": "&amp;", "<": "&lt;", ">": "&gt;" };
 
-/** Prose for Markdown: no emphasis, links or raw HTML from program text. */
+/**
+ * Prose for Markdown: no emphasis, strikethrough, raw HTML, autolinks, or block syntax
+ * (lists, setext underlines, headings, quotes) from program text.
+ */
 export function escapeMarkdownText(text: string): string {
-  return text.replace(/[&<>]/g, (c) => MD_ENTITY[c] ?? c).replace(MD_SPECIAL, (c) => `\\${c}`);
+  return text
+    .replace(/[&<>]/g, (c) => MD_ENTITY[c] ?? c)
+    .replace(MD_SPECIAL, (c) => `\\${c}`)
+    .replace(/^([ \t]*)([-+=])/gm, "$1\\$2")
+    .replace(/^([ \t]*\d+)([.)])/gm, "$1\\$2")
+    .replace(/:\/\//g, ":\\/\\/")
+    .replace(/\b(www)\./gi, "$1\\.");
 }
 
 /** A GFM table cell: one line, no column breaks. */
 export function escapeMarkdownCell(text: string): string {
-  return escapeMarkdownText(text).replace(/\r?\n/g, "<br>");
+  return escapeMarkdownText(text).replace(/\r\n?|\n/g, "<br>");
 }
 
 /** A backtick fence longer than any backtick run inside `content` (at least three). */
 export function markdownFence(content: string): string {
-  const longest = Math.max(0, ...[...content.matchAll(/`+/g)].map((m) => m[0].length));
+  let longest = 0;
+  for (const run of content.matchAll(/`+/g)) longest = Math.max(longest, run[0].length);
   return "`".repeat(Math.max(3, longest + 1));
 }
 

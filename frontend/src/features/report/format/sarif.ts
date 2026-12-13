@@ -4,6 +4,7 @@
  */
 import type { ValgrindFrame } from "../../../api/contracts";
 import { REPOSITORY_URL } from "../../../lib/demoMode";
+import { type FileMapper, singleSourceMapper } from "../../../session/sourceFiles";
 import type { Finding } from "../model/auditAnalytics";
 import type { ReportData } from "../model/buildReport";
 
@@ -17,46 +18,49 @@ export function sarifLevel(kind: string): Level {
   return kind === "Leak_StillReachable" ? "note" : "warning";
 }
 
+/** A relative URI reference under SRCROOT (no leading `/`), each segment percent-encoded. */
 function uriOf(name: string): string {
-  return name.split("/").map(encodeURIComponent).join("/");
+  return name.replace(/^(?:\.?\/)+/, "").split("/").map(encodeURIComponent).join("/");
 }
 
 function physical(uri: string, line: number) {
   return { artifactLocation: { uri, uriBaseId: SRCROOT }, region: { startLine: line } };
 }
 
-function stackFrame(frame: ValgrindFrame, uri: string) {
+function stackFrame(frame: ValgrindFrame, toUri: (file: string) => string) {
   const location: Record<string, unknown> = { logicalLocations: [{ name: frame.fn || "???", kind: "function" }] };
-  if (frame.is_user_code && frame.line > 0) location.physicalLocation = physical(uri, frame.line);
+  if (frame.is_user_code && frame.line > 0) location.physicalLocation = physical(toUri(frame.file), frame.line);
   else if (frame.file) location.message = { text: `${frame.file}${frame.line > 0 ? `:${String(frame.line)}` : ""}` };
   return { location, properties: { ip: frame.ip } };
 }
 
 /** Where the block was allocated or freed (Memcheck's auxiliary stacks), at their user lines. */
-function relatedLocations(finding: Finding, uri: string) {
+function relatedLocations(finding: Finding, toUri: (file: string) => string) {
   return finding.aux.flatMap((aux, id) => {
     const user = aux.stack.find((f) => f.is_user_code && f.line > 0);
-    return user ? [{ id, message: { text: aux.text }, physicalLocation: physical(uri, user.line) }] : [];
+    return user ? [{ id, message: { text: aux.text }, physicalLocation: physical(toUri(user.file), user.line) }] : [];
   });
 }
 
-function result(finding: Finding, ruleIndex: number, uri: string) {
-  const related = relatedLocations(finding, uri);
+function result(finding: Finding, ruleIndex: number, toUri: (file: string) => string) {
+  const related = relatedLocations(finding, toUri);
   return {
     ruleId: finding.kind,
     ruleIndex,
     level: sarifLevel(finding.kind),
     message: { text: finding.what },
-    ...(finding.line > 0 ? { locations: [{ physicalLocation: physical(uri, finding.line) }] } : {}),
-    stacks: [{ message: { text: "Memcheck stack" }, frames: finding.stack.map((f) => stackFrame(f, uri)) }],
+    ...(finding.line > 0 ? { locations: [{ physicalLocation: physical(toUri(finding.file), finding.line) }] } : {}),
+    stacks: [{ message: { text: "Memcheck stack" }, frames: finding.stack.map((f) => stackFrame(f, toUri)) }],
     ...(related.length > 0 ? { relatedLocations: related } : {}),
     properties: { occurrences: finding.occurrences, bytesLeaked: finding.bytesLeaked, function: finding.function },
   };
 }
 
-export function renderSarif(data: ReportData): string {
+/** `toBuffer`: the seam from a recorded file to its editor buffer (one buffer today). */
+export function renderSarif(data: ReportData, toBuffer: FileMapper = singleSourceMapper(data.meta.sourceName)): string {
   const audit = data.audit;
   if (!audit) throw new Error("SARIF needs the memory audit section");
+  const toUri = (file: string) => uriOf(toBuffer(file));
   const uri = uriOf(data.meta.sourceName);
   const rules: { id: string; name: string; shortDescription: { text: string }; defaultConfiguration: { level: Level } }[] = [];
   const index = new Map<string, number>();
@@ -73,7 +77,7 @@ export function renderSarif(data: ReportData): string {
         tool: { driver: { name: "TraceLab Memcheck", version: data.meta.tracelabVersion, informationUri: REPOSITORY_URL, rules } },
         originalUriBaseIds: { [SRCROOT]: { description: { text: "The directory holding the audited source file." } } },
         artifacts: [{ location: { uri, uriBaseId: SRCROOT }, hashes: { "sha-256": data.meta.sourceSha256 } }],
-        results: audit.findings.map((f) => result(f, index.get(f.kind) ?? 0, uri)),
+        results: audit.findings.map((f) => result(f, index.get(f.kind) ?? 0, toUri)),
         invocations: [{ executionSuccessful: audit.status === "completed", properties: { exit: audit.exit, compileFlags: data.meta.compileFlags } }],
         properties: { generatedAt: data.meta.generatedAt, partial: audit.partial },
       },

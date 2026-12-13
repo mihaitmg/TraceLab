@@ -27,7 +27,7 @@ function summaryRows(data: ReportData): CsvValue[][] {
     ["source", "file", data.meta.sourceName, null],
     ["source", "sha256", data.meta.sourceSha256, null],
     ["source", "lines", data.source.lines, "lines"],
-    ["source", "compile_flags", data.meta.compileFlags.join(" "), null],
+    ["source", "compile_flags", `gcc ${data.meta.compileFlags.join(" ")}`, null],
     ["summary", "exit_status", s.exitStatus, null],
   ];
   if (data.trace) {
@@ -47,7 +47,10 @@ function summaryRows(data: ReportData): CsvValue[][] {
     rows.push(["profile", "total_ir", p.totals.ir, "instructions"], ["profile", "user_ir_share", round(p.userShare.user, 4), "percent"], ["profile", "hot_function", s.hotFunction, null]);
     rows.push(["profile", "ld_bind_now", String(p.bindNow), null], ["profile", "call_graph_reliable", String(p.callGraphReliable), null]);
     if (p.cache) {
-      for (const key of Object.keys(p.totals) as (keyof typeof p.totals)[]) rows.push(["profile", key, p.totals[key], "events"]);
+      for (const key of Object.keys(p.totals) as (keyof typeof p.totals)[]) {
+        // Reads and writes are counted; misses come from the cache simulation.
+        rows.push([key === "ir" || key === "dr" || key === "dw" ? "profile" : "cache_simulated", key, p.totals[key], "events"]);
+      }
       rows.push(
         ["profile", "i1_miss_rate_simulated", round(p.cache.rates.i1), "fraction"],
         ["profile", "d1_miss_rate_simulated", round(p.cache.rates.d1), "fraction"],
@@ -72,7 +75,7 @@ export function csvTables(data: ReportData): CsvTable[] {
     const functions = full ? p.allFunctions : p.allFunctions.filter((f) => f.isUser);
     tables.push({
       name: "functions.csv",
-      header: ["function", "file", "is_user", "calls", "self_ir", "inclusive_ir", "self_ir_pct", "ir_per_call", "self_dr", "self_dw", "self_i1mr", "self_d1mr", "self_d1mw", "self_ilmr", "self_dlmr", "self_dlmw"],
+      header: ["function", "file", "is_user", "calls", "self_ir", "inclusive_ir", "self_ir_pct", "ir_per_call", "self_dr", "self_dw", ...["i1mr", "d1mr", "d1mw", "ilmr", "dlmr", "dlmw"].map((c) => `self_${c}_simulated`)],
       rows: functions.map((f) => {
         const perCall = irPerCall(f.self.ir, f.calls);
         const miss = (value: number) => (cache ? value : null);
