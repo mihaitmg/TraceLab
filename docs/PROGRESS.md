@@ -1241,3 +1241,15 @@ data are still keyed by `(source_file, line)` so multi-file support stays possib
   iframe sandboxed `allow-same-origin allow-modals` (no `allow-scripts`), never from
   `window.open`, so no popup blocker fires after the awaited runs; the dialog keeps a
   *Print / Save PDF* button for browsers that refuse a print not tied to a click.
+- Verified (M17): `make ci` (ruff, `mypy --strict`, 1,269 backend tests at 94 % coverage;
+  ESLint, `tsc -b`, 1,018 Vitest tests in 113 files, the normal and demo Vite builds, no
+  contract drift, wire schema v6). The report ships as a 63.65 kB lazy chunk (22.55 kB
+  gzip); the main chunk grew by 1.63 kB (0.66 kB gzip). Browser checks on `make dev`
+  with the quicksort and leak presets: auto-run progress 1/3 → 3/3, the print iframe
+  removed after printing with no sandbox warning, all six download formats saved (the
+  CSV ZIP passes `python3 -m zipfile -t`, JSON and SARIF parse, SARIF uris relative to
+  the buffer name), an outdated badge after an option change, cancel leaving the
+  finished sections exportable, and no console or page errors. On the static demo
+  bundle (`make fe-build-demo`, `make fe-preview-demo`) the trace is *Ready*, audit and
+  profile are *Needs backend* with their checkboxes disabled, and the HTML exports.
+  The LaTeX output was not compiled: no TeX distribution was available on the host.
