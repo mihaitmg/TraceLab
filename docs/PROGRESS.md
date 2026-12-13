@@ -1,6 +1,6 @@
 # TraceLab Rebuild — Progress Log
 
-**Status: rebuild complete (M0–M12.1), M13, M13.2, M13.5, M14, M15, M15.5, M16 and M17 done; M15.6 and M18–M22 planned.**
+**Status: rebuild complete (M0–M12.1), M13, M13.2, M13.5, M14, M15, M15.5, M16 and M17 done; M15.6 and M18–M23 planned.**
 Every milestone from M0 to M15.5, plus M16 and M17, is done and verified; the roadmap for what follows is
 [below](#roadmap).
 The user-facing documentation is [README.md](../README.md), [architecture.md](architecture.md)
@@ -43,6 +43,7 @@ and [security.md](security.md); this log keeps the engineering notes behind each
 | M20 | Multi-file C programs (`.c` + `.h` tabs compiled into one binary) | ⏳ |
 | M21 | Struct layout and padding inspector from DWARF | ⏳ |
 | M22 | Read-only disassembly view correlated with the editor and Callgrind costs | ⏳ |
+| M23 | Live compiler diagnostics while editing (`POST /api/check`, `gcc -fsyntax-only`) | ⏳ |
 
 ## Roadmap
 
@@ -186,6 +187,21 @@ milestone gets its own design review before work starts)
 - A read-only x86-64 / arm64 disassembly panel (`objdump -d -S`) mapped to source lines,
   correlated with the C editor and with Callgrind costs per instruction range. Most
   useful next to an `-O2` profile from M18.
+
+**M23 — Live compiler diagnostics**
+
+- A debounced `POST /api/check` runs `gcc -fsyntax-only -Wall -Wextra
+  -fdiagnostics-plain-output` on the workspace while the user types, on a lightweight
+  semaphore of its own so checks never take a GDB or Valgrind session slot. No binary is
+  produced or run, and the compiler keeps its sandbox limits. Every error and warning
+  shows at once as editor squiggles (`monaco.editor.setModelMarkers`) and in a Problems
+  list, instead of one compile failure per *Run*. Linker errors still surface on *Run*.
+- It reuses the structured `-fdiagnostics-plain-output` parser introduced in M20.
+- Preferred over `clangd` for now: no extra toolchain in the Docker image, exact parity
+  with the GCC build that runs the program, and no overlap with the client-side C
+  IntelliSense and hover providers, which keep working in the static demo (where the
+  check is disabled). The `Diagnostic[]` → markers + Problems layer is independent of its
+  source, so a `clangd` LSP could drive it later if full IDE features are ever wanted.
 
 **Deferred:** registers. **Cut:** the file dependency and linkage graph. New source
 analysis, breakpoints, diagnostics and profiling data are still keyed by
