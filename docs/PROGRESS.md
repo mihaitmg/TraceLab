@@ -1360,3 +1360,21 @@ analysis, breakpoints, diagnostics and profiling data are still keyed by
   docker-smoke TRACELAB_PORT=18080` (every check passed, including the Memcheck audit,
   the Callgrind profile, the hardening checks and no leftover `gdb` / `valgrind`
   processes).
+- GDB and trace audit (fix branch, wire schema v6 unchanged), from an audit of `gdb/` and
+  `trace/`: program output cut inside one read now ends with `[output truncated]` (a
+  character the cut splits becomes U+FFFD, and the final read flushes an incomplete
+  trailing character). A session that fails while being built closes its pty and
+  selector, and the engine enters it before wiring the inspectors. A write to a full GDB
+  stdin pipe runs the cancel/deadline guard, bounded by the command timeout, instead of
+  spinning. MI lines are buffered in linear time (a multi-megabyte spill page was
+  re-copied and re-scanned on every 64 KiB read). The journal spill hands each lap out
+  once, so laps already fetched no longer count against
+  `alloc_journal_spill_max_records` (they did until the next fetch, which could set
+  `LOST_OVERFLOW` early when the cap is close to one lap). `_`-named functions in the
+  source are user frames again: they had been left off the call stack, so their depth
+  was one short, which merged their executed lines into the caller's scope history and
+  skipped the finish-and-re-step off their closing brace (new fixture
+  `underscore_helper.c`). A `??` frame counts as `main` returning only when a step from
+  `main` stops there, not after finishing a library frame called from `main`. The
+  source is parsed once per trace instead of three times, and an unused registry field
+  is gone.
