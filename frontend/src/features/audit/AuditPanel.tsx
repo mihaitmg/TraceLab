@@ -93,8 +93,8 @@ export function AuditReport({ result }: { result: AuditResponse }) {
       )}
       {completed && <SummaryCards result={result} />}
       {completed && <HeapSitesTable sites={result.heap_sites} />}
-      {/* A run Valgrind could not finish (out of memory) still lists what it found. */}
-      {(completed || result.status === "error") && <DiagnosticList categories={categorize(result.errors)} />}
+      {/* A run Valgrind could not finish (timeout, out of memory) still lists what it found. */}
+      {result.status !== "compile_error" && <DiagnosticList categories={categorize(result.errors)} />}
       <OutputDrawer title="Program output (stdout)" text={result.stdout} />
       {result.stderr.trim() !== "" && <OutputDrawer title="Program errors (stderr)" text={result.stderr} />}
       <OutputDrawer title="Raw Valgrind report" text={result.log} icon={<Terminal className="size-3.5 text-sky-400" />} />

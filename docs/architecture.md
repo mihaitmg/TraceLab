@@ -839,8 +839,8 @@ under the same concurrency bound as traces.
    heap totals) stays `completed` with a "cut off" detail, which the Memory Audit tab
    shows in its verdict (with the *Incomplete* tone when nothing was found). If such a
    report also carries Valgrind's out-of-memory message (in its log or stderr), the
-   audit is `status: "error"` with an out-of-memory detail; the tab still lists the
-   diagnostics read before the stop. A whole report is never an error, whatever the
+   audit is `status: "error"` with an out-of-memory detail. The tab lists the
+   diagnostics read before the stop for an error or a timeout as well. A whole report is never an error, whatever the
    program prints. `is_clean` holds only for a whole,
    completed report with no crash, no error records, no leaked bytes, and nothing in use
    at exit.

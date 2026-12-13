@@ -1350,12 +1350,12 @@ analysis, breakpoints, diagnostics and profiling data are still keyed by
   only makes an audit an error when the report is not whole, so a program printing it
   cannot; the Memory Audit tab shows a completed report's "cut off" detail (the
   *Incomplete* tone when nothing was found) and still lists diagnostics on
-  `status: "error"`; a cancelled audit or profile returns before it compiles; a job that
+  `status: "error"` and `status: "timeout"`; a cancelled audit or profile returns before it compiles; a job that
   fails after its request was cancelled is logged instead of left unretrieved. Deferred:
   cancelling on an HTTP client disconnect (Starlette never cancels a plain handler), and
   a `calls=` line with an unreadable count still turning its call cost into self cost.
 - Verified (Valgrind audit pass 1, after the review fixes): `make ci` (ruff, `mypy
-  --strict`, 1,302 backend tests at 94 % coverage; ESLint, `tsc -b`, 1,023 Vitest tests
+  --strict`, 1,302 backend tests at 94 % coverage; ESLint, `tsc -b`, 1,024 Vitest tests
   in 113 files, both Vite builds, no contract drift) and `DOCKER_CONTEXT=default make
   docker-smoke TRACELAB_PORT=18080` (every check passed, including the Memcheck audit,
   the Callgrind profile, the hardening checks and no leftover `gdb` / `valgrind`
