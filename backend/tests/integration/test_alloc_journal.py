@@ -317,3 +317,112 @@ def test_getline_never_reads_a_size_the_program_left_unset(settings: Settings) -
         )
     assert proc.stdout == "-1\n"
     assert proc.returncode == 0, proc.stderr
+
+
+USER_DEFINED = {
+    "strdup": """char *strdup(const char *s) {
+    char *copy = malloc(strlen(s) + 1);
+    return strcpy(copy, s);
+}
+int main(void) { free(strdup("abc")); return 0; }""",
+    "strndup": """char *strndup(const char *s, size_t n) {
+    char *copy = calloc(n + 1, 1);
+    return memcpy(copy, s, n);
+}
+int main(void) { free(strndup("abc", 2)); return 0; }""",
+    "getline": """ssize_t getline(char **line, size_t *n, FILE *in) {
+    (void)in;
+    *line = malloc(*n = 8);
+    return 0;
+}
+int main(void) { char *p = NULL; size_t n = 0; getline(&p, &n, stdin); free(p); return 0; }""",
+    "getdelim": """ssize_t getdelim(char **line, size_t *n, int end, FILE *in) {
+    (void)in, (void)end;
+    *line = malloc(*n = 8);
+    return 0;
+}
+int main(void) {
+    char *p = NULL;
+    size_t n = 0;
+    getdelim(&p, &n, 'x', stdin);
+    free(p);
+    return 0;
+}""",
+    "asprintf": """int asprintf(char **out, const char *fmt, ...) {
+    (void)fmt;
+    *out = malloc(8);
+    return 0;
+}
+int main(void) { char *p; asprintf(&p, "x"); free(p); return 0; }""",
+    "vasprintf": """int vasprintf(char **out, const char *fmt, va_list args) {
+    (void)fmt, (void)args;
+    *out = malloc(8);
+    return 0;
+}
+static int format(char **out, const char *fmt, ...) {
+    va_list args;
+    va_start(args, fmt);
+    int length = vasprintf(out, fmt, args);
+    va_end(args);
+    return length;
+}
+int main(void) { char *p; format(&p, "x"); free(p); return 0; }""",
+    "realpath": """char *realpath(const char *path, char *resolved) {
+    (void)resolved;
+    return strcpy(malloc(8), path);
+}
+int main(void) { free(realpath("/", NULL)); return 0; }""",
+}
+PRELUDE = """#define _GNU_SOURCE
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+"""
+
+
+def _run_source(code: str, settings: Settings) -> Run:
+    with session_workspace(settings.workspace_root) as workdir:
+        compiled = compile_c(PRELUDE + code, workdir, settings, instrument=True)
+        assert compiled.ok, compiled.diagnostics
+        assert compiled.instrumented
+        return _execute(compiled.binary_path, workdir, settings)
+
+
+@pytest.mark.parametrize("symbol", sorted(USER_DEFINED))
+def test_a_user_defined_ownership_call_links_and_is_tracked(
+    settings: Settings, symbol: str
+) -> None:
+    """The user's version runs, and allocates through the wrapped allocator."""
+    run = _run_source(USER_DEFINED[symbol], settings)
+    assert run.returncode == 0
+    assert run.batch.attached
+    assert not run.batch.lost
+    (allocated, freed) = run.events
+    assert allocated.kind in MALLOC_FAMILY
+    assert (freed.kind, freed.arg) == (EventKind.FREE, allocated.result)
+
+
+def test_libc_asprintf_beside_a_user_vasprintf_still_works(settings: Settings) -> None:
+    code = """int vasprintf(char **out, const char *fmt, va_list args) {
+    (void)out, (void)fmt, (void)args;
+    return -1;
+}
+int main(void) {
+    char *text = NULL;
+    if (asprintf(&text, "%d", 42) != 2) return 1;
+    puts(text);
+    free(text);
+    return 0;
+}"""
+    run = _run_source(code, settings)
+    assert (run.returncode, run.stdout) == (0, "42\n")
+
+
+def test_a_definition_the_preprocessor_drops_leaves_libc_in_place(settings: Settings) -> None:
+    code = """#if 0
+char *strdup(const char *s) { return NULL; }
+#endif
+int main(void) { char *p = strdup("abc"); puts(p); free(p); return 0; }"""
+    run = _run_source(code, settings)
+    assert (run.returncode, run.stdout) == (0, "abc\n")

@@ -101,6 +101,33 @@ def test_source_defining_an_ownership_call_only_drops_that_wrap(tmp_path: Path) 
     assert "--wrap=malloc" in wrap.split(",")
 
 
+def test_a_user_vasprintf_also_drops_the_asprintf_wrap() -> None:
+    """The ``asprintf`` wrapper formats through ``vasprintf``; without that wrap it would
+    call a symbol that does not exist."""
+    index = CSourceIndex(
+        "#include <stdarg.h>\n"
+        "int vasprintf(char **out, const char *fmt, va_list args) { return -1; }\n"
+        "int main(void) { return 0; }\n"
+    )
+    assert user_defined_wrappers(index) == frozenset({"vasprintf", "asprintf"})
+
+
+def test_a_user_asprintf_keeps_the_vasprintf_wrap() -> None:
+    index = CSourceIndex("int asprintf(char **o, const char *f, ...) { return -1; }\n")
+    assert user_defined_wrappers(index) == frozenset({"asprintf"})
+
+
+@pytest.mark.parametrize("name", ["__wrap_strdup", "__wrap_getline", "__wrap_malloc"])
+def test_a_program_defining_a_wrapper_itself_is_compiled_plain(tmp_path: Path, name: str) -> None:
+    """Both definitions in one binary would be a duplicate symbol."""
+    shim = tmp_path / "shim.o"
+    shim.write_bytes(b"")
+    settings = Settings(workspace_root=tmp_path, alloc_shim_object=shim)
+    index = CSourceIndex(f"void *{name}(void *p) {{ return p; }}\nint main(void) {{ return 0; }}\n")
+    assert defines_wrapped_symbol(index) == name.removeprefix("__wrap_")
+    assert instrumentation_object(index, settings, instrument=True) is None
+
+
 def test_lazy_shim_is_rebuilt_when_the_cached_object_disappears(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

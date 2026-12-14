@@ -199,8 +199,10 @@ event and its processes; nothing ever reaches into another session.
    5 s timeout. The shim object and its `--wrap` flags make the binary *instrumented*
    ([§3.8](#38-heap-lifecycle)); a program that defines an allocator symbol itself
    (`malloc`, `free`, …) is compiled plain, and one that defines an ownership-transfer
-   symbol (`strdup`, `getline`, …) only drops that wrap. The engine then creates the
-   presized journal file `alloc.journal` in the workspace. Libraries
+   symbol (`strdup`, `getline`, …) only drops that wrap (`vasprintf` drops `asprintf`'s
+   too, whose wrapper calls it). The shim refers to those symbols weakly, so the unused
+   wrapper still links. A program that defines a `__wrap_*` of its own is compiled plain.
+   The engine then creates the presized journal file `alloc.journal` in the workspace. Libraries
    (`Settings.gcc_link_flags`, default `-lm`) come after the source file because the
    linker resolves them left to right; that is what lets `<math.h>` calls on runtime
    values (`sqrt`, `pow`, `atan2`) link. Failure yields a `CompileErrorEvent` whose
