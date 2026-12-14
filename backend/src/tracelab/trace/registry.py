@@ -8,19 +8,23 @@ worker pool sized to that bound, and cancels everything on shutdown.
 
 from __future__ import annotations
 
+import asyncio
 import threading
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from typing import Literal
+from typing import Any, Literal
 
 SessionKind = Literal["trace", "audit", "profile"]
 
 
 class ServerBusy(Exception):
-    """Every session slot is taken."""
+    """Every session slot is taken, or the server is shutting down."""
+
+
+SHUTTING_DOWN = "the server is shutting down"
 
 
 @dataclass(slots=True)
@@ -64,6 +68,15 @@ class SessionRegistry:
             with self._lock:
                 self._sessions.pop(handle.id, None)
 
+    def submit[T](self, call: Callable[[], T]) -> asyncio.Future[T]:
+        """Run ``call`` on a session worker, or raise :class:`ServerBusy` once the pool is
+        closed: a shutdown can land after :meth:`claim` let the session in."""
+        try:
+            job = self.executor.submit(call)
+        except RuntimeError as exc:
+            raise ServerBusy(SHUTTING_DOWN) from exc
+        return asyncio.wrap_future(job)
+
     def cancel_all(self) -> None:
         for handle in self.sessions():
             handle.cancel_event.set()
@@ -74,3 +87,10 @@ class SessionRegistry:
             self._closed = True
         self.cancel_all()
         self.executor.shutdown(wait=True, cancel_futures=True)
+
+
+def dropped_by_shutdown(job: asyncio.Future[Any]) -> bool:
+    """``job`` was cancelled while still queued by :meth:`SessionRegistry.shutdown`, not
+    through a cancellation of the current task."""
+    task = asyncio.current_task()
+    return job.cancelled() and (task is None or not task.cancelling())
