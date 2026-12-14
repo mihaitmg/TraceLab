@@ -130,3 +130,40 @@ def test_a_freed_pointer_to_array_is_dangling_and_its_use_reported() -> None:
     # The hazard is only shown on a listed local.
     shown = FrameClassifier(monitor.ins).classify(frame, StepFrame(ctx=_ctx(3), step=3))
     assert shown.locals == {"m": BLOCK}
+
+
+# --------------------------------------------------------------------------- short allocations
+@pytest.mark.parametrize(
+    ("decl", "size", "line", "lengths"),
+    [
+        ("int *", 3, "m[0] = 1;", [0]),
+        ("int *", 0, "m[0] = 1;", [0]),
+        ("Id *", 3, "m[0] = 1;", [0]),
+        ("struct Msg **", 4, "m[0] = 0;", [0]),
+        ("struct Msg *", 0, "m[0].tag = 1;", [0]),
+        ("struct Msg *", 8, "m[0].tag = 1;", []),  # the bytes written are allocated
+        ("int (*)[4]", 8, "m[0][1] = 1;", []),
+        ("Opaque *", 8, "m[0] = 1;", []),
+        ("int *", 4, "m[0] = 1;", []),
+    ],
+)
+def test_an_allocation_smaller_than_one_element_bounds_scalars_only(
+    decl: str, size: int, line: str, lengths: list[int]
+) -> None:
+    sizes = {
+        "sizeof(int)": "4",
+        "sizeof(Id)": "4",
+        "sizeof(struct Msg *)": "8",
+        "sizeof(struct Msg)": "64",
+        "sizeof(Opaque)": "64",
+        "sizeof(int [4])": "16",
+    }
+    monitor = _monitor(line, sizes)
+    _allocated(monitor, size)
+    assert [w.length for w in _run(monitor, _frame(decl))] == lengths
+
+
+@pytest.mark.parametrize("decl", ["int [0]", "int []"])
+def test_gnu_zero_length_arrays_are_never_judged(decl: str) -> None:
+    answers = {"m": "{}", "sizeof(m) / sizeof((m)[0])": "0"}
+    assert _run(_monitor("m[1] = 1;", answers), _frame(decl, None)) == []

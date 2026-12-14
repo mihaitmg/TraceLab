@@ -27,3 +27,12 @@ def test_pointers_to_arrays_are_judged_by_row_and_column(settings: Settings) -> 
     ]
     after_free = next(s for s in run.snapshots if s.line == run.line("total += mat[1][1];"))
     assert after_free.stack_frames.hazards["mat"].kind == "dangling"
+
+
+def test_allocations_smaller_than_one_element_are_out_of_bounds(settings: Settings) -> None:
+    """A struct's first members may still fit, and a trailing array has no proven length."""
+    run = heap_trace("short_allocations.c", settings)
+    assert _found(run, "out_of_bounds") == {
+        (run.line("three[0] = 1;"), "three[0]", 0, 0),
+        (run.line("none[0] = 2;"), "none[0]", 0, 0),
+    }

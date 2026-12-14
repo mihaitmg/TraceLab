@@ -283,7 +283,7 @@ class MemorySafetyMonitor:
         if dimension is not None:
             if access.kind != "subscript":
                 return None  # ``*arr`` / ``arr->f`` address element 0 of a fixed array
-            check.bound = dimension
+            check.bound = dimension or None
             check.needs_pointer = False
         return check
 
@@ -393,13 +393,28 @@ class MemorySafetyMonitor:
             bound = check.bound
             if bound is None and check.length_expr:
                 measured = self._measure(check.length_expr, values)
-                if measured is not None and check.extent is not None:
-                    bound = check.extent // measured if measured > 0 else None
-                else:
-                    bound = measured
-            if bound is not None and bound > 0:
+                if check.extent is not None:
+                    bound = self._elements(check, measured)
+                else:  # a declared length of 0 is a GNU trailing array: nothing proven
+                    bound = measured or None
+            if bound is not None:
                 out.append((check, index, bound))
         return out
+
+    def _elements(self, check: _Check, element_size: int | None) -> int | None:
+        """How many elements the addressed block holds (``None``: not proven).
+
+        A block too small for one element holds none, unless the element is (or may be)
+        an aggregate: the members an access touches may still fit.
+        """
+        if not element_size or check.extent is None:
+            return None
+        count = check.extent // element_size
+        if count or not check.extent:
+            return count
+        element = self._static_type(check.base_type or "", (PathStep("[]", "0"),))
+        info = self.ins.types.resolve(element or "")
+        return 0 if info.is_pointer or info.kind is TypeKind.PRIMITIVE else None
 
     def _element_size_expr(self, check: _Check) -> str:
         element = subscript_type(check.base_type) if check.base_type else None

@@ -621,7 +621,10 @@ sequenceDiagram
   allocator journal recorded for the block. Inferred buffer lengths, and sizes while the
   ledger is inexact, never produce a verdict. A pointer to array (`int (*m)[4]`, also how
   a parameter `int m[][4]` is declared) proves the column count of `m[i][j]` only: its
-  rows are bounded by the block it points to, if any (`dwarf/array_types.py`). A subscript whose index the line itself
+  rows are bounded by the block it points to, if any (`dwarf/array_types.py`). A
+  block smaller than one element (`int *a = malloc(3)`) holds none, so `a[0]` is reported
+  when the element is a scalar; a struct's first members may still fit, and an array
+  declared with length 0 (the GNU trailing array) proves nothing. A subscript whose index the line itself
   assigns (`for (int i = 0; …) a[i]`) is not judged; `a[i++]` still is.
 - Accesses are judged before the line's own `free()` calls are replayed, so the line's
   first accesses see the pre-free state.
