@@ -18,6 +18,7 @@ from dataclasses import dataclass, field
 
 from tracelab.analysis.pointer_usage import is_scalar_reference_pointer
 from tracelab.contracts.snapshot import Scalar
+from tracelab.dwarf.array_types import points_at_array
 from tracelab.dwarf.ptype_parser import FIXED_2D_ARRAY_RE, FIXED_ARRAY_RE
 from tracelab.dwarf.type_resolver import TypeKind
 from tracelab.gdb.errors import TraceAbort
@@ -48,6 +49,13 @@ def path_root(path: str) -> str:
     """The variable an access path starts from: ``nodes[3]->adj`` -> ``nodes``."""
     match = _PATH_ROOT_RE.match(display_name(path))
     return match.group(1) if match else path
+
+
+def _pointer_local(raw: str | None) -> str:
+    """A pointer local as displayed: its address, or ``0x0`` when it is NULL or invalid."""
+    if raw is None or is_null_or_invalid_address(raw):
+        return NULL_LOCAL
+    return extract_hex_address(raw) or NULL_LOCAL
 
 
 @dataclass(frozen=True, slots=True)
@@ -162,17 +170,15 @@ class FrameClassifier:
         for var in scope.variables:
             try:
                 vtype = var.type.strip()
+                if points_at_array(vtype):
+                    locals_[var.name] = _pointer_local(var.value)
+                    continue
                 if "[" in vtype:
                     continue  # arrays and matrices are shown by the array visualizer
                 info = self.ins.types.resolve(vtype)
                 raw = var.value
                 if info.is_pointer:
-                    addr = (
-                        None
-                        if raw is None or is_null_or_invalid_address(raw)
-                        else extract_hex_address(raw)
-                    )
-                    locals_[var.name] = addr or NULL_LOCAL
+                    locals_[var.name] = _pointer_local(raw)
                 elif info.kind is TypeKind.STRUCT_VAL:
                     addr = self.ins.stack_addresses.get((scope.depth, scope.func, var.name))
                     if addr:
@@ -206,6 +212,10 @@ class FrameClassifier:
         vtype = var.type.strip()
         name = display_name(var.name)
 
+        if points_at_array(vtype):
+            if leaf:
+                out.locals[var.name] = _pointer_local(var.value)
+            return
         if "[" in vtype:
             matrix = FIXED_2D_ARRAY_RE.match(vtype)
             if matrix:

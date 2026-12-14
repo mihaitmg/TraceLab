@@ -1,0 +1,29 @@
+"""Verdicts on C shapes that are easy to misread, traced through a real gcc and GDB."""
+
+from __future__ import annotations
+
+import pytest
+
+from tracelab.config import Settings
+
+from .heap_trace import HeapTrace, heap_trace
+
+pytestmark = pytest.mark.integration
+
+
+def _found(run: HeapTrace, kind: str) -> set[tuple[int, str, int | None, int | None]]:
+    return {(w.line, w.expression, w.index, w.length) for w in run.warnings(kind)}
+
+
+def test_pointers_to_arrays_are_judged_by_row_and_column(settings: Settings) -> None:
+    run = heap_trace("pointer_to_array.c", settings)
+    assert _found(run, "out_of_bounds") == {
+        (run.line("seen += m[0][5];"), "m[0][5]", 5, 4),
+        (run.line("mat[0][6] = 2;"), "mat[0][6]", 6, 4),
+        (run.line("mat[8][0] = 3;"), "mat[8]", 8, 8),
+    }
+    assert [(w.line, w.expression) for w in run.warnings("use_after_free")] == [
+        (run.line("total += mat[1][1];"), "mat[1]")
+    ]
+    after_free = next(s for s in run.snapshots if s.line == run.line("total += mat[1][1];"))
+    assert after_free.stack_frames.hazards["mat"].kind == "dangling"

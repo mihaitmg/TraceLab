@@ -33,7 +33,7 @@ from tracelab.analysis.c_lexicon import IDENT, INT_LITERAL_RE, is_side_effect_fr
 from tracelab.analysis.context import StopContext
 from tracelab.analysis.memory_access import MemoryAccess, PathStep, analyze_line
 from tracelab.contracts.snapshot import LocalHazard, MemoryWarning
-from tracelab.dwarf.ptype_parser import POINTER_TYPE_RE, strip_qualifiers
+from tracelab.dwarf.array_types import leading_dimension, points_at_array, subscript_type
 from tracelab.dwarf.type_resolver import TypeKind
 from tracelab.gdb.frames import FrameSnapshot, FrameVar
 from tracelab.gdb.mi_values import parse_scalar
@@ -45,28 +45,10 @@ from tracelab.inspect.frame_values import known_values
 FrameKey = tuple[int, str]
 """``(call-stack depth, function)`` of one activation."""
 
-_ARRAY_TYPE_RE = re.compile(r"^(.*?)\s*\[(\d+)\]((?:\s*\[\d+\])*)$")
 _POSTFIX_STEP_RE = re.compile(rf"^({IDENT})\s*(?:\+\+|--)$")
 _PREFIX_STEP_RE = re.compile(rf"^(\+\+|--)\s*({IDENT})$")
 _ARRAY_VALUE = "{array}"
 """Stand-in value for a base whose static type is a fixed array (nothing to dereference)."""
-
-
-def leading_dimension(decl: str) -> int | None:
-    """``N`` of ``T [N]`` / ``T [N][M]``; ``None`` for anything that is not a fixed array."""
-    match = _ARRAY_TYPE_RE.match(strip_qualifiers(decl))
-    return int(match.group(2)) if match else None
-
-
-def subscript_type(decl: str) -> str | None:
-    """Type of ``x[i]`` for ``x`` of type ``decl`` when it is spelled as an array or pointer."""
-    clean = strip_qualifiers(decl)
-    match = _ARRAY_TYPE_RE.match(clean)
-    if match:
-        rest = match.group(3).strip()
-        return f"{match.group(1).strip()} {rest}".strip() if rest else match.group(1).strip()
-    pointer = POINTER_TYPE_RE.match(clean)
-    return pointer.group(1).strip() if pointer else None
 
 
 def path_prefixes(access: MemoryAccess) -> dict[str, tuple[PathStep, ...]]:
@@ -202,7 +184,8 @@ class MemorySafetyMonitor:
         return out
 
     def _dangling(self, var: FrameVar) -> LocalHazard | None:
-        if var.value is None or "[" in var.type:
+        to_array = points_at_array(var.type)
+        if var.value is None or ("[" in var.type and not to_array):
             return None
         address = extract_hex_address(var.value)
         if address is None:
@@ -210,7 +193,7 @@ class MemorySafetyMonitor:
         block = self.ins.heap.get(address)
         if block is None or not block.is_released:
             return None
-        if not self.ins.types.resolve(var.type).is_pointer:
+        if not (to_array or self.ins.types.resolve(var.type).is_pointer):
             return None
         return LocalHazard(kind="dangling", address=address, freed_via=block.freed_via)
 
