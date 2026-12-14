@@ -106,6 +106,7 @@ def build_recording(
         "stdin": stdin,
         "preset_id": preset,
         "trace_mode": TRACE_MODE,
+        "window": None,
         "status": "completed",
         "frames": frames,
         "terminal": _wire(terminal),
