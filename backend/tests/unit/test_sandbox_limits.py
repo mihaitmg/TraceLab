@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import resource
 import subprocess
+import sys
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -12,7 +13,11 @@ import pytest
 
 from tracelab.config import Settings
 from tracelab.gdb.session import GdbSession
-from tracelab.sandbox.limits import ProcessLimits, inferior_address_space_bytes
+from tracelab.sandbox.limits import (
+    ProcessLimits,
+    inferior_address_space_bytes,
+    prlimit_available,
+)
 from tracelab.valgrind.process import valgrind_limits
 
 OWNED_TASKS = 10
@@ -37,8 +42,13 @@ def test_inferior_inherits_the_debugger_limit_without_prlimit(
     assert inferior_address_space_bytes(settings) == settings.debugger_address_space_bytes
 
 
+def _flag(argv: list[str], name: str) -> int:
+    prefix = f"--{name}="
+    return int(next(a for a in argv if a.startswith(prefix)).removeprefix(prefix))
+
+
 def _nproc(argv: list[str]) -> int:
-    return int(next(a for a in argv if a.startswith("--nproc=")).removeprefix("--nproc="))
+    return _flag(argv, "nproc")
 
 
 @pytest.fixture
@@ -80,22 +90,71 @@ def test_a_process_limit_never_exceeds_the_hard_limit_of_its_parent(
     assert _nproc(limits.prlimit_argv(child.pid)) == lowered
 
 
+@pytest.mark.parametrize(
+    ("flag", "which", "lowered"),
+    [
+        ("as", resource.RLIMIT_AS, 256 * 1024 * 1024),
+        ("cpu", resource.RLIMIT_CPU, 20),
+        ("fsize", resource.RLIMIT_FSIZE, 1024 * 1024),
+    ],
+)
+def test_no_limit_exceeds_the_hard_limit_of_its_parent(
+    child: subprocess.Popen[bytes], flag: str, which: int, lowered: int
+) -> None:
+    resource.prlimit(child.pid, which, (lowered, lowered))
+    limits = ProcessLimits(
+        address_space_bytes=512 * 1024 * 1024, cpu_sec=30, max_file_bytes=16 * 1024 * 1024
+    )
+    assert _flag(limits.prlimit_argv(child.pid), flag) == lowered
+
+
+def test_a_limit_below_the_hard_limit_of_its_parent_is_kept(
+    child: subprocess.Popen[bytes],
+) -> None:
+    resource.prlimit(child.pid, resource.RLIMIT_CPU, (20, 20))
+    assert _flag(ProcessLimits(cpu_sec=3).prlimit_argv(child.pid), "cpu") == 3
+
+
+_RUN_UNDER_A_LOWER_HARD_LIMIT = """
+import resource, subprocess
+from tracelab.sandbox.limits import ProcessLimits
+resource.setrlimit(resource.RLIMIT_CPU, (20, 20))
+argv = ProcessLimits(cpu_sec=30).prlimit_argv()
+raise SystemExit(subprocess.run([*argv, "true"]).returncode)
+"""
+
+
+@pytest.mark.skipif(not prlimit_available(), reason="needs prlimit(1)")
+def test_prlimit_starts_the_program_under_a_lower_hard_limit() -> None:
+    run = subprocess.run(
+        [sys.executable, "-c", _RUN_UNDER_A_LOWER_HARD_LIMIT],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert (run.returncode, run.stderr) == (0, "")
+
+
 def test_an_unlimited_or_missing_parent_does_not_clamp(
     owned_tasks: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    limits = ProcessLimits(extra_procs=5)
+    limits = ProcessLimits(address_space_bytes=1024, cpu_sec=3, max_file_bytes=99, extra_procs=5)
+    unclamped = [
+        *("prlimit", "--core=0", "--as=1024", "--cpu=3", "--fsize=99"),
+        *(f"--nproc={OWNED_TASKS + 5}", "--"),
+    ]
 
     def unlimited(_pid: int, _which: int) -> tuple[int, int]:
         return resource.RLIM_INFINITY, resource.RLIM_INFINITY
 
     monkeypatch.setattr(resource, "prlimit", unlimited)
-    assert _nproc(limits.prlimit_argv(os.getpid())) == OWNED_TASKS + 5
+    assert limits.prlimit_argv(os.getpid()) == unclamped
 
     def gone(_pid: int, _which: int) -> tuple[int, int]:
         raise ProcessLookupError
 
     monkeypatch.setattr(resource, "prlimit", gone)
-    assert _nproc(limits.prlimit_argv(os.getpid())) == OWNED_TASKS + 5
+    assert limits.prlimit_argv(os.getpid()) == unclamped
 
 
 def test_the_program_limit_fits_inside_the_debuggers(

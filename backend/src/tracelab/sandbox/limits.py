@@ -49,20 +49,19 @@ class ProcessLimits:
     def prlimit_argv(self, parent: int = 0) -> list[str]:
         """``prlimit`` command prefix enforcing these limits on an exec'd program.
 
-        ``parent`` is the pid that will start it (0: this process). Its hard process limit
-        caps the program's: ``prlimit`` may not raise one, and would refuse to run it.
+        ``parent`` is the pid that will start it (0: this process). Its hard limits cap
+        the program's: ``prlimit`` may not raise one, and would refuse to run it.
         """
         argv = ["prlimit", "--core=0"]
         if self.address_space_bytes:
-            argv.append(f"--as={self.address_space_bytes}")
+            argv.append(f"--as={_capped(parent, resource.RLIMIT_AS, self.address_space_bytes)}")
         if self.cpu_sec:
-            argv.append(f"--cpu={self.cpu_sec}")
+            argv.append(f"--cpu={_capped(parent, resource.RLIMIT_CPU, self.cpu_sec)}")
         if self.max_file_bytes:
-            argv.append(f"--fsize={self.max_file_bytes}")
+            argv.append(f"--fsize={_capped(parent, resource.RLIMIT_FSIZE, self.max_file_bytes)}")
         if self.extra_procs:
             tasks = _uid_task_count() + self.extra_procs
-            ceiling = _hard_process_limit(parent)
-            argv.append(f"--nproc={tasks if ceiling is None else min(tasks, ceiling)}")
+            argv.append(f"--nproc={_capped(parent, resource.RLIMIT_NPROC, tasks)}")
         argv.append("--")
         return argv
 
@@ -107,19 +106,17 @@ def _uid_task_count() -> int:
     return count
 
 
-def _hard_process_limit(pid: int) -> int | None:
-    """The hard ``RLIMIT_NPROC`` of ``pid``, or ``None`` when unlimited or already gone."""
+def _capped(pid: int, which: int, value: int) -> int:
+    """``value``, at most the hard limit ``which`` of ``pid`` (unless it is already gone)."""
     try:
-        _, hard = resource.prlimit(pid, resource.RLIMIT_NPROC)
+        _, hard = resource.prlimit(pid, which)
     except ProcessLookupError:
-        return None
-    return None if hard == resource.RLIM_INFINITY else hard
+        return value
+    return value if hard == resource.RLIM_INFINITY else min(value, hard)
 
 
 def _clamp(pid: int, which: int, value: int) -> None:
-    _, hard = resource.prlimit(pid, which)
-    if hard != resource.RLIM_INFINITY:
-        value = min(value, hard)
+    value = _capped(pid, which, value)
     resource.prlimit(pid, which, (value, value))
 
 
