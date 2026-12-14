@@ -159,6 +159,21 @@ def test_the_part_of_a_statement_on_earlier_lines() -> None:
     assert index.statement_before(0) == index.statement_before(99) == ""
 
 
+@pytest.mark.parametrize(
+    ("body", "lines"),
+    [
+        (" {\n    f();\n    g();\n}\nh();", range(2, 5)),
+        ("\n    f();\nh();", range(2, 3)),
+        ("\n    if (a)\n        f();\n    else {\n        g();\n    }\nh();", range(2, 7)),
+        (" f();\nh();", range(2, 2)),
+    ],
+)
+def test_the_lines_below_a_for_that_belong_to_its_body(body: str, lines: range) -> None:
+    index = CSourceIndex(f"for (i = 0; i < n; i++){body}\n")
+    assert index.loop_body_lines(1) == lines
+    assert index.loop_body_lines(lines.stop) == range(0)  # no loop starts there
+
+
 def test_lexicon_helpers() -> None:
     assert extract_ordered_identifiers("i - 1 + f(j) + k * i") == ["i", "j", "k"]
     assert is_side_effect_free("i - 1")

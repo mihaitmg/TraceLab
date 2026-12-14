@@ -156,3 +156,11 @@ def test_guarded_accesses_are_reported_only_when_they_run(settings: Settings) ->
     ]
     tainted = {name for s in run.snapshots for name in s.stack_frames.hazards}
     assert tainted == {"late", "cell"}  # ``x`` never received a value from past the array
+
+
+def test_the_step_of_a_for_loop_is_judged_only_after_its_body(settings: Settings) -> None:
+    run = heap_trace("loop_steps.c", settings)
+    assert run.completed.exit_code == 0
+    assert {(w.line, w.expression) for w in run.warnings("use_after_free")} == {
+        (run.line("for (p = lost;"), "p->next")
+    }

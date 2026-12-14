@@ -25,11 +25,13 @@ from tracelab.analysis.c_lexicon import (
     strip_comments_and_literals,
 )
 from tracelab.analysis.declarations import parse_parameter_names
+from tracelab.analysis.evaluation_guards import matching, statement_end
 from tracelab.analysis.heap_effects import calls_through_expression
 
 _FUNCTION_MACRO_RE = re.compile(
     rf"^[ \t]*#[ \t]*define[ \t]+({IDENT})\(([^)]*)\)((?:[^\n]*\\\n)*[^\n]*)", re.MULTILINE
 )
+_FOR_RE = re.compile(r"\bfor\s*\(")
 _MAX_CONTINUATION_LINES = 16
 """How far :meth:`CSourceIndex.statement_text` follows a call's open parenthesis, and
 :meth:`CSourceIndex.enclosing_statement` a statement, in each direction."""
@@ -119,6 +121,7 @@ class CSourceIndex:
         self._code_lines: list[str] = ["", *(ln.strip() for ln in self.code_text.split("\n"))]
         self._statements: dict[int, str] = {}
         self._enclosing: dict[int, str] = {}
+        self._loop_bodies: dict[int, range] = {}
         self._valid_symbol_cache: dict[tuple[str, str], bool] = {}
         self._body_cache: dict[str, str] = {}
 
@@ -174,6 +177,23 @@ class CSourceIndex:
             return ""
         earlier = self._code_lines[self._statement_start(line) : line]
         return "\n".join(text for text in earlier if text)
+
+    def loop_body_lines(self, line: int) -> range:
+        """The lines below ``line`` that belong to the body of the ``for`` written on it."""
+        cached = self._loop_bodies.get(line)
+        if cached is None:
+            cached = self._loop_bodies[line] = self._find_loop_body(line)
+        return cached
+
+    def _find_loop_body(self, line: int) -> range:
+        start = self._newlines[line - 2] + 1 if line > 1 else 0
+        stop = self._newlines[line - 1] if line <= len(self._newlines) else len(self.code_text)
+        loop = _FOR_RE.search(self.code_text, start, stop)
+        if loop is None:
+            return range(0)
+        body = matching(self.code_text, loop.end() - 1) + 1
+        end = statement_end(self.code_text, body)
+        return range(line + 1, self.line_of_offset(max(end - 1, start)) + 1)
 
     def _statement_start(self, line: int) -> int:
         first = line

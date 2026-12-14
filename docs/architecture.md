@@ -672,6 +672,9 @@ sequenceDiagram
   it runs (`i <= 4 && a[i]` with `i == 4` is, `i < 4 && a[i]` is not). A condition with a
   side effect, a read through a pointer, or a name the line assigns proves nothing, and
   neither does a line where a branch may have left early (`if (!p) return; p->v = 1;`).
+- **`for` headers.** The step (`p = p->next`) is judged only when the frame comes from the
+  loop's body (`CSourceIndex.loop_body_lines`), never when the loop is entered with a stale
+  `p`; a test that goes through a variable the header assigns is not judged.
 - Accesses are judged before the line's own `free()` calls are replayed, so the line's
   first accesses see the pre-free state.
 - Verdicts surface on the *next* snapshot as `MemoryWarning`s (`line` is the access
