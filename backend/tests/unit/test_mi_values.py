@@ -35,6 +35,12 @@ def test_parse_scalar(raw: str, expected: object) -> None:
     assert parse_scalar(raw) == expected
 
 
+@pytest.mark.parametrize("raw", ["1e+400", "-1.18973149535723176502e+4932", "inf", "-nan(0x8)"])
+def test_a_number_no_double_can_hold_stays_text(raw: str) -> None:
+    """``long double`` reaches past ``DBL_MAX``; the digits say more than an infinity."""
+    assert parse_scalar(raw) == raw
+
+
 def test_infinity_sentinels() -> None:
     assert is_infinity_like(2147483647)
     assert is_infinity_like(0x3F3F3F3F)

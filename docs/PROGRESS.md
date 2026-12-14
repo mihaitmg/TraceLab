@@ -1454,3 +1454,5 @@ analysis, breakpoints, diagnostics and profiling data are still keyed by
   `heap/`, `sandbox/`, `api/`, `dwarf/`, `contracts/` and `scripts/`:
   *API:* an `Origin` header that is not a valid URL (`http://[::1`) is refused like a
   foreign one instead of failing the handshake with HTTP 500.
+  *Values:* a `long double` past `DBL_MAX` is sent as text (`"1e+400"`) instead of `null`,
+  which broke the array view.

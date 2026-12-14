@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import functools
 import itertools
+import math
 import re
 from collections.abc import Iterable
 
@@ -56,7 +57,8 @@ def parse_scalar(raw: str) -> Scalar:
         if token.lower().startswith(("0x", "-0x")):
             return hex(int(token, 16))
         if any(c in token for c in ".eE"):
-            return float(token)
+            value = float(token)
+            return value if math.isfinite(value) else text  # a long double past DBL_MAX
         return int(token)
     except ValueError:
         return text

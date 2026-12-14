@@ -1068,6 +1068,10 @@ committed; `make contracts-check` fails CI on drift.
 | `HeapExitReport` | `still_reachable_*`, `possibly_lost_*` and `lost_*` bytes and blocks, `blocks: ExitBlock[]` (`address`, `size`, `allocation`, `state`) |
 | `ValueOrigin` | `array`, `index` |
 
+A scalar is an integer, a finite float or text. A `long double` no double can hold keeps
+GDB's digits as text (`"1e+400"`), and any other non-finite float is sent as `"Infinity"`,
+`"-Infinity"` or `"NaN"`, never as `null`.
+
 ### Audit and profile responses, versioning
 
 `AuditResponse` carries `status` (`completed`, `compile_error`,

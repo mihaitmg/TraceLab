@@ -1,3 +1,5 @@
+import json
+
 import pytest
 from pydantic import TypeAdapter, ValidationError
 
@@ -204,3 +206,15 @@ def test_the_schema_export_lists_the_window_models() -> None:
     defs = build_contract_schema()["$defs"]
     for name in ("WindowOpening", "WindowOutcome", "RecordingWindow", "WindowBound"):
         assert name in defs
+
+
+def test_non_finite_floats_are_never_sent_as_null() -> None:
+    """JSON has no infinity, and ``null`` is not a ``Scalar``."""
+    inf, nan = float("inf"), float("nan")
+    cell = CompoundElement(fields={"w": -inf}, label="w", value=nan, secondary="")
+    array = ArraySnapshot(name="a", type="double", elements=[inf, 1.5, cell], rows=[[nan]])
+    wire = json.loads(array.model_dump_json())
+    assert wire["elements"][:2] == ["Infinity", 1.5]
+    assert wire["elements"][2]["fields"] == {"w": "-Infinity"}
+    assert wire["elements"][2]["value"] == "NaN"
+    assert wire["rows"] == [["NaN"]]
