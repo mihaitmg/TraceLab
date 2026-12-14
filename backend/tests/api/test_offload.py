@@ -16,7 +16,14 @@ from tracelab.api.services import Services
 from tracelab.config import Settings
 from tracelab.trace.registry import SessionRegistry
 
-from .conftest import EngineProbe, fake_auditor, fake_engine_factory, fake_profiler
+from .conftest import (
+    EngineProbe,
+    cannot_start_threads,
+    fake_auditor,
+    fake_engine_factory,
+    fake_profiler,
+    shut_down_after_claim,
+)
 
 
 @pytest.fixture
@@ -122,8 +129,10 @@ def _job(*, cancel_event: threading.Event) -> str:
     return "done"
 
 
-async def test_a_pool_closed_after_the_claim_is_a_503(services: Services) -> None:
-    services.registry.executor.shutdown()
+async def test_a_pool_closed_after_the_claim_is_a_503(
+    services: Services, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    shut_down_after_claim(services.registry, monkeypatch)
     with pytest.raises(HTTPException) as refused:
         await run_in_slot(services, "audit", _job)
     assert refused.value.status_code == 503
@@ -156,3 +165,21 @@ async def test_a_jobs_own_runtime_error_is_not_mistaken_for_a_shutdown(
 
     with pytest.raises(RuntimeError, match="boom"):
         await run_in_slot(services, "audit", failing)
+
+
+async def test_a_worker_that_cannot_start_is_an_error_and_its_job_never_runs(
+    services: Services,
+) -> None:
+    ran = threading.Event()
+
+    def job(*, cancel_event: threading.Event) -> None:
+        ran.set()
+
+    with pytest.MonkeyPatch.context() as patch:
+        cannot_start_threads(patch)
+        with pytest.raises(RuntimeError, match="can't start new thread"):
+            await run_in_slot(services, "audit", job)
+    assert services.registry.active == 0
+    # The pool queued the job before it failed: the next one must not run it too.
+    assert await run_in_slot(services, "audit", _job) == "done"
+    assert not ran.is_set()

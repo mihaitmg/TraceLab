@@ -5,6 +5,7 @@ from __future__ import annotations
 import threading
 import time
 from collections.abc import Callable, Generator, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -19,7 +20,7 @@ from tracelab.contracts.audit import AuditResponse
 from tracelab.contracts.profile import ProfileResponse
 from tracelab.contracts.protocol import RecordingWindow, TraceMode
 from tracelab.contracts.snapshot import CompletedEvent, ExecutionSnapshot, TraceEvent
-from tracelab.trace.registry import SessionRegistry
+from tracelab.trace.registry import SessionHandle, SessionKind, SessionRegistry
 from tracelab.trace.runner import TraceSource
 
 
@@ -111,6 +112,28 @@ def wait_until(predicate: Callable[[], bool], timeout: float = 5.0) -> bool:
             return True
         time.sleep(0.01)
     return predicate()
+
+
+def shut_down_after_claim(registry: SessionRegistry, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make a server shutdown land right after the next session claimed its slot."""
+    claim = registry.claim
+
+    @contextmanager
+    def closing(kind: SessionKind) -> Iterator[SessionHandle]:
+        with claim(kind) as handle:
+            registry.shutdown()
+            yield handle
+
+    monkeypatch.setattr(registry, "claim", closing)
+
+
+def cannot_start_threads(monkeypatch: pytest.MonkeyPatch) -> None:
+    """What ``Thread.start()`` does once the process or the container is out of tasks."""
+
+    def refuse(_thread: threading.Thread) -> None:
+        raise RuntimeError("can't start new thread")
+
+    monkeypatch.setattr(threading.Thread, "start", refuse)
 
 
 def registry_of(app: FastAPI) -> SessionRegistry:

@@ -5,17 +5,18 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import threading
+from collections.abc import Callable, Generator
 from pathlib import Path
 
 import pytest
 
 from tracelab.config import Settings
 from tracelab.contracts.protocol import TraceStartRequest
-from tracelab.contracts.snapshot import TraceEvent
+from tracelab.contracts.snapshot import CompletedEvent, TraceEvent
 from tracelab.trace.registry import ServerBusy, SessionRegistry
 from tracelab.trace.runner import stream_trace
 
-from .conftest import EngineProbe, fake_engine_factory
+from .conftest import EngineProbe, cannot_start_threads, fake_engine_factory
 
 
 def test_claims_are_bounded_and_released() -> None:
@@ -48,7 +49,8 @@ def test_cancel_all_and_shutdown() -> None:
         registry.cancel_all()
         assert handle.cancel_event.is_set()
     registry.shutdown()
-    with pytest.raises(ServerBusy), registry.claim("trace"):
+    assert registry.active == 0  # free slots, yet closed: the reason says so
+    with pytest.raises(ServerBusy, match="shutting down"), registry.claim("trace"):
         pass
 
 
@@ -186,3 +188,77 @@ async def test_a_queued_teardown_dropped_by_the_shutdown_still_closes_the_engine
         finally:
             release.set()
             await closing
+
+
+async def test_a_first_event_produced_during_the_shutdown_is_a_busy_server(
+    tmp_path: Path,
+) -> None:
+    registry = SessionRegistry(1)
+    request = TraceStartRequest(code="int main(){}")
+
+    class LateEngine:
+        def run(self, *_: object) -> Generator[TraceEvent]:
+            registry.cancel_all()
+            registry._closed = True
+            yield CompletedEvent(total_steps=0, exit_code=0)
+
+    with registry.claim("trace") as handle:
+        stream = stream_trace(
+            request, _settings(tmp_path), handle, registry, lambda *_: LateEngine()
+        )
+        with pytest.raises(ServerBusy, match="shutting down"):
+            await anext(stream)
+    registry.shutdown()
+
+
+async def test_a_trace_whose_worker_cannot_start_is_an_error_and_closes_the_engine(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    registry = SessionRegistry(1)
+    request = TraceStartRequest(code="int main(){}")
+    cannot_start_threads(monkeypatch)
+    with registry.claim("trace") as handle:
+        stream = stream_trace(
+            request, _settings(tmp_path), handle, registry, fake_engine_factory(EngineProbe())
+        )
+        with pytest.raises(RuntimeError, match="can't start new thread"):
+            await anext(stream)
+        assert handle.cancel_event.is_set()
+
+
+async def test_a_cancellation_during_a_dropped_teardown_is_not_swallowed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    probe = EngineProbe()
+    registry = SessionRegistry(1)
+    request = TraceStartRequest(code="int main(){}")
+    release = threading.Event()
+    jobs: list[asyncio.Future[object]] = []
+    submit = registry.submit
+
+    def recording(call: Callable[[], object]) -> asyncio.Future[object]:
+        jobs.append(submit(call))
+        return jobs[-1]
+
+    async def session() -> None:
+        with registry.claim("trace") as handle:
+            stream = stream_trace(
+                request, _settings(tmp_path), handle, registry, fake_engine_factory(probe)
+            )
+            await anext(stream)
+            registry.executor.submit(release.wait, 10)  # keeps the only worker busy
+            await stream.aclose()
+
+    monkeypatch.setattr(registry, "submit", recording)
+    task = asyncio.create_task(session())
+    while len(jobs) < 2:  # the first step, then the queued teardown
+        await asyncio.sleep(0.01)
+    jobs[-1].cancel()  # as the shutdown drops it...
+    task.cancel()  # ...in the loop turn the task is cancelled
+    try:
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert probe.closed.is_set()
+    finally:
+        release.set()
+        registry.shutdown()

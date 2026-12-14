@@ -13,7 +13,7 @@ from starlette.websockets import WebSocketDisconnect
 
 from tracelab.api.ws_trace import EMPTY_SOURCE_DETAIL, WS_TRY_AGAIN_LATER
 
-from .conftest import EngineProbe, registry_of, wait_until
+from .conftest import EngineProbe, registry_of, shut_down_after_claim, wait_until
 
 ClientFactory = Callable[..., TestClient]
 START = {"action": "start", "code": "int main(void) {\n    return 0; }\n"}
@@ -132,13 +132,28 @@ def test_full_server_answers_busy_and_frees_the_slot_later(
     assert wait_until(lambda: registry_of(client.app).active == 0)  # type: ignore[arg-type]
 
 
-def test_a_trace_caught_by_the_shutdown_is_told_to_try_again(make_client: ClientFactory) -> None:
+def test_a_trace_caught_by_the_shutdown_is_told_to_try_again(
+    make_client: ClientFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
     client = make_client()
-    # Where a shutdown lands between the session's claim and its first step.
-    registry_of(client.app).executor.shutdown()  # type: ignore[arg-type]
+    shut_down_after_claim(registry_of(client.app), monkeypatch)  # type: ignore[arg-type]
     with client.websocket_connect("/ws/trace") as ws:
         ws.send_json(START)
         messages, code = receive_all(ws)
+    assert code == WS_TRY_AGAIN_LATER
+    assert [(m["event"], m["error_type"]) for m in messages] == [("error", "ServerBusy")]
+
+
+def test_a_trace_shut_down_before_its_first_event_is_told_to_try_again(
+    make_client: ClientFactory, probe: EngineProbe
+) -> None:
+    client = make_client(steps=0, block=True)
+    with client.websocket_connect("/ws/trace") as ws:
+        ws.send_json(START)
+        assert probe.started.wait(5)
+        registry_of(client.app).shutdown()  # type: ignore[arg-type]
+        messages, code = receive_all(ws)
+    assert probe.cancelled.is_set()
     assert code == WS_TRY_AGAIN_LATER
     assert [(m["event"], m["error_type"]) for m in messages] == [("error", "ServerBusy")]
 

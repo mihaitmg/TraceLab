@@ -70,8 +70,8 @@ async def stream_trace(
 ) -> AsyncGenerator[TraceEvent]:
     """Yield the trace's wire events; use with :func:`contextlib.aclosing`.
 
-    A shutdown that refuses the first step raises :class:`ServerBusy`; a later one ends
-    the stream, as any cancelled trace ends.
+    A shutdown that lands before the first event raises :class:`ServerBusy`; a later one
+    ends the stream, as any cancelled trace ends.
     """
     engine = engine_factory(settings, handle.cancel_event)
     pump = _GeneratorPump(
@@ -79,7 +79,12 @@ async def stream_trace(
     )
     started = False
     try:
-        while (event := await _next_event(registry, pump)) is not None:
+        while True:
+            event = await _next_event(registry, pump)
+            if not started and registry.closed:
+                raise ServerBusy(SHUTTING_DOWN)
+            if event is None:
+                break
             started = True
             yield event
     except ServerBusy:
@@ -101,10 +106,10 @@ async def _next_event(registry: SessionRegistry, pump: _GeneratorPump) -> TraceE
 
 
 async def _close(registry: SessionRegistry, pump: _GeneratorPump) -> None:
-    """Close the generator on a worker, or inline once the pool is shut down."""
+    """Close the generator on a worker, or inline when none can take it."""
     try:
         closing = registry.submit(pump.close)
-    except ServerBusy:
+    except (ServerBusy, RuntimeError):  # shut down, or no thread could be started
         pump.close()
         return
     try:
@@ -113,3 +118,5 @@ async def _close(registry: SessionRegistry, pump: _GeneratorPump) -> None:
         if not closing.cancelled():
             raise
         pump.close()  # the shutdown dropped it from the queue
+        if not dropped_by_shutdown(closing):  # the task was cancelled as well
+            raise
