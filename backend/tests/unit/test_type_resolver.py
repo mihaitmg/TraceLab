@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import pytest
 
+from tracelab.dwarf.alignment import pointee_alignment
 from tracelab.dwarf.ptype_parser import parse_ptype_fields, ptype_tail, strip_qualifiers
 from tracelab.dwarf.type_resolver import UNKNOWN_NESTING, TypeKind, TypeResolver
 from tracelab.gdb.errors import TraceCancelled
@@ -48,6 +49,13 @@ PTYPES |= {
     "ScoreArray": "type = int [4]",
     "struct Shelf": "type = struct Shelf {\n    LinkTable slots;\n}",
     "struct Maker": "type = struct Maker {\n    LinkMaker make;\n}",
+}
+PTYPES |= {
+    "struct Pixel": "type = struct Pixel {\n    unsigned char rgb[3];\n}",
+    "struct Frame": "type = struct Frame {\n    struct Pixel corner;\n    short w;\n}",
+    "struct Loop": "type = struct Loop {\n    struct Loop inner;\n}",  # malformed
+    "Byte": "type = unsigned char",
+    "Iter": "type = char *",
 }
 """``Lost``, ``struct Mystery`` and ``union Gone`` are names ``ptype`` cannot resolve."""
 
@@ -444,3 +452,33 @@ def test_failed_ptype_degrades_the_type_to_unknown_nesting() -> None:
         raise RuntimeError("bad console record")
 
     assert TypeResolver(failing).pointer_nesting("struct Holder") == UNKNOWN_NESTING
+
+
+@pytest.mark.parametrize(
+    ("decl", "alignment"),
+    [
+        ("int *", 4),
+        ("const short *", 2),
+        ("char *", 1),
+        ("Byte *", 1),
+        ("Count *", 8),
+        ("Iter", 1),
+        ("int **", 8),
+        ("struct Link ***", 8),
+        ("struct Link *", 8),
+        ("LinkRef", 8),
+        ("struct Pixel *", 1),
+        ("struct Frame *", 2),  # the widest member, nested ones included
+        ("struct Item *", 8),
+        ("struct Maker *", 8),  # a function pointer member
+        # Nothing is known about these, so any address is possible.
+        ("void *", 1),
+        ("struct Mystery *", 1),
+        ("Lost", 1),
+        ("union U *", 1),
+        ("void (*)(int)", 1),
+        ("struct Loop *", 1),
+    ],
+)
+def test_pointee_alignment(resolver: TypeResolver, decl: str, alignment: int) -> None:
+    assert pointee_alignment(resolver, decl) == alignment

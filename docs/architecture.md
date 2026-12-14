@@ -117,7 +117,7 @@ replies bypass it ([§3.4](#34-gdbmi-transport)). Tooling: `uv`, `ruff`,
 | --- | --- | --- |
 | `sandbox/` | Workspaces, compilation, rlimits, process-group teardown, the allocator journal shim (C source and build) | `workspace.py`, `compiler.py`, `output.py`, `limits.py`, `alloc_shim.py`, `shim/alloc_journal.c` |
 | `gdb/` | MI transport, value parsing, session budgets, stepping, frames, the in-GDB extension and its typed client | `mi_transport.py`, `mi_values.py`, `session.py`, `stepper.py`, `frames.py`, `evaluator.py`, `inferior_tty.py`, `line_table.py`, `extension.py`, `ext/tracelab_gdb.py` |
-| `dwarf/` | Type and symbol queries through GDB | `type_resolver.py`, `ptype_parser.py`, `array_types.py`, `symbols.py` |
+| `dwarf/` | Type and symbol queries through GDB | `type_resolver.py`, `alignment.py`, `ptype_parser.py`, `array_types.py`, `symbols.py` |
 | `analysis/` | Pure syntactic analysis of the C source (no GDB) | `c_source.py`, `declarations.py`, `scope_filter.py`, `index_cursors.py`, `matrix_access.py`, `buffer_bounds.py`, `value_origins.py`, `index_forest.py`, `memory_access.py`, `memory_writes.py`, `pointer_usage.py`, `heap_effects.py`, `retention_lines.py` |
 | `heap/` | Null guards, address windows, heap ledger and counters, the allocator journal ABI and reader, tcache detection, pure reachability | `address_space.py`, `lifecycle.py`, `accounting.py`, `journal.py`, `tcache.py`, `reachability.py` |
 | `inspect/` | Snapshot passes over one stop | `classifier.py`, `arrays.py`, `pointer_crawler.py` (`crawl_state.py`, `crawl_reads.py`), `logical_graph.py`, `graph_semantics.py`, `memory_safety.py`, `allocation_journal.py`, `exactness_gate.py`, `frame_values.py`, `inferior_layout.py`, `leak_evidence.py`, `leak_detector.py`, `leak_exit.py`, `snapshot_builder.py` |
@@ -491,6 +491,10 @@ ALLOCATED ──free() observed──▶ FREED ──no longer referenced, later
   `(chunk >> 12) ^ next` in the first word, the per-process key in the second) in a block
   previously observed clean. That marks a block released out of the journal's sight
   (`freed_via: "tcache"`), a backstop that turns the ledger inexact.
+  A live pointer is never taken for metadata: a "pointer" counts as the key only past the
+  user address space, and a first member that is a possible address, aligned for the type
+  it points at (`dwarf/alignment.py`), is no encoded link. A freed block whose encoded link
+  happens to be aligned is missed instead.
 - When an allocator hands a released address out again, the old entry is dropped
   (`forget`) or restarted (`reallocate`), so the new owner is not reported as dangling.
 - Allocated blocks no longer reached from any root are kept on the canvas for

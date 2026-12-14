@@ -320,3 +320,20 @@ def test_a_callback_returning_a_struct_hides_no_pointer(settings: Settings) -> N
     callbacks = [s for s in run.snapshots if s.call_stack[-1] == "callbacks"]
     stats = run.heap(next(s for s in callbacks if s.line == run.line("kit->id = 5;")))
     assert stats.leak_check == "complete"
+
+
+# --------------------------------------------------------------------------- tcache metadata
+def test_live_structs_are_never_taken_for_tcache_metadata(settings: Settings) -> None:
+    run = heap_trace("live_cursors.c", settings)
+    assert run.completed.exit_code == 0
+    nodes = [n for s in run.snapshots for n in s.graph.nodes]
+    assert {n.freed_via for n in nodes} <= {None, "free"}
+    assert run.warnings("use_after_free") == []
+    assert run.verdicts() == {"complete"}
+
+
+def test_blocks_freed_out_of_sight_are_found_by_their_tcache_metadata(settings: Settings) -> None:
+    run = heap_trace("hidden_free.c", settings)
+    last = run.snapshots[-1]
+    assert [n.freed_via for n in last.graph.nodes] == ["tcache"] * 3
+    assert run.heap(last).leak_check == "untracked"

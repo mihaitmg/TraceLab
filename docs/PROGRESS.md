@@ -1443,9 +1443,6 @@ analysis, breakpoints, diagnostics and profiling data are still keyed by
   the in-GDB crawl (with 2,000 freed blocks, 3.1 ms per crawl became 0.14 ms).
   Known limits: a callback read from a struct member (`qsort(v, n, s, ops->cmp)`) is not
   recognised, and a local whose type is an untagged struct is assumed to hide a pointer.
-  Open: `heap/tcache.py` takes a data pointer that is not 8-byte aligned for allocator
-  metadata, so a live struct whose `int *` member points at an odd array index is shown as
-  freed.
 - Verified (verdict audit): `make ci` (ruff, `mypy --strict`, 1,604 backend tests at 95 %
   coverage; ESLint, `tsc -b`, 1,024 Vitest tests in 113 files, both Vite builds, no
   contract drift), `DOCKER_CONTEXT=default make docker-test` and `DOCKER_CONTEXT=default
@@ -1462,3 +1459,9 @@ analysis, breakpoints, diagnostics and profiling data are still keyed by
   the struct body in `ptype`. Arrays (`typedef struct Node Pair[2]`), function pointers that
   return a struct and triple pointers had been read as the struct itself, which drew garbage
   nodes and reported a live block held by `pair[1].next` as leaked.
+  *Freed blocks:* a live struct is no longer shown as freed because a pointer member is not
+  8-byte aligned (`cur = &data[1]`), is a `char *` first member, sits at page offset `0x010`,
+  or is an ordinary `next` first member once the heap reaches page `0x410`. Known limits: a
+  release out of the journal's sight is missed when the encoded link happens to be aligned,
+  and an integer first member equal to the block's page number (1029 in page `0x405`) still
+  reads as metadata.
