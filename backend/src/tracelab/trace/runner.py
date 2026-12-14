@@ -13,14 +13,19 @@ from __future__ import annotations
 import asyncio
 import threading
 from collections.abc import AsyncGenerator, Callable, Generator
-from concurrent.futures import Executor
 from typing import Protocol
 
 from tracelab.config import Settings
 from tracelab.contracts.protocol import RecordingWindow, TraceMode, TraceStartRequest
 from tracelab.contracts.snapshot import TraceEvent
 from tracelab.trace.engine import TraceEngine
-from tracelab.trace.registry import SessionHandle
+from tracelab.trace.registry import (
+    SHUTTING_DOWN,
+    ServerBusy,
+    SessionHandle,
+    SessionRegistry,
+    dropped_by_shutdown,
+)
 
 
 class TraceSource(Protocol):
@@ -60,23 +65,51 @@ async def stream_trace(
     request: TraceStartRequest,
     settings: Settings,
     handle: SessionHandle,
-    executor: Executor,
+    registry: SessionRegistry,
     engine_factory: EngineFactory = default_engine_factory,
 ) -> AsyncGenerator[TraceEvent]:
-    """Yield the trace's wire events; use with :func:`contextlib.aclosing`."""
-    loop = asyncio.get_running_loop()
+    """Yield the trace's wire events; use with :func:`contextlib.aclosing`.
+
+    A shutdown that refuses the first step raises :class:`ServerBusy`; a later one ends
+    the stream, as any cancelled trace ends.
+    """
     engine = engine_factory(settings, handle.cancel_event)
     pump = _GeneratorPump(
         engine.run(request.code, request.stdin, request.trace_mode, request.window)
     )
+    started = False
     try:
-        while (event := await loop.run_in_executor(executor, pump.next)) is not None:
+        while (event := await _next_event(registry, pump)) is not None:
+            started = True
             yield event
+    except ServerBusy:
+        if not started:
+            raise
     finally:
         handle.cancel_event.set()
-        try:
-            closing = loop.run_in_executor(executor, pump.close)
-        except RuntimeError:  # pool already shut down: tear down inline
-            pump.close()
-        else:
-            await asyncio.shield(closing)
+        await _close(registry, pump)
+
+
+async def _next_event(registry: SessionRegistry, pump: _GeneratorPump) -> TraceEvent | None:
+    step = registry.submit(pump.next)
+    try:
+        return await step
+    except asyncio.CancelledError:
+        if dropped_by_shutdown(step):
+            raise ServerBusy(SHUTTING_DOWN) from None
+        raise
+
+
+async def _close(registry: SessionRegistry, pump: _GeneratorPump) -> None:
+    """Close the generator on a worker, or inline once the pool is shut down."""
+    try:
+        closing = registry.submit(pump.close)
+    except ServerBusy:
+        pump.close()
+        return
+    try:
+        await asyncio.shield(closing)
+    except asyncio.CancelledError:
+        if not closing.cancelled():
+            raise
+        pump.close()  # the shutdown dropped it from the queue

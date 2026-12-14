@@ -1,5 +1,5 @@
-"""``run_in_slot``: the slot's cancel event reaches the job, and a cancelled request
-stops its worker before giving the slot back."""
+"""``run_in_slot``: the slot's cancel event reaches the job, a cancelled request stops
+its worker before giving the slot back, and a shutdown refuses the job with a 503."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ import threading
 import time
 
 import pytest
+from fastapi import HTTPException
 
 from tracelab.api.offload import run_in_slot
 from tracelab.api.services import Services
@@ -115,3 +116,43 @@ async def test_a_cancelled_job_that_fails_is_not_reported_unretrieved(
     gc.collect()
     await asyncio.sleep(0)
     assert reports == []
+
+
+def _job(*, cancel_event: threading.Event) -> str:
+    return "done"
+
+
+async def test_a_pool_closed_after_the_claim_is_a_503(services: Services) -> None:
+    services.registry.executor.shutdown()
+    with pytest.raises(HTTPException) as refused:
+        await run_in_slot(services, "audit", _job)
+    assert refused.value.status_code == 503
+    assert refused.value.headers == {"Retry-After": "2"}
+    assert services.registry.active == 0
+
+
+async def test_a_queued_job_dropped_by_the_shutdown_is_a_503(services: Services) -> None:
+    release = threading.Event()
+    services.registry.executor.submit(release.wait, 10)  # keeps the only worker busy
+    request = asyncio.create_task(run_in_slot(services, "audit", _job))
+    while not services.registry.active:
+        await asyncio.sleep(0)
+    closing = asyncio.create_task(asyncio.to_thread(services.registry.shutdown))
+    try:
+        with pytest.raises(HTTPException) as refused:
+            await asyncio.wait_for(request, 5)
+    finally:
+        release.set()
+        await closing
+    assert refused.value.status_code == 503
+    assert services.registry.active == 0
+
+
+async def test_a_jobs_own_runtime_error_is_not_mistaken_for_a_shutdown(
+    services: Services,
+) -> None:
+    def failing(*, cancel_event: threading.Event) -> None:
+        raise RuntimeError("boom")
+
+    with pytest.raises(RuntimeError, match="boom"):
+        await run_in_slot(services, "audit", failing)

@@ -132,6 +132,17 @@ def test_full_server_answers_busy_and_frees_the_slot_later(
     assert wait_until(lambda: registry_of(client.app).active == 0)  # type: ignore[arg-type]
 
 
+def test_a_trace_caught_by_the_shutdown_is_told_to_try_again(make_client: ClientFactory) -> None:
+    client = make_client()
+    # Where a shutdown lands between the session's claim and its first step.
+    registry_of(client.app).executor.shutdown()  # type: ignore[arg-type]
+    with client.websocket_connect("/ws/trace") as ws:
+        ws.send_json(START)
+        messages, code = receive_all(ws)
+    assert code == WS_TRY_AGAIN_LATER
+    assert [(m["event"], m["error_type"]) for m in messages] == [("error", "ServerBusy")]
+
+
 def test_concurrent_sessions_run_independently(
     make_client: ClientFactory, probe: EngineProbe
 ) -> None:

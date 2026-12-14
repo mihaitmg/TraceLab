@@ -115,7 +115,7 @@ async def _stream(
         request,
         services.settings,
         handle,
-        services.registry.executor,
+        services.registry,
         services.engine_factory,
     )
     try:
