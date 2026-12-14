@@ -81,6 +81,12 @@ def test_pointer_free_unnamed_members_keep_leak_verdicts(settings: Settings) -> 
     assert [(w.line, w.leak_kind) for w in run.leaks] == [(run.line("lost = NULL;"), "definite")]
 
 
+def test_the_exit_report_sees_what_the_last_line_stored(settings: Settings) -> None:
+    run = heap_trace("exit_last_line.c", settings)
+    report = run.exit_report()
+    assert (report.still_reachable_blocks, report.lost_blocks) == (3, 0)
+
+
 def test_blocks_stored_through_unnamed_lvalues_never_leak(settings: Settings) -> None:
     run = heap_trace("hidden_heap_writes.c", settings)
     assert run.leaks == []

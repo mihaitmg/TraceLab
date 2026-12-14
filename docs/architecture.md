@@ -804,7 +804,9 @@ trace. Only the `max_leaked_cards` (8) newest typed ones are drawn, and
 window's native tail too, reading every live block afresh), the detector
 categorises the tracked blocks still allocated the way Memcheck does. Roots are E4 only
 (the frames are gone); contents are the last stop's decoded words plus fresh E5 reads, in
-one batch under the same budget. A block reached from a start pointer is
+one batch under the same budget. Those decoded words are dropped, and every live block
+read afresh, when code no stop shows may have changed them: the last stop's statement may
+write the heap (`l->next = calloc(…); }`), it was below `main`, or it has no crawl. A block reached from a start pointer is
 `still_reachable`, one reached only through interior pointers is `possibly_lost`, and the
 rest, together with every block already reported leaked, is `lost`. `exit()`, a crash, a
 timeout, an inexact ledger, hidden roots, a failed or over-budget scan, or a suspect
