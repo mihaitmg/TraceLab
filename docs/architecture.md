@@ -777,7 +777,7 @@ sorted interval index: roots first, then the contents of every block reached.
   write heap memory (`heap_effects.may_mutate_heap` over
   `CSourceIndex.enclosing_statement`); a block leaves it when it is released. Here the
   bias is the reverse of the access analysis: every assignment counts unless its target is
-  a plain variable or a declaration (`memory_writes.py`), so `((void **)buf)[0] = p`,
+  a plain variable or the first `=` of a declarator (`memory_writes.py`), so `((void **)buf)[0] = p`,
   `*(p + 1) = q` and a write split over lines all drop the cache. A write hidden in an
   object-like macro is not seen.
 

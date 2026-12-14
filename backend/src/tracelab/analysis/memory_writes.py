@@ -47,9 +47,9 @@ def _piece_writes(text: str, may_declare: bool) -> bool:
             if not _steps_plain_variable(before, text[match.end() :]):
                 return True
             continue
-        target, depth = _assignment_target(before)
-        if declares and depth == 0:
-            continue  # ``int *q = p, a[2] = …``: an initializer
+        target, depth, follows = _assignment_target(before)
+        if declares and depth == 0 and follows in ("", ","):
+            continue  # ``int *q = p, a[2] = …``: an initializer, unlike ``= a[1] = b``
         if not (_PLAIN_TARGET_RE.match(target) or _DESIGNATOR_RE.match(target)):
             return True
     return False
@@ -66,10 +66,12 @@ def _steps_plain_variable(before: str, after: str) -> bool:
     return _PATH_AFTER_RE.match(after) is not None
 
 
-def _assignment_target(before: str) -> tuple[str, int]:
-    """The lvalue ending ``before`` and how many brackets around it are still open."""
+def _assignment_target(before: str) -> tuple[str, int, str]:
+    """The lvalue ending ``before``, how many brackets around it are still open and the
+    character it follows (``""`` when it starts the statement)."""
     nested = 0
     start = 0
+    follows = ""
     for idx in range(len(before) - 1, -1, -1):
         char = before[idx]
         if char in ")]":
@@ -78,7 +80,8 @@ def _assignment_target(before: str) -> tuple[str, int]:
             nested -= char in "(["
         elif char in "([,=?:":
             start = idx + 1
+            follows = char
             break
     outside = before[:start]
     opened = sum(outside.count(c) for c in "([") - sum(outside.count(c) for c in ")]")
-    return before[start:].strip(), max(0, opened)
+    return before[start:].strip(), max(0, opened), follows
