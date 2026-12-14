@@ -27,6 +27,7 @@ from tracelab.dwarf.ptype_parser import (
     array_base_type,
     array_element_type,
     parse_ptype_fields,
+    parse_ptype_offsets,
     ptype_struct_header,
     ptype_tail,
     strip_qualifiers,
@@ -136,6 +137,10 @@ class TypeResolver:
     def struct_fields(self, struct_type: str) -> dict[str, str]:
         """Ordered ``{field: declared type}`` of a struct (empty when unknown)."""
         return self._layout(strip_qualifiers(struct_type)).fields
+
+    def struct_offsets(self, struct_type: str) -> tuple[list[int | None], int] | None:
+        """``(member offsets, size)`` of a struct (``None`` when GDB shows no layout)."""
+        return parse_ptype_offsets(self._query(f"/o {strip_qualifiers(struct_type)}"))
 
     def struct_name(self, struct_type: str) -> str:
         """The canonical name of a struct type (``Node`` -> ``struct Node``)."""

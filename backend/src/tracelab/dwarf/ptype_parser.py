@@ -25,6 +25,9 @@ POINTER_TYPE_RE = re.compile(r"^([a-zA-Z_][a-zA-Z0-9_\s\*]*?)\s*\*$")
 STRUCT_HEADER_RE = re.compile(r"type\s*=\s*(struct\s+[a-zA-Z_][a-zA-Z0-9_]*)")
 _ARRAY_DIMS_RE = re.compile(r"(?:\s*\[\d*\])+$")
 _BLOCK_COMMENT_RE = re.compile(r"/\*.*?\*/")
+_OFFSET_LINE_RE = re.compile(r"^/\*\s*(\d+)(:\s*\d+)?\s*\|\s*\d+\s*\*/")
+"""``/*      8      |       2 */``; a bit-field adds its first bit: ``/*   1: 3   | …``."""
+_TOTAL_SIZE_RE = re.compile(r"/\* total size \(bytes\):\s*(\d+) \*/")
 _FIELD_LINE_RE = re.compile(r"^(.+?[\s\*]+)([a-zA-Z_][a-zA-Z0-9_]*)((?:\[\d*\])*)$")
 _NESTED_FIELD_RE = re.compile(
     r"^([^()]*\((?:[\s\*(]|\b(?:const|volatile|restrict)\b)*\*(?:\s|\b(?:const|volatile|restrict)\b)*)"
@@ -100,6 +103,26 @@ def parse_ptype_fields(ptype_output: str) -> dict[str, str]:
         members.append((match.group(2), f"{base}{match.group(3)}"))
     keys = member_keys([name for name, _ in members])
     return dict(zip(keys, (decl for _, decl in members), strict=True))
+
+
+def parse_ptype_offsets(dump: str) -> tuple[list[int | None], int] | None:
+    """``(member offsets, total size)`` of a struct from its ``ptype /o`` dump.
+
+    The members are the struct's own, in declaration order; a bit-field has no byte
+    offset of its own and reads as ``None``.
+    """
+    offsets: list[int | None] = []
+    size: int | None = None
+    depth = 0
+    for line in dump.splitlines():
+        member = _OFFSET_LINE_RE.match(line)
+        if member is not None and depth == 1:
+            offsets.append(None if member.group(2) else int(member.group(1)))
+        total = _TOTAL_SIZE_RE.search(line)
+        if total is not None and depth == 1:
+            size = int(total.group(1))
+        depth += line.count("{") - line.count("}")
+    return None if size is None else (offsets, size)
 
 
 def ptype_struct_header(ptype_output: str) -> str | None:

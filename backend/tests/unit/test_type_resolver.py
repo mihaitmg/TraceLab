@@ -3,7 +3,12 @@ from __future__ import annotations
 import pytest
 
 from tracelab.dwarf.alignment import pointee_alignment
-from tracelab.dwarf.ptype_parser import parse_ptype_fields, ptype_tail, strip_qualifiers
+from tracelab.dwarf.ptype_parser import (
+    parse_ptype_fields,
+    parse_ptype_offsets,
+    ptype_tail,
+    strip_qualifiers,
+)
 from tracelab.dwarf.type_resolver import UNKNOWN_NESTING, TypeKind, TypeResolver
 from tracelab.gdb.errors import TraceCancelled
 
@@ -56,6 +61,89 @@ PTYPES |= {
     "struct Loop": "type = struct Loop {\n    struct Loop inner;\n}",  # malformed
     "Byte": "type = unsigned char",
     "Iter": "type = char *",
+}
+PTYPES |= {
+    "struct Packed": "type = struct Packed {\n    struct Packed *next;\n    short v;\n}",
+    "struct Shifted": (
+        "type = struct Shifted {\n    char c;\n    struct Shifted *next;\n    char pad[7];\n}"
+    ),
+    "struct Wrap": "type = struct Wrap {\n    struct Packed in;\n    int n;\n}",
+    "struct Flags": "type = struct Flags {\n    char c;\n    int bits : 3;\n    short w;\n}",
+    "struct Blind": "type = struct Blind {\n    struct Blind *next;\n}",
+}
+
+
+def _offsets(name: str, size: int, *lines: str) -> str:
+    """``ptype /o`` as GDB prints it."""
+    body = "\n".join(lines)
+    return (
+        f"/* offset      |    size */  type = {name} {{\n{body}\n\n"
+        f"                               /* total size (bytes): {size:4} */\n"
+        "                             }"
+    )
+
+
+PTYPES |= {
+    "/o struct Item": _offsets(
+        "struct Item",
+        16,
+        "/*      0      |       4 */    int id;",
+        "/* XXX  4-byte hole      */",
+        "/*      8      |       8 */    double score;",
+    ),
+    "/o struct Link": _offsets(
+        "struct Link",
+        16,
+        "/*      0      |       4 */    int tag;",
+        "/* XXX  4-byte hole      */",
+        "/*      8      |       8 */    struct Link *next;",
+    ),
+    "/o struct Maker": _offsets(
+        "struct Maker", 8, "/*      0      |       8 */    LinkMaker make;"
+    ),
+    "/o struct Frame": _offsets(
+        "struct Frame",
+        6,
+        "/*      0      |       3 */    struct Pixel {",
+        "/*      0      |       3 */        unsigned char rgb[3];",
+        "",
+        "                                   /* total size (bytes):    3 */",
+        "                               } corner;",
+        "/* XXX  1-byte hole      */",
+        "/*      4      |       2 */    short w;",
+    ),
+    "/o struct Packed": _offsets(
+        "struct Packed",
+        10,
+        "/*      0      |       8 */    struct Packed *next;",
+        "/*      8      |       2 */    short v;",
+    ),
+    "/o struct Shifted": _offsets(
+        "struct Shifted",
+        16,
+        "/*      0      |       1 */    char c;",
+        "/*      1      |       8 */    struct Shifted *next;",
+        "/*      9      |       7 */    char pad[7];",
+    ),
+    "/o struct Wrap": _offsets(
+        "struct Wrap",
+        16,
+        "/*      0      |      10 */    struct Packed {",
+        "/*      0      |       8 */        struct Packed *next;",
+        "/*      8      |       2 */        short v;",
+        "",
+        "                                   /* total size (bytes):   10 */",
+        "                               } in;",
+        "/* XXX  2-byte hole      */",
+        "/*     12      |       4 */    int n;",
+    ),
+    "/o struct Flags": _offsets(
+        "struct Flags",
+        4,
+        "/*      0      |       1 */    char c;",
+        "/*      1: 0   |       4 */    int bits : 3;",
+        "/*      2      |       2 */    short w;",
+    ),
 }
 """``Lost``, ``struct Mystery`` and ``union Gone`` are names ``ptype`` cannot resolve."""
 
@@ -477,6 +565,13 @@ def test_failed_ptype_degrades_the_type_to_unknown_nesting() -> None:
         ("struct Frame *", 2),  # the widest member, nested ones included
         ("struct Item *", 8),
         ("struct Maker *", 8),  # a function pointer member
+        # A packed struct may stand at any address, whichever way its layout shows it.
+        ("struct Packed *", 1),  # its size is no multiple of its widest member
+        ("struct Shifted *", 1),  # a member is off its own alignment
+        ("struct Packed **", 8),  # the pointers themselves are not packed
+        ("struct Wrap *", 4),  # one held by value constrains nothing
+        ("struct Flags *", 2),  # nor does a bit-field
+        ("struct Blind *", 1),  # no offsets to prove anything by
         # Nothing is known about these, so any address is possible.
         ("void *", 1),
         ("struct Mystery *", 1),
@@ -488,3 +583,17 @@ def test_failed_ptype_degrades_the_type_to_unknown_nesting() -> None:
 )
 def test_pointee_alignment(resolver: TypeResolver, decl: str, alignment: int) -> None:
     assert pointee_alignment(resolver, decl) == alignment
+
+
+def test_parse_ptype_offsets_reads_the_structs_own_members_only() -> None:
+    assert parse_ptype_offsets(PTYPES["/o struct Wrap"]) == ([0, 12], 16)
+    assert parse_ptype_offsets(PTYPES["/o struct Flags"]) == ([0, None, 2], 4)
+    assert parse_ptype_offsets("type = int") is None
+    assert parse_ptype_offsets("") is None
+
+
+def test_alignment_asks_for_offsets_once_per_struct(
+    resolver: TypeResolver, ptype: FakePtype
+) -> None:
+    assert [pointee_alignment(resolver, "struct Link *") for _ in range(3)] == [8, 8, 8]
+    assert ptype.calls.count("/o struct Link") == 1

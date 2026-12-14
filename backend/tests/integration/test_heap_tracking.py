@@ -339,6 +339,16 @@ def test_live_structs_are_never_taken_for_tcache_metadata(settings: Settings) ->
     assert run.verdicts() == {"complete"}
 
 
+def test_live_packed_structs_are_never_taken_for_tcache_metadata(settings: Settings) -> None:
+    run = heap_trace("packed_links.c", settings)
+    released = run.line("free(pool);")
+    live = run.snapshots[: next(i for i, s in enumerate(run.snapshots) if s.line == released) + 1]
+    nodes = [n for s in live for n in s.graph.nodes]
+    assert len({n.id for n in nodes}) == 17
+    assert {n.freed_via for n in nodes} == {None}
+    assert run.warnings("use_after_free") == []
+
+
 def test_blocks_freed_out_of_sight_are_found_by_their_tcache_metadata(settings: Settings) -> None:
     run = heap_trace("hidden_free.c", settings)
     last = run.snapshots[-1]
