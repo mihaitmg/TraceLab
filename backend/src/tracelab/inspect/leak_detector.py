@@ -134,9 +134,10 @@ class LeakDetector:
         self._type_sizes: dict[str, int] = {}
         self._measured: set[str] = set()
         self._last: StopEvidence | None = None
+        """The last stop, whose decoded words the exit report may reuse (see
+        :meth:`_outlives_the_trace`)."""
         self._brk_span = inferior_address_space_bytes(ins.settings)
         """How far the brk heap can grow above ``.bss``: the program's ``RLIMIT_AS``."""
-        """The last stop with a crawl: the exit report reuses its decoded words."""
 
     # ------------------------------------------------------------------ per step
     def judge(
@@ -156,8 +157,7 @@ class LeakDetector:
         heap = self.ins.heap
         self._maintain_cache(step, previous)
         crawl = stop.crawl
-        if crawl is not None:
-            self._last = stop
+        self._last = stop if crawl is not None and self._outlives_the_trace(step.ctx) else None
         if not heap.exact:
             return "untracked", [], []
         if heap.roots_hidden_reason is not None:
@@ -257,6 +257,14 @@ class LeakDetector:
             return True
         span = source.function_span(before.func, before.line)
         return span is not None and span.end_line == before.line
+
+    def _outlives_the_trace(self, ctx: StopContext) -> bool:
+        """What this stop decoded still holds if the program leaves ``main`` from here: no
+        later stop would show what its line, or the rest of a suspended caller, writes."""
+        statement = self.ins.source.enclosing_statement(ctx.line)
+        return ctx.depth == 0 and not may_mutate_heap(
+            statement, self._user_functions, self.ins.trace_mode
+        )
 
     def _contents(self, evidence: Evidence, live: Mapping[int, HeapBlock]) -> dict[int, list[int]]:
         """Decoded words plus cached raw words of every tracked live block."""

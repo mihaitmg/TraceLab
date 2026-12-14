@@ -64,6 +64,7 @@ WRITE = line_of("chain->next = 0;")
 DROP = line_of("chain = 0;")
 SPREAD = line_of("chain[0].next")
 RETURN = line_of("return node;")
+RETURN_MAIN = line_of("return 0;")
 DECLARE = line_of("struct Node *node = 0;")
 CLOSE = RETURN + 1
 
@@ -1064,6 +1065,47 @@ def test_exit_report_follows_completely_decoded_untracked_blocks() -> None:
 
     assert report is not None
     assert [(b.address, b.state) for b in report.blocks] == [(hex(A), "still_reachable")]
+
+
+def _linked_after_the_last_stop(*stops: dict[str, object]) -> Harness:
+    """Global -> A, and ``A->next = B`` written once the trace has shown its last stop."""
+    h = Harness()
+    h.track(A)
+    h.track(B)
+    h.evaluator.memory[DATA_START] = A
+    for step, options in enumerate(stops, start=1):
+        shown: dict[str, object] = {
+            "variables": [ptr("chain", A), ptr("node", B)],
+            "decoded": {A: DecodedBlock([1], True), B: DecodedBlock([2], True)},
+        }
+        assert h.stop(step, **(shown | options)).stats.leak_check in {"complete", "truncated"}  # type: ignore[arg-type]
+    h.evaluator.reads.clear()
+    h.evaluator.memory[A + 8] = B
+    return h
+
+
+@pytest.mark.parametrize(
+    "stops",
+    [
+        [{"line": WRITE}],
+        [{"func": "make_node", "stack": ("main", "make_node"), "line": RETURN}],
+        [{"line": QUIET}, {"line": RETURN_MAIN, "crawled": False}],
+    ],
+    ids=["writing-line", "below-main", "no-crawl"],
+)
+def test_exit_report_reads_afresh_what_ran_after_the_last_stop(
+    stops: list[dict[str, object]],
+) -> None:
+    h = _linked_after_the_last_stop(*stops)
+    report = h.detector.exit_report()
+    assert report is not None
+    assert (report.still_reachable_blocks, report.lost_blocks) == (2, 0)
+
+
+def test_exit_report_reuses_the_last_stop_when_its_line_writes_nothing() -> None:
+    h = _linked_after_the_last_stop({"line": RETURN_MAIN})
+    h.detector.exit_report()
+    assert h.evaluator.reads == [[DATA]]  # both blocks were decoded in full
 
 
 @pytest.mark.parametrize("decoded", [None, DecodedBlock([3], False)], ids=["absent", "partial"])
