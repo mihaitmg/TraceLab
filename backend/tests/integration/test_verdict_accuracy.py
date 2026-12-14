@@ -38,6 +38,13 @@ def test_allocations_smaller_than_one_element_are_out_of_bounds(settings: Settin
     }
 
 
+@pytest.mark.parametrize("stdin", ["sort", "tree"])
+def test_a_block_kept_by_a_library_callback_never_leaks(settings: Settings, stdin: str) -> None:
+    run = heap_trace("library_callbacks.c", settings, stdin=stdin)
+    assert run.leaks == []
+    assert "inconclusive" in run.verdicts()
+
+
 def test_blocks_stored_through_unnamed_lvalues_never_leak(settings: Settings) -> None:
     run = heap_trace("hidden_heap_writes.c", settings)
     assert run.leaks == []

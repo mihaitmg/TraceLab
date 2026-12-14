@@ -33,9 +33,9 @@ from functools import cached_property
 from tracelab.analysis.c_lexicon import CALL_SITE_RE, IDENT, LOOP_KEYWORD_RE
 from tracelab.analysis.heap_effects import (
     THREAD_SPAWNING_CALLS,
-    RetainedArgument,
     count_calls,
     declares_thread_locals,
+    handed_names,
     library_calls,
     released_through_address,
     retained_by_library,
@@ -124,7 +124,7 @@ class ExactnessGate:
                 break
         retained = retained_by_library(statement, self._skipped)
         leaf = {display_name(v.name): v for v in frame.variables if v.frame_level == 0}
-        unseen = self._unseen_retainer(line, statement, retained, leaf)
+        unseen = self._unseen_retainer(line, statement, leaf)
         if unseen is not None:
             heap.hide_roots(f"{unseen} may hand memory to a library unseen at line {line}")
         released = released_through_address(statement, self._skipped)
@@ -138,7 +138,7 @@ class ExactnessGate:
             if arg.computed:
                 if self._pending is None:
                     self._pending = (reason, depth)
-            elif arg.expression not in self._users and (var is None or "(*)" not in var.type):
+            elif arg.expression not in self._users and not self._is_function_pointer(var):
                 named.setdefault(arg.expression, reason)  # a function is no heap block
         if named and _loop_sets_what_it_hands(statement, named):
             heap.hide_roots(f"a one-line loop hands a library values no stop shows at line {line}")
@@ -181,7 +181,6 @@ class ExactnessGate:
         self,
         line: int,
         statement: str,
-        retained: tuple[RetainedArgument, ...],
         leaf: dict[str, FrameVar],
     ) -> str | None:
         """User code the line runs with no stop that may reach a retaining library call."""
@@ -192,16 +191,18 @@ class ExactnessGate:
                 name = match.group(1)
                 if name != header and name in self.retaining_unseen:
                     return f"{name}()"
-        for arg in retained:
-            if arg.expression in self.retaining_unseen:
-                return f"{arg.expression}()"
-        handed_pointer = any(
-            (var := leaf.get(arg.expression)) is not None and "(*)" in var.type for arg in retained
-        )
+        handed = handed_names(statement, self._skipped)
+        for name in handed:
+            if name not in leaf and name in self.retaining_unseen:
+                return f"{name}()"
+        handed_pointer = any(self._is_function_pointer(leaf.get(name)) for name in handed)
         through = any(callee == "" for callee, _ in library_calls(statement, self._skipped))
         if (handed_pointer or through) and self.retaining:
             return "a function pointer"
         return None
+
+    def _is_function_pointer(self, var: FrameVar | None) -> bool:
+        return var is not None and self.ins.types.is_function_pointer(var.type)
 
     def _resolve(
         self,

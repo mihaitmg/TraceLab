@@ -62,6 +62,10 @@ NEVER_RETAINS = NEVER_RELEASES | frozenset(
 they return. Any other library call may (``putenv``, ``setvbuf``, ``tsearch``,
 ``argz_*``, ``envz_*``): the blocks it is handed are pinned, never judged."""
 
+RUNS_A_CALLBACK = frozenset({"qsort", "bsearch"})
+"""Calls of :data:`NEVER_RETAINS` that run user code: what they are handed is never kept,
+but the callback may hand memory to a library while no stop sees it."""
+
 _PAREN_CALLEE_RE = re.compile(r"\(([^()]*)\)\s*\(")
 _SUBSCRIPT_CALLEE_RE = re.compile(r"\]\s*\(")
 _MEMBER_CALLEE_RE = re.compile(rf"(?:->|\.)\s*{IDENT}\s*\(")
@@ -297,6 +301,20 @@ def retained_by_library(text: str, user_functions: frozenset[str]) -> tuple[Reta
             else:
                 retained.append(RetainedArgument(callee, arg, computed=False))
     return tuple(retained)
+
+
+@lru_cache(maxsize=4096)
+def handed_names(text: str, user_functions: frozenset[str]) -> tuple[str, ...]:
+    """Names handed to library calls that may run one of them as a callback: ``cmp``,
+    ``&cmp``, ``(Compare)cmp``, ``desc ? down : up``. Called functions are left out."""
+    names = [
+        name
+        for callee, args in library_calls(text, user_functions)
+        if callee not in NEVER_RETAINS or callee in RUNS_A_CALLBACK
+        for arg in args
+        for name in _read_paths(arg)
+    ]
+    return tuple(dict.fromkeys(names))
 
 
 def retaining_functions(
