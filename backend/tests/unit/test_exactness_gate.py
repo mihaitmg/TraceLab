@@ -72,6 +72,8 @@ int main(void) {
     ops.free(line);
     pick()(line);
     hand_over(line);
+    putenv((*maker)());
+    argz_add(&rows[n++], &cap, end);
     qsort(rows, 3, sizeof rows[0], keep);
     bsearch(line, rows, 3, 8, &keep);
     qsort(rows, 3, sizeof rows[0], n ? cmp : keep);
@@ -294,6 +296,25 @@ def test_a_dereference_of_a_null_frame_pointer_is_never_evaluated() -> None:
     gate = _gate(evaluator=evaluator)
     gate.check(LINES["putenv(cfg->name);"], _frame())
     assert evaluator.batches == []
+
+
+def test_an_argument_with_side_effects_is_never_evaluated() -> None:
+    """GDB would run ``maker`` and step ``n`` in the traced program itself."""
+    for text in ("putenv((*maker)());", "argz_add(&rows[n++], &cap, end);"):
+        evaluator = FakeEvaluator()
+        gate = _gate(evaluator=evaluator)
+        _tracked(gate, BLOCK)
+        gate.check(LINES[text], _frame())
+        sent = [expr for batch in evaluator.batches for expr in batch]
+        assert not [expr for expr in sent if "(" in expr or "++" in expr]
+
+
+def test_a_value_made_through_a_pointer_pins_what_the_line_allocates() -> None:
+    gate = _gate()
+    gate.check(LINES["putenv((*maker)());"], _frame())
+    _tracked(gate, BLOCK)
+    gate.settle(_frame(), (BLOCK,))
+    assert set(_pinned(gate)) == {hex(BLOCK)}
 
 
 def test_a_computed_argument_pins_what_the_line_allocates_until_its_frame_resumes() -> None:

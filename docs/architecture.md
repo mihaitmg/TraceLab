@@ -219,6 +219,7 @@ event and its processes; nothing ever reaches into another session.
    -gdb-set debuginfod enabled off
    -gdb-set disable-randomization on      # identical addresses on every run
    -gdb-set step-mode off                 # step over functions without line info
+   -gdb-set may-call-functions off        # inspecting a stop never runs user code
    -gdb-set print pretty off / address on / symbol off
    -gdb-set print elements <max_array_elements> / repeats unlimited
    -inferior-tty-set <pty>

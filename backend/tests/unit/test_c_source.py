@@ -96,6 +96,22 @@ def test_identifiers_and_symbol_validity() -> None:
     assert not idx.is_valid_user_symbol("unknown_var")
 
 
+@pytest.mark.parametrize(
+    "expr",
+    ["(*fn)()", "(* fn)(1)", "(*o->cb)(x)", "fns[i](x)", "i <<= 1", "i >>= 1", "i += 1", "next(i)"],
+)
+def test_calls_and_assignments_have_side_effects(expr: str) -> None:
+    assert not is_side_effect_free(expr)
+
+
+@pytest.mark.parametrize(
+    "expr",
+    ["(int)(i)", "(Len)(i)", "((char *)p)[1]", "i << 1", "i <= n", "i >= n", "n / sizeof(int)"],
+)
+def test_casts_shifts_and_comparisons_have_none(expr: str) -> None:
+    assert is_side_effect_free(expr)
+
+
 def test_lexicon_helpers() -> None:
     assert extract_ordered_identifiers("i - 1 + f(j) + k * i") == ["i", "j", "k"]
     assert is_side_effect_free("i - 1")

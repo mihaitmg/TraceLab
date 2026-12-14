@@ -33,11 +33,15 @@ int main(void) {
     walk(gone);
     for (int i = 0; i < 4; i++) scores[i] = 0;
     scores[k++] = 1;
+    total = tab[k++]->id;
+    total = tab[next()]->id;
+    total = scores[(*fn)()];
     return 0;
 }
 """
 UAF_LINE, CLEAR_LINE, OOB_LINE, ALLOC_LINE, HEAP_LINE, DEEP_LINE, CALL_LINE = 4, 5, 7, 8, 9, 10, 11
 LOOP_LINE, STEP_LINE = 12, 13
+SIDE_EFFECT_LINES = (14, 15, 16)
 
 CELL_PTYPE = "type = struct Cell {\n    int id;\n    struct Cell *next;\n}"
 A, B = "0x405030", "0x405060"
@@ -292,6 +296,17 @@ def test_nested_bases_are_never_built_on_a_null_pointer() -> None:
     monitor.prepare(live, ctx(DEEP_LINE))  # int deep = gone->next->next->id;
     assert gdb.sent == ["gone->next"]
     assert monitor.observe(live, ctx(CALL_LINE)).warnings == []
+
+
+@pytest.mark.parametrize("line", SIDE_EFFECT_LINES)
+def test_an_access_with_side_effects_is_never_evaluated(line: int) -> None:
+    """GDB would step ``k`` or run ``next`` in the traced program itself."""
+    ins, gdb = make()
+    monitor = MemorySafetyMonitor(ins)
+    table = var("tab", "struct Cell *[4]", None)
+    scores = var("scores", "int [4]", "{1, 2, 3, 4}")
+    monitor.prepare(frame(table, scores, var("k", "int", "1")), ctx(line))
+    assert not [expr for expr in gdb.sent if "++" in expr or "()" in expr]
 
 
 def test_nested_bases_are_followed_level_by_level() -> None:
