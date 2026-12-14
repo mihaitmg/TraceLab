@@ -1409,9 +1409,19 @@ analysis, breakpoints, diagnostics and profiling data are still keyed by
   (503 with `Retry-After`, or close code 1013 for a trace) instead of an unhandled
   `RuntimeError` or a stray `CancelledError`. `WindowOutcome.start_reached` is true only
   when a step was recorded: a stop-only window had reported it for a program that died in a
-  constructor. The fourth was a false positive, again: Callgrind 3.25.1 never leaves a
-  `fi=` file in effect before a bare `fn=` (it writes `fe=` first), so the reader is
-  unchanged; only the note that `-fno-inline` rules out inlined headers was wrong.
-- Verified (backend re-audit): `make ci` (ruff, `mypy --strict`, 1,396 backend tests at
+  constructor. `SCHEMA_VERSION` stays 6 because the wire shape is the same and the field
+  now matches what the contract already documented ("no snapshot was recorded"). The
+  fourth was a false positive, again: Callgrind 3.25.1 never leaves a `fi=` file in effect
+  before a bare `fn=` (it writes `fe=` first), so the reader is unchanged; only the note
+  that `-fno-inline` rules out inlined headers was wrong.
+- Review fixes (backend re-audit): only a closed registry reads as a shutdown, so a worker
+  thread that cannot start is a logged error again and the call the pool had queued never
+  runs; `claim()` names the shutdown instead of full slots; a trace shut down before its
+  first event closes with 1013; a cancellation that meets a dropped teardown propagates;
+  and `inferior_address_space_bytes()` applies the hard limits. Open: the report and the
+  window notice do not explain a stop-only window whose program died before `main`, the
+  report's "stop was never reached" note can never show (`stop_line` is only sent when the
+  stop was reached), and a teardown after the pool closed runs on the event loop.
+- Verified (backend re-audit): `make ci` (ruff, `mypy --strict`, 1,404 backend tests at
   95 % coverage; ESLint, `tsc -b`, 1,024 Vitest tests in 113 files, both Vite builds, no
   contract drift) and `DOCKER_CONTEXT=default make docker-smoke TRACELAB_PORT=18080`.

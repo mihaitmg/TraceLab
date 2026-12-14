@@ -143,7 +143,8 @@ tests can inject fakes. Both on-demand routes go through `api/offload.run_in_slo
 claims a registry slot of their kind, runs the blocking job on the registry's worker pool
 with the slot's `cancel_event` (keyword-only) and maps a full registry to HTTP 503 with
 `Retry-After: 2`. Work enters the pool through `SessionRegistry.submit()`: a shutdown that
-closes the pool after the claim, or drops a job still queued, gives the same 503. If the
+closes the pool after the claim, or drops a job still queued, gives the same 503, while a
+worker thread that cannot start stays a logged 500 and its job never runs. If the
 request's task is cancelled, it sets that event and keeps the slot until the worker has
 stopped; a second cancellation stops the wait and releases the slot (the worker pool still
 bounds the running jobs), and that `CancelledError` always propagates. A job whose event is already set returns before it compiles. The lifespan hook calls `registry.shutdown()` on exit, which refuses new
@@ -161,7 +162,7 @@ sessions, cancels live ones and waits for their worker threads to unwind.
    (`InvalidWindow`), before a slot is claimed.
 3. `registry.claim("trace")` reserves a slot; when all are taken the client receives
    `ErrorEvent(error_type="ServerBusy")` and close code 1013. A server shutdown that
-   refuses the trace's first step is answered the same way; one that lands later ends the
+   lands before the trace's first event is answered the same way; a later one ends the
    stream without a terminal event, like any cancelled trace.
 4. Snapshots stream until exactly one terminal event (`completed`, `error`,
    `compile_error`), then the socket closes with 1000.
@@ -746,7 +747,8 @@ struct whose layout is unknown); untyped suspects are E4 words and raw E5 words.
 counts only when it is not inside a tracked block, not a stack address and lies in the
 `ContainerZone`: the brk heap `[&_end, &_end + RLIMIT_AS)` (the inferior's address-space
 limit bounds how far it can grow, and randomisation is off; without `prlimit` the program
-inherits the debugger's limit, and the zone uses that one, `sandbox/limits.inferior_address_space_bytes`) or the
+inherits the debugger's limit, and the zone uses that one; either is capped at the hard
+limits in force, `sandbox/limits.inferior_address_space_bytes`) or the
 shared-library / `mmap` window below the stack (glibc's big blocks). If a suspect lands in
 memory with no complete decoded entry, the step is `inconclusive`. Text read as a word
 (`"walk"` is `0x6b6c6177`) falls between the two ranges and never passes for a pointer.
