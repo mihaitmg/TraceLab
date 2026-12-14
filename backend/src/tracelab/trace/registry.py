@@ -12,7 +12,7 @@ import asyncio
 import threading
 import uuid
 from collections.abc import Callable, Iterator
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import CancelledError, ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any, Literal
@@ -50,6 +50,12 @@ class SessionRegistry:
         with self._lock:
             return len(self._sessions)
 
+    @property
+    def closed(self) -> bool:
+        """:meth:`shutdown` has begun."""
+        with self._lock:
+            return self._closed
+
     def sessions(self) -> list[SessionHandle]:
         with self._lock:
             return list(self._sessions.values())
@@ -59,7 +65,9 @@ class SessionRegistry:
         """Reserve a slot for the duration of the block, or raise :class:`ServerBusy`."""
         handle = SessionHandle(kind)
         with self._lock:
-            if self._closed or len(self._sessions) >= self.capacity:
+            if self._closed:
+                raise ServerBusy(SHUTTING_DOWN)
+            if len(self._sessions) >= self.capacity:
                 raise ServerBusy(f"all {self.capacity} session slots are in use")
             self._sessions[handle.id] = handle
         try:
@@ -70,11 +78,25 @@ class SessionRegistry:
 
     def submit[T](self, call: Callable[[], T]) -> asyncio.Future[T]:
         """Run ``call`` on a session worker, or raise :class:`ServerBusy` once the pool is
-        closed: a shutdown can land after :meth:`claim` let the session in."""
+        closed: a shutdown can land after :meth:`claim` let the session in.
+
+        A worker thread that cannot start stays a ``RuntimeError``. The pool has queued
+        the call by then, so it is disarmed: its caller gives the slot back.
+        """
+        refused = threading.Event()
+
+        def run() -> T:
+            if refused.is_set():
+                raise CancelledError
+            return call()
+
         try:
-            job = self.executor.submit(call)
+            job = self.executor.submit(run)
         except RuntimeError as exc:
-            raise ServerBusy(SHUTTING_DOWN) from exc
+            refused.set()
+            if self.closed:
+                raise ServerBusy(SHUTTING_DOWN) from exc
+            raise
         return asyncio.wrap_future(job)
 
     def cancel_all(self) -> None:
