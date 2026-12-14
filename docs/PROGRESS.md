@@ -1450,3 +1450,7 @@ analysis, breakpoints, diagnostics and profiling data are still keyed by
   coverage; ESLint, `tsc -b`, 1,024 Vitest tests in 113 files, both Vite builds, no
   contract drift), `DOCKER_CONTEXT=default make docker-test` and `DOCKER_CONTEXT=default
   make docker-smoke TRACELAB_PORT=18080`.
+- Backend sweep (verdict audit follow-up, wire schema v6 unchanged), seven findings in
+  `heap/`, `sandbox/`, `api/`, `dwarf/`, `contracts/` and `scripts/`:
+  *API:* an `Origin` header that is not a valid URL (`http://[::1`) is refused like a
+  foreign one instead of failing the handshake with HTTP 500.
