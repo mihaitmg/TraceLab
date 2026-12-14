@@ -117,7 +117,7 @@ replies bypass it ([§3.4](#34-gdbmi-transport)). Tooling: `uv`, `ruff`,
 | --- | --- | --- |
 | `sandbox/` | Workspaces, compilation, rlimits, process-group teardown, the allocator journal shim (C source and build) | `workspace.py`, `compiler.py`, `output.py`, `limits.py`, `alloc_shim.py`, `shim/alloc_journal.c` |
 | `gdb/` | MI transport, value parsing, session budgets, stepping, frames, the in-GDB extension and its typed client | `mi_transport.py`, `mi_values.py`, `session.py`, `stepper.py`, `frames.py`, `evaluator.py`, `inferior_tty.py`, `line_table.py`, `extension.py`, `ext/tracelab_gdb.py` |
-| `dwarf/` | Type and symbol queries through GDB | `type_resolver.py`, `ptype_parser.py`, `symbols.py` |
+| `dwarf/` | Type and symbol queries through GDB | `type_resolver.py`, `ptype_parser.py`, `array_types.py`, `symbols.py` |
 | `analysis/` | Pure syntactic analysis of the C source (no GDB) | `c_source.py`, `declarations.py`, `scope_filter.py`, `index_cursors.py`, `matrix_access.py`, `buffer_bounds.py`, `value_origins.py`, `index_forest.py`, `memory_access.py`, `pointer_usage.py`, `heap_effects.py`, `retention_lines.py` |
 | `heap/` | Null guards, address windows, heap ledger and counters, the allocator journal ABI and reader, tcache detection, pure reachability | `address_space.py`, `lifecycle.py`, `accounting.py`, `journal.py`, `tcache.py`, `reachability.py` |
 | `inspect/` | Snapshot passes over one stop | `classifier.py`, `arrays.py`, `pointer_crawler.py` (`crawl_state.py`, `crawl_reads.py`), `logical_graph.py`, `graph_semantics.py`, `memory_safety.py`, `allocation_journal.py`, `exactness_gate.py`, `frame_values.py`, `inferior_layout.py`, `leak_evidence.py`, `leak_detector.py`, `leak_exit.py`, `snapshot_builder.py` |
@@ -619,7 +619,9 @@ sequenceDiagram
   DWARF dimensions of stack, global or struct-member arrays and matrix rows (through
   `->` / `.` paths typed by the `TypeResolver`), or the exact requested size the
   allocator journal recorded for the block. Inferred buffer lengths, and sizes while the
-  ledger is inexact, never produce a verdict. A subscript whose index the line itself
+  ledger is inexact, never produce a verdict. A pointer to array (`int (*m)[4]`, also how
+  a parameter `int m[][4]` is declared) proves the column count of `m[i][j]` only: its
+  rows are bounded by the block it points to, if any (`dwarf/array_types.py`). A subscript whose index the line itself
   assigns (`for (int i = 0; …) a[i]`) is not judged; `a[i++]` still is.
 - Accesses are judged before the line's own `free()` calls are replayed, so the line's
   first accesses see the pre-free state.

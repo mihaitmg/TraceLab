@@ -15,11 +15,7 @@ from tracelab.contracts.snapshot import AllocationSite
 from tracelab.dwarf.type_resolver import TypeResolver
 from tracelab.gdb.frames import CallerScope, FrameSnapshot, FrameVar
 from tracelab.inspect.context import Inspectors
-from tracelab.inspect.memory_safety import (
-    MemorySafetyMonitor,
-    leading_dimension,
-    subscript_type,
-)
+from tracelab.inspect.memory_safety import MemorySafetyMonitor
 
 from .crawl_fakes import inspectors_with_crawler
 
@@ -319,15 +315,3 @@ def test_locals_whose_scope_has_not_begun_are_ignored() -> None:
     monitor.prepare(frame(), ctx(UAF_LINE))  # ``gone`` is not a visible variable here
     assert gdb.sent == []
     assert monitor.observe(frame(), ctx(CLEAR_LINE)).warnings == []
-
-
-# --------------------------------------------------------------------------- type helpers
-def test_type_helpers() -> None:
-    assert leading_dimension("int [4]") == 4
-    assert leading_dimension("int[3][5]") == 3
-    assert leading_dimension("int *") is None
-    assert subscript_type("int [3][5]") == "int [5]"
-    assert subscript_type("int [4]") == "int"
-    assert subscript_type("struct Cell *[8]") == "struct Cell *"
-    assert subscript_type("const int **") == "int *"
-    assert subscript_type("struct Cell") is None
