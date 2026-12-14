@@ -1498,3 +1498,9 @@ analysis, breakpoints, diagnostics and profiling data are still keyed by
   limits: a packed struct laid out exactly like an unpacked one cannot be told apart, and a
   first member that points at a misaligned *member* of a packed struct (an `int *`, which C
   leaves undefined) can still read as metadata.
+  Open: a user function called as `(*hook)(n)` is stepped over in both trace modes, and the
+  leak pass does not treat what it did as unseen. A block it hands to a library through a
+  pointer of its own is then reported leaked.
+- Verified (sweep review): `make ci` (ruff, `mypy --strict`, 1,753 backend tests at 95 %
+  coverage; ESLint, `tsc -b`, 1,024 Vitest tests in 113 files, both Vite builds, no
+  contract drift) and `DOCKER_CONTEXT=default make docker-smoke TRACELAB_PORT=18080`.
