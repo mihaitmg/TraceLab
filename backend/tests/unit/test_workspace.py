@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import os
 import shutil
 from collections.abc import Callable
@@ -125,3 +126,50 @@ def test_a_file_vanishing_during_the_removal_does_not_end_it(
         (workdir / "data").write_bytes(b"x")
         monkeypatch.setattr(shutil, "rmtree", interrupted)
     assert list(tmp_path.iterdir()) == []
+
+
+def test_a_full_filesystem_does_not_stop_the_removal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No inode may be left to create anything with until the program's files are gone."""
+
+    def full(*_: object, **__: object) -> Never:
+        raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+
+    with session_workspace(tmp_path) as workdir:
+        for i in range(20):
+            (workdir / f"data{i}").write_bytes(b"x")
+        _locked_child(0, filled=True)(workdir)
+        monkeypatch.setattr(os, "mkdir", full)
+        monkeypatch.setattr(os, "open", _refusing_to_create(full))
+    assert list(tmp_path.iterdir()) == []
+
+
+def _refusing_to_create(full: Callable[..., Never]) -> Callable[..., int]:
+    real_open = os.open
+
+    def guarded(path: str, flags: int, mode: int = 0o777, *, dir_fd: int | None = None) -> int:
+        if flags & os.O_CREAT:
+            full()
+        return real_open(path, flags, mode, dir_fd=dir_fd)
+
+    return guarded
+
+
+def test_one_entry_that_cannot_be_removed_does_not_keep_the_others(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    real_unlink = os.unlink
+
+    def refuse_one(path: str, **kwargs: int) -> None:
+        if os.path.basename(path) == "stuck":
+            raise PermissionError("refused")
+        real_unlink(path, **kwargs)
+
+    with session_workspace(tmp_path) as workdir:
+        _locked_child(0, filled=True)(workdir)
+        for name in ("a", "stuck", "z"):
+            (workdir / name).write_bytes(b"x")
+        monkeypatch.setattr(os, "unlink", refuse_one)
+    assert [entry.name for entry in workdir.iterdir()] == ["stuck"]
+    assert "refused" in caplog.text
