@@ -1487,3 +1487,5 @@ analysis, breakpoints, diagnostics and profiling data are still keyed by
   and reported out of bounds.
   *Locals:* a callback spelled `struct Node *(*make)(int)` shows the function it holds; it
   was read as a struct value and showed its own stack address.
+  *Dangling locals:* a freed block marks every local data pointer to it, also one declared
+  through a typedef of rows (`Row *b`, `Rows c`) and a `void *`.

@@ -26,7 +26,10 @@ def test_pointers_to_arrays_are_judged_by_row_and_column(settings: Settings) -> 
         (run.line("total += mat[1][1];"), "mat[1]")
     ]
     after_free = next(s for s in run.snapshots if s.line == run.line("total += mat[1][1];"))
-    assert after_free.stack_frames.hazards["mat"].kind == "dangling"
+    hazards = after_free.stack_frames.hazards
+    assert {name: hazard.kind for name, hazard in hazards.items()} == dict.fromkeys(
+        ("mat", "by_row", "by_name", "raw"), "dangling"
+    )
 
 
 def test_allocations_smaller_than_one_element_are_out_of_bounds(settings: Settings) -> None:

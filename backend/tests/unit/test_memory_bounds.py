@@ -26,6 +26,9 @@ BLOCK = "0x405030"
 PTYPES = {
     "struct Msg": "type = struct Msg {\n    int tag;\n    char body[60];\n}",
     "Id": "type = int",
+    "Row": "type = int [4]",
+    "Rows": "type = int (*)[4]",
+    "Callback": "type = int (*)(int)",
 }
 
 
@@ -130,6 +133,33 @@ def test_a_freed_pointer_to_array_is_dangling_and_its_use_reported() -> None:
     # The hazard is only shown on a listed local.
     shown = FrameClassifier(monitor.ins).classify(frame, StepFrame(ctx=_ctx(3), step=3))
     assert shown.locals == {"m": BLOCK}
+
+
+@pytest.mark.parametrize(
+    ("decl", "dangling"),
+    [
+        ("Row *", True),
+        ("Rows", True),
+        ("void *", True),
+        ("Id *", True),
+        ("struct Msg *", True),
+        ("struct Msg **", True),
+        ("int", False),
+        ("Row", False),
+        ("int *[4]", False),
+        ("int (*)(int)", False),
+        ("Callback", False),
+        ("struct Msg", False),
+    ],
+)
+def test_every_spelling_of_a_data_pointer_can_dangle(decl: str, dangling: bool) -> None:
+    monitor = _monitor("return 0;")
+    _allocated(monitor, 64)
+    monitor.ins.heap.mark_freed(BLOCK, 1, freed_by="m")
+    hazards = monitor.observe(_frame(decl), _ctx(3)).leaf
+    assert {name: hazard.kind for name, hazard in hazards.items()} == (
+        {"m": "dangling"} if dangling else {}
+    )
 
 
 # --------------------------------------------------------------------------- short allocations
