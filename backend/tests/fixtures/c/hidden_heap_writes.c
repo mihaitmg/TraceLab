@@ -4,8 +4,8 @@
 /* Every block is stored in raw memory through an lvalue that names no pointer, then
    dropped by its local: none is ever lost. */
 int main(void) {
-    void *raw = malloc(6 * sizeof(void *));
-    memset(raw, 0, 6 * sizeof(void *));
+    void *raw = malloc(7 * sizeof(void *));
+    memset(raw, 0, 7 * sizeof(void *));
     void **slots = raw;
     void ***view = &slots;
     void *block = malloc(8);
@@ -42,8 +42,16 @@ int main(void) {
     block = NULL;
     quiet = 12;
 
-    for (int i = 0; i < 6; i++)
+    block = malloc(48);
+    quiet = 13;
+    quiet = 14;
+    void *copy = slots[6] = block;
+    block = NULL;
+    copy = NULL;
+    quiet = 15;
+
+    for (int i = 0; i < 7; i++)
         free(slots[i]);
     free(raw);
-    return quiet * 0;
+    return quiet * 0 + (copy != NULL);
 }

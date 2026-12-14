@@ -1479,3 +1479,6 @@ analysis, breakpoints, diagnostics and profiling data are still keyed by
   coverage; ESLint, `tsc -b`, 1,024 Vitest tests in 113 files, both Vite builds, no
   contract drift), `DOCKER_CONTEXT=default make docker-test` and `DOCKER_CONTEXT=default
   make docker-smoke TRACELAB_PORT=18080`.
+- Review of the backend sweep (wire schema v6 unchanged), six older misreadings fixed:
+  *Writes:* the second `=` of a chained initializer (`void *old = tab[1] = b;`) counts as a
+  write through a pointer, so a block stored that way is no longer reported leaked.
