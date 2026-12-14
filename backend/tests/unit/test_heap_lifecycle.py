@@ -121,6 +121,13 @@ def test_pointers_inside_an_untagged_member_are_no_tcache_link() -> None:
     assert not looks_tcache_poisoned(ADDR, fields, types, _known(set()))
 
 
+def test_a_function_address_is_no_tcache_link() -> None:
+    """Code has no alignment a data pointer must have."""
+    fields = {"n": "1", "run": "0x401137 <visit>"}
+    types = {"n": "int", "run": "int (*)(int)"}
+    assert not looks_tcache_poisoned(ADDR, fields, types, _known(set()))
+
+
 def test_clean_struct_is_not_poisoned() -> None:
     fields = {"id": "3", "next": OTHER, "name": "0x402005"}
     types = {"id": "int", "next": "struct Item *", "name": "char *"}

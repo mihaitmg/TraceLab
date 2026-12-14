@@ -56,6 +56,11 @@ PTYPES = {
         "type = struct Cell {\n    int n;\n    union {\n        int i;\n        float f;\n    };\n"
         "    struct {\n        int x;\n    } at[2];\n}"
     ),
+    "struct Grid": (
+        "type = struct Grid {\n    int rows;\n    int (*mat)[4];\n    struct Link *(*links)[2];\n"
+        "    void (*run)(void *);\n    struct {\n        int x;\n    } *cells;\n"
+        "    struct Item tail[];\n}"
+    ),
     "struct Slot": (
         "type = struct Slot {\n    int n;\n    union {\n        int i;\n        char *s;\n    };\n}"
     ),
@@ -248,6 +253,23 @@ def test_unnamed_members_show_opaquely_and_count_by_what_they_hold() -> None:
     assert result.decoded[A].complete  # no pointer may hide in it
     assert not result.decoded[B].complete
     assert result.embedded_arrays == []
+
+
+def test_pointers_to_what_is_no_struct_never_lead_to_a_copy_of_their_owner() -> None:
+    """Each target used to be read as another ``struct Grid``."""
+    fields = (
+        f"{{rows = 2, mat = {T}, links = {B}, run = 0x401140 <visit>, cells = {C}, tail = {T}}}"
+    )
+    grid = "{rows = 9, mat = 0x0, links = 0x0, run = 0x0, cells = 0x0, tail = 0x0}"
+    answers = {deref("struct Grid", addr): grid for addr in (T, B, C, "0x401140")}
+    answers |= {f"*(struct Grid[2]*)({addr})": f"{{{grid}, {grid}}}" for addr in (T, B, C)}
+    ins, _ = make(answers | {deref("struct Grid", A): fields})
+    result = crawl(ins, {"g": (A, "struct Grid")})
+    assert [node.id for node in result.graph.nodes] == [A]
+    assert result.embedded_arrays == []
+    decoded = result.decoded[A]
+    assert {int(T, 16), int(B, 16), int(C, 16)} <= set(decoded.words)
+    assert decoded.pointers == [int(B, 16)]  # only ``links`` leads to more pointers
 
 
 def test_capped_embedded_array_makes_the_block_incomplete() -> None:

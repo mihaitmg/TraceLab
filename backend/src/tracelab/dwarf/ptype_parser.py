@@ -25,7 +25,12 @@ POINTER_TYPE_RE = re.compile(r"^([a-zA-Z_][a-zA-Z0-9_\s\*]*?)\s*\*$")
 STRUCT_HEADER_RE = re.compile(r"type\s*=\s*(struct\s+[a-zA-Z_][a-zA-Z0-9_]*)")
 _ARRAY_DIMS_RE = re.compile(r"(?:\s*\[\d*\])+$")
 _BLOCK_COMMENT_RE = re.compile(r"/\*.*?\*/")
-_FIELD_LINE_RE = re.compile(r"^(.+?[\s\*]+)([a-zA-Z_][a-zA-Z0-9_]*)((?:\[\d+\])*)$")
+_FIELD_LINE_RE = re.compile(r"^(.+?[\s\*]+)([a-zA-Z_][a-zA-Z0-9_]*)((?:\[\d*\])*)$")
+_NESTED_FIELD_RE = re.compile(
+    r"^([^()]*\((?:[\s\*(]|\b(?:const|volatile|restrict)\b)*\*(?:\s|\b(?:const|volatile|restrict)\b)*)"
+    r"([a-zA-Z_][a-zA-Z0-9_]*)(.*)$"
+)
+"""``int (*mat)[4]``, ``void (*(*pick)(int))(void *)``: the name follows the innermost ``*``."""
 _BIT_WIDTH_RE = re.compile(r"\s*:\s*\d+$")
 _QUALIFIER_RE = re.compile(r"\b(?:const|volatile|restrict)\b")
 _SPACES_RE = re.compile(r"\s+")
@@ -85,7 +90,8 @@ def parse_ptype_fields(ptype_output: str) -> dict[str, str]:
         if untagged and not untagged[1]:
             members.append(("", untagged[0]))
             continue
-        match = _FIELD_LINE_RE.match(_BIT_WIDTH_RE.sub("", text))
+        pattern = _NESTED_FIELD_RE if "(" in text else _FIELD_LINE_RE
+        match = pattern.match(_BIT_WIDTH_RE.sub("", text))
         if match is None:
             continue
         base = match.group(1).strip()

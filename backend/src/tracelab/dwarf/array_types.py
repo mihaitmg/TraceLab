@@ -15,6 +15,9 @@ _ARRAY_TYPE_RE = re.compile(r"^([^()]*?)\s*\[(\d+)\]((?:\s*\[\d+\])*)$")
 """Without parentheses: ``int (*[3])[4]`` and ``int (*[2])(int)`` have no plain element."""
 _POINTER_TO_ARRAY_RE = re.compile(r"^([^()]*?)\s*\((\*+)\s*\)\s*((?:\[\d+\])+)$")
 
+_INNERMOST_RE = re.compile(r"\([^()]*\*[^()]*\)")
+"""The first pair of parentheses around a ``*`` and no other pair: what the name binds to."""
+
 
 def leading_dimension(decl: str) -> int | None:
     """``N`` of ``T [N]`` / ``T [N][M]``; ``None`` for anything that is not a fixed array."""
@@ -37,6 +40,16 @@ def subscript_type(decl: str) -> str | None:
         return f"{base}{dims}" if base.endswith("*") else f"{base} {dims}"
     pointer = POINTER_TYPE_RE.match(clean)
     return pointer.group(1).strip() if pointer else None
+
+
+def declarator_nesting(declarator: str) -> int | None:
+    """``0`` when a declarator in parentheses makes one pointer (``int (*)[4]``,
+    ``void (*)(int)``), ``1`` when it makes an array of them (``int (*[2])(int)``);
+    ``None`` without one."""
+    innermost = _INNERMOST_RE.search(declarator)
+    if innermost is None:
+        return None
+    return 1 if "[" in innermost.group() else 0
 
 
 def points_at_array(decl: str) -> bool:
