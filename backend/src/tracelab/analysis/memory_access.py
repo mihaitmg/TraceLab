@@ -126,8 +126,8 @@ def analyze_line(line: str) -> LineEffects:
     if not line.strip():
         return LineEffects()
     out = _Collector()
-    for stmt in _statements(strip_sizeof(line)):
-        _statement(stmt, out)
+    for stmt, may_declare in _statements(strip_sizeof(line)):
+        _statement(stmt, out, may_declare=may_declare)
     return LineEffects(
         accesses=tuple(out.accesses),
         assigned=frozenset(out.assigned),
@@ -184,20 +184,28 @@ def strip_sizeof(text: str) -> str:
 
 
 # --------------------------------------------------------------------- statements
-def _statements(line: str) -> list[str]:
-    """Split on top-level ``;`` and braces; control headers become their own statements."""
+def _statements(line: str) -> list[tuple[str, bool]]:
+    """Split on top-level ``;`` and braces; control headers become their own statements.
+
+    The flag tells whether a declaration may stand there: never in a control header, but
+    for the first clause of a ``for``.
+    """
     text = line.replace("{", ";").replace("}", ";")
-    pieces: list[str] = []
+    pieces: list[tuple[str, bool]] = []
     depth = 0
     start = idx = 0
     while idx < len(text):
         head = _CONTROL_HEAD_RE.match(text, idx) if depth == 0 else None
         if head is not None and (idx == 0 or not (text[idx - 1].isalnum() or text[idx - 1] == "_")):
-            pieces.append(text[start:idx])
+            pieces.append((text[start:idx], True))
             open_idx = head.end() - 1
             close = _matching(text, open_idx)
             header = text[open_idx + 1 : close]
-            pieces.extend(_split_top_level(header, ";") if head.group(1) == "for" else [header])
+            if head.group(1) == "for":
+                clauses = _split_top_level(header, ";")
+                pieces.extend((clause, k == 0) for k, clause in enumerate(clauses))
+            else:
+                pieces.append((header, False))
             idx = start = close + 1
             continue
         ch = text[idx]
@@ -206,20 +214,23 @@ def _statements(line: str) -> list[str]:
         elif ch in ")]":
             depth = max(0, depth - 1)
         elif ch == ";" and depth == 0:
-            pieces.append(text[start:idx])
+            pieces.append((text[start:idx], True))
             start = idx + 1
         idx += 1
-    pieces.append(text[start:])
-    return [p.strip() for p in pieces if p.strip()]
+    pieces.append((text[start:], True))
+    return [(p.strip(), declares) for p, declares in pieces if p.strip()]
 
 
-def _statement(stmt: str, out: _Collector) -> None:
+def _statement(stmt: str, out: _Collector, *, may_declare: bool = True) -> None:
+    """``n * p[i];`` reads as a declaration of ``p`` only where one ``may_declare``."""
     text = stmt.strip()
     while (lead := _LEADING_KEYWORD_RE.match(text)) is not None and lead.end() > 0:
+        if text.startswith(("return", "else", "do")):
+            may_declare = False
         text = text[lead.end() :].strip()
     if not text:
         return
-    if parse_declaration(text):
+    if may_declare and parse_declaration(text):
         for item in split_c_declarators(text):
             eq = _assignment_at(item)
             if eq is None:
@@ -244,7 +255,7 @@ def _statement(stmt: str, out: _Collector) -> None:
     else:
         _expression(lhs, out, target=None, write_outer=True)
     if _assignment_at(rhs) is not None:
-        _statement(rhs, out)  # chained ``a = b = c``
+        _statement(rhs, out, may_declare=False)  # chained ``a = b = c``
     _expression(rhs, out, target=target)
 
 

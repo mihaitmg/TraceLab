@@ -189,3 +189,33 @@ def test_sizeof_operands_are_blanked() -> None:
     assert "p" not in strip_sizeof("n = sizeof *p;")
     assert "x" not in strip_sizeof("n = sizeof(s->x[2]) + 1;")
     assert strip_sizeof("no size here") == "no size here"
+
+
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        ("return n * p[i];", [("subscript", "read", "p[i]", "p", None)]),
+        ("case 1: return n * p[i];", [("subscript", "read", "p[i]", "p", None)]),
+        ("else return n * p[0];", [("subscript", "read", "p[0]", "p", None)]),
+        ("if (n * *p)", [("deref", "read", "*p", "p", None)]),
+        ("while (n * p[i]) i--;", [("subscript", "read", "p[i]", "p", None)]),
+        ("switch (n * p[0]) {", [("subscript", "read", "p[0]", "p", None)]),
+        (
+            "for (; n * *p; n * *q)",
+            [("deref", "read", "*p", "p", None), ("deref", "read", "*q", "q", None)],
+        ),
+    ],
+)
+def test_a_product_where_no_declaration_may_stand_is_an_expression(
+    line: str, expected: list[Shape]
+) -> None:
+    """``n * p[i];`` alone declares ``p``; after ``return`` or in a condition it cannot."""
+    assert shapes(line) == expected
+
+
+@pytest.mark.parametrize(
+    ("line", "assigned"),
+    [("foo_t * p = q->z;", {"p"}), ("for (node_t *p = head; p; p = p->next)", {"p"})],
+)
+def test_declarations_still_assign_their_names(line: str, assigned: set[str]) -> None:
+    assert analyze_line(line).assigned == assigned
