@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 from starlette.testclient import WebSocketTestSession
 from starlette.websockets import WebSocketDisconnect
 
+from tracelab.api.guards import origin_allowed
 from tracelab.api.ws_trace import EMPTY_SOURCE_DETAIL, WS_TRY_AGAIN_LATER
 
 from .conftest import EngineProbe, registry_of, shut_down_after_claim, wait_until
@@ -195,15 +196,31 @@ def test_same_or_allowed_origin_passes(
     assert messages[-1]["event"] == "completed"
 
 
-def test_foreign_origin_is_refused(make_client: ClientFactory, probe: EngineProbe) -> None:
+@pytest.mark.parametrize(
+    "origin",
+    [
+        "https://evil.example",
+        "null",  # a sandboxed frame or a file: page
+        "http://[::1",  # the rest cannot be parsed as a URL at all
+        "http://]",
+        "http://[zz]",
+    ],
+)
+def test_foreign_or_malformed_origin_is_refused(
+    make_client: ClientFactory, probe: EngineProbe, origin: str
+) -> None:
     client = make_client()
     with (
         pytest.raises(WebSocketDisconnect) as exc,
-        client.websocket_connect("/ws/trace", headers={"origin": "https://evil.example"}),
+        client.websocket_connect("/ws/trace", headers={"origin": origin}),
     ):
         pass
     assert exc.value.code == 1008
     assert probe.calls == []
+
+
+def test_an_origin_invalid_under_nfkc_is_refused() -> None:
+    assert not origin_allowed("http://a\u2100b", "testserver", ())
 
 
 # ---------------------------------------------------------------------- recording windows

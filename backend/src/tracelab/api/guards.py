@@ -12,6 +12,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 def origin_allowed(origin: str | None, host: str | None, allowed: Sequence[str]) -> bool:
     """Same-origin and explicitly allowed origins pass; non-browser clients send none.
+    An origin that is not a valid URL is refused like a foreign one.
 
     Browsers do not apply CORS to WebSockets, so the trace socket checks this
     itself to stop arbitrary pages from driving the debugger (CSWSH).
@@ -20,7 +21,10 @@ def origin_allowed(origin: str | None, host: str | None, allowed: Sequence[str])
         return True
     if origin in allowed:
         return True
-    netloc = urlsplit(origin).netloc.lower()
+    try:
+        netloc = urlsplit(origin).netloc.lower()
+    except ValueError:  # no browser sends it (``http://[::1``): refuse, do not crash
+        return False
     return bool(netloc) and host is not None and netloc == host.lower()
 
 

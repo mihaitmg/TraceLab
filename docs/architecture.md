@@ -153,7 +153,8 @@ sessions, cancels live ones and waits for their worker threads to unwind.
 **Trace socket protocol** (`api/ws_trace.py`):
 
 1. The `Origin` header must match `Host` or appear in `TRACELAB_ALLOWED_ORIGINS`;
-   otherwise the socket is closed with 1008 before it is accepted.
+   otherwise, or when it is not a valid URL, the socket is closed with 1008 before it is
+   accepted (HTTP 403 on the wire).
 2. The client has `ws_start_timeout_sec` (30 s) to send one `TraceStartRequest`. A
    timeout, a validation error or empty source is answered with an `ErrorEvent`
    (`StartTimeout`, `InvalidRequest`, `EmptySourceError`) and close code 1008 (1009 for a
