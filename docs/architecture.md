@@ -411,7 +411,8 @@ arm64), so the heap/data, buffer and library windows are measured rather than ti
 x86-64 `0x7f…` range.
 
 **Syntactic analyzers** (`analysis/`, pure Python over a comment- and literal-free view of
-the source):
+the source). `CSourceIndex` numbers lines as gcc does: `\n`, `\r\n` and a lone `\r` each end
+a line and are indexed as `\n`, while a form feed or a Unicode separator ends none:
 
 - `index_cursors.py`: a scalar becomes an index badge only when the source proves it
   subscripts that array: it appears inside a subscript chain or a `*(p + i)` offset,

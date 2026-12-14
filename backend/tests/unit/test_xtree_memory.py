@@ -149,3 +149,10 @@ def test_null_totals_mean_no_heap_allocation() -> None:
     parsed = parse_xtree_memory(report, SOURCE)
     assert parsed.totals == HeapSummary()
     assert parsed.sites == []
+
+
+def test_the_source_is_numbered_like_gcc_numbers_it() -> None:
+    """A form feed is no line break: line 10 is the ``malloc`` line, whose cost is its own."""
+    source = "\f\n" + "\n" * 8 + "char *p = malloc(16);\n"
+    memory = parse_xtree_memory(XTREE, SOURCE, source=source)
+    assert [(site.line, site.callees) for site in memory.sites] == [(10, ["malloc"])]
