@@ -31,6 +31,7 @@ static void forward(void *p) { release(p); }
 static void *worker(void *arg) { free(arg); return NULL; }
 static int spawn(void *arg) { free(arg); return 0; }
 static void keep(void *p) { putenv(p); }
+static void hand_over(void *p) { ops.put(p); }
 struct Cfg { char *name; };
 int main(void) {
     int *rows[3];
@@ -68,6 +69,9 @@ int main(void) {
     putenv(cfg->name);
     argz_add(&line, &cap, end);
     for (int i = 0; i < 3; i++) putenv(rows[i]);
+    ops.free(line);
+    pick()(line);
+    hand_over(line);
     return 0;
 }
 """
@@ -161,7 +165,9 @@ def test_call_through_expression_no_longer_marks_inexact() -> None:
     assert heap.roots_hidden_reason is None
 
 
-@pytest.mark.parametrize("text", ["(*hook)(line);", "tdestroy(root, hook);"])
+@pytest.mark.parametrize(
+    "text", ["(*hook)(line);", "tdestroy(root, hook);", "ops.free(line);", "pick()(line);"]
+)
 def test_a_function_pointer_hides_roots_once_a_user_function_retains(text: str) -> None:
     heap = _check(text).ins.heap
     assert heap.exact
@@ -289,6 +295,17 @@ def test_retaining_helper_hides_roots_only_when_stepped_over() -> None:
     assert gate.ins.heap.roots_hidden_reason == (
         f"keep() may hand memory to a library unseen at line {LINES['keep(line);']}"
     )
+
+
+def test_a_stepped_over_helper_calling_through_a_pointer_may_reach_the_library() -> None:
+    """``ops.put`` may be ``putenv``: nothing in the source says otherwise."""
+    heap = _check("hand_over(line);", mode="over", source=PLAIN).ins.heap
+    assert heap.roots_hidden_reason == (
+        f"hand_over() may hand memory to a library unseen at line {LINES['hand_over(line);']}"
+    )
+    # Seen call by call in ``into`` mode, it is no function a pointer could hide.
+    assert _check("hand_over(line);", source=PLAIN).ins.heap.roots_hidden_reason is None
+    assert _check("(*hook)(line);", source=PLAIN).ins.heap.roots_hidden_reason is None
 
 
 def test_a_retaining_function_header_is_no_call() -> None:

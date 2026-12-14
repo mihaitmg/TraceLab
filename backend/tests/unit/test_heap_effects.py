@@ -10,6 +10,7 @@ from tracelab.analysis.heap_effects import (
     calls_through_expression,
     count_calls,
     declares_thread_locals,
+    library_calls,
     may_mutate_heap,
     released_through_address,
     retained_by_library,
@@ -100,6 +101,32 @@ def test_retained_by_library_lists_putenv_setvbuf_tsearch_args_not_printf() -> N
     ]
     assert _retained('printf("%s", s); free(s); q = strdup(s); memcpy(d, s, n);') == []
     assert _retained("n = strlen(s) + sizeof(int);") == []
+
+
+@pytest.mark.parametrize(
+    ("line", "calls"),
+    [
+        ("ops.free(s);", [("", ("s",))]),
+        ("ops -> free (s);", [("", ("s",))]),
+        ("a.b->visit(s);", [("", ("s",))]),  # a member, whatever user function shares its name
+        ("pick()(s);", [("pick", ()), ("", ("s",))]),
+        ("visit(1)(s);", [("", ("s",))]),
+        ("pick()()(s);", [("pick", ()), ("", ()), ("", ("s",))]),
+        ("(*fp)(s);", [("", ("s",))]),
+        ("return (fp)(s);", [("", ("s",))]),
+        ("if (x) (*fp)(s);", [("", ("s",))]),
+        ("if (x) (s);", []),
+        ("while (n) (f)(s);", [("", ("s",))]),
+        ("n = sizeof(x) (s);", []),
+        ("p = (char *)(s);", []),
+        ("return (char *)(s);", []),
+        ("free(s);", [("free", ("s",))]),
+    ],
+)
+def test_library_calls_tell_callee_expressions_from_names(
+    line: str, calls: list[tuple[str, tuple[str, ...]]]
+) -> None:
+    assert list(library_calls(line, frozenset({"visit"}))) == calls
 
 
 def test_compiler_extensions_are_no_calls() -> None:

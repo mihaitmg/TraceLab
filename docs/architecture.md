@@ -674,7 +674,8 @@ reads. Before a line is stepped, `ExactnessGate.check` looks for two cases:
 - *Pinned blocks* (`HeapLedger.pin`). A value handed to a library call outside
   `NEVER_RETAINS` (`putenv(s)`, `setvbuf(f, buf, …)`, `tsearch(key, …)`) may be kept in
   library memory, so every tracked block it points into is a root from then on and is
-  never judged. A computed argument (`tsearch(strdup(k), …)`) has no name to read:
+  never judged. A call through an expression (`(*fp)(s)`, `ops.put(s)`, `pick()(s)`)
+  may be such a call, so it pins too. A computed argument (`tsearch(strdup(k), …)`) has no name to read:
   every block allocated until the line's frame resumes is pinned (`settle`). Named
   values are read again when the frame resumes, so `s = strdup(t); putenv(s);` on one
   line pins the new block. Function-like macros that only wrap user code are looked
@@ -685,7 +686,9 @@ reads. Before a line is stepped, `ExactnessGate.check` looks for two cases:
   spawns no stepped line shows), since other threads' stacks are never inspected; a
   one-line loop handing a library values the loop itself sets; user code that may reach
   a retaining library call while no stop sees it (a helper stepped over in `over` mode,
-  a callback handed to a library, a call through an expression); and a source that
+  a callback handed to a library, a call through an expression). In that unseen code a
+  call through an expression counts as a retaining one, since the pointer may hold
+  `putenv` itself. Last, a source that
   declares `_Thread_local` / `__thread` variables, from the first step.
 
 A tracked block handed by address to `argz_*` / `envz_*` (which reallocate it inside
