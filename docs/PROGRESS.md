@@ -1381,8 +1381,8 @@ analysis, breakpoints, diagnostics and profiling data are still keyed by
 - Sandbox and API audit (fix branch, wire schema v6 unchanged), from an audit of
   `sandbox/` and `api/`: a session workspace is removed even when the program left
   directories without permissions or nested them thousands deep (on the image's Python
-  3.12 `shutil.rmtree` raised `RecursionError` out of the session). gcc writes its
-  diagnostics to an unnamed file instead of a pipe and they are capped at 64 KiB: 244
+  3.12 `shutil.rmtree` raised `RecursionError` out of the session). gcc's
+  diagnostics are drained as they come and capped at 64 KiB, keeping both ends: 244
   bytes of nested macros made it emit 77 MB, all buffered by the backend; `-fmax-errors`
   does not limit warnings. gcc is reaped when its limits cannot be applied. Process
   limits reserve 24 tasks for every other session slot (`TRACELAB_SESSION_TASK_RESERVE`)
@@ -1395,8 +1395,8 @@ analysis, breakpoints, diagnostics and profiling data are still keyed by
   failed lazy shim build is retried by the next trace, and the `getline` wrapper no
   longer reads a size the program left unset. The hidden `POST /api/analyze/memory`
   alias is gone.
-- Verified (sandbox and API audit): `make ci` (ruff, `mypy --strict`, 1,365 backend tests
-  at 95 % coverage; ESLint, `tsc -b`, 1,024 Vitest tests in 113 files, both Vite builds, no
+- Verified (sandbox and API audit): `make ci` (ruff, `mypy --strict`, 1,380 backend tests
+  at 94 % coverage; ESLint, `tsc -b`, 1,024 Vitest tests in 113 files, both Vite builds, no
   contract drift), `DOCKER_CONTEXT=default make docker-test` and `DOCKER_CONTEXT=default
   make docker-smoke TRACELAB_PORT=18080`. Known flake, also on `main`: on a development
   host, a Memcheck run of a crashing program occasionally hangs until its 8 s timeout

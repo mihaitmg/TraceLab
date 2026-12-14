@@ -6,12 +6,13 @@ Trace binaries are *instrumented*: linked with the allocator journal shim (see
 
 from __future__ import annotations
 
+import os
+import selectors
 import subprocess
-import tempfile
+import time
 from collections.abc import Collection
 from dataclasses import dataclass
 from pathlib import Path
-from typing import IO
 
 from tracelab.analysis.c_source import CSourceIndex
 from tracelab.config import Settings
@@ -22,11 +23,12 @@ from tracelab.sandbox.alloc_shim import (
     user_defined_wrappers,
 )
 from tracelab.sandbox.limits import ProcessLimits, apply_limits, terminate_process
-from tracelab.sandbox.output import TRUNCATION_MARKER, capped_text, strip_workdir
+from tracelab.sandbox.output import HeadTail, strip_workdir
 
 SOURCE_NAME = "target.c"
 BINARY_NAME = "target"
 COMPILER_ADDRESS_SPACE_BYTES = 1024 * 1024 * 1024
+PIPE_READ_BYTES = 64 * 1024
 
 
 @dataclass(frozen=True, slots=True)
@@ -35,7 +37,8 @@ class CompileResult:
     source_path: Path
     binary_path: Path
     diagnostics: str
-    """gcc stderr, capped at ``max_captured_output_bytes``, without workspace paths."""
+    """gcc stderr without workspace paths: its start and end, at most
+    ``max_captured_output_bytes``."""
     instrumented: bool
     """Linked with the allocator journal shim."""
 
@@ -99,41 +102,51 @@ def compile_c(
         cpu_sec=max(1, int(settings.compile_timeout_sec) + 1),
         max_file_bytes=settings.inferior_max_file_bytes * 4,
     )
-    # A file, not a pipe: a few hundred bytes of C can make gcc write tens of megabytes of
-    # warnings, which RLIMIT_FSIZE bounds only in a file. Unnamed, so no program sees it.
-    with tempfile.TemporaryFile(dir=workdir) as stderr:
-        proc = subprocess.Popen(
-            command,
-            cwd=workdir,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=stderr,
-            start_new_session=True,
+    diagnostics = HeadTail(settings.max_captured_output_bytes)
+    proc = subprocess.Popen(
+        command,
+        cwd=workdir,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
+        start_new_session=True,
+    )
+    try:
+        apply_limits(proc.pid, limits)
+        _wait_draining(proc, diagnostics, settings.compile_timeout_sec)
+    except subprocess.TimeoutExpired:
+        return CompileResult(
+            False,
+            source_path,
+            binary_path,
+            f"Compilation exceeded {settings.compile_timeout_sec:g}s and was stopped.",
+            False,
         )
-        try:
-            apply_limits(proc.pid, limits)
-            proc.wait(timeout=settings.compile_timeout_sec)
-        except subprocess.TimeoutExpired:
-            return CompileResult(
-                False,
-                source_path,
-                binary_path,
-                f"Compilation exceeded {settings.compile_timeout_sec:g}s and was stopped.",
-                False,
-            )
-        finally:
-            terminate_process(proc)
-        stderr.seek(0)
-        diagnostics = _diagnostics(stderr, workdir, settings.max_captured_output_bytes)
+    finally:
+        terminate_process(proc)
+        if proc.stderr is not None:
+            proc.stderr.close()
 
     ok = proc.returncode == 0 and binary_path.exists()
-    return CompileResult(ok, source_path, binary_path, diagnostics, shim is not None)
+    text = strip_workdir(diagnostics.text(), workdir)
+    return CompileResult(ok, source_path, binary_path, text, shim is not None)
 
 
-def _diagnostics(stderr: IO[bytes], workdir: Path, limit: int) -> str:
-    """gcc's output, capped at ``limit`` bytes, without workspace paths."""
-    text = capped_text(stderr, limit)
-    if text.endswith(TRUNCATION_MARKER):
-        # The cap may have cut a workspace path short of matching: drop the cut line.
-        text = text.removesuffix(TRUNCATION_MARKER).rpartition("\n")[0] + TRUNCATION_MARKER
-    return strip_workdir(text, workdir)
+def _wait_draining(proc: subprocess.Popen[bytes], sink: HeadTail, timeout: float) -> None:
+    """Wait for ``proc`` while feeding its stderr to ``sink``; ``TimeoutExpired`` when late.
+
+    ``communicate`` would buffer everything, and a few hundred bytes of C can make gcc
+    write tens of megabytes of warnings.
+    """
+    if proc.stderr is None:
+        raise ValueError("the process must be started with its stderr piped")
+    deadline = time.monotonic() + timeout
+    with selectors.DefaultSelector() as selector:
+        selector.register(proc.stderr, selectors.EVENT_READ)
+        while (remaining := deadline - time.monotonic()) > 0:
+            if selector.select(remaining):
+                data = os.read(proc.stderr.fileno(), PIPE_READ_BYTES)
+                if not data:
+                    break
+                sink.feed(data)
+    proc.wait(timeout=max(0.0, deadline - time.monotonic()))

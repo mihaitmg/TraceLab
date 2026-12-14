@@ -244,8 +244,41 @@ def test_endless_warnings_are_capped_without_failing_the_compile(tmp_path: Path)
     result = compile_c(WARNING_BOMB, tmp_path, settings)
     assert result.ok
     assert "a long warning" in result.diagnostics
-    assert result.diagnostics.endswith(TRUNCATION_MARKER)
-    assert len(result.diagnostics.encode()) <= 10_000 + len(TRUNCATION_MARKER)
+    assert result.diagnostics.count(TRUNCATION_MARKER) == 1
+    assert len(result.diagnostics.encode()) <= 10_000 + len(TRUNCATION_MARKER) + 1
+
+
+def test_warnings_past_the_file_size_limit_do_not_fail_the_compile(tmp_path: Path) -> None:
+    settings = Settings(compile_timeout_sec=30)
+    bomb = WARNING_BOMB.replace("int main", "#define D C C C C C C C C C C\nint main")
+    bomb = bomb.replace("{ C C", "{ D D D D D D D D D D")  # 100,000 warnings, 77 MB
+    result = compile_c(bomb, tmp_path, settings)
+    assert result.ok
+    assert TRUNCATION_MARKER in result.diagnostics
+
+
+@pytest.mark.parametrize(
+    ("ending", "error"),
+    [
+        ("int main(void) { return missing; }\n", "undeclared (first use in this function)"),
+        (
+            "int absent(void);\nint main(void) { return absent(); }\n",
+            "undefined reference to `absent'",
+        ),
+    ],
+    ids=["compiler", "linker"],
+)
+def test_the_error_behind_a_flood_of_warnings_is_kept(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ending: str, error: str
+) -> None:
+    monkeypatch.setenv("LC_ALL", "C.UTF-8")
+    unused = "".join(f"    int unused_{i};\n" for i in range(2000))
+    result = compile_c(f"void f(void) {{\n{unused}}}\n{ending}", tmp_path, Settings())
+    assert not result.ok
+    head, _, tail = result.diagnostics.partition(TRUNCATION_MARKER)
+    assert "unused variable" in head
+    assert error not in head
+    assert error in tail
 
 
 def test_short_diagnostics_are_whole(tmp_path: Path) -> None:
@@ -272,10 +305,26 @@ def test_the_bare_workspace_path_is_stripped(
 def test_a_workspace_path_cut_by_the_cap_is_dropped(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _fake_gcc(monkeypatch, 'echo first >&2; echo "$1" >&2; exit 1')
-    cap = len("first\n") + len(str(tmp_path)) - 2
-    result = compile_c("", tmp_path, Settings(max_captured_output_bytes=cap))
-    assert result.diagnostics == "first" + TRUNCATION_MARKER
+    _fake_gcc(monkeypatch, 'echo first >&2; for i in 1 2 3; do echo "$1" >&2; done; echo last >&2')
+    half = len(f"first\n{tmp_path}/target.c\n") - len("target.c\n") - 2  # inside a path
+    result = compile_c("", tmp_path, Settings(max_captured_output_bytes=2 * half))
+    assert result.diagnostics == f"first{TRUNCATION_MARKER}\nlast\n"
+
+
+def test_a_compiler_that_closes_its_output_still_times_out(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _fake_gcc(monkeypatch, "exec 2>&-; sleep 30")
+    result = compile_c("", tmp_path, Settings(compile_timeout_sec=0.2))
+    assert "exceeded 0.2s" in result.diagnostics
+
+
+def test_a_compiler_that_never_stops_writing_times_out(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _fake_gcc(monkeypatch, "yes warning >&2")
+    result = compile_c("", tmp_path, Settings(compile_timeout_sec=0.2))
+    assert "exceeded 0.2s" in result.diagnostics
 
 
 def test_a_child_whose_limits_cannot_be_set_is_killed(
