@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import struct
 import subprocess
@@ -426,3 +427,68 @@ char *strdup(const char *s) { return NULL; }
 int main(void) { char *p = strdup("abc"); puts(p); free(p); return 0; }"""
     run = _run_source(code, settings)
     assert (run.returncode, run.stdout) == (0, "abc\n")
+
+
+SIGNAL_SWEEP = """
+import gdb
+
+gdb.execute("set disable-randomization off")
+gdb.execute("handle SIGUSR1 nostop noprint pass")
+gdb.execute("break next_round")
+gdb.execute("run")
+
+
+def step_in_program():
+    # One instruction of the program's own; calls into shared libraries run whole.
+    gdb.execute("stepi", to_string=True)
+    while gdb.solib_name(gdb.newest_frame().pc()) is not None:
+        gdb.execute("finish", to_string=True)
+
+
+depth = 1
+swept = False
+while not swept:
+    gdb.execute("tbreak *&__wrap_malloc", to_string=True)
+    gdb.execute("continue", to_string=True)
+    caller = gdb.newest_frame().older().pc()
+    for _ in range(depth):
+        step_in_program()
+        if gdb.newest_frame().pc() == caller:
+            swept = True
+            break
+    gdb.execute("signal SIGUSR1", to_string=True)  # runs on to the next round
+    depth += 1
+print(f"swept {depth}")
+gdb.execute("delete")
+gdb.execute("continue")
+"""
+
+
+def test_a_signal_inside_a_wrapper_never_leaves_it_marked_in_flight(settings: Settings) -> None:
+    """Interrupt ``malloc`` after every one of its instructions, with a handler that
+    allocates: a count left behind would make every later stop inconclusive."""
+    with session_workspace(settings.workspace_root) as workdir:
+        compiled = _compile(workdir, "journal_shim_signal.c", settings, instrument=True)
+        path = workdir / JOURNAL_NAME
+        create_journal(path, 1 << 16)
+        script = workdir / "sweep.py"
+        script.write_text(SIGNAL_SWEEP)
+        proc = subprocess.run(
+            ["gdb", "--nx", "-batch", "-x", str(script), str(compiled.binary_path)],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            env={**os.environ, JOURNAL_ENV: str(path), "LD_BIND_NOW": "1"},
+            cwd=workdir,
+            timeout=90,
+            check=False,
+        )
+        with JournalReader(path) as reader:
+            batch = reader.read_new()
+    assert "exited normally" in proc.stdout, proc.stdout + proc.stderr
+    swept = re.search(r"^swept (\d+)$", proc.stdout, re.MULTILINE)
+    assert swept is not None
+    assert int(swept.group(1)) > 20  # the whole wrapper, not its first instructions
+    assert batch.attached
+    assert LostFlag.REENTRANT in batch.lost  # some signals did land inside the wrapper
+    assert not batch.in_flight

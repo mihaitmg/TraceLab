@@ -1469,3 +1469,9 @@ analysis, breakpoints, diagnostics and profiling data are still keyed by
   `getdelim`, `vasprintf` or `realpath` links again (it had failed with an undefined
   `__real_*`), with exact tracking through the wrapped `malloc`. Beside a user `vasprintf`,
   the blocks libc's `asprintf` returns are untracked.
+  *Signals:* a handler that allocates just as a wrapper returns no longer leaves the journal
+  marked in flight, which had made every later leak check `inconclusive`.
+  Open: a struct member spelled `struct Node ***` is still read by the crawler as a table of
+  `struct Node *`, which can draw a garbage node (a typedef of it is not); and a struct local
+  of a function that returned stays drawn for `orphan_retention_steps` stops with whatever
+  later calls write there.
