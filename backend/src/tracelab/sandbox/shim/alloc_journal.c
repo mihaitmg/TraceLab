@@ -17,6 +17,7 @@
 #include <limits.h>
 #include <pthread.h>
 #include <sched.h>
+#include <signal.h>
 #include <stdarg.h>
 #include <stdatomic.h>
 #include <stddef.h>
@@ -63,7 +64,7 @@ static uint64_t capacity;
 static int attach_done;
 static int missed_before_attach;
 static atomic_flag lock = ATOMIC_FLAG_INIT;
-static __thread int depth;
+static __thread volatile sig_atomic_t depth;
 static __thread struct journal_header *counted;
 
 static struct journal_header *journal_get(void) {
@@ -98,10 +99,18 @@ static void lock_release(void) {
  * The outermost call also counts itself in the header's "inflight" word until it
  * returns, so a debugger stop that lands while a wrapper is mid-call (a signal handler,
  * a stdio cookie callback) knows the journal may lag the real heap.
+ *
+ * A signal may land between any two instructions, and its handler may allocate. While
+ * "depth" is not 0 the handler's calls count as nested and leave "counted" alone, so depth
+ * rises before anything else here and falls after everything else in leave(). The signal
+ * fences keep the compiler from moving the lock or the count across those writes.
  */
 static int enter(void) {
     struct journal_header *hdr = journal_get();
-    if (depth++ == 0) {
+    int outermost = depth == 0;
+    depth = depth + 1;
+    atomic_signal_fence(memory_order_acq_rel);
+    if (outermost) {
         if (hdr != NULL) {
             atomic_fetch_add_explicit(&hdr->inflight, 1, memory_order_relaxed);
             counted = hdr;
@@ -115,10 +124,12 @@ static int enter(void) {
 }
 
 static void leave(void) {
-    if (--depth == 0 && counted != NULL) {
+    if (depth == 1 && counted != NULL) {
         atomic_fetch_sub_explicit(&counted->inflight, 1, memory_order_release);
         counted = NULL;
     }
+    atomic_signal_fence(memory_order_acq_rel);
+    depth = depth - 1;
 }
 
 /* ------------------------------------------------------------------ writer */
