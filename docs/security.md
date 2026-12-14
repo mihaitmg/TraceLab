@@ -249,13 +249,17 @@ each other session slot, 136 with four slots; GDB gets 32 more. Without the rese
 GDB processes and programs of sessions starting at the same time used up each other's
 budget, and an innocent program's `pthread_create` failed with `EAGAIN`. The reserve covers
 the image's GDB (9 tasks) plus a program of about 14 threads per neighbour; GDB builds with
-Guile run up to 24 tasks, so raise it there. The program's limit is also capped at GDB's
-hard limit, which `prlimit` may not exceed.
+Guile run up to 24 tasks, so raise it there.
 
 The kernel cannot tell the reserve's purpose, so it is also what a fork bomb may use: one
 bomb stops at about 150 tasks in an otherwise idle container, and each later session's
 limit starts from the tasks already there. `pids_limit: 512` stops the container as a
 whole; several simultaneous bombs can still fill it until their sessions time out.
+
+Every limit in the table is also capped at the hard limit of the process that starts the
+child (GDB for the submitted program, the server otherwise): `prlimit` may not raise a hard
+limit, and `prlimit(1)` would refuse to start the program. A host with a lower hard limit
+therefore runs programs under that limit.
 
 Inside a container, `/proc` lists only the container's tasks, while the kernel counts
 every task the UID owns on the host (Docker does not remap UIDs by default). A host
@@ -419,7 +423,9 @@ exit path.
   `ServerBusy`. The slot is released however the block exits.
 - **Rejection is explicit.** A trace socket receives `ErrorEvent(error_type="ServerBusy")`
   and close code **1013** (try again later). An audit or a profile receives HTTP **503**
-  with `Retry-After: 2` (`api/offload.run_in_slot`). The frontend retries with backoff only before the first snapshot.
+  with `Retry-After: 2` (`api/offload.run_in_slot`). Work that a server shutdown refuses
+  after the slot was claimed is rejected the same way. The frontend retries with backoff
+  only before the first snapshot.
 - **One worker per slot.** The registry owns a `ThreadPoolExecutor` with exactly
   `capacity` workers. Blocking GDB and Valgrind work runs there, never on the event loop,
   so one slow session cannot stall the server's I/O. An audit or profile whose HTTP
@@ -580,7 +586,8 @@ The controls are tested, not only configured:
     during a window's fast-forward), and concurrent traces never kill each other; a
     cancelled Valgrind run is stopped and reaped, and a cancelled audit request keeps its
     slot until its worker stops;
-  - Valgrind limits are in force with and without `prlimit(1)` on the host;
+  - Valgrind limits are in force with and without `prlimit(1)` on the host, and no
+    `prlimit(1)` flag exceeds the hard limit of the process that starts the program;
   - GDB's auto-load stays off for a binary that embeds a GDB script, and a broken or
     mismatched extension is a `DebuggerError`;
   - the origin, body-size and CORS guards, registry capacity and `ServerBusy`;

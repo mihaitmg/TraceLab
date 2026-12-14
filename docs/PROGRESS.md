@@ -1237,10 +1237,10 @@ analysis, breakpoints, diagnostics and profiling data are still keyed by
 - Reviewer #1 nuances (M16), documented rather than changed: a line's inclusive cost
   leaves out recursive calls to its own function but can still over-count a mutual
   recursion cycle, so it is clamped to its function's inclusive cost and to the totals;
-  inline `fi=`/`fe=` switches could split a function's row, which cannot happen because
-  programs are built with `-O0 -fno-inline`; a client that disconnects releases its
-  slot while the executor job finishes (pre-existing, shared with the audit; the
-  executor's worker count still bounds concurrent runs).
+  inline `fi=`/`fe=` switches split a function's row when it inlines an `always_inline`
+  header function (a SIMD intrinsic), which `-O0 -fno-inline` does not prevent; a client
+  that disconnects releases its slot while the executor job finishes (pre-existing,
+  shared with the audit; the executor's worker count still bounds concurrent runs).
 - Review fixes (M16, Reviewer #1): the SIGTERM-ignoring timeout now has its own detail;
   internal errors on the wire carry only the exception type, never a message with host
   paths (the audit too); a partial last line of a capped dump is dropped. Reviewer #2 (no Critical or
@@ -1342,7 +1342,7 @@ analysis, breakpoints, diagnostics and profiling data are still keyed by
   every inclusive cost) and drops a call, with its `cfi=`, whose cost line is malformed.
   Line 0 costs count toward `user_self` but never become a line row. Log cleaning also
   strips the bare workspace path. One reported issue was a false positive: a `fi=`
-  file holds across `fn=` (Callgrind writes `fl=` whenever the file in effect changes,
+  file holds across `fn=` (Callgrind switches back with `fe=` before the next `fn=`,
   and `callgrind_annotate` reads it that way), now pinned by a test.
 - Review fixes (Valgrind audit pass 1): a program that never allocates is clean again
   (Valgrind writes a whole `totals: (null)` line and no cost records, now read as zero
@@ -1401,3 +1401,17 @@ analysis, breakpoints, diagnostics and profiling data are still keyed by
   make docker-smoke TRACELAB_PORT=18080`. Known flake, also on `main`: on a development
   host, a Memcheck run of a crashing program occasionally hangs until its 8 s timeout
   (`test_segfault_reports_signal_and_invalid_write`); the cause was not established.
+- Backend re-audit (fix branch, wire schema v6 unchanged), four remaining findings. Every
+  `prlimit(1)` flag is capped at the parent's hard limit, not only `--nproc`: on a host
+  with a lower `RLIMIT_AS`, `RLIMIT_CPU` or `RLIMIT_FSIZE` the program had never started,
+  and the trace still ended `completed` with no step. A server shutdown landing between a
+  session's claim and its work, or dropping a queued job, is answered as a busy server
+  (503 with `Retry-After`, or close code 1013 for a trace) instead of an unhandled
+  `RuntimeError` or a stray `CancelledError`. `WindowOutcome.start_reached` is true only
+  when a step was recorded: a stop-only window had reported it for a program that died in a
+  constructor. The fourth was a false positive, again: Callgrind 3.25.1 never leaves a
+  `fi=` file in effect before a bare `fn=` (it writes `fe=` first), so the reader is
+  unchanged; only the note that `-fno-inline` rules out inlined headers was wrong.
+- Verified (backend re-audit): `make ci` (ruff, `mypy --strict`, 1,396 backend tests at
+  95 % coverage; ESLint, `tsc -b`, 1,024 Vitest tests in 113 files, both Vite builds, no
+  contract drift) and `DOCKER_CONTEXT=default make docker-smoke TRACELAB_PORT=18080`.

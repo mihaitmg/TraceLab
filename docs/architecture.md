@@ -142,10 +142,11 @@ bundle: settings, a `SessionRegistry`, an engine factory, an auditor and a profi
 tests can inject fakes. Both on-demand routes go through `api/offload.run_in_slot`, which
 claims a registry slot of their kind, runs the blocking job on the registry's worker pool
 with the slot's `cancel_event` (keyword-only) and maps a full registry to HTTP 503 with
-`Retry-After: 2`. If the request's task is cancelled, it sets that event and keeps the
-slot until the worker has stopped; a second cancellation stops the wait and releases
-the slot (the worker pool still bounds the running jobs), and `CancelledError` always
-propagates. A job whose event is already set returns before it compiles. The lifespan hook calls `registry.shutdown()` on exit, which refuses new
+`Retry-After: 2`. Work enters the pool through `SessionRegistry.submit()`: a shutdown that
+closes the pool after the claim, or drops a job still queued, gives the same 503. If the
+request's task is cancelled, it sets that event and keeps the slot until the worker has
+stopped; a second cancellation stops the wait and releases the slot (the worker pool still
+bounds the running jobs), and that `CancelledError` always propagates. A job whose event is already set returns before it compiles. The lifespan hook calls `registry.shutdown()` on exit, which refuses new
 sessions, cancels live ones and waits for their worker threads to unwind.
 
 **Trace socket protocol** (`api/ws_trace.py`):
@@ -159,7 +160,9 @@ sessions, cancels live ones and waits for their worker threads to unwind.
    past the source (lines counted as `CSourceIndex` counts them) is refused the same way
    (`InvalidWindow`), before a slot is claimed.
 3. `registry.claim("trace")` reserves a slot; when all are taken the client receives
-   `ErrorEvent(error_type="ServerBusy")` and close code 1013.
+   `ErrorEvent(error_type="ServerBusy")` and close code 1013. A server shutdown that
+   refuses the trace's first step is answered the same way; one that lands later ends the
+   stream without a terminal event, like any cancelled trace.
 4. Snapshots stream until exactly one terminal event (`completed`, `error`,
    `compile_error`), then the socket closes with 1000.
 5. A watcher task sets the session's cancel event the moment the client disconnects;
@@ -238,7 +241,8 @@ event and its processes; nothing ever reaches into another session.
    *tail* runs natively: frames are finished, library frames included, until the
    program stops in `main` as the outermost frame, then `main` is finished. The start
    line never reached ends the run with zero snapshots and
-   `CompletedEvent.window.start_reached == false`.
+   `CompletedEvent.window.start_reached == false`, and so does a program that dies before
+   `main` (in a constructor) under a window with only a stop bound.
 
 4. **Step loop.** For every user-visible stop (the first one inside the window, if any):
    `FrameInspector.collect()` → `SnapshotBuilder.build()` (which first replays the
@@ -835,8 +839,9 @@ on a registry worker under the same concurrency bound as traces.
      `totals:` / `summary:` is ignored, and a malformed cost line after `calls=` drops
      that call (and its `cfi=`) instead of binding the next line. A `fi=` / `fe=` file
      holds for every later cost line until the next `fl=` / `fi=` / `fe=`, across
-     `fn=` too: Callgrind writes `fl=` before `fn=` only when the file in effect changes,
-     and `callgrind_annotate` reads it the same way.
+     `fn=` too: Callgrind closes a function that ended in another file with `fe=` before
+     the next `fn=`, writes `fl=` only when the function's own file changes, and
+     `callgrind_annotate` reads it the same way.
      `valgrind/xtree_memory.py` reduces it to the heap totals and to
      `AuditResponse.heap_sites`: the heap cost charged to each user-source line, summed
      per `(file, line)`. A *site* is a call from a user line into non-user code
@@ -957,11 +962,12 @@ valgrind --tool=callgrind --toggle-collect=main --separate-recs=2 --dump-instr=n
     and their function's self cost, but never get a line row (neither does a line
     below 1 from a malformed relative position), so the line rows can sum to slightly
     less than `user_self`.
-  - Functions are keyed by name and user-or-library; under the compile flags
-    (`-O0 -fno-inline`) no user function has code inlined from another file, which
-    could otherwise split its row. The table keeps every user function plus the
-    library functions with the most inclusive `Ir`, up to 64 rows (`functions_dropped`
-    counts the rest).
+  - Functions are keyed by name and user-or-library. `-O0 -fno-inline` does not stop
+    `always_inline` functions from being inlined: a user function that uses one from a
+    header (the SIMD intrinsics, for example) gets a second, library row under its own
+    name for the header's lines, and their cost is left out of `user_self`. The table
+    keeps every user function plus the library functions with the most inclusive `Ir`, up
+    to 64 rows (`functions_dropped` counts the rest).
 - **arm64.** Valgrind's arm64 decoder classifies a plain `B` branch as a call
   ([KDE bug 529455](https://bugs.kde.org/show_bug.cgi?id=529455), in every release up
   to at least 3.28; no Callgrind option avoids it). Self costs and totals stay exact, but
