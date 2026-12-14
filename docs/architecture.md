@@ -371,7 +371,9 @@ declarations whose initializer has not run (stack garbage). A variable is hidden
 
 Declaration lines come from `analysis/declarations.py`, which handles multi-declarator
 statements (`int left = 0, right = n - 1;`), pointer declarators, brace-initialized
-arrays and `for` init clauses. Executed lines are tracked per *activation*:
+arrays, compound literals (`p = (struct P){ .x = 1 }`) and `for` init clauses, over the
+source with preprocessor directives blanked. A name one block declares twice sits in
+`#if` / `#else` branches, so the DWARF declaration line decides. Executed lines are tracked per *activation*:
 `ScopeFilter.sync_call_stack()` starts a fresh set whenever a frame is new, so recursion
 does not leak visibility between calls. Variables the parser cannot attribute (macro
 expansions) fall back to DWARF declaration lines read through the extension's
