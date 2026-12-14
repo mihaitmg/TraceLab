@@ -36,7 +36,12 @@ from an interior pointer, or unreachable."""
 class WireModel(BaseModel):
     # Defaulted fields are always serialized, so the exported (serialization-mode)
     # schema marks them required and generated TypeScript types are non-optional.
-    model_config = ConfigDict(extra="forbid", json_schema_serialization_defaults_required=True)
+    # JSON has no infinity or NaN: they go out as text, since ``null`` is no ``Scalar``.
+    model_config = ConfigDict(
+        extra="forbid",
+        json_schema_serialization_defaults_required=True,
+        ser_json_inf_nan="strings",
+    )
 
 
 # --------------------------------------------------------------------- arrays

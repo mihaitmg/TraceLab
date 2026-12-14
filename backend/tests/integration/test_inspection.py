@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import struct
@@ -754,3 +755,16 @@ def test_avl_mi_budget(settings: Settings, monkeypatch: pytest.MonkeyPatch) -> N
     assert verbs["-stack-list-variables"] == 0
     # Struct derefs no longer travel over MI: the crawl reads them inside GDB.
     assert not [c for b in batches for c in b if c.startswith('-data-evaluate-expression "*((')]
+
+
+# --------------------------------------------------------------------------- long_double_overflow
+def test_long_double_past_dbl_max_reaches_the_wire_as_text(settings: Settings) -> None:
+    run = trace("long_double_overflow.c", settings)
+    last = json.loads(run.snapshots[-1].model_dump_json())
+    wide = next(a for a in last["arrays"] if a["name"] == "wide")
+    high, low, finite = wide["elements"]
+    digits = re.compile(r"[\d.]+e\+(?:399|400)")  # the long double format sets the precision
+    assert digits.fullmatch(high)
+    assert low == f"-{high}"
+    assert finite == 2.5
+    assert last["stack_frames"]["locals"]["one"] == high
