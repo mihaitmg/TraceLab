@@ -688,8 +688,12 @@ reads. Before a line is stepped, `ExactnessGate.check` looks for two cases:
   a retaining library call while no stop sees it (a helper stepped over in `over` mode,
   a callback handed to a library, a call through an expression). In that unseen code a
   call through an expression counts as a retaining one, since the pointer may hold
-  `putenv` itself. Last, a source that
-  declares `_Thread_local` / `__thread` variables, from the first step.
+  `putenv` itself. A callback is looked for in every library call that may run one,
+  `qsort` and `bsearch` included (they keep nothing themselves): a function named in the
+  arguments (`cmp`, `&cmp`, `desc ? a : b`) or a local whose type is a function pointer,
+  typedefs resolved (`TypeResolver.is_function_pointer`). A callback read from a struct
+  member (`qsort(v, n, s, ops->cmp)`) is not recognised. Last, a source that declares
+  `_Thread_local` / `__thread` variables, from the first step.
 
 A tracked block handed by address to `argz_*` / `envz_*` (which reallocate it inside
 libc) turns the ledger inexact instead ([§3.8](#38-heap-lifecycle)).

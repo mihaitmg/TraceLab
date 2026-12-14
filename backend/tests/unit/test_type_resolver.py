@@ -232,6 +232,40 @@ def test_points_at_pointers_queries_each_spelling_once(
     assert ptype.calls.count("Score") == 1
 
 
+@pytest.mark.parametrize(
+    ("decl", "expected"),
+    [
+        ("void (*)(void *)", True),
+        ("void (*const)(void *)", True),
+        ("int (*)(int (*)(int))", True),
+        ("void (*(*)(int))(void *)", True),  # returns a function pointer
+        ("Callback", True),
+        ("Action *", True),
+        ("void_fn", True),
+        ("void *", False),
+        ("int (*)[4]", False),
+        ("void (**)(void *)", False),  # a table of function pointers is data
+        ("int (**)(int (*)(int))", False),
+        ("int (*[2])(int (*)(int))", False),
+        ("Callback *", False),
+        ("char *", False),
+        ("struct Node *", False),
+        ("Lost", False),
+        ("", False),
+    ],
+)
+def test_is_function_pointer(decl: str, expected: bool) -> None:
+    dumps = {
+        "void_fn": "type = void (*)(void)",
+        "Callback": "type = void (*)(void *)",
+        "Callback *": "type = void (**)(void *)",
+        "Action": "type = void (void *)",
+        "Action *": "type = void (*)(void *)",
+        "struct Node": "type = struct Node {\n    void (*run)(void *);\n}",
+    }
+    assert TypeResolver(lambda name: dumps.get(name, "")).is_function_pointer(decl) is expected
+
+
 def test_ptype_abort_propagates() -> None:
     def aborting(_type_name: str) -> str:
         raise TraceCancelled("cancelled")

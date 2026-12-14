@@ -72,6 +72,12 @@ int main(void) {
     ops.free(line);
     pick()(line);
     hand_over(line);
+    qsort(rows, 3, sizeof rows[0], keep);
+    bsearch(line, rows, 3, 8, &keep);
+    qsort(rows, 3, sizeof rows[0], n ? cmp : keep);
+    qsort(rows, 3, sizeof rows[0], hook);
+    tdestroy(root, drop);
+    putenv(grid);
     return 0;
 }
 """
@@ -88,8 +94,11 @@ VARIABLES = {
     "end": "char *",
     "hook": "void (*)(void *)",
     "cfg": "struct Cfg *",
+    "drop": "Release",
+    "grid": "int (*)[4]",
 }
-VALUES = {"line": '(char *) 0x405014 "text"', "cfg": "0x0"}
+VALUES = {"line": '(char *) 0x405014 "text"', "cfg": "0x0", "grid": "(int (*)[4]) 0x405010"}
+PTYPES = {"Release": "type = void (*)(void *)"}
 BLOCK = 0x405010
 
 
@@ -113,7 +122,7 @@ def _gate(
         index,
         ScopeFilter(index),
         evaluator=evaluator or FakeEvaluator(),  # type: ignore[arg-type]
-        types=TypeResolver(lambda _: ""),
+        types=TypeResolver(lambda name: PTYPES.get(name, "")),
         mode=mode,
     )
     return ExactnessGate(ins)
@@ -166,7 +175,15 @@ def test_call_through_expression_no_longer_marks_inexact() -> None:
 
 
 @pytest.mark.parametrize(
-    "text", ["(*hook)(line);", "tdestroy(root, hook);", "ops.free(line);", "pick()(line);"]
+    "text",
+    [
+        "(*hook)(line);",
+        "tdestroy(root, hook);",
+        "ops.free(line);",
+        "pick()(line);",
+        "qsort(rows, 3, sizeof rows[0], hook);",
+        "tdestroy(root, drop);",
+    ],
 )
 def test_a_function_pointer_hides_roots_once_a_user_function_retains(text: str) -> None:
     heap = _check(text).ins.heap
@@ -310,6 +327,31 @@ def test_a_stepped_over_helper_calling_through_a_pointer_may_reach_the_library()
 
 def test_a_retaining_function_header_is_no_call() -> None:
     gate = _check("static void keep(void *p) { putenv(p); }", mode="over")
+    assert gate.ins.heap.roots_hidden_reason is None
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "qsort(rows, 3, sizeof rows[0], keep);",
+        "bsearch(line, rows, 3, 8, &keep);",
+        "qsort(rows, 3, sizeof rows[0], n ? cmp : keep);",
+    ],
+)
+def test_a_retaining_callback_hides_roots_whatever_library_call_runs_it(text: str) -> None:
+    """``qsort`` keeps nothing it is handed; the callback it runs unseen may."""
+    assert _check(text).ins.heap.roots_hidden_reason == (
+        f"keep() may hand memory to a library unseen at line {LINES[text]}"
+    )
+    assert _check(text, source=PLAIN).ins.heap.roots_hidden_reason is None
+
+
+def test_a_pointer_to_an_array_is_pinned_like_any_block() -> None:
+    """``int (*)[4]`` is data, however much it is spelled like a function pointer."""
+    gate = _gate()
+    _tracked(gate, BLOCK)
+    gate.check(LINES["putenv(grid);"], _frame())
+    assert set(_pinned(gate)) == {hex(BLOCK)}
     assert gate.ins.heap.roots_hidden_reason is None
 
 

@@ -15,6 +15,7 @@ that may hide a pointer anywhere: unknown never reads as "holds no pointer".
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from enum import StrEnum
@@ -36,6 +37,10 @@ logger = logging.getLogger(__name__)
 
 PtypeQuery = Callable[[str], str]
 """Runs ``ptype <type>`` and returns its console text (``""`` on failure)."""
+
+_FUNCTION_POINTER_RE = re.compile(r"^[^()\[{]*(?:\(\s*\*+\s*)*\(\s*\*\s*\)\s*\(")
+"""``R (*)(P)``: the innermost declarator is one ``*`` applied to a parameter list. Neither
+``T (*)[4]`` (data) nor ``R (**)(P)`` (a table of function pointers) is one."""
 
 MAX_TYPEDEF_DEPTH = 8
 FOLDED_AGGREGATE_NESTING = 2
@@ -189,6 +194,19 @@ class TypeResolver:
             aims = self._aims_at_pointers(strip_qualifiers(decl))
             self._aims[decl] = aims
         return aims
+
+    def is_function_pointer(self, decl: str) -> bool:
+        """``decl`` is a pointer to a function, spelled out or named by a typedef
+        (``typedef int (*Compare)(const void *, const void *);``)."""
+        clean = strip_qualifiers(decl)
+        if "(" in clean or "[" in clean:
+            return _FUNCTION_POINTER_RE.match(clean) is not None
+        if not clean or clean.startswith(("struct ", "union ", "enum ", "void ")):
+            return False
+        if self.resolve(clean).kind is not TypeKind.OTHER:
+            return False
+        target = self._query(clean).removeprefix("type =").strip()
+        return _FUNCTION_POINTER_RE.match(strip_qualifiers(target)) is not None
 
     def struct_target(self, spelling: str, fallback: str) -> str:
         """Canonical struct name for an element/target type spelled in a declaration."""
