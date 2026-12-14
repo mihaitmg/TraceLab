@@ -36,3 +36,9 @@ def test_allocations_smaller_than_one_element_are_out_of_bounds(settings: Settin
         (run.line("three[0] = 1;"), "three[0]", 0, 0),
         (run.line("none[0] = 2;"), "none[0]", 0, 0),
     }
+
+
+def test_blocks_stored_through_unnamed_lvalues_never_leak(settings: Settings) -> None:
+    run = heap_trace("hidden_heap_writes.c", settings)
+    assert run.leaks == []
+    assert run.exit_report().lost_blocks == 0

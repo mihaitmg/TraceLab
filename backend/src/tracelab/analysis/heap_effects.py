@@ -21,7 +21,7 @@ from tracelab.analysis.c_lexicon import (
     CALL_SITE_RE,
     IDENT,
 )
-from tracelab.analysis.memory_access import analyze_line
+from tracelab.analysis.memory_writes import writes_through_pointer
 from tracelab.contracts.protocol import TraceMode
 
 READ_ONLY_LIBC = frozenset(
@@ -114,16 +114,14 @@ def count_calls(line_text: str, function: str) -> int:
 
 @lru_cache(maxsize=4096)
 def may_mutate_heap(line_text: str, user_functions: frozenset[str], mode: TraceMode) -> bool:
-    """True when running ``line_text`` may change the contents of a heap block.
+    """True when running ``line_text`` (best: its whole statement) may change the contents
+    of a heap block.
 
-    Writes through ``->``, ``*`` or ``[]``, allocations and ``free`` do; so does any
+    Writes through a pointer, allocations and ``free`` do; so does any
     call the trace does not step through: a user function in ``over`` mode, a call
     through an expression, or a function other than a read-only libc one.
     """
-    effects = analyze_line(line_text)
-    if effects.allocations or any(a.mode == "write" for a in effects.accesses):
-        return True
-    if calls_through_expression(line_text):
+    if writes_through_pointer(line_text) or calls_through_expression(line_text):
         return True
     for match in CALL_SITE_RE.finditer(line_text):
         name = match.group(1)

@@ -48,6 +48,8 @@ int main(void) {
     i++;
     chain->next = 0;
     chain = 0;
+    chain[0].next
+        = 0;
     return 0;
 }
 """
@@ -60,6 +62,7 @@ def line_of(text: str) -> int:
 QUIET = line_of("i++;")
 WRITE = line_of("chain->next = 0;")
 DROP = line_of("chain = 0;")
+SPREAD = line_of("chain[0].next")
 RETURN = line_of("return node;")
 DECLARE = line_of("struct Node *node = 0;")
 CLOSE = RETURN + 1
@@ -565,6 +568,15 @@ def test_raw_cache_reused_until_heap_mutating_line() -> None:
     report = h.stop(3, line=DROP)  # the previous line, chain->next = 0;, does
     assert h.evaluator.reads[-1] == [DATA, (A, 16)]
     assert report.warnings == []
+
+
+@pytest.mark.parametrize("line", [SPREAD, SPREAD + 1])
+def test_raw_cache_dropped_by_either_line_of_a_write_split_in_two(line: int) -> None:
+    h = Harness()
+    global_holds_opaque_a(h)
+    h.stop(1, line=line)
+    h.stop(2, line=QUIET)
+    assert h.evaluator.reads[-1] == [DATA, (A, 16)]
 
 
 def test_raw_cache_dropped_when_a_frame_returns_or_the_stack_changes() -> None:
