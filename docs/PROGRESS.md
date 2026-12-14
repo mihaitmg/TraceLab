@@ -1489,3 +1489,6 @@ analysis, breakpoints, diagnostics and profiling data are still keyed by
   was read as a struct value and showed its own stack address.
   *Dangling locals:* a freed block marks every local data pointer to it, also one declared
   through a typedef of rows (`Row *b`, `Rows c`) and a `void *`.
+  *Callbacks:* a callback handed to a library through a variable (`qsort(v, n, s, order)`)
+  is judged like one handed by name. One that passes a block on through a pointer of its own
+  had let that block be reported leaked.

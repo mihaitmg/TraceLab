@@ -82,7 +82,9 @@ int main(void) {
 }
 """
 PLAIN = SOURCE.replace("{ putenv(p); }", "{ (void)p; }")
-"""No user function hands memory to a retaining library."""
+"""No user function hands memory to a retaining library it names."""
+INERT = PLAIN.replace("{ ops.put(p); }", "{ (void)p; }")
+"""Nor does any call through a pointer, which may hold one."""
 LINES = {text.strip(): n for n, text in enumerate(SOURCE.splitlines(), start=1)}
 VARIABLES = {
     "rows": "int *[3]",
@@ -151,7 +153,6 @@ def _check(text: str, mode: TraceMode = "into", source: str = SOURCE) -> Exactne
         "tdestroy(root, release);",
         "tdestroy(root, forward);",
         "tdestroy(root, free);",
-        "tdestroy(root, hook);",
         "qsort(rows, 3, sizeof rows[0], cmp);",
         "forward(line);",
     ],
@@ -353,6 +354,24 @@ def test_a_pointer_to_an_array_is_pinned_like_any_block() -> None:
     gate.check(LINES["putenv(grid);"], _frame())
     assert set(_pinned(gate)) == {hex(BLOCK)}
     assert gate.ins.heap.roots_hidden_reason is None
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "tdestroy(root, hook);",
+        "tdestroy(root, drop);",
+        "qsort(rows, 3, sizeof rows[0], hook);",
+    ],
+)
+def test_a_callback_held_in_a_variable_is_judged_like_one_handed_by_name(text: str) -> None:
+    """The library runs it unseen, so its own calls through a pointer count as retaining."""
+    assert _check(text, source=PLAIN).ins.heap.roots_hidden_reason == (
+        f"a function pointer may hand memory to a library unseen at line {LINES[text]}"
+    )
+    heap = _check(text, source=INERT).ins.heap
+    assert heap.exact
+    assert heap.roots_hidden_reason is None
 
 
 def test_retaining_callback_hides_roots() -> None:
