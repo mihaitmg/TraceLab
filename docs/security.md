@@ -270,12 +270,13 @@ of them are configurable through `TRACELAB_SESSION_TASK_RESERVE` and the
 (`backend/src/tracelab/config.py`).
 
 **Output caps.** Program output is collected from a private pty and capped at 1 MiB per
-trace (then `[output truncated]`). Compiler diagnostics, audit stdout, stderr and the Valgrind log
-are capped at 64 KiB. gcc writes its diagnostics to an unnamed file in the workspace rather
-than a pipe, so its file-size limit bounds them and the backend never buffers more than the
-cap (a few hundred bytes of nested macros can produce tens of megabytes of warnings, which
-`-fmax-errors` does not limit). The Memcheck XML is read up to 64 MiB, the xtree report up to 16 MiB, and at most
-500 diagnostics are kept.
+trace (then `[output truncated]`). Audit stdout, stderr and the Valgrind log are capped at
+64 KiB. Compiler diagnostics keep their first and last 32 KiB, with `[output truncated]`
+for the middle, so the error behind a flood of warnings stays visible. gcc's pipe is
+drained as it writes and the backend never holds more than about twice the cap: a few
+hundred bytes of nested macros can produce tens of megabytes of warnings, which
+`-fmax-errors` does not limit. The Memcheck XML is read up to 64 MiB, the xtree report up
+to 16 MiB, and at most 500 diagnostics are kept.
 
 **Live leak scans.** Leak detection adds no process, no syscall and no sandbox surface.
 Its memory reads are bounded `-data-read-memory-bytes` commands sent through the trace's

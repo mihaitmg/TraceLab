@@ -199,7 +199,8 @@ event and its processes; nothing ever reaches into another session.
    (`Settings.gcc_link_flags`, default `-lm`) come after the source file because the
    linker resolves them left to right; that is what lets `<math.h>` calls on runtime
    values (`sqrt`, `pow`, `atan2`) link. Failure yields a `CompileErrorEvent` whose
-   diagnostics are capped at 64 KiB and have the workspace path stripped.
+   diagnostics are capped at 64 KiB (the start and the end are kept) and have the
+   workspace path stripped.
 3. **Session.** `GdbSession` starts
    `gdb --nx --quiet -iex "set auto-load off" --interpreter=mi3 target` through
    `MiTransport`, `source`s the in-GDB extension by absolute path and checks its
@@ -786,9 +787,9 @@ one MI batch per step, and none on steps whose typed evidence reaches every bloc
 
 `run_memcheck(code, stdin, settings, *, cancel_event)` (`valgrind/runner.py`) is
 synchronous and self-contained, built on the process handling shared with Callgrind
-(`valgrind/process.py`: `valgrind_limits`, `run_valgrind`, `read_capped`,
-`read_whole_lines`, `clean_valgrind_log`); the audit route runs it on a registry worker
-under the same concurrency bound as traces.
+(`valgrind/process.py`: `valgrind_limits`, `run_valgrind`, `read_whole_lines`,
+`clean_valgrind_log`) and on `read_capped` (`sandbox/output.py`); the audit route runs it
+on a registry worker under the same concurrency bound as traces.
 
 1. A private `audit-XXXX` workspace; the same `compile_c()` as traces.
 2. One Valgrind process under the inferior's limits (1 GiB address space, because
