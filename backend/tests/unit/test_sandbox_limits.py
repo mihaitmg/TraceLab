@@ -21,6 +21,7 @@ from tracelab.sandbox.limits import (
 from tracelab.valgrind.process import valgrind_limits
 
 OWNED_TASKS = 10
+MIB = 1024 * 1024
 
 
 @pytest.fixture
@@ -40,6 +41,27 @@ def test_inferior_inherits_the_debugger_limit_without_prlimit(
 ) -> None:
     monkeypatch.setattr("tracelab.sandbox.limits.shutil.which", lambda _name: None)
     assert inferior_address_space_bytes(settings) == settings.debugger_address_space_bytes
+
+
+@pytest.mark.parametrize(
+    ("prlimit", "hard", "debugger"),
+    [
+        (True, 300 * MIB, 2048 * MIB),  # the server's own hard limit is lower
+        (False, 300 * MIB, 2048 * MIB),
+        (True, resource.RLIM_INFINITY, 300 * MIB),  # GDB's limit is lower
+    ],
+)
+def test_the_reported_limit_is_the_one_the_hard_limits_allow(
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+    prlimit: bool,
+    hard: int,
+    debugger: int,
+) -> None:
+    monkeypatch.setattr("tracelab.sandbox.limits.prlimit_available", lambda: prlimit)
+    monkeypatch.setattr(resource, "prlimit", lambda _pid, _which: (hard, hard))
+    lowered = settings.model_copy(update={"debugger_address_space_bytes": debugger})
+    assert inferior_address_space_bytes(lowered) == 300 * MIB
 
 
 def _flag(argv: list[str], name: str) -> int:
