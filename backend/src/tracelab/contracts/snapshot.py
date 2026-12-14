@@ -293,7 +293,8 @@ class WindowOutcome(WireModel):
     """How a windowed run used its recording window, sent once on completion."""
 
     start_reached: bool
-    """``False`` when the program ended before the start bound; no snapshot was recorded."""
+    """``False`` when the program ended before the start bound or, in a window without one,
+    before ``main``: no snapshot was recorded."""
     stop_reached: bool
     stop_line: int | None
     """The line of the stop bound when it was reached."""
