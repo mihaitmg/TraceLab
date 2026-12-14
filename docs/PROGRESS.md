@@ -1425,3 +1425,28 @@ analysis, breakpoints, diagnostics and profiling data are still keyed by
 - Verified (backend re-audit): `make ci` (ruff, `mypy --strict`, 1,404 backend tests at
   95 % coverage; ESLint, `tsc -b`, 1,024 Vitest tests in 113 files, both Vite builds, no
   contract drift) and `DOCKER_CONTEXT=default make docker-smoke TRACELAB_PORT=18080`.
+- Verdict audit (backend re-audit, wire schema v6 unchanged), 12 findings in `inspect/` and
+  `analysis/`: 7 confirmed, 5 partly right, plus one bug found on the way.
+  *False leaks:* raw heap words are dropped after any write through a pointer, however it is
+  spelled; a callback that keeps memory is looked for in every library call that runs one
+  (`qsort`, `bsearch`, typedef'd function pointers); `ops.put(s)` and `pick()(s)` count as
+  calls through an expression, which pins more blocks and, for a helper stepped over, gives
+  more `inconclusive` steps; unnamed struct members no longer hide their pointers; the exit
+  report reads live blocks afresh when the last line may have changed them.
+  *Bounds:* a pointer to an array is judged by its block, not by the row length, and is
+  listed among the locals; a subscript of a block smaller than one element is reported.
+  *Display:* each unnamed member is one opaque `<anonymous N>` field; an `int (*mat)[4]` or
+  function pointer member is no longer drawn as a copy of its struct; a freed buffer still
+  held by a struct member is never read again. *Parsing:* line numbers follow gcc (`\r`
+  ends a line, `\f` does not), declarations after a directive or a compound literal stay in
+  scope, and `return a * b;` is no declaration. *Speed:* only `FREED` addresses are sent to
+  the in-GDB crawl (with 2,000 freed blocks, 3.1 ms per crawl became 0.14 ms).
+  Known limits: a callback read from a struct member (`qsort(v, n, s, ops->cmp)`) is not
+  recognised, and a local whose type is an untagged struct is assumed to hide a pointer.
+  Open: `heap/tcache.py` takes a data pointer that is not 8-byte aligned for allocator
+  metadata, so a live struct whose `int *` member points at an odd array index is shown as
+  freed.
+- Verified (verdict audit): `make ci` (ruff, `mypy --strict`, 1,604 backend tests at 95 %
+  coverage; ESLint, `tsc -b`, 1,024 Vitest tests in 113 files, both Vite builds, no
+  contract drift), `DOCKER_CONTEXT=default make docker-test` and `DOCKER_CONTEXT=default
+  make docker-smoke TRACELAB_PORT=18080`.
