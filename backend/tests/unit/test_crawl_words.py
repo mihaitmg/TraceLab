@@ -412,6 +412,33 @@ def test_a_freed_buffer_of_structs_is_never_read_again() -> None:
         assert freed == {T}, f"step {step}"
 
 
+def test_only_freed_blocks_still_drawn_are_sent_to_be_skipped() -> None:
+    """Purged addresses only ever grow in number, so they would slow every later stop; a
+    stale pointer to one still shows the freed card, whatever GDB read there."""
+    link = "{tag = 1, next = 0x0}"
+    ins, _ = make({deref("struct Link", addr): link for addr in (A, B, C)})
+    for addr in (B, C):
+        ins.heap.record_allocation(addr, 16, SITE)
+    ins.heap.mark_freed(B, 1, freed_by="b")
+    assert ins.heap.purge_unreferenced(2, {}) == [B]
+    ins.heap.mark_freed(C, 3, freed_by="c")
+    crawler = ins.extension
+    assert isinstance(crawler, EvaluatorCrawler)
+
+    crawl(ins, {"a": (A, "struct Link")}, step=3)
+    assert crawler.skips == [{int(C, 16)}]
+
+    ins, _ = make(
+        {deref("struct Link", A): f"{{tag = 1, next = {B}}}", deref("struct Link", B): link}
+    )
+    ins.heap.record_allocation(B, 16, SITE)
+    ins.heap.mark_freed(B, 1, freed_by="b")
+    ins.heap.purge_unreferenced(2, {})
+    stale = {node.id: node for node in crawl(ins, {"a": (A, "struct Link")}, step=3).graph.nodes}
+    assert stale[B].is_freed
+    assert "tag" not in stale[B].fields
+
+
 def test_tracked_block_freed_out_of_sight_makes_the_ledger_inexact() -> None:
     ins, evaluator = make(CLEAN)
     ins.heap.record_allocation(A, 16, SITE)

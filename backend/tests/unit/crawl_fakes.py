@@ -28,6 +28,8 @@ class EvaluatorCrawler:
         self.types = types
         self.calls: list[list[int]] = []
         """The root addresses of every crawl, in order."""
+        self.skips: list[set[int]] = []
+        """The addresses every crawl was told not to read, in order."""
 
     def crawl(
         self,
@@ -38,6 +40,7 @@ class EvaluatorCrawler:
         low_guard: int,
     ) -> CrawlReply:
         self.calls.append([root.address for root in roots])
+        self.skips.append(set(skip))
         level = [(r.address, r.struct_type) for r in roots if r.address not in skip]
         seen = {address for address, _ in level}
         blocks: list[RawBlock] = []

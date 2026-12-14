@@ -477,7 +477,9 @@ ALLOCATED ──free() observed──▶ FREED ──no longer referenced, later
   journaled frees, the block remembers the expression (`freed_by`).
 - A `FREED` block stays drawn on its free step, and on every later step while any
   pointer still references it (`[FREED · DANGLING]`). Its last observed fields and edges
-  are replayed; it is never dereferenced again.
+  are replayed; the backend never dereferences it again. Once nothing references it, it
+  is `PURGED`: not drawn, and shown from the ledger again if a stale pointer turns up
+  (the in-GDB crawl may read its bytes, which the backend discards).
 - `heap/tcache.py` detects glibc tcache metadata (a safe-linked next pointer
   `(chunk >> 12) ^ next` in the first word, the per-process key in the second) in a block
   previously observed clean. That marks a block released out of the journal's sight
@@ -909,7 +911,7 @@ frozen dataclasses.
 | `-tracelab-hello` | Protocol number (`PROTOCOL`, checked at start), GDB and Python versions, pointer size, byte order |
 | `-tracelab-frames` | Every user frame's variables, as `-stack-list-variables --simple-values` lists them, through `Frame.read_var`; bounded by `max_stack_frames` |
 | `-tracelab-symbols` | DWARF declaration lines and argument flags of frame 0's locals, innermost binding first |
-| `-tracelab-crawl` | Typed struct fields of the blocks reachable from given roots; one cached layout per type, one `read_memory` per block, bounded by node and byte budgets, released addresses skipped |
+| `-tracelab-crawl` | Typed struct fields of the blocks reachable from given roots; one cached layout per type, one `read_memory` per block, bounded by node and byte budgets. `skip` lists the `FREED` blocks only: one purged address per block ever freed would slow every later stop |
 | `-tracelab-journal-arm` / `-tracelab-journal-spill` | Arm the journal's lap spill; return spilled laps as base64 pages ([§3.8](#38-heap-lifecycle)) |
 
 The split is strict: **the extension reads; the backend decides.** Arguments are one JSON
