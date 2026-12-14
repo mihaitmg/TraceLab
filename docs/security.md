@@ -368,8 +368,9 @@ session slot is claimed.
 created by `mkdtemp` with mode 0700 on the workspace tmpfs and removed in a `finally`
 block, however the session ends. The removal unlocks directories the program left without
 permissions and copes with any nesting depth (each level is moved up before it is read),
-never follows a symlink, and logs a workspace it still could not delete. Diagnostics shown
-to the user have the workspace path stripped.
+creates nothing (the program may have used the last inode), never follows a symlink, and
+logs a workspace it still could not delete. Diagnostics shown to the user have the
+workspace path stripped.
 
 ## 6. Deterministic teardown
 
