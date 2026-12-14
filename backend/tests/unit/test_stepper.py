@@ -127,6 +127,51 @@ def test_closing_brace_of_main_is_not_finished() -> None:
     assert session.sent == ["-exec-next"]
 
 
+def test_returning_a_function_pointer_mid_line_steps_into_what_it_calls() -> None:
+    source = """\
+int up(int n) {
+    return n + 1;
+}
+int (*pick(void))(int) {
+    return up;
+}
+int main(void) {
+    return pick()(4);
+}
+"""
+    session = ScriptedSession(
+        [stop(user("main", 8), "function-finished"), stop(user("up", 2))], caller=user("main", 8)
+    )
+    stepper = stepper_at(session, user("pick", 6), source_text=source)
+    assert stepper.step(1)
+    assert stepper.location == user("up", 2)
+    assert session.sent == ["caller", "-exec-finish", "-exec-step"]
+
+
+def test_a_line_calling_library_code_many_times_is_finished_not_abandoned() -> None:
+    """``for (...) (*out)("x");`` with libc debug symbols: each call is entered and left."""
+    source = """\
+int main(void) {
+    for (int i = 0; i < 100; i++) (*out)(0);
+    return 0;
+}
+"""
+    libc = StopLocation(func="puts", file="ioputs.c", fullname="/usr/src/libio/ioputs.c", line=35)
+
+    class Looping(ScriptedSession):
+        def execute(self, command: str) -> StopEvent:
+            self.sent.append(command)
+            if command == "-exec-step":
+                return stop(libc)
+            return stop(user("main", 2 if command == "-exec-finish" else 3))
+
+    session = Looping([])
+    stepper = stepper_at(session, user("main", 2), source_text=source)
+    assert stepper.step(0)
+    assert stepper.location == user("main", 3)
+    assert session.sent[-1] == "-exec-next"
+
+
 # --------------------------------------------------------------------------- end of main
 def test_step_from_main_into_libc_start_call_main_means_main_returned() -> None:
     runtime = StopLocation(

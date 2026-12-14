@@ -58,6 +58,7 @@ int main(void) {
     pthread_create(&t, NULL, worker, line);
     thrd_create(&t, spawn, line);
     (*hook)(line);
+    hook(line);
     qsort(rows, 3, sizeof rows[0], cmp);
     printf("%d\\n", n);
     forward(line);
@@ -345,6 +346,16 @@ def test_a_stepped_over_helper_calling_through_a_pointer_may_reach_the_library()
     # Seen call by call in ``into`` mode, it is no function a pointer could hide.
     assert _check("hand_over(line);", source=PLAIN).ins.heap.roots_hidden_reason is None
     assert _check("(*hook)(line);", source=PLAIN).ins.heap.roots_hidden_reason is None
+
+
+def test_a_call_through_a_pointer_in_over_mode_may_run_a_retaining_function() -> None:
+    """Nothing it does is seen, so there its own calls through a pointer count too."""
+    for text in ("(*hook)(line);", "hook(line);"):
+        heap = _check(text, mode="over", source=PLAIN).ins.heap
+        assert heap.roots_hidden_reason == (
+            f"a function pointer may hand memory to a library unseen at line {LINES[text]}"
+        )
+        assert _check(text, mode="over", source=INERT).ins.heap.roots_hidden_reason is None
 
 
 def test_a_retaining_function_header_is_no_call() -> None:

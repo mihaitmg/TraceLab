@@ -25,6 +25,7 @@ from tracelab.analysis.c_lexicon import (
     strip_comments_and_literals,
 )
 from tracelab.analysis.declarations import parse_parameter_names
+from tracelab.analysis.heap_effects import calls_through_expression
 
 _FUNCTION_MACRO_RE = re.compile(
     rf"^[ \t]*#[ \t]*define[ \t]+({IDENT})\(([^)]*)\)((?:[^\n]*\\\n)*[^\n]*)", re.MULTILINE
@@ -39,7 +40,12 @@ def _blank(match: re.Match[str]) -> str:
     return re.sub(r"[^\n]", " ", match.group(0))
 
 
-_FUNC_HEADER_RE = re.compile(rf"({IDENT})\s*\(([^()]*(?:\([^()]*\)[^()]*)*)\)\s*$")
+_DECLARED_FUNCTION = rf"({IDENT})\s*\(([^()]*(?:\([^()]*\)[^()]*)*)\)\s*"
+_FUNC_HEADER_RE = re.compile(rf"{_DECLARED_FUNCTION}$")
+_NESTED_FUNC_HEADER_RE = re.compile(
+    rf"\(\s*\*[\s*]*{_DECLARED_FUNCTION}\)\s*[(\[].*[)\]]\s*$", re.DOTALL
+)
+"""``int (*pick(void))(int)``: a function returning a pointer to a function or to rows."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -170,7 +176,8 @@ class CSourceIndex:
         return self._free_exprs.get(line, ())
 
     def has_user_call(self, line: int) -> bool:
-        """True when ``line`` calls something that is not libc or a C keyword."""
+        """True when ``line`` calls something that is not libc or a C keyword, or calls
+        through a pointer, which may hold a user function."""
         return line in self._user_call_lines
 
     @property
@@ -212,7 +219,9 @@ class CSourceIndex:
 
     # ------------------------------------------------------------------ internals
     def _line_has_user_call(self, line: str) -> bool:
-        return any(self._is_user_callee(m.group(1)) for m in CALL_SITE_RE.finditer(line))
+        return calls_through_expression(line) or any(
+            self._is_user_callee(m.group(1)) for m in CALL_SITE_RE.finditer(line)
+        )
 
     def _is_user_callee(self, name: str) -> bool:
         if name in C_CONTROL_KEYWORDS or name in C_SYNTAX_KEYWORDS or name in STDLIB_FUNCTIONS:
@@ -234,7 +243,10 @@ class CSourceIndex:
         for idx, ch in enumerate(text):
             if ch == "{":
                 if depth == 0:
-                    header = _FUNC_HEADER_RE.search(text[segment_start:idx])
+                    declared = text[segment_start:idx]
+                    header = _FUNC_HEADER_RE.search(declared) or _NESTED_FUNC_HEADER_RE.search(
+                        declared
+                    )
                     if header and header.group(1) not in C_SYNTAX_KEYWORDS:
                         open_name = header.group(1)
                         open_header = self.line_of_offset(segment_start + header.start(1))

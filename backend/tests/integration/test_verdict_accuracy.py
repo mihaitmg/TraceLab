@@ -133,3 +133,12 @@ def test_gdb_refuses_to_call_functions_of_the_program(settings: Settings) -> Non
             session.start()
             evaluator = ExpressionEvaluator(session)
             assert evaluator.evaluate_many(["next()", "calls"]) == {"next()": None, "calls": "0"}
+
+
+@pytest.mark.parametrize("mode", ["into", "over"])
+def test_a_block_kept_by_a_function_called_through_a_pointer_never_leaks(
+    settings: Settings, mode: TraceMode
+) -> None:
+    run = heap_trace("indirect_retention.c", settings, mode=mode)
+    assert run.leaks == []
+    assert ("inconclusive" in run.verdicts()) == (mode == "over")  # ``into`` sees every call
