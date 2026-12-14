@@ -63,12 +63,50 @@ def test_parse_ptype_fields_keeps_order_and_array_suffix() -> None:
     assert fields["tag"] == "char[8]"
 
 
-def test_parse_ptype_fields_skips_nested_anonymous_members() -> None:
+def test_parse_ptype_fields_keeps_the_members_of_untagged_aggregates() -> None:
     dump = (
         "type = struct Box {\n    int w;\n    union {\n"
         "        int a;\n        float b;\n    } u;\n}"
     )
-    assert parse_ptype_fields(dump) == {"w": "int", "u": "union {...}"}
+    assert parse_ptype_fields(dump) == {"w": "int", "u": "union { int a; float b; }"}
+
+
+DEEP = """\
+type = struct Deep {
+    int a;
+    union {
+        int b;
+        float c;
+    };
+    struct {
+        int *p;
+        struct {...} mid;
+    } slots[3];
+    struct {
+        int x;
+    } *ptr;
+    enum {
+        OFF = 0,
+        ON = 1
+    } state;
+    unsigned int flag : 3;
+    struct {
+        int y;
+    };
+}"""
+"""``ptype`` as GDB prints it: the members of a third nesting level are folded."""
+
+
+def test_parse_ptype_fields_names_unnamed_members_and_reads_their_declarators() -> None:
+    assert parse_ptype_fields(DEEP) == {
+        "a": "int",
+        "<anonymous 1>": "union { int b; float c; }",
+        "slots": "struct { int *p; struct {...} mid; }[3]",
+        "ptr": "struct { int x; } *",
+        "state": "enum { OFF = 0, ON = 1 }",
+        "flag": "unsigned int",
+        "<anonymous 2>": "struct { int y; }",
+    }
 
 
 def test_strip_qualifiers_and_tail() -> None:
@@ -164,6 +202,17 @@ def test_struct_target_resolves_typedef(resolver: TypeResolver) -> None:
         ("Color", None),
         ("union Num", None),
         ("union {...}", 2),  # members folded away by ptype: assume the worst
+        ("union { int a; float b; }", None),
+        ("struct { int a; struct { int b; }; }", None),
+        ("struct { struct {...} mid; }", 3),
+        ("struct { int a; char *s; }", 1),
+        ("union { long l; char *s; }", 2),
+        ("struct { int a; char *s; }[3]", 1),
+        ("struct { int a; }[3]", None),
+        ("struct { int a; } *", 0),
+        ("struct { int a; } *[2]", 1),
+        ("struct {  }", 2),  # no member could be read
+        ("enum { OFF = 0, ON = 1 }", None),
     ],
 )
 def test_pointer_nesting(resolver: TypeResolver, decl: str, nesting: int | None) -> None:
@@ -212,6 +261,8 @@ def test_unresolvable_types_may_hide_a_pointer(resolver: TypeResolver, decl: str
         ("Color", False),
         ("void (*)(int)", False),
         ("struct Link *[4]", False),  # an array value is no single pointer
+        ("struct { int a[2]; } *", False),
+        ("struct { char *s[2]; } *", True),
     ],
 )
 def test_points_at_pointers_resolves_typedefs_and_assumes_the_worst(
@@ -230,6 +281,22 @@ def test_points_at_pointers_queries_each_spelling_once(
     assert ptype.calls.count("Handle") == 1
     assert ptype.calls.count("Lost") == 1
     assert ptype.calls.count("Score") == 1
+
+
+@pytest.mark.parametrize(
+    ("decl", "pointer"),
+    [
+        ("struct { int *p; }", False),
+        ("struct { int *p; }[2]", False),
+        ("struct { int a; } *", True),
+        ("union { int *p; } **", True),
+    ],
+)
+def test_untagged_aggregates_are_pointers_by_their_declarator_alone(
+    resolver: TypeResolver, ptype: FakePtype, decl: str, pointer: bool
+) -> None:
+    assert resolver.field_shape(decl, "<unreadable>").is_pointer is pointer
+    assert ptype.calls == []  # GDB cannot look up a type that has no name
 
 
 @pytest.mark.parametrize(

@@ -52,6 +52,13 @@ PTYPES = {
     "struct Rack": "type = struct Rack {\n    int n;\n    Handle slots[2];\n}",
     "struct Veiled": "type = struct Veiled {\n    int n;\n    Opaque payload;\n}",
     "struct Shelf": "type = struct Shelf {\n    int n;\n    Opaque slots[2];\n}",
+    "struct Cell": (
+        "type = struct Cell {\n    int n;\n    union {\n        int i;\n        float f;\n    };\n"
+        "    struct {\n        int x;\n    } at[2];\n}"
+    ),
+    "struct Slot": (
+        "type = struct Slot {\n    int n;\n    union {\n        int i;\n        char *s;\n    };\n}"
+    ),
     "struct Tally": "type = struct Tally {\n    int n;\n    Score s[4];\n}",
 }
 """``Opaque`` is a type name ``ptype`` cannot resolve."""
@@ -228,6 +235,19 @@ def test_nested_struct_holding_a_pointer_makes_the_block_incomplete() -> None:
     result = crawl(ins, {"h": (A, "struct Holder"), "box": (B, "struct Box")})
     assert result.decoded[A].complete is False
     assert result.decoded[B].complete is True  # a nested struct without pointers hides none
+
+
+def test_unnamed_members_show_opaquely_and_count_by_what_they_hold() -> None:
+    cell = "{n = 1, {i = 2, f = 0}, at = {{x = 1}, {x = 2}}}"
+    ins, _ = make(
+        {deref("struct Cell", A): cell, deref("struct Slot", B): f"{{n = 1, {{i = 2, s = {C}}}}}"}
+    )
+    result = crawl(ins, {"cell": (A, "struct Cell"), "slot": (B, "struct Slot")})
+    shown = {node.id: node.fields for node in result.graph.nodes}
+    assert shown[A] == {"n": 1, "<anonymous 1>": "{i = 2, f = 0}", "at": "{{x = 1}, {x = 2}}"}
+    assert result.decoded[A].complete  # no pointer may hide in it
+    assert not result.decoded[B].complete
+    assert result.embedded_arrays == []
 
 
 def test_capped_embedded_array_makes_the_block_incomplete() -> None:

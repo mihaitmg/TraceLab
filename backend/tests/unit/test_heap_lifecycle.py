@@ -115,6 +115,12 @@ def test_tcache_key_in_pointer_field_is_misaligned() -> None:
     assert looks_tcache_poisoned(ADDR, fields, types, _known(set()))
 
 
+def test_pointers_inside_an_untagged_member_are_no_tcache_link() -> None:
+    fields = {"n": "1", "<anonymous 1>": "{p = 0x405013, q = 2}"}
+    types = {"n": "int", "<anonymous 1>": "struct { long *p; int q; }"}
+    assert not looks_tcache_poisoned(ADDR, fields, types, _known(set()))
+
+
 def test_clean_struct_is_not_poisoned() -> None:
     fields = {"id": "3", "next": OTHER, "name": "0x402005"}
     types = {"id": "int", "next": "struct Item *", "name": "char *"}

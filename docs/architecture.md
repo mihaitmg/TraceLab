@@ -404,6 +404,11 @@ at most one `ptype` round trip per session. `ptype_parser.py` extracts the canon
 `struct Tag`, trailing pointer stars and ordered field declarations without interpreting
 field names. The resolver answers "is this a struct with links to structs", "is this
 field a pointer" and builds canonical dereference casts (`*((struct Node *)0x4052a0)`).
+Members of an untagged type keep its body in their declared type
+(`union { int a; float b; }`), so leak checks judge what they really hold. An unnamed
+member is shown as one opaque field, `<anonymous 1>`, `<anonymous 2>` and so on
+(`mi_values.member_keys`); it is never flattened into its parent. Levels GDB folds to
+`{...}` are assumed to hide a pointer.
 
 **Address windows** (`heap/address_space.py`). With `-no-pie` and ASLR disabled, text and
 data start at `0x400000` and the kernel maps the main stack just below the top of the
@@ -660,7 +665,7 @@ first failing state and emits no leak:
 | `inconclusive` | No roots are hidden (sticky, see *Hidden roots*) |
 | `inconclusive` | No journaled allocator call is still in progress at this stop (`HeapLedger.lagging`, this stop only) |
 | `truncated` | The crawl was not cut by `max_graph_nodes` |
-| `inconclusive` | No visible stack aggregate hides a pointer behind a nested struct or union member, or a type whose layout `ptype` could not resolve (`TypeResolver.pointer_nesting`) |
+| `inconclusive` | No visible stack aggregate hides a pointer behind a nested struct or union member (an unnamed or untagged one counts by its real members), or a type whose layout `ptype` could not resolve (`TypeResolver.pointer_nesting`) |
 | `inconclusive` | The raw scan fits `leak_scan_max_bytes` (256 KiB) and every range reads |
 | `inconclusive` | No reached container whose words nobody could read may hold a pointer (see *Suspect words*) |
 | `inconclusive` | The pass raised: it is logged and the raw-word cache dropped (`TraceAbort` still propagates) |

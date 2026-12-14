@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Any
 
 from tracelab.gdb.errors import GdbProcessError
 from tracelab.gdb.mi_transport import mi_quote
+from tracelab.gdb.mi_values import member_keys
 from tracelab.heap.journal import HEADER_SIZE, MAGIC, RECORD_SIZE, VERSION, LostFlag
 
 if TYPE_CHECKING:
@@ -262,7 +263,7 @@ def _block(entry: object, layouts: dict[str, list[str]]) -> RawBlock:
         or not all(type(text) is str for text in texts)
     ):
         raise GdbProcessError(f"-tracelab-crawl has a malformed block at {address:#x}")
-    return RawBlock(address, struct_type, dict(zip(names, texts, strict=True)))
+    return RawBlock(address, struct_type, dict(zip(member_keys(names), texts, strict=True)))
 
 
 def _frame(entry: object) -> RawFrame:

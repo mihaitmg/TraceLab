@@ -29,6 +29,7 @@ from tracelab.dwarf.ptype_parser import (
     ptype_struct_header,
     ptype_tail,
     strip_qualifiers,
+    untagged_aggregate,
 )
 from tracelab.gdb.errors import TraceAbort
 from tracelab.heap.address_space import extract_hex_address
@@ -220,6 +221,9 @@ class TypeResolver:
 
     # ------------------------------------------------------------------ internals
     def _aims_at_pointers(self, clean: str) -> bool:
+        untagged = untagged_aggregate(clean)
+        if untagged is not None and untagged[1] == "*":
+            return self.pointer_nesting(untagged[0]) is not None
         if "(" in clean or "[" in clean:
             return False
         if clean.endswith("*"):
@@ -244,12 +248,13 @@ class TypeResolver:
         if base != clean:
             element = self.pointer_nesting(base)
             return None if element is None else max(element, 1)
+        untagged = untagged_aggregate(clean)
+        if untagged is not None:
+            return self._untagged_nesting(*untagged)
         if "*" in clean:
             return 0
         if clean.split(None, 1)[0] == "enum" or clean in PRIMITIVE_TYPES:
             return None
-        if "{" in clean:
-            return FOLDED_AGGREGATE_NESTING
         info = self.resolve(clean)
         if info.is_pointer:
             return 0
@@ -261,6 +266,17 @@ class TypeResolver:
                 return UNKNOWN_NESTING
             return self._members_nesting(fields.values(), union=False)
         return self._dump_nesting(clean)
+
+    def _untagged_nesting(self, body: str, declarator: str) -> int | None:
+        if "*" in declarator:
+            return 0
+        keyword = body.split(None, 1)[0]
+        if keyword == "enum":
+            return None
+        fields = parse_ptype_fields(body)
+        if not fields:  # ``{...}``: ptype folded the members away
+            return FOLDED_AGGREGATE_NESTING
+        return self._members_nesting(fields.values(), union=keyword == "union")
 
     def _dump_nesting(self, clean: str) -> int | None:
         """A union, enum or typedef the shape table leaves as "other": read its ``ptype``."""
@@ -295,6 +311,10 @@ class TypeResolver:
         """``(shape, clean)``; the shape is ``None`` when the type alone settles nothing."""
         if not clean:
             return None, clean
+        untagged = untagged_aggregate(clean)
+        if untagged is not None:
+            pointer = "*" in untagged[1]
+            return (FieldShape(True, TypeKind.OTHER, "") if pointer else None), clean
         if clean in PRIMITIVE_TYPES:
             return FieldShape(False, TypeKind.PRIMITIVE, clean), clean
         info = self.resolve(clean)
@@ -342,6 +362,8 @@ class TypeResolver:
         cached = self._types.get(clean)
         if cached is not None:
             return cached
+        if "{" in clean:  # spelled by its members: GDB has no name to look up
+            return self._remember(clean, TypeInfo(TypeKind.OTHER, clean))
         if not clean or depth > MAX_TYPEDEF_DEPTH or is_system_or_runtime_symbol(clean, clean):
             return self._remember(clean, TypeInfo(TypeKind.OTHER, clean))
         if clean in PRIMITIVE_TYPES:
