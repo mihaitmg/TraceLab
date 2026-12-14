@@ -280,7 +280,7 @@ class TraceEngine:
                 if window is not None:
                     reached = tail_from is not None
                     outcome = WindowOutcome(
-                        start_reached=window.start is None or opening is not None,
+                        start_reached=steps > 0,
                         stop_reached=reached,
                         stop_line=runner.stop_line if runner is not None and reached else None,
                         tail_fast_forwarded=reached,

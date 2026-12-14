@@ -9,13 +9,22 @@ import pytest
 
 from tracelab.config import Settings
 from tracelab.contracts.protocol import RecordingWindow, WindowBound
-from tracelab.contracts.snapshot import ErrorEvent, ExecutionSnapshot, MemoryWarning
+from tracelab.contracts.snapshot import CompletedEvent, ErrorEvent, ExecutionSnapshot, MemoryWarning
 from tracelab.trace.engine import TraceEngine
 
 from .conftest import fixture_source
 from .heap_trace import HeapTrace, heap_trace, line_of
 
 pytestmark = pytest.mark.integration
+
+_BEFORE_MAIN = """\
+#include <stdlib.h>
+__attribute__((constructor)) static void prepare(void) { DEATH }
+int main(void) {
+    int x = 1;
+    return x;
+}
+"""
 
 
 def _start(name: str, text: str, hit: int = 1) -> RecordingWindow:
@@ -309,3 +318,34 @@ def test_both_bounds_count_breakpoint_hits_from_the_program_start(settings: Sett
     assert trace.heap(trace.snapshots[-1]).total_allocs == 5
     assert trace.completed.window is not None
     assert trace.completed.window.stop_reached is True
+
+
+@pytest.mark.parametrize(
+    ("death", "exit_code", "signal"),
+    [("*(volatile int *)0 = 1;", None, "SIGSEGV"), ("exit(7);", 7, None)],
+)
+def test_a_program_that_dies_before_main_never_reached_a_stop_only_window(
+    settings: Settings, death: str, exit_code: int | None, signal: str | None
+) -> None:
+    source = _BEFORE_MAIN.replace("DEATH", death)
+    window = RecordingWindow(stop=WindowBound(line=line_of(source, "return x;")))
+    [completed] = TraceEngine(settings).run(source, window=window)
+    assert isinstance(completed, CompletedEvent)
+    assert (completed.total_steps, completed.exit_code, completed.signal) == (0, exit_code, signal)
+    assert completed.window is not None
+    assert completed.window.start_reached is False
+    assert completed.window.stop_reached is False
+
+
+def test_a_stop_matching_on_the_arrival_at_main_still_records_that_step(
+    settings: Settings,
+) -> None:
+    source = _BEFORE_MAIN.replace("DEATH", "")
+    line = line_of(source, "int x = 1;")
+    window = RecordingWindow(stop=WindowBound(line=line))
+    snapshot, completed = TraceEngine(settings).run(source, window=window)
+    assert isinstance(snapshot, ExecutionSnapshot)
+    assert snapshot.line == line
+    assert isinstance(completed, CompletedEvent)
+    assert completed.window is not None
+    assert (completed.window.start_reached, completed.window.stop_reached) == (True, True)
