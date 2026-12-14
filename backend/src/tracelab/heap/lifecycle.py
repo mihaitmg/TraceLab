@@ -26,6 +26,7 @@ observed ``free()``, which proves that verdict wrong.
 from __future__ import annotations
 
 import logging
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any
@@ -77,6 +78,8 @@ class HeapBlock:
     last_seen_step: int = 0
     observed_clean: bool = False
     """Contents were seen without allocator free-list metadata at least once."""
+    last_members: Mapping[str, str] | None = None
+    """The members as GDB printed them when the block was last crawled live."""
     size: int | None = None
     """Requested size in bytes, proven when the allocation was observed (``None``: untracked)."""
     allocation: AllocationSite | None = None

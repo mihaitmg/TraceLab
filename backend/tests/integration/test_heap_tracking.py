@@ -339,6 +339,18 @@ def test_live_structs_are_never_taken_for_tcache_metadata(settings: Settings) ->
     assert run.verdicts() == {"complete"}
 
 
+def test_counters_passing_their_page_number_are_never_taken_for_metadata(
+    settings: Settings,
+) -> None:
+    """The first word of a freed chunk may hold its page number, and so may a counter."""
+    run = heap_trace("live_counters.c", settings)
+    assert run.completed.exit_code == 0
+    nodes = [n for s in run.snapshots for n in s.graph.nodes]
+    assert {n.freed_via for n in nodes} <= {None, "free"}
+    assert run.warnings("use_after_free") == []
+    assert run.verdicts() == {"complete"}
+
+
 def test_live_packed_structs_are_never_taken_for_tcache_metadata(settings: Settings) -> None:
     run = heap_trace("packed_links.c", settings)
     released = run.line("free(pool);")
@@ -352,5 +364,5 @@ def test_live_packed_structs_are_never_taken_for_tcache_metadata(settings: Setti
 def test_blocks_freed_out_of_sight_are_found_by_their_tcache_metadata(settings: Settings) -> None:
     run = heap_trace("hidden_free.c", settings)
     last = run.snapshots[-1]
-    assert [n.freed_via for n in last.graph.nodes] == ["tcache"] * 3
+    assert [n.freed_via for n in last.graph.nodes] == ["tcache"] * 5
     assert run.heap(last).leak_check == "untracked"
