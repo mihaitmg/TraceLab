@@ -19,7 +19,8 @@ Hidden roots (:meth:`HeapLedger.hide_roots`, sticky ``inconclusive``):
   for spawns no stepped line shows);
 * user code that may hand memory to such a library while no stop sees it: a helper
   stepped over in ``over`` mode, a callback handed to a library, or a call through an
-  expression, when it may reach a retaining library call;
+  expression, when it may reach a retaining library call (in unseen code, any call
+  through a pointer may be one: ``ops.put = putenv``);
 * the source declares thread-local variables, from the first step.
 """
 
@@ -27,6 +28,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Collection, Sequence
+from functools import cached_property
 
 from tracelab.analysis.c_lexicon import CALL_SITE_RE, IDENT, LOOP_KEYWORD_RE
 from tracelab.analysis.heap_effects import (
@@ -80,7 +82,7 @@ class ExactnessGate:
         self._skipped = self._users | transparent_macros(source.function_macros, self._users)
         """Names whose calls are no library calls: user functions and transparent macros."""
         self._spawners = THREAD_SPAWNING_CALLS - self._users
-        self._retaining: frozenset[str] | None = None
+        self._bodies = {f: source.function_body(f) for f in self._users}
         self._pending: tuple[str, int] | None = None
         """``(reason, depth)``: pin what is allocated until the frame at ``depth`` resumes."""
         self._recheck: tuple[dict[str, str], tuple[str, ...]] | None = None
@@ -88,14 +90,16 @@ class ExactnessGate:
         if declares_thread_locals(source.code_text):
             ins.heap.hide_roots("the program declares thread-local variables")
 
-    @property
+    @cached_property
     def retaining(self) -> frozenset[str]:
-        """User functions that may hand memory to a retaining library (once per session)."""
-        if self._retaining is None:
-            source = self.ins.source
-            bodies = {f: source.function_body(f) for f in self._users}
-            self._retaining = retaining_functions(bodies, self._skipped - self._users)
-        return self._retaining
+        """User functions that may hand memory to a retaining library they name."""
+        return retaining_functions(self._bodies, self._skipped - self._users)
+
+    @cached_property
+    def retaining_unseen(self) -> frozenset[str]:
+        """User functions that may do so while no stop sees them: there, a call through a
+        pointer may be the library call itself."""
+        return retaining_functions(self._bodies, self._skipped - self._users, through_pointers=True)
 
     def ran_unseen(self, lines: Collection[int], when: str) -> None:
         """Retention lines that ran natively outside a recording window (``when``:
@@ -186,10 +190,10 @@ class ExactnessGate:
             header = span.name if span is not None and span.header_line == line else None
             for match in CALL_SITE_RE.finditer(statement):
                 name = match.group(1)
-                if name != header and name in self._users and name in self.retaining:
+                if name != header and name in self.retaining_unseen:
                     return f"{name}()"
         for arg in retained:
-            if arg.expression in self._users and arg.expression in self.retaining:
+            if arg.expression in self.retaining_unseen:
                 return f"{arg.expression}()"
         handed_pointer = any(
             (var := leaf.get(arg.expression)) is not None and "(*)" in var.type for arg in retained

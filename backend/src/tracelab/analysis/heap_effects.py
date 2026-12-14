@@ -153,6 +153,9 @@ _PSEUDO_CALLS = frozenset(
 )  # fmt: skip
 """Keywords and compiler extensions written like calls (``__attribute__((constructor))``)."""
 
+_OPERAND_KEYWORDS = _PSEUDO_CALLS | {"if", "for", "while", "switch", "sizeof"}
+"""Keywords that own the parenthesis after them: what follows it is another expression."""
+
 RELEASING_THROUGH_ADDRESS = ("argz_", "envz_")
 """libc families that may ``realloc`` / ``free`` ``*p`` inside libc when handed ``&p``:
 the journal never sees it, so a tracked block handed that way leaves the ledger inexact."""
@@ -196,21 +199,29 @@ def _group_start(text: str, close: int) -> int | None:
 
 
 def _callee_at(text: str, open_paren: int) -> str | None:
-    """The callee of the ``(`` at ``open_paren``: a name, ``""`` for an expression,
-    ``None`` when the parenthesis groups, casts or belongs to a keyword."""
+    """The callee of the ``(`` at ``open_paren``: a name, ``""`` for an expression (a
+    struct member, ``(*fp)``, ``ops[i]``, the result of another call), ``None`` when the
+    parenthesis groups, casts or belongs to a keyword."""
     before = text[:open_paren].rstrip()
     match = re.search(rf"({IDENT})$", before)
     if match is not None:
         name = match.group(1)
         keyword = name in C_CONTROL_KEYWORDS or name in C_SYNTAX_KEYWORDS or name in _PSEUDO_CALLS
-        return None if keyword else name
+        if keyword:
+            return None
+        return "" if before[: match.start()].rstrip().endswith((".", "->")) else name
     if before.endswith("]"):
         return ""
     if before.endswith(")"):
         start = _group_start(before, len(before) - 1)
-        if start is None or _is_cast(before[start + 1 : -1]):
+        if start is None:
             return None
-        return "" if _callee_at(before, start) is None else None
+        if _callee_at(before, start) is not None:
+            return ""  # ``pick()(s)``: the first call returned the callee
+        head = re.search(rf"({IDENT})$", before[:start].rstrip())
+        if head is not None and head.group(1) in _OPERAND_KEYWORDS:
+            return None  # ``if (x) (s)``
+        return None if _is_cast(before[start + 1 : -1]) else ""
     return None
 
 
@@ -289,13 +300,18 @@ def retained_by_library(text: str, user_functions: frozenset[str]) -> tuple[Reta
 
 
 def retaining_functions(
-    bodies: Mapping[str, str], transparent: frozenset[str] = frozenset()
+    bodies: Mapping[str, str],
+    transparent: frozenset[str] = frozenset(),
+    *,
+    through_pointers: bool = False,
 ) -> frozenset[str]:
     """User functions that may hand memory to a library that keeps it, directly or
     through other user functions (named as calls or handed as callbacks).
 
     A call through an expression counts only once some user function retains: it may
-    land there. ``transparent`` names (function-like macros) are no calls.
+    land there. ``through_pointers`` counts every one handing a value on: the pointer may
+    hold the library function itself (``ops.put = putenv``). ``transparent`` names
+    (function-like macros) are no calls.
     """
     users = frozenset(bodies)
     skipped = users | transparent
@@ -303,7 +319,10 @@ def retaining_functions(
     retaining = {
         f
         for f, body in bodies.items()
-        if any(r.callee and r.expression not in users for r in retained_by_library(body, skipped))
+        if any(
+            (r.callee or through_pointers) and r.expression not in users
+            for r in retained_by_library(body, skipped)
+        )
     }
     if retaining:
         retaining |= {f for f, body in bodies.items() if calls_through_expression(body)}
