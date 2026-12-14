@@ -1475,3 +1475,7 @@ analysis, breakpoints, diagnostics and profiling data are still keyed by
   `struct Node *`, which can draw a garbage node (a typedef of it is not); and a struct local
   of a function that returned stays drawn for `orphan_retention_steps` stops with whatever
   later calls write there.
+- Verified (backend sweep): `make ci` (ruff, `mypy --strict`, 1,698 backend tests at 95 %
+  coverage; ESLint, `tsc -b`, 1,024 Vitest tests in 113 files, both Vite builds, no
+  contract drift), `DOCKER_CONTEXT=default make docker-test` and `DOCKER_CONTEXT=default
+  make docker-smoke TRACELAB_PORT=18080`.
