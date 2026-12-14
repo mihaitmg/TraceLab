@@ -1,10 +1,12 @@
+import pytest
+
 from tracelab.analysis.c_lexicon import (
     extract_ordered_identifiers,
     is_side_effect_free,
     is_system_or_runtime_symbol,
     strip_comments_and_literals,
 )
-from tracelab.analysis.c_source import CSourceIndex
+from tracelab.analysis.c_source import CSourceIndex, source_lines
 
 SOURCE = """\
 #include <stdio.h>
@@ -106,3 +108,46 @@ def test_lexicon_helpers() -> None:
     assert is_system_or_runtime_symbol("buf", "struct __pthread_unwind_buf_t")
     assert is_system_or_runtime_symbol("x@entry")
     assert not is_system_or_runtime_symbol("graph", "struct Graph *")
+
+
+CONTINUED = """\
+#define SQUARE(a) \\
+    ((a) * \\
+     (a))
+#define KEEP(p) \\
+    putenv(p)
+static const char *text(void) {
+    return "open { \\
+ close";
+}
+int main(void) {
+    return SQUARE(2);
+}
+"""
+
+
+@pytest.mark.parametrize("ending", ["\r\n", "\r"])
+def test_line_endings_do_not_change_the_index(ending: str) -> None:
+    """A continued literal or directive ends with ``\\`` and the line break, whatever it is."""
+    unix, other = CSourceIndex(CONTINUED), CSourceIndex(CONTINUED.replace("\n", ending))
+    assert set(unix.functions) == {"text", "main"}
+    assert other.functions == unix.functions
+    assert other.function_macros == unix.function_macros
+    assert other.code_text == unix.code_text
+    assert other.raw_lines == unix.raw_lines
+
+
+@pytest.mark.parametrize("char", ["\f", "\v", "\x1c", "\x85", "\u2028"])
+def test_only_line_breaks_number_lines(char: str) -> None:
+    """gcc counts ``\\n``, ``\\r\\n`` and ``\\r``; a form feed is plain white space."""
+    idx = CSourceIndex(f"int g;\n{char}\nint main(void) {{\n    return g;\n}}\n")
+    assert idx.line_count == 5
+    assert idx.clean_line(4) == "return g;"
+    assert idx.functions["main"].header_line == 3
+
+
+def test_source_lines_ends_the_last_line_with_the_final_newline() -> None:
+    assert source_lines("a\nb\n") == ["a", "b"]
+    assert source_lines("a\r\nb\rc") == ["a", "b", "c"]
+    assert source_lines("a\n\n") == ["a", ""]
+    assert source_lines("") == []

@@ -58,24 +58,35 @@ class FunctionSpan:
         return self.header_line <= line <= self.end_line
 
 
+def unix_newlines(text: str) -> str:
+    """``text`` with every line break gcc counts (``\r\n``, a lone ``\r``) as ``\n``.
+
+    Line numbers are unchanged; offsets only compare with other text derived from it.
+    """
+    return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
 def source_lines(text: str) -> list[str]:
-    """The lines of a source text, numbered from 1 by their position plus one (a final
-    newline ends the last line; ``\r\n`` is one break)."""
-    return text.splitlines()
+    """The lines of a source text as gcc numbers them, from 1 by their position plus one.
+
+    A final newline ends the last line. ``str.splitlines`` also breaks on form feeds and
+    Unicode separators, which are plain characters to gcc.
+    """
+    lines = unix_newlines(text).split("\n")
+    return lines if lines[-1] else lines[:-1]
 
 
 class CSourceIndex:
     def __init__(self, text: str) -> None:
+        text = unix_newlines(text)
         self.raw_lines: list[str] = ["", *source_lines(text)]
         self.clean_text: str = strip_comments_and_literals(text)
         self.code_text: str = _PREPROCESSOR_RE.sub(_blank, self.clean_text)
         """:attr:`clean_text` with preprocessor directives blanked (offsets preserved)."""
         self.clean_lines: list[str] = [
             "",
-            *(line.strip() for line in self.clean_text.splitlines()),
+            *(line.strip() for line in self.clean_text.split("\n")),
         ]
-        while len(self.clean_lines) < len(self.raw_lines):
-            self.clean_lines.append("")
         self._newlines = [m.start() for m in re.finditer("\n", self.clean_text)]
 
         self.identifiers: frozenset[str] = frozenset(

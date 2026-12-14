@@ -17,6 +17,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
+from tracelab.analysis.c_source import source_lines
 from tracelab.contracts.audit import HeapSiteCost, HeapSummary
 from tracelab.valgrind.callgrind import parse_callgrind
 from tracelab.valgrind.xml_parser import is_user_file
@@ -86,7 +87,7 @@ def parse_xtree_memory(text: str, source_name: str, *, source: str = "") -> Xtre
     is their own.
     """
     profile = parse_callgrind(text)
-    source_lines = source.splitlines()
+    lines = source_lines(source)
     fields = [SITE_FIELDS.get(event) for event in profile.events]
     sites: dict[int, _Site] = {}
 
@@ -105,7 +106,7 @@ def parse_xtree_memory(text: str, source_name: str, *, source: str = "") -> Xtre
             charge(call.line, call.function, call.costs, {call.callee} if call.callee else set())
     for own in profile.self_costs:
         if is_user_file(own.file, source_name):
-            text_line = source_lines[own.line - 1] if 0 < own.line <= len(source_lines) else ""
+            text_line = lines[own.line - 1] if 0 < own.line <= len(lines) else ""
             charge(own.line, own.function, own.costs, set(_ALLOCATOR_CALL_RE.findall(text_line)))
 
     result = [
