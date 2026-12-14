@@ -158,8 +158,8 @@ class StructArrayReader:
         all_scalars: Mapping[str, int],
     ) -> ArraySnapshot | None:
         ins = self.ins
-        if not is_valid_heap_or_data_address(base_addr):
-            return None
+        if not is_valid_heap_or_data_address(base_addr) or ins.heap.is_released(base_addr):
+            return None  # a freed buffer is allocator memory: its card replays the ledger
         lookup = field or owner
         length = ins.bounds.infer(step.ctx, lookup, sister_scalars, all_scalars, base_addr)
         if not length or not 1 <= length <= ins.settings.max_struct_buffer_elements:

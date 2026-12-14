@@ -395,6 +395,23 @@ def _crawl_then_poison(ins: Inspectors, evaluator: FakeEvaluator) -> None:
     crawl(ins, {"chain": (A, "struct Link")}, step=2)
 
 
+def test_a_freed_buffer_of_structs_is_never_read_again() -> None:
+    """``b->items`` still holds the address after ``free(b->items)``."""
+    buffer = typed_slice_expr("struct Item", T, 2)
+    items = "{{id = 1, score = 2}, {id = 3, score = 4}}"
+    ins, evaluator = make({deref("struct Bag", A): f"{{n = 2, items = {T}}}", buffer: items})
+    ins.heap.record_allocation(T, 32, SITE)
+    assert [a.name for a in crawl(ins, {"b": (A, "struct Bag")}).embedded_arrays] == ["b->items"]
+
+    ins.heap.mark_freed(T, 2, freed_by="b->items")
+    evaluator.broken[buffer] = AssertionError("read a freed block")
+    for step in (2, 3, 4):
+        result = crawl(ins, {"b": (A, "struct Bag")}, step=step)
+        assert result.embedded_arrays == []
+        freed = {node.id for node in result.graph.nodes if node.is_freed}
+        assert freed == {T}, f"step {step}"
+
+
 def test_tracked_block_freed_out_of_sight_makes_the_ledger_inexact() -> None:
     ins, evaluator = make(CLEAN)
     ins.heap.record_allocation(A, 16, SITE)
