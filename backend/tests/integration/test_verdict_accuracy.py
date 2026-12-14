@@ -60,6 +60,22 @@ def test_unnamed_members_are_shown_and_judged_by_what_they_hold(settings: Settin
     assert not any("->" in a.name for a in visiting.arrays)
 
 
+def test_a_pointer_to_array_member_is_no_copy_of_its_struct(settings: Settings) -> None:
+    run = heap_trace("array_pointer_member.c", settings)
+    cards = [[n.type for n in s.graph.nodes] for s in run.snapshots]
+    assert max(shown.count("struct Grid") for shown in cards) == 1
+    # The rows have a card only on the step that frees them.
+    assert [shown for shown in cards if set(shown) - {"struct Grid"}] == [
+        ["heap block", "struct Grid"]
+    ]
+    assert not any("->" in a.name for s in run.snapshots for a in s.arrays)
+    assert _found(run, "out_of_bounds") == {
+        (run.line("grid->mat[1][5] = 7;"), "grid->mat[1][5]", 5, 4)
+    }
+    assert run.leaks == []
+    assert run.verdicts() == {"complete"}
+
+
 def test_pointer_free_unnamed_members_keep_leak_verdicts(settings: Settings) -> None:
     run = heap_trace("anonymous_numbers.c", settings)
     assert [(w.line, w.leak_kind) for w in run.leaks] == [(run.line("lost = NULL;"), "definite")]

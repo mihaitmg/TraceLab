@@ -109,6 +109,25 @@ def test_parse_ptype_fields_names_unnamed_members_and_reads_their_declarators() 
     }
 
 
+def test_parse_ptype_fields_reads_declarators_in_parentheses() -> None:
+    dump = (
+        "type = struct Grid {\n    int (*mat)[4];\n    void (*run)(void *);\n"
+        "    int (*table[2])(int, int);\n    struct Grid *(*rows)[2];\n"
+        "    void (*(*pick)(int))(void *);\n    void (**hooks)(void);\n"
+        "    struct {\n        int x;\n    } (*cells)[3];\n    char tail[];\n}"
+    )
+    assert parse_ptype_fields(dump) == {
+        "mat": "int (*)[4]",
+        "run": "void (*)(void *)",
+        "table": "int (*[2])(int, int)",
+        "rows": "struct Grid *(*)[2]",
+        "pick": "void (*(*)(int))(void *)",
+        "hooks": "void (**)(void)",
+        "cells": "struct { int x; } (*)[3]",
+        "tail": "char[]",
+    }
+
+
 def test_strip_qualifiers_and_tail() -> None:
     assert strip_qualifiers("const char *") == "char *"
     assert strip_qualifiers("struct constraint *") == "struct constraint *"
@@ -211,6 +230,11 @@ def test_struct_target_resolves_typedef(resolver: TypeResolver) -> None:
         ("struct { int a; }[3]", None),
         ("struct { int a; } *", 0),
         ("struct { int a; } *[2]", 1),
+        ("int (*)[4]", 0),  # one pointer, not an array of them
+        ("int (*[2])[4]", 1),
+        ("int (*[2])(int, int)", 1),
+        ("void (*(*)(int))(void *)", 0),
+        ("struct { int x; } (*)[3]", 0),
         ("struct {  }", 2),  # no member could be read
         ("enum { OFF = 0, ON = 1 }", None),
     ],
@@ -262,6 +286,13 @@ def test_unresolvable_types_may_hide_a_pointer(resolver: TypeResolver, decl: str
         ("void (*)(int)", False),
         ("struct Link *[4]", False),  # an array value is no single pointer
         ("struct { int a[2]; } *", False),
+        ("int (*)[4]", False),
+        ("char *(*)[4]", True),
+        ("struct Link (*)[4]", True),
+        ("struct Item (*)[4]", False),
+        ("struct { char *s; } (*)[3]", True),
+        ("int (**)[4]", True),
+        ("void (**)(int)", False),  # code addresses lead to no block
         ("struct { char *s[2]; } *", True),
     ],
 )

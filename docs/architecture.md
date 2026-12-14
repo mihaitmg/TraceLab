@@ -408,7 +408,9 @@ Members of an untagged type keep its body in their declared type
 (`union { int a; float b; }`), so leak checks judge what they really hold. An unnamed
 member is shown as one opaque field, `<anonymous 1>`, `<anonymous 2>` and so on
 (`mi_values.member_keys`); it is never flattened into its parent. Levels GDB folds to
-`{...}` are assumed to hide a pointer.
+`{...}` are assumed to hide a pointer. A pointer member that aims at rows
+(`int (*mat)[4]`), at code or at an untagged struct names no type the crawl could read
+its target by: the address is kept as a word for the leak pass, and no card is drawn.
 
 **Address windows** (`heap/address_space.py`). With `-no-pie` and ASLR disabled, text and
 data start at `0x400000` and the kernel maps the main stack just below the top of the

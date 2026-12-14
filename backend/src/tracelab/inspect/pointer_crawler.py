@@ -304,6 +304,9 @@ class PointerCrawler:
                 wave.state.incomplete(node.addr)  # whatever it holds stays unread
             return
 
+        if not decl or any(mark in decl for mark in "([{"):
+            return  # rows, code, an untagged struct: no type name to read the target by
+
         if shape.kind is TypeKind.STRUCT_PTR_ARRAY or "**" in decl:
             self._table_field(node, name, decl, shape, target, wave=wave)
             return

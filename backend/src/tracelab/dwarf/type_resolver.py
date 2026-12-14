@@ -21,6 +21,7 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 
 from tracelab.analysis.c_lexicon import PRIMITIVE_TYPES, is_system_or_runtime_symbol
+from tracelab.dwarf.array_types import declarator_nesting
 from tracelab.dwarf.ptype_parser import (
     POINTER_TYPE_RE,
     array_base_type,
@@ -42,6 +43,9 @@ PtypeQuery = Callable[[str], str]
 _FUNCTION_POINTER_RE = re.compile(r"^[^()\[{]*(?:\(\s*\*+\s*)*\(\s*\*\s*\)\s*\(")
 """``R (*)(P)``: the innermost declarator is one ``*`` applied to a parameter list. Neither
 ``T (*)[4]`` (data) nor ``R (**)(P)`` (a table of function pointers) is one."""
+
+_SIGNATURE_RE = re.compile(r"\)\s*\(")
+_POINTER_TO_ARRAY_RE = re.compile(r"\(\s*\*\s*\)\s*\[")
 
 MAX_TYPEDEF_DEPTH = 8
 FOLDED_AGGREGATE_NESTING = 2
@@ -221,10 +225,17 @@ class TypeResolver:
 
     # ------------------------------------------------------------------ internals
     def _aims_at_pointers(self, clean: str) -> bool:
-        untagged = untagged_aggregate(clean)
-        if untagged is not None and untagged[1] == "*":
-            return self.pointer_nesting(untagged[0]) is not None
-        if "(" in clean or "[" in clean:
+        body, declarator = untagged_aggregate(clean) or ("", clean)
+        if body and declarator == "*":
+            return self.pointer_nesting(body) is not None
+        if "(" in declarator:
+            if _SIGNATURE_RE.search(declarator):  # code, or a table of code addresses
+                return False
+            base = body or declarator[: declarator.index("(")]
+            return not _POINTER_TO_ARRAY_RE.search(declarator) or (
+                self.pointer_nesting(base) is not None
+            )
+        if "[" in declarator:
             return False
         if clean.endswith("*"):
             target = clean[:-1].strip()
@@ -244,6 +255,9 @@ class TypeResolver:
     def _nesting_of(self, clean: str) -> int | None:
         if not clean:
             return UNKNOWN_NESTING
+        _, declarator = untagged_aggregate(clean) or ("", clean)
+        if (nested := declarator_nesting(declarator)) is not None:
+            return nested
         base = array_base_type(clean)
         if base != clean:
             element = self.pointer_nesting(base)

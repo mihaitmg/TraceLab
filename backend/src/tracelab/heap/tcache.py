@@ -67,7 +67,7 @@ def looks_tcache_poisoned(
 
     for name, raw in raw_fields.items():
         decl = field_types.get(name, "")
-        if "*" not in decl or "{" in decl or is_null_or_invalid_address(raw):
+        if "*" not in decl or "{" in decl or "(" in decl or is_null_or_invalid_address(raw):
             continue
         target = extract_hex_address(raw)
         if target is None:
