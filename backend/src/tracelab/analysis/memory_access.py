@@ -34,6 +34,7 @@ from tracelab.analysis.declarations import (
 )
 from tracelab.analysis.evaluation_guards import (
     Condition,
+    LoopClause,
     assignment_operator,
     conditions_before,
     guarded_pieces,
@@ -84,6 +85,8 @@ class MemoryAccess:
     """Bases of the dereferences the evaluation of :attr:`base` itself performs."""
     conditions: tuple[Condition, ...] = ()
     """What has to hold, beyond the line being reached, for the access to run."""
+    clause: LoopClause | None = None
+    """The clause of a ``for`` header the access sits in, but for its start."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -110,6 +113,7 @@ class _Guards:
     lead: str = ""
     """The part of the expression written on earlier lines."""
     conditions: tuple[Condition, ...] = ()
+    clause: LoopClause | None = None
 
     def at(self, expr: str, pos: int) -> tuple[Condition, ...]:
         lead = f"{self.lead} " if self.lead else ""
@@ -140,7 +144,9 @@ def analyze_line(line: str, before: str = "") -> LineEffects:
         return LineEffects()
     out = _Collector()
     for piece in guarded_pieces(line, before):
-        _statement(piece.text, out, _Guards(piece.lead, piece.conditions), piece.may_declare)
+        _statement(
+            piece.text, out, _Guards(piece.lead, piece.conditions, piece.clause), piece.may_declare
+        )
     return LineEffects(
         accesses=tuple(out.accesses),
         assigned=frozenset(out.assigned),
@@ -250,10 +256,11 @@ def _expression(
                     target=None if writes or write_outer else target,
                     guards=access.guards,
                     conditions=conditions,
+                    clause=guards.clause,
                 )
             )
     for start, index in indices:
-        _expression(index, out, _Guards(conditions=guards.at(expr, start)), target=None)
+        _expression(index, out, _Guards("", guards.at(expr, start), guards.clause), target=None)
 
 
 def _chain_accesses(chain: _Chain) -> list[MemoryAccess]:

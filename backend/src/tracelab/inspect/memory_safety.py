@@ -40,7 +40,7 @@ from tracelab.gdb.mi_values import parse_scalar
 from tracelab.heap.address_space import extract_hex_address
 from tracelab.inspect.classifier import display_name
 from tracelab.inspect.context import Inspectors
-from tracelab.inspect.frame_values import conditions_hold, known_values
+from tracelab.inspect.frame_values import conditions_hold, known_values, reads_current_values
 
 FrameKey = tuple[int, str]
 """``(call-stack depth, function)`` of one activation."""
@@ -123,11 +123,15 @@ class MemorySafetyMonitor:
         self._executed: _ExecutedLine | None = None
         self._taints: dict[FrameKey, dict[str, LocalHazard]] = {}
         self._type_sizes: dict[str, int | None] = {}
+        self._lines: dict[FrameKey, int] = {}
+        """The line each live frame was last judged on."""
 
     # ------------------------------------------------------------------ before the step
     def prepare(self, frame: FrameSnapshot, ctx: StopContext) -> None:
         """Judge the accesses of ``ctx.line`` before it runs."""
         self._executed = None
+        came_from = self._lines.get((ctx.depth, ctx.func))
+        self._lines[ctx.depth, ctx.func] = ctx.line
         effects = analyze_line(
             self.ins.source.clean_line(ctx.line), self.ins.source.statement_before(ctx.line)
         )
@@ -137,7 +141,14 @@ class MemorySafetyMonitor:
         warnings: list[MemoryWarning] = []
         taints: dict[str, LocalHazard] = {}
         if effects.accesses:
-            warnings, taints = self._judge(effects.accesses, leaf, ctx, effects.assigned)
+            judged = [
+                a
+                for a in effects.accesses
+                if reads_current_values(
+                    self.ins.source, a, ctx.line, came_from=came_from, assigned=effects.assigned
+                )
+            ]
+            warnings, taints = self._judge(judged, leaf, ctx, effects.assigned)
         self._executed = _ExecutedLine(
             (ctx.depth, ctx.func), tuple(warnings), taints, effects.assigned
         )
@@ -147,6 +158,7 @@ class MemorySafetyMonitor:
         """Warnings of the line just executed and the hazards of every visible local."""
         stack = frame.call_stack
         self._taints = {k: t for k, t in self._taints.items() if _alive(k, stack)}
+        self._lines = {k: line for k, line in self._lines.items() if _alive(k, stack)}
         executed, self._executed = self._executed, None
         warnings: list[MemoryWarning] = []
         if executed is not None:

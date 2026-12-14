@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field, replace
+from typing import Literal
 
 from tracelab.analysis.c_lexicon import IDENT, STDLIB_FUNCTIONS, is_side_effect_free
 from tracelab.analysis.pointer_usage import is_unary_star
@@ -47,6 +48,11 @@ UNPROVEN = Condition("", holds=True)
 """Nothing on the line tells whether what depends on it runs."""
 
 
+LoopClause = Literal["test", "step"]
+"""A clause of a ``for`` header. The test runs after the start or the step, so it reads what
+they assigned; the step runs after the body only, never when the loop is entered."""
+
+
 @dataclass(frozen=True, slots=True)
 class Piece:
     """One expression or declaration of a line."""
@@ -57,6 +63,7 @@ class Piece:
     conditions: tuple[Condition, ...] = ()
     lead: str = ""
     """The part of the same expression written on earlier lines."""
+    clause: LoopClause | None = None
 
 
 def _may_leave(branch: str) -> bool:
@@ -177,6 +184,9 @@ class _Scanner:
                 self._statement(())
         return tuple(self.pieces)
 
+    def read_statement(self) -> None:
+        self._statement(())
+
     def _more(self) -> bool:
         """Skip to the next statement; ``False`` at the end."""
         while self.pos < len(self.text) and (
@@ -186,7 +196,13 @@ class _Scanner:
         return self.pos < len(self.text)
 
     def _emit(
-        self, start: int, end: int, conditions: tuple[Condition, ...], *, may_declare: bool = True
+        self,
+        start: int,
+        end: int,
+        conditions: tuple[Condition, ...],
+        *,
+        may_declare: bool = True,
+        clause: LoopClause | None = None,
     ) -> None:
         lead = self.text[start : self.cut].strip()
         piece = self.text[max(start, self.cut) : end].strip()
@@ -194,7 +210,7 @@ class _Scanner:
             return
         if self.skipped and UNPROVEN not in conditions:
             conditions = (*conditions, UNPROVEN)
-        self.pieces.append(Piece(piece, may_declare, conditions, lead))
+        self.pieces.append(Piece(piece, may_declare, conditions, lead, clause))
         self.started = True
 
     def _statement(self, conditions: tuple[Condition, ...]) -> None:
@@ -275,8 +291,11 @@ class _Scanner:
             return _one_line(self.text[opened + 1 : end])
         clauses = split_top_level(self.text[opened + 1 : end], ";")
         start = opened + 1
-        for k, clause in enumerate(clauses):
-            self._emit(start, start + len(clause), conditions, may_declare=k == 0)
+        kinds: tuple[LoopClause | None, ...] = (None, "test", "step")
+        for clause, kind in zip(clauses, kinds, strict=False):
+            self._emit(
+                start, start + len(clause), conditions, may_declare=kind is None, clause=kind
+            )
             start += len(clause) + 1
         return _one_line(clauses[1]) if len(clauses) > 1 else ""
 
@@ -308,6 +327,14 @@ class _Scanner:
             ]
         if _may_leave(self.text[body_at : self.pos]):
             self.skipped = True
+
+
+def statement_end(text: str, start: int) -> int:
+    """Where the statement at ``start`` ends, its branches and blocks included."""
+    scanner = _Scanner(text, 0)
+    scanner.pos = start
+    scanner.read_statement()
+    return scanner.pos
 
 
 # --------------------------------------------------------------------- text helpers

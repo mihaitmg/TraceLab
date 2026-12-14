@@ -44,6 +44,16 @@ int main(void) {
     if (k < 4 ||
         scores[k] > 0)
         total = 1;
+    for (gone = fresh; gone; gone = gone->next)
+        walk(gone);
+    for (; gone; gone = gone->next) {
+        walk(gone);
+    }
+    total = 2;
+    for (gone = fresh; gone->id; gone = fresh)
+        walk(gone);
+    for (; gone->id; total++)
+        walk(gone);
     return 0;
 }
 """
@@ -52,6 +62,8 @@ LOOP_LINE, STEP_LINE = 12, 13
 SIDE_EFFECT_LINES = (14, 15, 16)
 GUARDED_WRITE, GUARDED_READ, GUARDED_FREED, NULL_CHECKED = 17, 18, 19, 20
 UNPROVEN_READ, SPLIT_READ = 21, 23
+FOR_LINE, FOR_BODY, BARE_FOR_LINE = 25, 26, 27
+PAST_LOOPS, MOVING_TEST, STILL_TEST = 30, 31, 33
 
 CELL_PTYPE = "type = struct Cell {\n    int id;\n    struct Cell *next;\n}"
 A, B = "0x405030", "0x405060"
@@ -342,6 +354,63 @@ def test_guards_cost_nothing_while_the_access_is_valid() -> None:
     monitor.prepare(before, ctx(GUARDED_WRITE))
     assert monitor.observe(before, ctx(GUARDED_READ)).warnings == []
     assert gdb.sent == []
+
+
+def _warnings_on_for(previous: int | None, line: int, stack: tuple[str, ...] = ("main",)) -> int:
+    """Warnings of the ``for`` at ``line`` when the frame stopped at ``previous`` before it."""
+    ins, _ = make()
+    ins.heap.mark_freed(A, 1, freed_by="gone")
+    monitor = MemorySafetyMonitor(ins)
+    before = frame(var("gone", "struct Cell *", A), stack=stack)
+    if previous is not None:
+        monitor.prepare(before, ctx(previous, stack))
+        monitor.observe(before, ctx(line, stack))
+    monitor.prepare(before, ctx(line, stack))
+    return len(monitor.observe(before, ctx(FOR_BODY, stack)).warnings)
+
+
+def test_the_step_of_a_loop_is_judged_once_the_loop_has_turned() -> None:
+    """``gone = gone->next`` runs after the body only: on entry ``gone`` is still stale."""
+    assert _warnings_on_for(None, FOR_LINE) == 0
+    assert _warnings_on_for(CLEAR_LINE, FOR_LINE) == 0
+    assert _warnings_on_for(FOR_BODY, FOR_LINE) == 1  # the body freed it
+    assert _warnings_on_for(CLEAR_LINE, BARE_FOR_LINE) == 0
+    assert _warnings_on_for(BARE_FOR_LINE + 1, BARE_FOR_LINE) == 1
+    # ``while (1) { for (...) ... }`` enters the inner loop again from below it.
+    assert _warnings_on_for(PAST_LOOPS, FOR_LINE) == 0
+
+
+def test_the_test_of_a_loop_reads_what_its_start_or_step_just_assigned() -> None:
+    assert _warnings_on_for(None, MOVING_TEST) == 0
+    assert _warnings_on_for(MOVING_TEST + 1, MOVING_TEST) == 0
+    assert _warnings_on_for(None, STILL_TEST) == 1
+
+
+def test_a_call_made_by_the_body_is_not_where_the_loop_came_from() -> None:
+    """Stepping back from ``walk`` (line 1, above the loop) the frame was in the body."""
+    ins, _ = make()
+    ins.heap.mark_freed(A, 1, freed_by="gone")
+    monitor = MemorySafetyMonitor(ins)
+    here = frame(var("gone", "struct Cell *", A))
+    callee = frame(stack=("main", "walk"))
+    monitor.prepare(here, ctx(FOR_BODY))
+    monitor.observe(callee, ctx(1, ("main", "walk")))
+    monitor.prepare(callee, ctx(1, ("main", "walk")))
+    monitor.observe(here, ctx(FOR_LINE))
+    monitor.prepare(here, ctx(FOR_LINE))
+    assert len(monitor.observe(here, ctx(FOR_BODY)).warnings) == 1
+
+
+def test_a_new_call_of_the_same_function_enters_its_loop_afresh() -> None:
+    ins, _ = make()
+    ins.heap.mark_freed(A, 1, freed_by="gone")
+    monitor = MemorySafetyMonitor(ins)
+    stack = ("main", "walk")
+    here = frame(var("gone", "struct Cell *", A), stack=stack)
+    monitor.prepare(here, ctx(FOR_BODY, stack))
+    monitor.observe(frame(), ctx(CALL_LINE))  # the frame returned
+    monitor.prepare(here, ctx(FOR_LINE, stack))
+    assert monitor.observe(here, ctx(FOR_BODY, stack)).warnings == []
 
 
 # --------------------------------------------------------------------------- null guard
