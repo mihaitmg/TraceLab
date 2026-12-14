@@ -81,11 +81,14 @@ def prlimit_available() -> bool:
 def inferior_address_space_bytes(settings: Settings) -> int:
     """The address-space limit the traced program actually runs under.
 
-    Without ``prlimit`` the program inherits the debugger's looser limit.
+    Without ``prlimit`` the program inherits the debugger's looser limit. Neither may
+    exceed the server's own hard limit, nor the program's the debugger's.
     """
+    limit = settings.debugger_address_space_bytes
     if prlimit_available():
-        return settings.inferior_address_space_bytes
-    return settings.debugger_address_space_bytes
+        own = settings.inferior_address_space_bytes
+        limit = min(own, limit or own)
+    return _capped(0, resource.RLIMIT_AS, limit)
 
 
 def _uid_task_count() -> int:
