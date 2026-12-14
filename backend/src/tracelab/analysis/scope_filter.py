@@ -42,6 +42,7 @@ _FOR_KEYWORD_RE = re.compile(r"\bfor\s*\(")
 _LEADING_LABEL_RE = re.compile(rf"^(?:(?:case\b[^:]*|default|{IDENT})\s*:(?!:)\s*|else\b\s*)+")
 _AGGREGATE_HEAD_RE = re.compile(r"^(?:typedef\s+)?(?:struct|union|enum)\b[^()=;]*$")
 _NESTED_BRACES_RE = re.compile(r"\{[^{}]*\}")
+_OPERAND_WORD_RE = re.compile(rf"({IDENT})$")
 
 
 @dataclass(slots=True)
@@ -68,13 +69,31 @@ def _matching_close(text: str, open_idx: int, open_ch: str, close_ch: str) -> in
     return len(text) - 1
 
 
+def _opens_compound_literal(head: str) -> bool:
+    """``head`` (the statement text before a ``{``) ends with the ``(type)`` of a compound
+    literal: a parenthesised group after an operator or ``return``. After any other word
+    it is a control header or a macro (``if (x) {``, ``FOREACH(i) {``) opening a block."""
+    if not head.endswith(")"):
+        return False
+    depth = 0
+    for idx in range(len(head) - 1, -1, -1):
+        if head[idx] == ")":
+            depth += 1
+        elif head[idx] == "(":
+            depth -= 1
+            if depth == 0:
+                word = _OPERAND_WORD_RE.search(head[:idx].rstrip())
+                return word is None or word.group(1) in {"return", "sizeof"}
+    return False
+
+
 class _ScopeBuilder:
     """Single sequential pass over one function body tracking ``{``, ``}`` and ``;``."""
 
     def __init__(self, source: CSourceIndex, span: FunctionSpan) -> None:
         self.source = source
         self.span = span
-        self.text = source.clean_text[span.body_start : span.body_end]
+        self.text = source.code_text[span.body_start : span.body_end]
         self.scopes: dict[str, list[VarScope]] = {}
         self.blocks: list[tuple[int, list[VarScope]]] = []
 
@@ -123,8 +142,13 @@ class _ScopeBuilder:
                 stmt_start = idx + 1
             elif ch == "{":
                 head = text[stmt_start:idx].strip()
-                if head.endswith(("=", ",")) or _AGGREGATE_HEAD_RE.match(head):
-                    # Brace initializer or aggregate definition: part of the statement.
+                if (
+                    head.endswith(("=", ","))
+                    or _AGGREGATE_HEAD_RE.match(head)
+                    or _opens_compound_literal(head)
+                ):
+                    # Brace initializer, aggregate definition or compound literal: part of
+                    # the statement.
                     idx = _matching_close(text, idx, "{", "}") + 1
                     continue
                 for_entries = self._for_header_entries(stmt_start, idx, terminator_line=None)
@@ -195,10 +219,7 @@ class _ScopeBuilder:
     # ---------------------------------------------------------------- pass 2
     def _track_first_assignments(self) -> None:
         """Record where ``int x;`` style declarations first receive a value."""
-        for line_no in range(self.span.header_line, self.span.end_line + 1):
-            line = self.source.clean_line(line_no)
-            if not line:
-                continue
+        for line_no, line in enumerate(self.text.split("\n"), start=self.line_at(0)):
             for match in ASSIGNMENT_RE.finditer(line):
                 self._mark_assigned(match.group(1), line_no, strictly_after=True)
             for match in MUTATION_RE.finditer(line):
@@ -216,6 +237,14 @@ class _ScopeBuilder:
 
 def build_var_scopes(source: CSourceIndex, span: FunctionSpan) -> dict[str, list[VarScope]]:
     return _ScopeBuilder(source, span).build()
+
+
+def _same_block(a: VarScope, b: VarScope) -> bool:
+    return (a.block_start_line, a.block_end_line, a.is_for_header) == (
+        b.block_start_line,
+        b.block_end_line,
+        b.is_for_header,
+    )
 
 
 class ScopeFilter:
@@ -297,13 +326,7 @@ class ScopeFilter:
         entries = self.scopes_for(func, line).get(name)
 
         if not entries:
-            dwarf = self._dwarf(func).get(name)
-            if dwarf is None:
-                return False
-            d_line, is_arg = dwarf
-            if is_arg or d_line <= 0:
-                return False
-            return line < d_line or (line == d_line and d_line not in executed)
+            return self._hidden_by_dwarf(func, name, line, executed)
 
         if any(e.is_param for e in entries):
             return False
@@ -316,6 +339,10 @@ class ScopeFilter:
             return True
         active = max(started, key=lambda e: (e.decl_line, e.block_start_line))
         decl_line = active.decl_line
+        if any(_same_block(e, active) and e.decl_line != decl_line for e in in_block):
+            # One block never declares a name twice: these are ``#if`` / ``#else`` branches,
+            # and only DWARF knows which one was compiled.
+            return self._hidden_by_dwarf(func, name, line, executed)
 
         is_fixed_array = "[" in var_type and not var_type.rstrip().endswith("*")
         if is_fixed_array:
@@ -332,3 +359,13 @@ class ScopeFilter:
         if active.first_assign_line is not None and line <= active.first_assign_line:
             return active.first_assign_line not in executed
         return False
+
+    def _hidden_by_dwarf(self, func: str, name: str, line: int, executed: set[int]) -> bool:
+        """The verdict of the DWARF declaration line alone (visible when there is none)."""
+        dwarf = self._dwarf(func).get(name)
+        if dwarf is None:
+            return False
+        d_line, is_arg = dwarf
+        if is_arg or d_line <= 0:
+            return False
+        return line < d_line or (line == d_line and d_line not in executed)

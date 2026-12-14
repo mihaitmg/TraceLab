@@ -170,3 +170,88 @@ def test_dwarf_lookup_failure_is_not_swallowed() -> None:
     scope = ScopeFilter(CSourceIndex(SOURCE), dwarf_lookup=boom)
     with pytest.raises(Aborted):
         scope.is_hidden("main", "ghost", 20, 0)
+
+
+DIRECTIVES = """\
+int main(void) {
+    int a = 1;
+#define LIMIT 4
+    int late;
+#define RESET late = 0;
+    int c = 3;
+    late = LIMIT;
+    return a + late + c;
+}
+"""
+
+
+def test_a_directive_hides_neither_a_declaration_nor_its_first_assignment() -> None:
+    scope = ScopeFilter(CSourceIndex(DIRECTIVES))
+    assert scope.declaration_lines("main", "late") == [4]
+    assert scope.declaration_lines("main", "c") == [6]
+    for line in range(2, 8):
+        scope.mark_executed(0, line - 1)
+        assert not visible(scope, "main", "late", line), line  # stack garbage until line 7 ran
+    scope.mark_executed(0, 7)
+    assert visible(scope, "main", "late", 8)
+
+
+COMPOUND = """\
+int main(int argc, char **argv) {
+    struct Point p = (struct Point){ .x = 1, .y = 2 };
+    struct Point *q = &(struct Point){ .x = 1 };
+    int *v = (int[]){ 1, 2 }, n = 2;
+    p = (struct Point){ .x = 3 };
+    if (argc > 1) {
+        int inner = 1;
+    }
+    FOREACH(i, v) {
+        int each = i;
+    }
+    switch (n) { case 2: { int deep = 1; } }
+    int last = 4;
+    return (struct Point){ .x = last }.x;
+}
+"""
+
+
+def test_compound_literals_are_part_of_their_statement() -> None:
+    scopes = ScopeFilter(CSourceIndex(COMPOUND)).scopes_for("main")
+    spans = {
+        name: (entry.decl_line, entry.block_start_line, entry.block_end_line)
+        for name, entries in scopes.items()
+        for entry in entries
+        if not entry.is_param
+    }
+    assert spans == {
+        "p": (2, 1, 15),
+        "q": (3, 1, 15),
+        "v": (4, 1, 15),
+        "n": (4, 1, 15),
+        "inner": (7, 6, 8),
+        "each": (10, 9, 11),
+        "deep": (12, 12, 12),
+        "last": (13, 1, 15),
+    }
+
+
+BRANCHES = """\
+int main(void) {
+#if 1
+    int n = 1;
+#else
+    int n;
+#endif
+    int used = n;
+    n = 5;
+    return n + used;
+}
+"""
+
+
+def test_dwarf_picks_among_conditional_declarations_of_one_name() -> None:
+    """C forbids two declarations of a name in one block: only one branch was compiled."""
+    scope = ScopeFilter(CSourceIndex(BRANCHES), dwarf_lookup=lambda _: {"n": (3, False)})
+    assert not visible(scope, "main", "n", 3)
+    scope.mark_executed(0, 3)
+    assert visible(scope, "main", "n", 7)  # not hidden until ``n = 5``
