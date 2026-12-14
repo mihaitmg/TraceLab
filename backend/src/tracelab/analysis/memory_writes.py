@@ -12,11 +12,8 @@ import re
 
 from tracelab.analysis.c_lexicon import C_CONTROL_KEYWORDS, IDENT
 from tracelab.analysis.declarations import parse_declaration
-from tracelab.analysis.memory_access import (
-    split_statements,
-    strip_leading_keywords,
-    strip_sizeof,
-)
+from tracelab.analysis.evaluation_guards import guarded_pieces, strip_sizeof
+from tracelab.analysis.memory_access import strip_leading_keywords
 
 _OPERATOR_RE = re.compile(r"\+\+|--|->|==|!=|<<=|>>=|<=|>=|[-+*/%&|^]?=")
 _COMPARISONS = frozenset({"==", "!=", "<=", ">=", "->"})
@@ -31,8 +28,8 @@ def writes_through_pointer(statement: str) -> bool:
     """``statement`` may write memory a pointer addresses (``*p``, ``a[i]``, ``p->f``, a
     cast, any lvalue that is not a plain variable)."""
     return any(
-        _piece_writes(*strip_leading_keywords(piece, may_declare))
-        for piece, may_declare in split_statements(strip_sizeof(statement))
+        _piece_writes(*strip_leading_keywords(piece.text, piece.may_declare))
+        for piece in guarded_pieces(strip_sizeof(statement))
     )
 
 

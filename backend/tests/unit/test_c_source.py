@@ -151,6 +151,14 @@ def test_an_initialised_function_pointer_table_is_no_function() -> None:
     assert not CSourceIndex("int (*table[2])(int) = { up, down };\n").functions
 
 
+def test_the_part_of_a_statement_on_earlier_lines() -> None:
+    index = CSourceIndex("n = 1;\nif (n < 4 && // why\n\n    n > 2 &&\n    m)\n    n = 2;\n")
+    assert index.statement_before(2) == ""
+    assert index.statement_before(5) == "if (n < 4 &&\nn > 2 &&"
+    assert index.statement_before(6) == "if (n < 4 &&\nn > 2 &&\nm)"
+    assert index.statement_before(0) == index.statement_before(99) == ""
+
+
 def test_lexicon_helpers() -> None:
     assert extract_ordered_identifiers("i - 1 + f(j) + k * i") == ["i", "j", "k"]
     assert is_side_effect_free("i - 1")

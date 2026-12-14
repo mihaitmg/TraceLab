@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 
 from tracelab.analysis.c_lexicon import is_side_effect_free
+from tracelab.analysis.evaluation_guards import Condition, is_checkable
 from tracelab.gdb.frames import FrameVar
 from tracelab.inspect.context import Inspectors
 
@@ -30,3 +31,18 @@ def known_values(
     if missing:
         values.update(ins.evaluator.evaluate_many(missing))
     return values
+
+
+def conditions_hold(
+    ins: Inspectors, conditions: Sequence[Condition], assigned: frozenset[str]
+) -> bool:
+    """Every condition is proven at this stop, before the line runs. One that cannot be
+    evaluated safely, or that the line's own assignments may change, is not."""
+    if not all(is_checkable(condition, assigned) for condition in conditions):
+        return False
+    tests = [f"({condition.text}) != 0" for condition in conditions]
+    values = ins.evaluator.evaluate_many(dict.fromkeys(tests)) if tests else {}
+    return all(
+        values.get(test) == ("1" if condition.holds else "0")
+        for test, condition in zip(tests, conditions, strict=True)
+    )

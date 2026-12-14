@@ -160,17 +160,28 @@ class CSourceIndex:
         cached = self._enclosing.get(line)
         if cached is None:
             lines = self._code_lines
-            first = last = line
-            while first > max(1, line - _MAX_CONTINUATION_LINES):
-                if lines[first - 1].endswith((";", "{", "}")):
-                    break
-                first -= 1
+            first, last = self._statement_start(line), line
             limit = min(line + _MAX_CONTINUATION_LINES, len(lines) - 1)
             while last < limit and not lines[last].endswith((";", "{", "}")):
                 last += 1
             cached = "\n".join(text for text in lines[first : last + 1] if text)
             self._enclosing[line] = cached
         return cached
+
+    def statement_before(self, line: int) -> str:
+        """The part of the statement around ``line`` written on earlier lines."""
+        if not 0 < line < len(self._code_lines):
+            return ""
+        earlier = self._code_lines[self._statement_start(line) : line]
+        return "\n".join(text for text in earlier if text)
+
+    def _statement_start(self, line: int) -> int:
+        first = line
+        while first > max(1, line - _MAX_CONTINUATION_LINES):
+            if self._code_lines[first - 1].endswith((";", "{", "}")):
+                break
+            first -= 1
+        return first
 
     def free_exprs(self, line: int) -> tuple[str, ...]:
         return self._free_exprs.get(line, ())

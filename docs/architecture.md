@@ -118,7 +118,7 @@ replies bypass it ([§3.4](#34-gdbmi-transport)). Tooling: `uv`, `ruff`,
 | `sandbox/` | Workspaces, compilation, rlimits, process-group teardown, the allocator journal shim (C source and build) | `workspace.py`, `compiler.py`, `output.py`, `limits.py`, `alloc_shim.py`, `shim/alloc_journal.c` |
 | `gdb/` | MI transport, value parsing, session budgets, stepping, frames, the in-GDB extension and its typed client | `mi_transport.py`, `mi_values.py`, `session.py`, `stepper.py`, `frames.py`, `evaluator.py`, `inferior_tty.py`, `line_table.py`, `extension.py`, `ext/tracelab_gdb.py` |
 | `dwarf/` | Type and symbol queries through GDB | `type_resolver.py`, `alignment.py`, `ptype_parser.py`, `array_types.py`, `symbols.py` |
-| `analysis/` | Pure syntactic analysis of the C source (no GDB) | `c_source.py`, `declarations.py`, `scope_filter.py`, `index_cursors.py`, `matrix_access.py`, `buffer_bounds.py`, `value_origins.py`, `index_forest.py`, `memory_access.py`, `memory_writes.py`, `pointer_usage.py`, `heap_effects.py`, `retention_lines.py` |
+| `analysis/` | Pure syntactic analysis of the C source (no GDB) | `c_source.py`, `declarations.py`, `scope_filter.py`, `index_cursors.py`, `matrix_access.py`, `buffer_bounds.py`, `evaluation_guards.py`, `value_origins.py`, `index_forest.py`, `memory_access.py`, `memory_writes.py`, `pointer_usage.py`, `heap_effects.py`, `retention_lines.py` |
 | `heap/` | Null guards, address windows, heap ledger and counters, the allocator journal ABI and reader, tcache detection, pure reachability | `address_space.py`, `lifecycle.py`, `accounting.py`, `journal.py`, `tcache.py`, `reachability.py` |
 | `inspect/` | Snapshot passes over one stop | `classifier.py`, `arrays.py`, `pointer_crawler.py` (`crawl_state.py`, `crawl_reads.py`), `logical_graph.py`, `graph_semantics.py`, `memory_safety.py`, `allocation_journal.py`, `exactness_gate.py`, `frame_values.py`, `inferior_layout.py`, `leak_evidence.py`, `leak_detector.py`, `leak_exit.py`, `snapshot_builder.py` |
 | `valgrind/` | Memcheck and Callgrind runners, shared process handling, parsers and reductions | `process.py`, `runner.py`, `xml_parser.py`, `text_summary.py`, `callgrind.py`, `xtree_memory.py`, `report.py`, `profile.py`, `profile_runner.py` |
@@ -664,6 +664,14 @@ sequenceDiagram
   when the element is a scalar; a struct's first members may still fit, and an array
   declared with length 0 (the GNU trailing array) proves nothing. A subscript whose index the line itself
   assigns (`for (int i = 0; …) a[i]`) is not judged; `a[i++]` still is.
+- **Guarded accesses** (`analysis/evaluation_guards.py`): a stop proves that its line
+  starts to run, not that all of it does. An access after `&&`, `||` or `?`, or in the body
+  of an `if`, `else`, `while` or `for` on the same line, carries the conditions it depends
+  on, read from the whole statement when that spans several lines. Only when such an
+  access would be reported are they evaluated, and it is reported only if they prove that
+  it runs (`i <= 4 && a[i]` with `i == 4` is, `i < 4 && a[i]` is not). A condition with a
+  side effect, a read through a pointer, or a name the line assigns proves nothing, and
+  neither does a line where a branch may have left early (`if (!p) return; p->v = 1;`).
 - Accesses are judged before the line's own `free()` calls are replayed, so the line's
   first accesses see the pre-free state.
 - Verdicts surface on the *next* snapshot as `MemoryWarning`s (`line` is the access

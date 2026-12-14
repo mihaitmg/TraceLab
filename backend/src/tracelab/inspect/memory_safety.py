@@ -40,7 +40,7 @@ from tracelab.gdb.mi_values import parse_scalar
 from tracelab.heap.address_space import extract_hex_address
 from tracelab.inspect.classifier import display_name
 from tracelab.inspect.context import Inspectors
-from tracelab.inspect.frame_values import known_values
+from tracelab.inspect.frame_values import conditions_hold, known_values
 
 FrameKey = tuple[int, str]
 """``(call-stack depth, function)`` of one activation."""
@@ -128,7 +128,9 @@ class MemorySafetyMonitor:
     def prepare(self, frame: FrameSnapshot, ctx: StopContext) -> None:
         """Judge the accesses of ``ctx.line`` before it runs."""
         self._executed = None
-        effects = analyze_line(self.ins.source.clean_line(ctx.line))
+        effects = analyze_line(
+            self.ins.source.clean_line(ctx.line), self.ins.source.statement_before(ctx.line)
+        )
         if not (effects.accesses or effects.assigned):
             return
         leaf = {display_name(v.name): v for v in frame.variables if v.frame_level == 0}
@@ -215,6 +217,8 @@ class MemorySafetyMonitor:
             block = self.ins.heap.get(check.address) if check.address else None
             if block is not None and block.is_released:
                 access = check.access
+                if not conditions_hold(self.ins, access.conditions, assigned):
+                    continue
                 warnings.append(
                     MemoryWarning(
                         kind="use_after_free",
@@ -248,6 +252,8 @@ class MemorySafetyMonitor:
             if 0 <= index < bound:
                 continue
             access = check.access
+            if not conditions_hold(self.ins, access.conditions, assigned):
+                continue
             warnings.append(
                 MemoryWarning(
                     kind="out_of_bounds",

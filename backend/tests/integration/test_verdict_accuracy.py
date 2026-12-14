@@ -142,3 +142,17 @@ def test_a_block_kept_by_a_function_called_through_a_pointer_never_leaks(
     run = heap_trace("indirect_retention.c", settings, mode=mode)
     assert run.leaks == []
     assert ("inconclusive" in run.verdicts()) == (mode == "over")  # ``into`` sees every call
+
+
+def test_guarded_accesses_are_reported_only_when_they_run(settings: Settings) -> None:
+    run = heap_trace("guarded_accesses.c", settings)
+    assert _found(run, "out_of_bounds") == {
+        (run.line("if (i <= 4 && a[i] > 100000)"), "a[i]", 4, 4),
+        (run.line("int late = (i <= 4) ? a[i]"), "a[i]", 4, 4),
+        (run.line("if (i < 4 ||") + 1, "a[i]", 4, 4),
+    }
+    assert [(w.line, w.expression) for w in run.warnings("use_after_free")] == [
+        (run.line("if (cell != NULL && cell->val"), "cell->val")
+    ]
+    tainted = {name for s in run.snapshots for name in s.stack_frames.hazards}
+    assert tainted == {"late", "cell"}  # ``x`` never received a value from past the array

@@ -21,7 +21,7 @@ tainted value).
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from typing import Literal
 
@@ -32,6 +32,15 @@ from tracelab.analysis.declarations import (
     parse_declaration,
     split_c_declarators,
 )
+from tracelab.analysis.evaluation_guards import (
+    Condition,
+    assignment_operator,
+    conditions_before,
+    guarded_pieces,
+    matching,
+    sizeof_end,
+    skip_ws,
+)
 from tracelab.analysis.pointer_usage import is_unary_star
 
 AccessKind = Literal["member", "deref", "subscript"]
@@ -40,16 +49,12 @@ StepOp = Literal["->", ".", "[]"]
 
 _IDENT_RE = re.compile(IDENT)
 _PLAIN_IDENT_RE = re.compile(rf"^{IDENT}$")
-_SIZEOF_RE = re.compile(r"\bsizeof\b")
-_UNARY_OPERAND_RE = re.compile(rf"[\s*&]*{IDENT}(?:\s*(?:->|\.)\s*{IDENT}|\s*\[[^\[\]]*\])*")
-_CONTROL_HEAD_RE = re.compile(r"\b(if|while|for|switch)\s*\(")
 _LEADING_KEYWORD_RE = re.compile(
     r"^(?:else\b|do\b|return\b|goto\s+\w+|case\b[^:]*:|default\s*:)\s*"
 )
 _TRAILING_DIMS_RE = re.compile(r"(\s*\[[^\]]*\])+$")
 _LAST_IDENT_RE = re.compile(rf"({IDENT})\s*$")
 _NON_ROOT_WORDS = C_SYNTAX_KEYWORDS | {"return", "case", "goto", "default", "else", "do"}
-_COMPOUND_PREFIXES = frozenset("+-*/%&|^")
 
 
 @dataclass(frozen=True, slots=True)
@@ -77,6 +82,8 @@ class MemoryAccess:
     """Plain local receiving the value of a read."""
     guards: tuple[str, ...] = ()
     """Bases of the dereferences the evaluation of :attr:`base` itself performs."""
+    conditions: tuple[Condition, ...] = ()
+    """What has to hold, beyond the line being reached, for the access to run."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -88,11 +95,25 @@ class LineEffects:
 
 @dataclass(slots=True)
 class _Chain:
+    start: int
     root: str
     steps: list[PathStep]
     star: bool
     address_of: bool
     mutated: bool
+
+
+@dataclass(frozen=True, slots=True)
+class _Guards:
+    """What an expression depends on, before its own operators are looked at."""
+
+    lead: str = ""
+    """The part of the expression written on earlier lines."""
+    conditions: tuple[Condition, ...] = ()
+
+    def at(self, expr: str, pos: int) -> tuple[Condition, ...]:
+        lead = f"{self.lead} " if self.lead else ""
+        return (*self.conditions, *conditions_before(lead + expr, len(lead) + pos))
 
 
 @dataclass(slots=True)
@@ -101,83 +122,32 @@ class _Collector:
     assigned: set[str] = field(default_factory=set)
 
     def add(self, access: MemoryAccess) -> None:
-        if access not in self.accesses:
+        """Keep ``access`` unless the line has it already under no further condition."""
+        if not any(
+            replace(access, conditions=known.conditions) == known
+            and set(known.conditions) <= set(access.conditions)
+            for known in self.accesses
+        ):
             self.accesses.append(access)
 
 
 # --------------------------------------------------------------------- public
 @lru_cache(maxsize=4096)
-def analyze_line(line: str) -> LineEffects:
-    """Accesses and assigned plain variables of one cleaned source line."""
+def analyze_line(line: str, before: str = "") -> LineEffects:
+    """Accesses and assigned plain variables of one cleaned source line; ``before`` is the
+    part of its statement on earlier lines, which may guard what the line holds."""
     if not line.strip():
         return LineEffects()
     out = _Collector()
-    for stmt, may_declare in split_statements(strip_sizeof(line)):
-        _statement(stmt, out, may_declare=may_declare)
+    for piece in guarded_pieces(line, before):
+        _statement(piece.text, out, _Guards(piece.lead, piece.conditions), piece.may_declare)
     return LineEffects(
         accesses=tuple(out.accesses),
         assigned=frozenset(out.assigned),
     )
 
 
-def strip_sizeof(text: str) -> str:
-    """Replace every ``sizeof`` operand with ``0``: it is never evaluated."""
-    if "sizeof" not in text:
-        return text
-    parts: list[str] = []
-    pos = 0
-    while (match := _SIZEOF_RE.search(text, pos)) is not None:
-        parts.append(text[pos : match.start()])
-        end = _skip_ws(text, match.end())
-        if end < len(text) and text[end] == "(":
-            end = _matching(text, end) + 1
-        else:
-            operand = _UNARY_OPERAND_RE.match(text, end)
-            end = operand.end() if operand else end
-        parts.append(" 0 ")
-        pos = end
-    parts.append(text[pos:])
-    return "".join(parts)
-
-
 # --------------------------------------------------------------------- statements
-def split_statements(line: str) -> list[tuple[str, bool]]:
-    """Split on top-level ``;`` and braces; control headers become their own statements.
-
-    The flag tells whether a declaration may stand there: never in a control header, but
-    for the first clause of a ``for``.
-    """
-    text = line.replace("{", ";").replace("}", ";")
-    pieces: list[tuple[str, bool]] = []
-    depth = 0
-    start = idx = 0
-    while idx < len(text):
-        head = _CONTROL_HEAD_RE.match(text, idx) if depth == 0 else None
-        if head is not None and (idx == 0 or not (text[idx - 1].isalnum() or text[idx - 1] == "_")):
-            pieces.append((text[start:idx], True))
-            open_idx = head.end() - 1
-            close = _matching(text, open_idx)
-            header = text[open_idx + 1 : close]
-            if head.group(1) == "for":
-                clauses = _split_top_level(header, ";")
-                pieces.extend((clause, k == 0) for k, clause in enumerate(clauses))
-            else:
-                pieces.append((header, False))
-            idx = start = close + 1
-            continue
-        ch = text[idx]
-        if ch in "([":
-            depth += 1
-        elif ch in ")]":
-            depth = max(0, depth - 1)
-        elif ch == ";" and depth == 0:
-            pieces.append((text[start:idx], True))
-            start = idx + 1
-        idx += 1
-    pieces.append((text[start:], True))
-    return [(p.strip(), declares) for p, declares in pieces if p.strip()]
-
-
 def strip_leading_keywords(stmt: str, may_declare: bool) -> tuple[str, bool]:
     """``stmt`` without its ``return`` / ``else`` / ``case x:`` heads, and whether a
     declaration may still follow them."""
@@ -189,7 +159,7 @@ def strip_leading_keywords(stmt: str, may_declare: bool) -> tuple[str, bool]:
     return text, may_declare
 
 
-def _statement(stmt: str, out: _Collector, *, may_declare: bool = True) -> None:
+def _statement(stmt: str, out: _Collector, guards: _Guards, may_declare: bool) -> None:
     """``n * p[i];`` reads as a declaration of ``p`` only where one ``may_declare``."""
     text, may_declare = strip_leading_keywords(stmt, may_declare)
     if not text:
@@ -203,12 +173,12 @@ def _statement(stmt: str, out: _Collector, *, may_declare: bool = True) -> None:
             if name is None:
                 continue
             out.assigned.add(name)
-            _expression(item[eq[1] :], out, target=name)
+            _expression(item[eq[1] :], out, guards, target=name)
         return
 
     eq = _assignment_at(text)
     if eq is None:
-        _expression(text, out, target=None)
+        _expression(text, out, guards, target=None)
         return
     lhs, rhs = text[: eq[0]].strip(), text[eq[1] :]
     target: str | None = None
@@ -216,10 +186,10 @@ def _statement(stmt: str, out: _Collector, *, may_declare: bool = True) -> None:
         target = lhs
         out.assigned.add(lhs)
     else:
-        _expression(lhs, out, target=None, write_outer=True)
+        _expression(lhs, out, guards, target=None, write_outer=True)
     if _assignment_at(rhs) is not None:
-        _statement(rhs, out, may_declare=False)  # chained ``a = b = c``
-    _expression(rhs, out, target=target)
+        _statement(rhs, out, guards, may_declare=False)  # chained ``a = b = c``
+    _expression(rhs, out, guards, target=target)
 
 
 def _declared_name(declarator: str) -> str | None:
@@ -242,35 +212,27 @@ def _assignment_at(text: str) -> tuple[int, int] | None:
         elif ch in ")]}":
             depth = max(0, depth - 1)
         elif ch == "=" and depth == 0:
-            nxt = text[idx + 1] if idx + 1 < len(text) else ""
-            prev = text[idx - 1] if idx else ""
-            if nxt == "=":
-                idx += 2
-                continue
-            if prev in "=!":
-                idx += 1
-                continue
-            if prev in "<>":
-                # ``<<=`` / ``>>=`` assign; ``<=`` / ``>=`` compare.
-                if idx >= 2 and text[idx - 2] == prev:
-                    return idx - 2, idx + 1
-                idx += 1
-                continue
-            if prev in _COMPOUND_PREFIXES:
-                return idx - 1, idx + 1
-            return idx, idx + 1
+            operator = assignment_operator(text, idx)
+            if operator is not None:
+                return operator
         idx += 1
     return None
 
 
 # --------------------------------------------------------------------- expressions
 def _expression(
-    expr: str, out: _Collector, *, target: str | None, write_outer: bool = False
+    expr: str,
+    out: _Collector,
+    guards: _Guards,
+    *,
+    target: str | None,
+    write_outer: bool = False,
 ) -> None:
     chains, indices = _chains(expr)
     for pos, chain in enumerate(chains):
         is_lvalue = write_outer and pos == len(chains) - 1
         accesses = _chain_accesses(chain)
+        conditions = guards.at(expr, chain.start)
         if not chain.steps and not chain.star and (chain.mutated or chain.address_of):
             out.assigned.add(chain.root)
         for k, access in enumerate(accesses):
@@ -287,10 +249,11 @@ def _expression(
                     index=access.index,
                     target=None if writes or write_outer else target,
                     guards=access.guards,
+                    conditions=conditions,
                 )
             )
-    for index in indices:
-        _expression(index, out, target=None)
+    for start, index in indices:
+        _expression(index, out, _Guards(conditions=guards.at(expr, start)), target=None)
 
 
 def _chain_accesses(chain: _Chain) -> list[MemoryAccess]:
@@ -332,10 +295,11 @@ def _chain_accesses(chain: _Chain) -> list[MemoryAccess]:
     return accesses
 
 
-def _chains(expr: str) -> tuple[list[_Chain], list[str]]:
-    """Postfix access chains of ``expr`` and the subscript expressions inside them."""
+def _chains(expr: str) -> tuple[list[_Chain], list[tuple[int, str]]]:
+    """Postfix access chains of ``expr`` and the subscript expressions inside them, each
+    with where its chain starts."""
     chains: list[_Chain] = []
-    indices: list[str] = []
+    indices: list[tuple[int, str]] = []
     n = len(expr)
     idx = 0
     while idx < n:
@@ -353,7 +317,10 @@ def _chains(expr: str) -> tuple[list[_Chain], list[str]]:
             continue
         end = ident.end()
         root = ident.group(0)
-        after = _skip_ws(expr, end)
+        if root == "sizeof":  # its operand is never evaluated
+            idx = sizeof_end(expr, end)
+            continue
+        after = skip_ws(expr, end)
         before = expr[:idx].rstrip()
         if (
             root in _NON_ROOT_WORDS
@@ -365,20 +332,20 @@ def _chains(expr: str) -> tuple[list[_Chain], list[str]]:
         steps: list[PathStep] = []
         pos = end
         while True:
-            k = _skip_ws(expr, pos)
+            k = skip_ws(expr, pos)
             arrow = expr.startswith("->", k)
             if arrow or (k < n and expr[k] == "." and not expr[k + 1 : k + 2].isdigit()):
                 width = 2 if arrow else 1
-                member = _IDENT_RE.match(expr, _skip_ws(expr, k + width))
+                member = _IDENT_RE.match(expr, skip_ws(expr, k + width))
                 if member is None:
                     break
                 steps.append(PathStep("->" if width == 2 else ".", member.group(0)))
                 pos = member.end()
             elif k < n and expr[k] == "[":
-                close = _matching(expr, k)
+                close = matching(expr, k)
                 index = expr[k + 1 : close].strip()
                 steps.append(PathStep("[]", index))
-                indices.append(index)
+                indices.append((idx, index))
                 pos = close + 1
             else:
                 break
@@ -389,43 +356,6 @@ def _chains(expr: str) -> tuple[list[_Chain], list[str]]:
         star = unary and before.endswith("*") and not before.endswith("**")
         address_of = unary and before.endswith("&") and not before.endswith("&&")
         mutated = before.endswith(("++", "--")) or tail.startswith(("++", "--"))
-        chains.append(_Chain(root, steps, star, address_of, mutated))
+        chains.append(_Chain(idx, root, steps, star, address_of, mutated))
         idx = pos
     return chains, indices
-
-
-# --------------------------------------------------------------------- helpers
-def _skip_ws(text: str, pos: int) -> int:
-    while pos < len(text) and text[pos].isspace():
-        pos += 1
-    return pos
-
-
-def _matching(text: str, open_idx: int) -> int:
-    """Index of the bracket closing ``text[open_idx]`` (or the last index when unbalanced)."""
-    depth = 0
-    for idx in range(open_idx, len(text)):
-        ch = text[idx]
-        if ch in "([{":
-            depth += 1
-        elif ch in ")]}":
-            depth -= 1
-            if depth == 0:
-                return idx
-    return len(text) - 1
-
-
-def _split_top_level(text: str, sep: str) -> list[str]:
-    parts: list[str] = []
-    depth = 0
-    start = 0
-    for idx, ch in enumerate(text):
-        if ch in "([{":
-            depth += 1
-        elif ch in ")]}":
-            depth = max(0, depth - 1)
-        elif ch == sep and depth == 0:
-            parts.append(text[start:idx])
-            start = idx + 1
-    parts.append(text[start:])
-    return parts
