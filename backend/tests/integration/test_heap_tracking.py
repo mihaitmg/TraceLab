@@ -322,6 +322,13 @@ def test_a_callback_returning_a_struct_hides_no_pointer(settings: Settings) -> N
     assert stats.leak_check == "complete"
 
 
+def test_a_callback_returning_a_struct_shows_the_function_it_holds(settings: Settings) -> None:
+    run = heap_trace("struct_typedef_shapes.c", settings)
+    shown = next(s for s in run.snapshots if s.line == run.line("total += spelled == make"))
+    values = shown.stack_frames.locals
+    assert values["spelled"] == values["make"]
+
+
 # --------------------------------------------------------------------------- tcache metadata
 def test_live_structs_are_never_taken_for_tcache_metadata(settings: Settings) -> None:
     run = heap_trace("live_cursors.c", settings)

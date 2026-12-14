@@ -32,6 +32,7 @@ static struct Node by_value(int key) {
 
 static int callbacks(void) {
     NodeMaker make = make_node;
+    struct Node *(*spelled)(int) = make_node;
     NodeByValue value = by_value;
     struct Node *made = make(3);
     struct Node **link = &made;
@@ -41,6 +42,7 @@ static int callbacks(void) {
     kit->far = &link;
     kit->slots[1] = made;
     int total = made->key + value(4).key;
+    total += spelled == make ? 0 : 1;
     free(made);
     free(kit);
     return total;

@@ -1485,3 +1485,5 @@ analysis, breakpoints, diagnostics and profiling data are still keyed by
   *Bounds:* declarators in parentheses (`int (*ft[2])(int) = {up, up};`,
   `int (*pa[3])[4] = …`) are declarations: their dimensions had been judged as subscripts
   and reported out of bounds.
+  *Locals:* a callback spelled `struct Node *(*make)(int)` shows the function it holds; it
+  was read as a struct value and showed its own stack address.
