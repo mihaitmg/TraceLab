@@ -37,12 +37,19 @@ void *__real_reallocarray(void *ptr, size_t nmemb, size_t size);
 void __real_free(void *ptr);
 void *__real_aligned_alloc(size_t alignment, size_t size);
 int __real_posix_memalign(void **memptr, size_t alignment, size_t size);
-char *__real_strdup(const char *s);
-char *__real_strndup(const char *s, size_t n);
-ssize_t __real_getline(char **lineptr, size_t *n, FILE *stream);
-ssize_t __real_getdelim(char **lineptr, size_t *n, int delim, FILE *stream);
-int __real_vasprintf(char **strp, const char *fmt, va_list ap);
-char *__real_realpath(const char *path, char *resolved);
+
+/*
+ * Weak: a program that defines one of these itself is linked without that --wrap
+ * (tracelab/sandbox/alloc_shim.py), so nothing defines __real_<sym>. Its wrapper then has no
+ * caller, and the unresolved reference must not fail the link.
+ */
+#define REAL_IF_WRAPPED __attribute__((weak))
+REAL_IF_WRAPPED char *__real_strdup(const char *s);
+REAL_IF_WRAPPED char *__real_strndup(const char *s, size_t n);
+REAL_IF_WRAPPED ssize_t __real_getline(char **lineptr, size_t *n, FILE *stream);
+REAL_IF_WRAPPED ssize_t __real_getdelim(char **lineptr, size_t *n, int delim, FILE *stream);
+REAL_IF_WRAPPED int __real_vasprintf(char **strp, const char *fmt, va_list ap);
+REAL_IF_WRAPPED char *__real_realpath(const char *path, char *resolved);
 
 /*
  * The mapping's address is kept bit-inverted. The leak detector scans the program's

@@ -1465,3 +1465,7 @@ analysis, breakpoints, diagnostics and profiling data are still keyed by
   release out of the journal's sight is missed when the encoded link happens to be aligned,
   and an integer first member equal to the block's page number (1029 in page `0x405`) still
   reads as metadata.
+  *Allocator shim:* a program that defines its own `strdup`, `strndup`, `getline`,
+  `getdelim`, `vasprintf` or `realpath` links again (it had failed with an undefined
+  `__real_*`), with exact tracking through the wrapped `malloc`. Beside a user `vasprintf`,
+  the blocks libc's `asprintf` returns are untracked.

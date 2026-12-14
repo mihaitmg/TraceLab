@@ -86,33 +86,39 @@ def shim_link_flags(unwrapped: Collection[str] = ()) -> list[str]:
     ]
 
 
-def _defines(defined: frozenset[str], symbol: str) -> bool:
-    return bool({symbol, f"__wrap_{symbol}", f"__real_{symbol}"} & defined)
-
-
 def defines_wrapped_symbol(source: CSourceIndex) -> str | None:
-    """The first allocator symbol the user's program defines itself, if any.
+    """The first wrapped symbol that makes the program impossible to instrument, if any.
 
-    Such a program replaces the allocator; wrapping would redirect its own definition,
-    so it is compiled uninstrumented.
+    A program defining an allocator symbol replaces the allocator; wrapping would redirect
+    its own definition. One defining ``__wrap_<sym>`` itself would clash with the shim's.
+    Either is compiled uninstrumented.
     """
     defined = source.defined_functions
     for symbol in WRAPPED_SYMBOLS:
-        if symbol in ALLOCATOR_SYMBOLS and _defines(defined, symbol):
+        if f"__wrap_{symbol}" in defined:
+            return symbol
+        if symbol in ALLOCATOR_SYMBOLS and {symbol, f"__real_{symbol}"} & defined:
             return symbol
     return None
 
 
 def user_defined_wrappers(source: CSourceIndex) -> frozenset[str]:
-    """Ownership-transfer symbols (``strdup``, ``getline``, …) the program defines itself.
+    """Ownership-transfer symbols (``strdup``, ``getline``, …) to link without ``--wrap``:
+    those the program defines itself, and ``asprintf`` beside a user ``vasprintf``.
 
-    Only their ``--wrap`` is dropped: the user's own version allocates through the
-    wrapped ``malloc``, so tracking stays exact.
+    The user's own version allocates through the wrapped ``malloc``, so tracking stays
+    exact. The shim's ``asprintf`` formats through ``vasprintf``, which nothing provides
+    once that wrap is gone; libc's then runs unwrapped and its blocks are untracked.
     """
     defined = source.defined_functions
-    return frozenset(
-        s for s in WRAPPED_SYMBOLS if s not in ALLOCATOR_SYMBOLS and _defines(defined, s)
-    )
+    unwrapped = {
+        symbol
+        for symbol in WRAPPED_SYMBOLS
+        if symbol not in ALLOCATOR_SYMBOLS and {symbol, f"__real_{symbol}"} & defined
+    }
+    if "vasprintf" in unwrapped:
+        unwrapped.add("asprintf")
+    return frozenset(unwrapped)
 
 
 def build_shim_object(dest: Path) -> None:
