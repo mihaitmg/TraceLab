@@ -45,6 +45,26 @@ def test_a_block_kept_by_a_library_callback_never_leaks(settings: Settings, stdi
     assert "inconclusive" in run.verdicts()
 
 
+def test_unnamed_members_are_shown_and_judged_by_what_they_hold(settings: Settings) -> None:
+    run = heap_trace("anonymous_members.c", settings)
+    assert run.leaks == []  # ``held.text`` in main owns the block while ``visit`` runs
+    visiting = next(s for s in run.snapshots if s.line == run.line("return held + shape->kind;"))
+    assert run.heap(visiting).leak_check == "inconclusive"
+    shape = next(n for n in visiting.graph.nodes if "Shape" in n.type)
+    assert shape.fields == {
+        "kind": 1,
+        "<anonymous 1>": "{radius = 2, side = 2}",
+        "corner": "{{x = 3, y = 0}, {x = 0, y = 4}}",
+        "<anonymous 2>": "{red = 5, blue = 6}",
+    }
+    assert not any("->" in a.name for a in visiting.arrays)
+
+
+def test_pointer_free_unnamed_members_keep_leak_verdicts(settings: Settings) -> None:
+    run = heap_trace("anonymous_numbers.c", settings)
+    assert [(w.line, w.leak_kind) for w in run.leaks] == [(run.line("lost = NULL;"), "definite")]
+
+
 def test_blocks_stored_through_unnamed_lvalues_never_leak(settings: Settings) -> None:
     run = heap_trace("hidden_heap_writes.c", settings)
     assert run.leaks == []

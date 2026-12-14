@@ -62,6 +62,21 @@ def test_crawl_blocks_pair_texts_with_their_layout() -> None:
     )
 
 
+def test_unnamed_members_keep_one_text_each() -> None:
+    client = _client(
+        {
+            "layouts": {"struct Cell": ["", "n", ""]},
+            "blocks": [[0x2000, "struct Cell", ["{a = 1}", "7", "{b = 2}"]]],
+        }
+    )
+    reply = client.crawl([CrawlRoot(0x2000, "struct Cell")], skip=(), max_nodes=8, low_guard=0)
+    assert reply.blocks[0].fields == {
+        "<anonymous 1>": "{a = 1}",
+        "n": "7",
+        "<anonymous 2>": "{b = 2}",
+    }
+
+
 @pytest.mark.parametrize(
     "blocks",
     [

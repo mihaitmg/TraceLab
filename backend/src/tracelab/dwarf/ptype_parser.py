@@ -17,6 +17,8 @@ from __future__ import annotations
 import re
 from functools import lru_cache
 
+from tracelab.gdb.mi_values import member_keys
+
 FIXED_ARRAY_RE = re.compile(r"^([a-zA-Z_][a-zA-Z0-9_\s\*]*?)\s*\[(\d+)\]$")
 FIXED_2D_ARRAY_RE = re.compile(r"^([a-zA-Z_][a-zA-Z0-9_\s\*]*?)\s*\[(\d+)\]\s*\[(\d+)\]$")
 POINTER_TYPE_RE = re.compile(r"^([a-zA-Z_][a-zA-Z0-9_\s\*]*?)\s*\*$")
@@ -24,6 +26,7 @@ STRUCT_HEADER_RE = re.compile(r"type\s*=\s*(struct\s+[a-zA-Z_][a-zA-Z0-9_]*)")
 _ARRAY_DIMS_RE = re.compile(r"(?:\s*\[\d*\])+$")
 _BLOCK_COMMENT_RE = re.compile(r"/\*.*?\*/")
 _FIELD_LINE_RE = re.compile(r"^(.+?[\s\*]+)([a-zA-Z_][a-zA-Z0-9_]*)((?:\[\d+\])*)$")
+_BIT_WIDTH_RE = re.compile(r"\s*:\s*\d+$")
 _QUALIFIER_RE = re.compile(r"\b(?:const|volatile|restrict)\b")
 _SPACES_RE = re.compile(r"\s+")
 
@@ -38,36 +41,59 @@ def strip_qualifiers(type_name: str) -> str:
     return _SPACES_RE.sub(" ", text).replace("* *", "**").strip()
 
 
+def untagged_aggregate(decl: str) -> tuple[str, str] | None:
+    """``(body, declarator)`` of a type spelled by its members, which no ``ptype`` query can
+    look up: ``struct { int x; } *`` -> ``("struct { int x; }", "*")``."""
+    end = decl.rfind("}")
+    if end == -1 or "{" not in decl:
+        return None
+    return decl[: end + 1].strip(), decl[end + 1 :].strip()
+
+
+def _declarations(body: str) -> list[str]:
+    """The member declarations of a struct body, split at its own ``;`` only."""
+    found: list[str] = []
+    depth = start = 0
+    for i, char in enumerate(body):
+        if char == "{":
+            depth += 1
+        elif char == "}":
+            depth -= 1
+        elif char == ";" and depth == 0:
+            found.append(body[start:i].strip())
+            start = i + 1
+    return found
+
+
 def parse_ptype_fields(ptype_output: str) -> dict[str, str]:
-    """``{field_name: declared_type}`` in declaration order; arrays keep ``[N]``."""
+    """``{field_name: declared_type}`` in declaration order; arrays keep ``[N]``.
+
+    A member of an untagged type keeps the whole body in its type
+    (``union { int a; float b; }``), and a member without a name gets the key
+    :func:`member_keys` gives it, the one its value is read under.
+    """
     start = ptype_output.find("{")
     end = ptype_output.rfind("}")
     if start == -1 or end <= start:
         return {}
-    fields: dict[str, str] = {}
-    depth = 0
-    nested_head = ""
-    for raw_line in ptype_output[start + 1 : end].splitlines():
-        line = _BLOCK_COMMENT_RE.sub("", raw_line).strip()
-        # Nested aggregates: skip their members, keep the outer field as ``union {...}``.
-        opened, closed = line.count("{"), line.count("}")
-        if depth > 0 or opened:
-            if depth == 0:
-                nested_head = line[: line.find("{")].strip()
-            depth += opened - closed
-            if depth > 0 or not closed:
-                continue
-            name = line[line.rfind("}") + 1 :].strip().rstrip(";").strip()
-            if name:
-                fields[name] = f"{nested_head} {{...}}".strip()
+    body = _SPACES_RE.sub(" ", _BLOCK_COMMENT_RE.sub("", ptype_output[start + 1 : end]))
+    members: list[tuple[str, str]] = []
+    for declaration in _declarations(body):
+        untagged = untagged_aggregate(declaration)
+        # The body stands in as a plain word, so one pattern reads every declarator.
+        text = f"untagged {untagged[1]}" if untagged else declaration
+        if untagged and not untagged[1]:
+            members.append(("", untagged[0]))
             continue
-        line = line.rstrip(";").strip()
-        if not line:
+        match = _FIELD_LINE_RE.match(_BIT_WIDTH_RE.sub("", text))
+        if match is None:
             continue
-        match = _FIELD_LINE_RE.match(line)
-        if match:
-            fields[match.group(2)] = f"{match.group(1).strip()}{match.group(3)}"
-    return fields
+        base = match.group(1).strip()
+        if untagged:
+            base = f"{untagged[0]} {base.removeprefix('untagged').strip()}".strip()
+        members.append((match.group(2), f"{base}{match.group(3)}"))
+    keys = member_keys([name for name, _ in members])
+    return dict(zip(keys, (decl for _, decl in members), strict=True))
 
 
 def ptype_struct_header(ptype_output: str) -> str | None:

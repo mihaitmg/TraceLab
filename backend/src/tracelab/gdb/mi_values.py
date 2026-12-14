@@ -16,7 +16,9 @@ All splitting is quote- and brace-aware so char literals such as ``'{'`` or
 from __future__ import annotations
 
 import functools
+import itertools
 import re
+from collections.abc import Iterable
 
 Scalar = int | float | str
 
@@ -142,16 +144,27 @@ def parse_gdb_array(raw: str, max_elems: int = 256) -> list[Scalar]:
     return out[:max_elems]
 
 
+def member_keys(names: Iterable[str]) -> list[str]:
+    """One key per struct member: its name, or ``<anonymous N>`` (counted from 1) for an
+    unnamed struct or union, so two of them never share a key."""
+    unnamed = itertools.count(1)
+    return [name or f"<anonymous {next(unnamed)}>" for name in names]
+
+
 def parse_gdb_struct_body(raw: str) -> dict[str, str]:
-    """Parse ``{a = 1, b = {1, 2}, c = 0x0}`` into ``{field: raw_value}``."""
+    """Parse ``{a = 1, b = {1, 2}, {x = 3}}`` into ``{field: raw_value}``; the last member
+    has no name (see :func:`member_keys`)."""
     start = raw.find("{")
     end = raw.rfind("}")
     if start == -1 or end <= start:
         return {}
     inner = raw[start + 1 : end].strip()
-    fields: dict[str, str] = {}
+    members: list[tuple[str, str]] = []
     for tok in split_top_level(inner):
         eq = tok.find("=")
-        if eq != -1:
-            fields[tok[:eq].strip()] = tok[eq + 1 :].strip()
-    return fields
+        if tok.startswith("{"):
+            members.append(("", tok))
+        elif eq != -1:
+            members.append((tok[:eq].strip(), tok[eq + 1 :].strip()))
+    keys = member_keys(name for name, _ in members)
+    return dict(zip(keys, (text for _, text in members), strict=True))

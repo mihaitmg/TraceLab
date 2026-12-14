@@ -83,4 +83,10 @@ def test_parse_gdb_struct_body() -> None:
     body = parse_gdb_struct_body("{key = 3, next = 0x0, tag = 44 ',', adj = {1, 2}}")
     assert body == {"key": "3", "next": "0x0", "tag": "44 ','", "adj": "{1, 2}"}
     assert parse_gdb_struct_body("garbage") == {}
+    assert parse_gdb_struct_body("{a = 1, {b = 2, c = 3}, d = 4, {e = 5}}") == {
+        "a": "1",
+        "<anonymous 1>": "{b = 2, c = 3}",
+        "d": "4",
+        "<anonymous 2>": "{e = 5}",
+    }
     assert parse_gdb_struct_body("{}") == {}
