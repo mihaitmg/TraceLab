@@ -33,6 +33,8 @@ static int spawn(void *arg) { free(arg); return 0; }
 static void keep(void *p) { putenv(p); }
 static void hand_over(void *p) { ops.put(p); }
 struct Cfg { char *name; };
+static void (*shared)(void *);
+static int shared_count;
 int main(void) {
     int *rows[3];
     int n = 0;
@@ -80,6 +82,9 @@ int main(void) {
     qsort(rows, 3, sizeof rows[0], n ? cmp : keep);
     qsort(rows, 3, sizeof rows[0], hook);
     tdestroy(root, drop);
+    tdestroy(root, shared);
+    tdestroy(root, &shared_count);
+    shared(line);
     putenv(grid);
     return 0;
 }
@@ -103,7 +108,11 @@ VARIABLES = {
     "grid": "int (*)[4]",
 }
 VALUES = {"line": '(char *) 0x405014 "text"', "cfg": "0x0", "grid": "(int (*)[4]) 0x405010"}
-PTYPES = {"Release": "type = void (*)(void *)"}
+PTYPES = {
+    "Release": "type = void (*)(void *)",
+    "shared": "type = void (*)(void *)",
+    "shared_count": "type = int",
+}
 BLOCK = 0x405010
 
 
@@ -404,6 +413,25 @@ def test_a_callback_held_in_a_variable_is_judged_like_one_handed_by_name(text: s
     heap = _check(text, source=INERT).ins.heap
     assert heap.exact
     assert heap.roots_hidden_reason is None
+
+
+def test_a_callback_held_in_a_global_is_judged_like_one_held_in_a_local() -> None:
+    text = "tdestroy(root, shared);"
+    assert _check(text, "into", PLAIN).ins.heap.roots_hidden_reason == (
+        f"a function pointer may hand memory to a library unseen at line {LINES[text]}"
+    )
+    assert _check(text, "into", INERT).ins.heap.roots_hidden_reason is None
+    assert (
+        _check("tdestroy(root, &shared_count);", "into", PLAIN).ins.heap.roots_hidden_reason is None
+    )
+
+
+def test_a_call_through_a_global_pointer_runs_unseen_in_over_mode_only() -> None:
+    text = "shared(line);"
+    assert _check(text, "over", PLAIN).ins.heap.roots_hidden_reason == (
+        f"a function pointer may hand memory to a library unseen at line {LINES[text]}"
+    )
+    assert _check(text, "into", PLAIN).ins.heap.roots_hidden_reason is None
 
 
 def test_retaining_callback_hides_roots() -> None:

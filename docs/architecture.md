@@ -742,8 +742,10 @@ reads. Before a line is stepped, `ExactnessGate.check` looks for two cases:
   `putenv` itself; in `over` mode so does what a call through a pointer (`(*hook)(n)`,
   `hook(n)`) lands in. A callback is looked for in every library call that may run one,
   `qsort` and `bsearch` included (they keep nothing themselves): a function named in the
-  arguments (`cmp`, `&cmp`, `desc ? a : b`) or a local whose type is a function pointer,
-  typedefs resolved (`TypeResolver.is_function_pointer`). A callback read from a struct
+  arguments (`cmp`, `&cmp`, `desc ? a : b`) or a variable whose type is a function pointer,
+  typedefs resolved: a local by its declared type (`TypeResolver.is_function_pointer`), a
+  variable of the file (`CSourceIndex.file_scope_names`) by what `ptype` answers for its
+  name (`names_function_pointer`). A callback read from a struct
   member (`qsort(v, n, s, ops->cmp)`) is not recognised. Last, a source that declares
   `_Thread_local` / `__thread` variables, from the first step.
 

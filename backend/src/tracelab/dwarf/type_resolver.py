@@ -226,7 +226,14 @@ class TypeResolver:
             return False
         if self.resolve(clean).kind is not TypeKind.OTHER:
             return False
-        target = strip_qualifiers(self._query(clean).removeprefix("type =").strip())
+        return self.names_function_pointer(clean)
+
+    def names_function_pointer(self, name: str) -> bool:
+        """A typedef, or a variable in scope, whose type is a pointer to a function.
+
+        GDB answers from DWARF, typedefs resolved: nothing is read from the program.
+        """
+        target = strip_qualifiers(self._query(name).removeprefix("type =").strip())
         _, declarator = untagged_aggregate(target) or ("", target)
         return _FUNCTION_POINTER_RE.match(declarator) is not None
 

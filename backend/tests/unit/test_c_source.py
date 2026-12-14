@@ -174,6 +174,15 @@ def test_the_lines_below_a_for_that_belong_to_its_body(body: str, lines: range) 
     assert index.loop_body_lines(lines.stop) == range(0)  # no loop starts there
 
 
+def test_names_declared_at_file_scope() -> None:
+    index = CSourceIndex(
+        "static int count, *list;\nint (*order)(int);\nstruct S { int field; } one;\n"
+        "int main(void) {\n    int local = 0;\n    return local;\n}\n"
+    )
+    assert {"count", "list", "order", "one"} <= index.file_scope_names
+    assert not {"local", "field", "main", "int"} & index.file_scope_names
+
+
 def test_lexicon_helpers() -> None:
     assert extract_ordered_identifiers("i - 1 + f(j) + k * i") == ["i", "j", "k"]
     assert is_side_effect_free("i - 1")
