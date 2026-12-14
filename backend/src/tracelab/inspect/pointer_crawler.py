@@ -23,6 +23,7 @@ from typing import Any
 
 from tracelab.analysis.c_lexicon import is_system_or_runtime_symbol
 from tracelab.contracts.snapshot import ArraySnapshot, GraphEdge, GraphNode, GraphSnapshot
+from tracelab.dwarf.alignment import pointee_alignment
 from tracelab.dwarf.ptype_parser import array_base_type, array_element_type, array_length
 from tracelab.dwarf.type_resolver import FieldShape, TypeKind
 from tracelab.gdb.errors import TraceAbort
@@ -202,7 +203,13 @@ class PointerCrawler:
         field_types = ins.types.struct_fields(struct_type)
         block = ins.heap.ensure(addr, struct_type, wave.step.step)
 
-        poisoned = looks_tcache_poisoned(addr, raw_fields, field_types, ins.heap.is_known)
+        poisoned = looks_tcache_poisoned(
+            addr,
+            raw_fields,
+            field_types,
+            ins.heap.is_known,
+            lambda decl: pointee_alignment(ins.types, decl),
+        )
         if poisoned and block.observed_clean:
             if block.state is BlockState.ALLOCATED and block.size is not None:
                 ins.heap.mark_inexact(

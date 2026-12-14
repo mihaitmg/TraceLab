@@ -103,6 +103,11 @@ def host_layout() -> AddressLayout:
     return AddressLayout(user_address_space_top(maps, platform.machine()))
 
 
+def is_beyond_user_space(value: int) -> bool:
+    """No pointer of the program can hold ``value``: it is past the user address space."""
+    return value >= host_layout().user_top
+
+
 @functools.lru_cache(maxsize=8192)
 def is_null_or_invalid_address(raw: str | None) -> bool:
     """True for NULL, unreadable, optimized-out or first-page addresses.

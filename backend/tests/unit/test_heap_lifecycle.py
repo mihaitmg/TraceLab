@@ -95,43 +95,93 @@ def _known(addresses: set[str]) -> Callable[[str], bool]:
     return lambda addr: addr in addresses
 
 
+ALIGNMENTS = {"struct Item *": 8, "int *": 4, "short *": 2, "char *": 1}
+
+
+def _poisoned(
+    fields: dict[str, str],
+    types: dict[str, str],
+    known: set[str] | None = None,
+    address: str = ADDR,
+) -> bool:
+    return looks_tcache_poisoned(
+        address, fields, types, _known(known or set()), lambda decl: ALIGNMENTS.get(decl, 1)
+    )
+
+
 def test_tcache_empty_bin_safe_link() -> None:
     key = int(ADDR, 16) >> 12
-    fields = {"next": hex(key), "key": "7"}
     types = {"next": "struct Item *", "key": "int"}
-    assert looks_tcache_poisoned(ADDR, fields, types, _known(set()))
+    assert _poisoned({"next": hex(key), "key": "7"}, types)
 
 
 def test_tcache_safe_link_decoding_to_known_chunk() -> None:
-    key = int(ADDR, 16) >> 12
-    encoded = key ^ int(OTHER, 16)
-    fields = {"value": str(encoded)}
-    assert looks_tcache_poisoned(ADDR, fields, {"value": "long"}, _known({OTHER}))
+    encoded = (int(ADDR, 16) >> 12) ^ int(OTHER, 16)
+    assert _poisoned({"value": str(encoded)}, {"value": "long"}, {OTHER})
+
+
+def test_tcache_safe_link_in_a_pointer_is_misaligned_for_what_it_points_at() -> None:
+    encoded = (int(ADDR, 16) >> 12) ^ int(OTHER, 16)
+    fields, types = {"next": hex(encoded), "v": "1"}, {"next": "struct Item *", "v": "int"}
+    assert _poisoned(fields, types, {OTHER})
+    assert _poisoned(fields, types)  # the next chunk may be one nobody tracks
 
 
 def test_tcache_key_in_pointer_field_is_misaligned() -> None:
     fields = {"id": "3", "next": "0x7a3f19c2b5d1e00b"}
     types = {"id": "int", "next": "struct Item *"}
-    assert looks_tcache_poisoned(ADDR, fields, types, _known(set()))
+    assert _poisoned(fields, types)
 
 
 def test_pointers_inside_an_untagged_member_are_no_tcache_link() -> None:
     fields = {"n": "1", "<anonymous 1>": "{p = 0x405013, q = 2}"}
     types = {"n": "int", "<anonymous 1>": "struct { long *p; int q; }"}
-    assert not looks_tcache_poisoned(ADDR, fields, types, _known(set()))
+    assert not _poisoned(fields, types)
 
 
 def test_a_function_address_is_no_tcache_link() -> None:
     """Code has no alignment a data pointer must have."""
     fields = {"n": "1", "run": "0x401137 <visit>"}
     types = {"n": "int", "run": "int (*)(int)"}
-    assert not looks_tcache_poisoned(ADDR, fields, types, _known(set()))
+    assert not _poisoned(fields, types)
 
 
 def test_clean_struct_is_not_poisoned() -> None:
     fields = {"id": "3", "next": OTHER, "name": "0x402005"}
     types = {"id": "int", "next": "struct Item *", "name": "char *"}
-    assert not looks_tcache_poisoned(ADDR, fields, types, _known({OTHER}))
+    assert not _poisoned(fields, types, {OTHER})
+
+
+@pytest.mark.parametrize(
+    ("decl", "value"),
+    [
+        ("int *", "0x4052c4"),  # &data[1]
+        ("short *", "0x4052c2"),
+        ("byte *", "0x4052c1"),  # typedef unsigned char byte;
+        ("Cursor", "0x4052c1"),  # typedef char *Cursor;
+        ("char *", "0x406010"),  # the offset older glibc kept its tcache header at
+        ("struct Item *", "0x404010 <defaults>"),
+    ],
+)
+def test_a_live_cursor_is_no_tcache_metadata(decl: str, value: str) -> None:
+    assert not _poisoned({"n": "3", "cur": value}, {"n": "int", "cur": decl})
+
+
+@pytest.mark.parametrize(
+    ("address", "decl", "value"),
+    [
+        (ADDR, "char *", '0x4052c5 "tail"'),  # decodes to 0x4056c0, in the block's page
+        (ADDR, "Cursor", '0x4052c5 "tail"'),
+        ("0x4042a0", "int *", "0x4042c4"),
+        ("0x4102a0", "struct Item *", "0x4102c0"),  # an ordinary next link, page 0x410
+    ],
+)
+def test_a_live_pointer_first_member_is_no_safe_link(address: str, decl: str, value: str) -> None:
+    """In the block's own page a live pointer can decode to a chunk address by chance."""
+    decoded = hex((int(address, 16) >> 12) ^ int(value.split(maxsplit=1)[0], 16))
+    fields, types = {"cur": value, "n": "1"}, {"cur": decl, "n": "int"}
+    assert not _poisoned(fields, types, address=address)
+    assert not _poisoned(fields, types, {decoded}, address=address)
 
 
 # --------------------------------------------------------------------------- accounting
