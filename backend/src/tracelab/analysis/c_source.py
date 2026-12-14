@@ -30,7 +30,8 @@ _FUNCTION_MACRO_RE = re.compile(
     rf"^[ \t]*#[ \t]*define[ \t]+({IDENT})\(([^)]*)\)((?:[^\n]*\\\n)*[^\n]*)", re.MULTILINE
 )
 _MAX_CONTINUATION_LINES = 16
-"""How far :meth:`CSourceIndex.statement_text` follows a call's open parenthesis."""
+"""How far :meth:`CSourceIndex.statement_text` follows a call's open parenthesis, and
+:meth:`CSourceIndex.enclosing_statement` a statement, in each direction."""
 _PREPROCESSOR_RE = re.compile(r"^[ \t]*#(?:[^\n]*\\\n)*[^\n]*", re.MULTILINE)
 
 
@@ -109,7 +110,9 @@ class CSourceIndex:
             if "(" in line and self._line_has_user_call(line):
                 self._user_call_lines.add(line_no)
 
+        self._code_lines: list[str] = ["", *(ln.strip() for ln in self.code_text.split("\n"))]
         self._statements: dict[int, str] = {}
+        self._enclosing: dict[int, str] = {}
         self._valid_symbol_cache: dict[tuple[str, str], bool] = {}
         self._body_cache: dict[str, str] = {}
 
@@ -137,6 +140,30 @@ class CSourceIndex:
                 if depth <= 0:
                     break
             cached = self._statements[line] = "\n".join(parts)
+        return cached
+
+    def enclosing_statement(self, line: int) -> str:
+        """``line`` with the lines around it that belong to the same statement.
+
+        A statement runs from the line after the previous ``;``, ``{`` or ``}`` to the line
+        ending with the next one; blank lines and directives are left out. The debugger may
+        stop on any of these lines (``buf[0]`` / ``= blk;``), and none reads alone.
+        """
+        if not 0 < line < len(self._code_lines):
+            return ""
+        cached = self._enclosing.get(line)
+        if cached is None:
+            lines = self._code_lines
+            first = last = line
+            while first > max(1, line - _MAX_CONTINUATION_LINES):
+                if lines[first - 1].endswith((";", "{", "}")):
+                    break
+                first -= 1
+            limit = min(line + _MAX_CONTINUATION_LINES, len(lines) - 1)
+            while last < limit and not lines[last].endswith((";", "{", "}")):
+                last += 1
+            cached = "\n".join(text for text in lines[first : last + 1] if text)
+            self._enclosing[line] = cached
         return cached
 
     def free_exprs(self, line: int) -> tuple[str, ...]:

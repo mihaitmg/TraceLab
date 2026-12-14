@@ -64,6 +64,10 @@ USER_FUNCTIONS = frozenset({"visit", "main"})
         ("free(p);", "into", True),
         ("q = malloc(4);", "into", True),
         ("return make(n);", "into", True),
+        ("((void **)buf)[0] = blk;", "into", True),
+        ("*(p + 1) = blk;", "into", True),
+        ("**pp = blk;", "into", True),
+        ("x = (p[0] = b) != 0;", "into", True),
     ],
 )
 def test_may_mutate_heap(line: str, mode: TraceMode, expected: bool) -> None:

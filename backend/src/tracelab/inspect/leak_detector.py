@@ -250,7 +250,7 @@ class LeakDetector:
         if now.call_stack != before.call_stack:
             return True
         source = self.ins.source
-        text = source.clean_line(before.line)
+        text = source.enclosing_statement(before.line)
         if _RETURN_RE.search(text):
             return True
         if may_mutate_heap(text, self._user_functions, self.ins.trace_mode):

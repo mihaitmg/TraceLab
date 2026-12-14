@@ -146,6 +146,29 @@ def test_only_line_breaks_number_lines(char: str) -> None:
     assert idx.functions["main"].header_line == 3
 
 
+SPREAD = """\
+int main(void) {
+    buf[0]
+
+#define NOISE 1
+        = blk;  // both halves are one statement
+    int n = 1;
+    if (n)
+        n = total(1,
+                  2);
+}
+"""
+
+
+def test_enclosing_statement_joins_the_lines_around_a_break() -> None:
+    idx = CSourceIndex(SPREAD)
+    assert idx.enclosing_statement(2) == idx.enclosing_statement(5) == "buf[0]\n= blk;"
+    assert idx.enclosing_statement(6) == "int n = 1;"
+    assert idx.enclosing_statement(8) == "if (n)\nn = total(1,\n2);"
+    assert idx.enclosing_statement(1) == "int main(void) {"
+    assert idx.enclosing_statement(0) == idx.enclosing_statement(99) == ""
+
+
 def test_source_lines_ends_the_last_line_with_the_final_newline() -> None:
     assert source_lines("a\nb\n") == ["a", "b"]
     assert source_lines("a\r\nb\rc") == ["a", "b", "c"]

@@ -118,7 +118,7 @@ replies bypass it ([§3.4](#34-gdbmi-transport)). Tooling: `uv`, `ruff`,
 | `sandbox/` | Workspaces, compilation, rlimits, process-group teardown, the allocator journal shim (C source and build) | `workspace.py`, `compiler.py`, `output.py`, `limits.py`, `alloc_shim.py`, `shim/alloc_journal.c` |
 | `gdb/` | MI transport, value parsing, session budgets, stepping, frames, the in-GDB extension and its typed client | `mi_transport.py`, `mi_values.py`, `session.py`, `stepper.py`, `frames.py`, `evaluator.py`, `inferior_tty.py`, `line_table.py`, `extension.py`, `ext/tracelab_gdb.py` |
 | `dwarf/` | Type and symbol queries through GDB | `type_resolver.py`, `ptype_parser.py`, `array_types.py`, `symbols.py` |
-| `analysis/` | Pure syntactic analysis of the C source (no GDB) | `c_source.py`, `declarations.py`, `scope_filter.py`, `index_cursors.py`, `matrix_access.py`, `buffer_bounds.py`, `value_origins.py`, `index_forest.py`, `memory_access.py`, `pointer_usage.py`, `heap_effects.py`, `retention_lines.py` |
+| `analysis/` | Pure syntactic analysis of the C source (no GDB) | `c_source.py`, `declarations.py`, `scope_filter.py`, `index_cursors.py`, `matrix_access.py`, `buffer_bounds.py`, `value_origins.py`, `index_forest.py`, `memory_access.py`, `memory_writes.py`, `pointer_usage.py`, `heap_effects.py`, `retention_lines.py` |
 | `heap/` | Null guards, address windows, heap ledger and counters, the allocator journal ABI and reader, tcache detection, pure reachability | `address_space.py`, `lifecycle.py`, `accounting.py`, `journal.py`, `tcache.py`, `reachability.py` |
 | `inspect/` | Snapshot passes over one stop | `classifier.py`, `arrays.py`, `pointer_crawler.py` (`crawl_state.py`, `crawl_reads.py`), `logical_graph.py`, `graph_semantics.py`, `memory_safety.py`, `allocation_journal.py`, `exactness_gate.py`, `frame_values.py`, `inferior_layout.py`, `leak_evidence.py`, `leak_detector.py`, `leak_exit.py`, `snapshot_builder.py` |
 | `valgrind/` | Memcheck and Callgrind runners, shared process handling, parsers and reductions | `process.py`, `runner.py`, `xml_parser.py`, `text_summary.py`, `callgrind.py`, `xtree_memory.py`, `report.py`, `profile.py`, `profile_runner.py` |
@@ -588,12 +588,11 @@ source line into `LineEffects`:
   a[i][j] = 0;            subscript read of row `a[i]`, subscript write of `a[i][j]`
   ```
 
-- the plain variables the line assigns (a later write clears a taint);
-- heap allocations written on the line (only used to invalidate cached raw words,
-  [§3.10](#310-live-leak-detection); sizes come from the allocator journal).
+- the plain variables the line assigns (a later write clears a taint).
 
 `sizeof` operands are never evaluated and `&p->f` / `&a[i]` only compute addresses, so
-neither counts as an access. Shapes it cannot follow (casts of expressions, calls
+neither counts as an access. `n * p[i]` declares `p` only where a declaration may stand,
+never after `return` or in a condition. Shapes it cannot follow (casts of expressions, calls
 returning pointers) are skipped, not guessed.
 
 **Runtime judgement** (`inspect/memory_safety.py`, `MemorySafetyMonitor`):
@@ -743,8 +742,13 @@ sorted interval index: roots first, then the contents of every block reached.
   Words are split with the measured word size and the host byte order, so nothing
   assumes an ISA.
 - **The E5 cache** (`RawWordCache`) is dropped whenever the call stack changed, the line
-  just executed contains `return`, closes its function, or may write heap memory
-  (`heap_effects.may_mutate_heap`); a block leaves it when it is released.
+  just executed contains `return`, closes its function, or belongs to a statement that may
+  write heap memory (`heap_effects.may_mutate_heap` over
+  `CSourceIndex.enclosing_statement`); a block leaves it when it is released. Here the
+  bias is the reverse of the access analysis: every assignment counts unless its target is
+  a plain variable or a declaration (`memory_writes.py`), so `((void **)buf)[0] = p`,
+  `*(p + 1) = q` and a write split over lines all drop the cache. A write hidden in an
+  object-like macro is not seen.
 
 **Suspect words.** A block can also be held by memory nobody decoded: an untracked heap
 table, a struct field typed `void *`, a pointer array beyond the element cap. After the

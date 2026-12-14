@@ -15,8 +15,7 @@ address, so neither counts as an access. Shapes the analysis cannot follow (cast
 of expressions, calls returning pointers) are skipped rather than guessed.
 
 The line is also scanned for plain variables it assigns (a later write clears a
-tainted value) and for heap allocations whose byte size can be captured before
-the allocation runs.
+tainted value).
 """
 
 from __future__ import annotations
@@ -24,16 +23,15 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 from functools import lru_cache
-from typing import Literal, cast
+from typing import Literal
 
-from tracelab.analysis.c_lexicon import C_SYNTAX_KEYWORDS, IDENT, is_side_effect_free
+from tracelab.analysis.c_lexicon import C_SYNTAX_KEYWORDS, IDENT
 from tracelab.analysis.declarations import parse_declaration, split_c_declarators
 from tracelab.analysis.pointer_usage import is_unary_star
 
 AccessKind = Literal["member", "deref", "subscript"]
 AccessMode = Literal["read", "write"]
 StepOp = Literal["->", ".", "[]"]
-AllocKind = Literal["malloc", "calloc", "realloc"]
 
 _IDENT_RE = re.compile(IDENT)
 _PLAIN_IDENT_RE = re.compile(rf"^{IDENT}$")
@@ -42,10 +40,6 @@ _UNARY_OPERAND_RE = re.compile(rf"[\s*&]*{IDENT}(?:\s*(?:->|\.)\s*{IDENT}|\s*\[[
 _CONTROL_HEAD_RE = re.compile(r"\b(if|while|for|switch)\s*\(")
 _LEADING_KEYWORD_RE = re.compile(
     r"^(?:else\b|do\b|return\b|goto\s+\w+|case\b[^:]*:|default\s*:)\s*"
-)
-_ALLOCATION_RE = re.compile(
-    rf"(?<![\w.>])({IDENT}(?:\s*(?:->|\.)\s*{IDENT}|\s*\[[^\[\]]*\])*)\s*=(?!=)\s*"
-    rf"(?:\([^()]*\)\s*)?\b(malloc|calloc|realloc)\s*\("
 )
 _TRAILING_DIMS_RE = re.compile(r"(\s*\[[^\]]*\])+$")
 _LAST_IDENT_RE = re.compile(rf"({IDENT})\s*$")
@@ -81,23 +75,10 @@ class MemoryAccess:
 
 
 @dataclass(frozen=True, slots=True)
-class Allocation:
-    lvalue: str
-    """Where the allocator result is stored: ``buf``, ``g->adj``."""
-    size_expr: str
-    """Byte count requested, as a C expression (``n * sizeof(int)``); empty for a
-    ``realloc`` whose size cannot be evaluated without side effects."""
-    kind: AllocKind
-    source: str | None = None
-    """``realloc``'s first argument when it is side-effect-free (``None``: not capturable)."""
-
-
-@dataclass(frozen=True, slots=True)
 class LineEffects:
     accesses: tuple[MemoryAccess, ...] = ()
     assigned: frozenset[str] = frozenset()
     """Plain variables the line writes (assignment, declaration, ``++``, ``&x`` argument)."""
-    allocations: tuple[Allocation, ...] = ()
 
 
 @dataclass(slots=True)
@@ -122,45 +103,16 @@ class _Collector:
 # --------------------------------------------------------------------- public
 @lru_cache(maxsize=4096)
 def analyze_line(line: str) -> LineEffects:
-    """Accesses, assigned plain variables and allocations of one cleaned source line."""
+    """Accesses and assigned plain variables of one cleaned source line."""
     if not line.strip():
         return LineEffects()
     out = _Collector()
-    for stmt, may_declare in _statements(strip_sizeof(line)):
+    for stmt, may_declare in split_statements(strip_sizeof(line)):
         _statement(stmt, out, may_declare=may_declare)
     return LineEffects(
         accesses=tuple(out.accesses),
         assigned=frozenset(out.assigned),
-        allocations=find_allocations(line),
     )
-
-
-def find_allocations(line: str) -> tuple[Allocation, ...]:
-    """``lvalue = (T *) malloc / calloc / realloc (...)`` with a side-effect-free size."""
-    found: list[Allocation] = []
-    for match in _ALLOCATION_RE.finditer(line):
-        open_idx = match.end() - 1
-        close = _matching(line, open_idx)
-        args = split_c_declarators(line[open_idx + 1 : close])
-        func = cast(AllocKind, match.group(2))
-        source: str | None = None
-        if func == "malloc" and len(args) == 1:
-            size = args[0]
-        elif func == "calloc" and len(args) == 2:
-            size = f"({args[0]}) * ({args[1]})"
-        elif func == "realloc" and len(args) == 2:
-            size = args[1]
-            if is_side_effect_free(_SIZEOF_RE.sub(" ", args[0])):
-                source = args[0].strip()
-        else:
-            continue
-        if not is_side_effect_free(_SIZEOF_RE.sub(" ", size)):
-            if func != "realloc":
-                continue
-            size = ""  # the block still moves: the caller must not keep the old size
-        lvalue = re.sub(r"\s+", "", match.group(1))
-        found.append(Allocation(lvalue, size.strip(), func, source))
-    return tuple(found)
 
 
 def strip_sizeof(text: str) -> str:
@@ -184,7 +136,7 @@ def strip_sizeof(text: str) -> str:
 
 
 # --------------------------------------------------------------------- statements
-def _statements(line: str) -> list[tuple[str, bool]]:
+def split_statements(line: str) -> list[tuple[str, bool]]:
     """Split on top-level ``;`` and braces; control headers become their own statements.
 
     The flag tells whether a declaration may stand there: never in a control header, but
@@ -221,13 +173,20 @@ def _statements(line: str) -> list[tuple[str, bool]]:
     return [(p.strip(), declares) for p, declares in pieces if p.strip()]
 
 
-def _statement(stmt: str, out: _Collector, *, may_declare: bool = True) -> None:
-    """``n * p[i];`` reads as a declaration of ``p`` only where one ``may_declare``."""
+def strip_leading_keywords(stmt: str, may_declare: bool) -> tuple[str, bool]:
+    """``stmt`` without its ``return`` / ``else`` / ``case x:`` heads, and whether a
+    declaration may still follow them."""
     text = stmt.strip()
     while (lead := _LEADING_KEYWORD_RE.match(text)) is not None and lead.end() > 0:
         if text.startswith(("return", "else", "do")):
             may_declare = False
         text = text[lead.end() :].strip()
+    return text, may_declare
+
+
+def _statement(stmt: str, out: _Collector, *, may_declare: bool = True) -> None:
+    """``n * p[i];`` reads as a declaration of ``p`` only where one ``may_declare``."""
+    text, may_declare = strip_leading_keywords(stmt, may_declare)
     if not text:
         return
     if may_declare and parse_declaration(text):
