@@ -4,10 +4,8 @@ from __future__ import annotations
 
 import pytest
 
-from tracelab.analysis.memory_access import (
-    analyze_line,
-    strip_sizeof,
-)
+from tracelab.analysis.evaluation_guards import strip_sizeof
+from tracelab.analysis.memory_access import analyze_line
 
 Shape = tuple[str, str, str, str, str | None]
 """``(kind, mode, expression, base, target)``."""

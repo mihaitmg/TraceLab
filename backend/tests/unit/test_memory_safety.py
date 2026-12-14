@@ -36,12 +36,22 @@ int main(void) {
     total = tab[k++]->id;
     total = tab[next()]->id;
     total = scores[(*fn)()];
+    if (k < 4) scores[k] = 0;
+    if (k <= 4 && scores[k] > 0) total = 1;
+    if (alive && gone->id == 1) total = 1;
+    if (gone != NULL && gone->id == 1) total = 1;
+    if (gone->id && scores[k]) total = 1;
+    if (k < 4 ||
+        scores[k] > 0)
+        total = 1;
     return 0;
 }
 """
 UAF_LINE, CLEAR_LINE, OOB_LINE, ALLOC_LINE, HEAP_LINE, DEEP_LINE, CALL_LINE = 4, 5, 7, 8, 9, 10, 11
 LOOP_LINE, STEP_LINE = 12, 13
 SIDE_EFFECT_LINES = (14, 15, 16)
+GUARDED_WRITE, GUARDED_READ, GUARDED_FREED, NULL_CHECKED = 17, 18, 19, 20
+UNPROVEN_READ, SPLIT_READ = 21, 23
 
 CELL_PTYPE = "type = struct Cell {\n    int id;\n    struct Cell *next;\n}"
 A, B = "0x405030", "0x405060"
@@ -286,6 +296,52 @@ def test_a_heap_buffer_without_a_captured_size_is_never_judged() -> None:
     allocated = frame(var("buf", "int *", B))
     monitor.prepare(allocated, ctx(HEAP_LINE))
     assert monitor.observe(allocated, ctx(DEEP_LINE)).warnings == []
+
+
+# --------------------------------------------------------------------------- guarded accesses
+@pytest.mark.parametrize(
+    ("line", "condition", "holds", "kinds"),
+    [
+        (GUARDED_WRITE, "(k < 4) != 0", "0", []),
+        (GUARDED_READ, "(k <= 4) != 0", "1", ["out_of_bounds"]),
+        (GUARDED_FREED, "(alive) != 0", "0", []),
+        (NULL_CHECKED, "(gone != NULL) != 0", "1", ["use_after_free"]),
+        (SPLIT_READ, "(k < 4) != 0", "0", ["out_of_bounds"]),  # read because ``k < 4`` is false
+        (SPLIT_READ, "(k < 4) != 0", "1", []),
+    ],
+)
+def test_a_guarded_access_is_reported_only_when_its_guard_lets_it_run(
+    line: int, condition: str, holds: str, kinds: list[str]
+) -> None:
+    ins, gdb = make({condition: holds})
+    ins.heap.mark_freed(A, 1, freed_by="gone")
+    monitor = MemorySafetyMonitor(ins)
+    before = frame(
+        var("scores", "int [4]", None), var("k", "int", "4"), var("gone", "struct Cell *", A)
+    )
+    monitor.prepare(before, ctx(line))
+    assert [w.kind for w in monitor.observe(before, ctx(line + 1)).warnings] == kinds
+    assert gdb.sent == [condition]
+
+
+def test_a_guard_that_reads_memory_proves_nothing() -> None:
+    ins, gdb = make({"(gone->id) != 0": "1"})
+    monitor = MemorySafetyMonitor(ins)
+    before = frame(
+        var("scores", "int [4]", None), var("k", "int", "4"), var("gone", "struct Cell *", A)
+    )
+    monitor.prepare(before, ctx(UNPROVEN_READ))
+    assert monitor.observe(before, ctx(UNPROVEN_READ + 1)).warnings == []
+    assert gdb.sent == []
+
+
+def test_guards_cost_nothing_while_the_access_is_valid() -> None:
+    ins, gdb = make()
+    monitor = MemorySafetyMonitor(ins)
+    before = frame(var("scores", "int [4]", None), var("k", "int", "3"))
+    monitor.prepare(before, ctx(GUARDED_WRITE))
+    assert monitor.observe(before, ctx(GUARDED_READ)).warnings == []
+    assert gdb.sent == []
 
 
 # --------------------------------------------------------------------------- null guard
