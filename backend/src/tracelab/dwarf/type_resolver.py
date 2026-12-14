@@ -45,6 +45,7 @@ _FUNCTION_POINTER_RE = re.compile(r"^[^()\[{]*(?:\(\s*\*+\s*)*\(\s*\*\s*\)\s*\("
 ``T (*)[4]`` (data) nor ``R (**)(P)`` (a table of function pointers) is one."""
 
 _SIGNATURE_RE = re.compile(r"\)\s*\(")
+_ARRAY_TAIL_RE = re.compile(r"^\**\s*\[")
 _POINTER_TO_ARRAY_RE = re.compile(r"\(\s*\*\s*\)\s*\[")
 
 MAX_TYPEDEF_DEPTH = 8
@@ -109,6 +110,15 @@ _VALUE_POINTER = FieldShape(True, TypeKind.OTHER, "")
 """A field whose type settles nothing but whose value reads as an address."""
 
 
+_STRUCT_TAIL_KINDS = {
+    "": TypeKind.STRUCT_VAL,
+    "*": TypeKind.STRUCT_PTR,
+    "**": TypeKind.STRUCT_PTR_ARRAY,
+}
+"""What a typedef whose ``ptype`` shows a struct body is, by the text after the body. Any
+other tail (``[4]``, ``*(*)(int)``, ``***``) names an array, code or a deeper pointer."""
+
+
 class TypeResolver:
     def __init__(self, ptype: PtypeQuery) -> None:
         self._ptype = ptype
@@ -142,7 +152,8 @@ class TypeResolver:
         if layout.has_struct_links is None:
             layout.has_struct_links = False  # guards recursive self-reference
             for decl in layout.fields.values():
-                element = array_element_type(decl) or decl
+                spelled = self.spelled_array(decl)
+                element = array_element_type(spelled) or spelled
                 if self.resolve(element).kind in {TypeKind.STRUCT_PTR, TypeKind.STRUCT_PTR_ARRAY}:
                     layout.has_struct_links = True
                     break
@@ -210,8 +221,24 @@ class TypeResolver:
             return False
         if self.resolve(clean).kind is not TypeKind.OTHER:
             return False
-        target = self._query(clean).removeprefix("type =").strip()
-        return _FUNCTION_POINTER_RE.match(strip_qualifiers(target)) is not None
+        target = strip_qualifiers(self._query(clean).removeprefix("type =").strip())
+        _, declarator = untagged_aggregate(target) or ("", target)
+        return _FUNCTION_POINTER_RE.match(declarator) is not None
+
+    def spelled_array(self, decl: str) -> str:
+        """A typedef of an array of structs or of struct pointers, spelled out:
+        ``struct Node *[4]`` for ``typedef struct Node *Table[4];``. Any other ``decl``
+        is returned as it is."""
+        clean = strip_qualifiers(decl)
+        if not clean.isidentifier() or clean in PRIMITIVE_TYPES:
+            return decl
+        dump = self._query(clean)
+        tail = strip_qualifiers(ptype_tail(dump))
+        if "type = struct" not in dump or not _ARRAY_TAIL_RE.match(tail):
+            return decl
+        body = strip_qualifiers(dump.removeprefix("type =").strip())
+        element = ptype_struct_header(dump) or body[: body.rindex("}") + 1]
+        return f"{element} {tail}"
 
     def struct_target(self, spelling: str, fallback: str) -> str:
         """Canonical struct name for an element/target type spelled in a declaration."""
@@ -301,8 +328,11 @@ class TypeResolver:
         if "{" not in body:
             # ``ptype`` echoing the spelling names a base type (``void``, ``long double``).
             return None if body == clean else self.pointer_nesting(body)
-        if ptype_tail(dump).startswith("*"):
-            return 0
+        tail = ptype_tail(dump)
+        if (nested := declarator_nesting(tail)) is not None:
+            return nested
+        if tail.startswith("*"):
+            return 1 if "[" in tail else 0
         keyword = body.split(None, 1)[0]
         if keyword == "enum":
             return None
@@ -355,6 +385,8 @@ class TypeResolver:
         layout = self._structs.get(struct_type)
         if layout is None:
             dump = self._query(struct_type)
+            if ptype_tail(dump):  # a pointer, array or function typedef: no members of its own
+                dump = ""
             header = ptype_struct_header(dump)
             canonical = header or struct_type
             layout = self._structs.get(canonical)
@@ -406,6 +438,9 @@ class TypeResolver:
         # A typedef name (or something unusual): let ptype unwrap one level.
         dump = self._query(clean)
         if "type = struct" in dump:
+            kind = _STRUCT_TAIL_KINDS.get(strip_qualifiers(ptype_tail(dump)))
+            if kind is None:
+                return self._remember(clean, TypeInfo(TypeKind.OTHER, clean))
             header = ptype_struct_header(dump)
             canonical = header or clean
             if is_system_or_runtime_symbol(canonical, canonical):
@@ -415,13 +450,6 @@ class TypeResolver:
                 known = StructLayout(canonical, f"{canonical} *", parse_ptype_fields(dump))
                 self._structs[canonical] = known
             self._structs.setdefault(clean, known)
-            tail = ptype_tail(dump)
-            if tail.startswith("**"):
-                kind = TypeKind.STRUCT_PTR_ARRAY
-            elif tail.startswith("*"):
-                kind = TypeKind.STRUCT_PTR
-            else:
-                kind = TypeKind.STRUCT_VAL
             return self._remember(clean, TypeInfo(kind, canonical))
         if dump.startswith("type ="):
             unwrapped = strip_qualifiers(dump.removeprefix("type =").strip())

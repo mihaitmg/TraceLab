@@ -355,6 +355,7 @@ class PointerCrawler:
     def _aggregate_field(self, node: Node, name: str, decl: str, value: str, wave: Wave) -> None:
         """An embedded fixed array (``int vals[4]``, ``struct E *adj[8]``) or nested struct."""
         ins = self.ins
+        decl = ins.types.spelled_array(decl)
         inner = ins.types.pointer_nesting(array_base_type(decl))
         if inner is not None and inner >= 1:  # a struct/union value holding a pointer, or unknown
             wave.state.incomplete(node.addr)

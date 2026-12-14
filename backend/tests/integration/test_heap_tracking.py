@@ -298,3 +298,25 @@ def test_library_retention_inside_a_stepped_over_helper_hides_roots(settings: Se
     assert {run.heap(s).leak_check for s in run.snapshots[: first + 1]} == {"complete"}
     assert {run.heap(s).leak_check for s in run.snapshots[first + 1 :]} == {"inconclusive"}
     assert run.completed.heap_exit is None
+
+
+# --------------------------------------------------------------------------- struct_typedef_shapes
+def test_typedefs_around_a_struct_are_never_read_as_the_struct(settings: Settings) -> None:
+    run = heap_trace("struct_typedef_shapes.c", settings)
+    assert run.completed.exit_code == 0
+    assert run.leaks == []  # ``pair[1].next`` holds its block all along
+    assert run.exit_report().lost_blocks == 0
+
+    nodes = [n for s in run.snapshots if s.call_stack[-1] == "callbacks" for n in s.graph.nodes]
+    sized = {n.id for n in nodes if n.allocation is not None}
+    assert {n.id for n in nodes} == sized, "a function or a stack word was drawn as a struct"
+
+    linked = next(s for s in run.snapshots if s.line == run.line("int total = made->key"))
+    assert [e.label for e in linked.graph.edges] == ["slots[1]"]
+
+
+def test_a_callback_returning_a_struct_hides_no_pointer(settings: Settings) -> None:
+    run = heap_trace("struct_typedef_shapes.c", settings)
+    callbacks = [s for s in run.snapshots if s.call_stack[-1] == "callbacks"]
+    stats = run.heap(next(s for s in callbacks if s.line == run.line("kit->id = 5;")))
+    assert stats.leak_check == "complete"

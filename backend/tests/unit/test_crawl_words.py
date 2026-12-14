@@ -64,6 +64,10 @@ PTYPES = {
     "struct Slot": (
         "type = struct Slot {\n    int n;\n    union {\n        int i;\n        char *s;\n    };\n}"
     ),
+    "LinkTable": "type = struct Link {\n    int tag;\n    struct Link *next;\n} *[2]",
+    "LinkRef3": "type = struct Link {\n    int tag;\n    struct Link *next;\n} ***",
+    "struct Rail": "type = struct Rail {\n    int n;\n    LinkTable slots;\n}",
+    "struct Deep": "type = struct Deep {\n    int n;\n    LinkRef3 far;\n}",
     "struct Tally": "type = struct Tally {\n    int n;\n    Score s[4];\n}",
 }
 """``Opaque`` is a type name ``ptype`` cannot resolve."""
@@ -368,6 +372,30 @@ def test_unresolvable_field_type_is_aimed_and_its_array_leaves_the_owner_incompl
     assert result.decoded[A].pointers == [int(T, 16)]
     assert result.decoded[B].pointers == [int(T, 16)]
     assert result.decoded[B].complete is False  # what an ``Opaque`` element holds is unknown
+
+
+def test_a_typedef_of_a_struct_pointer_array_links_every_slot() -> None:
+    """``typedef struct Link *LinkTable[2];`` draws like ``struct Link *slots[2]``."""
+    ins, _ = make(
+        {
+            deref("struct Rail", A): f"{{n = 1, slots = {{{B}, 0x0}}}}",
+            deref("struct Link", B): "{tag = 7, next = 0x0}",
+        }
+    )
+    result = crawl(ins, {"r": (A, "struct Rail")})
+    assert [(e.target, e.label) for e in result.graph.edges] == [(B, "slots[0]")]
+    assert result.decoded[A].complete is True
+
+
+def test_a_triple_pointer_typedef_is_never_read_as_the_struct() -> None:
+    ins, _ = make(
+        {
+            deref("struct Deep", A): f"{{n = 1, far = {B}}}",
+            deref("struct Link", B): "{tag = 7, next = 0x0}",  # what misreading it would show
+        }
+    )
+    result = crawl(ins, {"d": (A, "struct Deep")})
+    assert [node.id for node in result.graph.nodes] == [A]
 
 
 def test_embedded_array_of_an_int_typedef_holds_no_pointer() -> None:
