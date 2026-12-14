@@ -16,6 +16,7 @@ from tracelab.sandbox.compiler import compile_c
 from tracelab.sandbox.workspace import session_workspace
 
 from .conftest import assert_no_leftover_processes, fixture_source, run_trace
+from .heap_trace import line_of
 
 pytestmark = [pytest.mark.integration, pytest.mark.usefixtures("no_leftovers")]
 
@@ -262,3 +263,35 @@ def test_long_recursive_trace_is_fast(settings: Settings) -> None:
     assert run.termination is not None
     assert run.termination.exit_code == 0
     assert elapsed < 20, f"{len(run.steps)} steps took {elapsed:.1f}s"
+
+
+INDIRECT_USER_CALLS = {
+    "sum += (*hook)(1);": ["twice"],
+    "sum += hook(2);": ["twice"],
+    "sum += table[1](3);": ["twice"],
+    "sum += (*ops->run)(4);": ["twice"],
+    "sum += (ops->run)(5);": ["twice"],
+    "sum += pick()(6);": ["pick", "twice"],
+    "ops->free(&values[0]);": ["wipe"],
+}
+
+
+def test_calls_through_pointers_are_stepped_into(settings: Settings) -> None:
+    source = fixture_source("indirect_calls.c")
+    run = run_trace(source, settings)
+    entered: dict[int, list[str]] = {}
+    line = 0
+    for func, at in run.steps:
+        if func == "main":
+            line = at
+        elif func not in entered.setdefault(line, []):
+            entered[line].append(func)
+    # Library functions reached through a pointer, and what they call back, leave no stop.
+    assert entered == {line_of(source, text): funcs for text, funcs in INDIRECT_USER_CALLS.items()}
+    assert run.lines[-1] == line_of(source, "printf(") + 2
+    assert run.output.splitlines() == ["out", *["loop"] * 40, "42 0 2"]
+
+
+def test_calls_through_pointers_are_one_step_in_over_mode(settings: Settings) -> None:
+    run = run_trace(fixture_source("indirect_calls.c"), settings, mode="over")
+    assert {func for func, _ in run.steps} == {"main"}

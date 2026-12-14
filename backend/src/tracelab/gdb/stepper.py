@@ -1,7 +1,8 @@
 """Advance the inferior one user-visible source line at a time.
 
-``trace_mode="into"`` issues ``-exec-step`` on lines that call a non-libc
-function and ``-exec-next`` otherwise; ``"over"`` always issues ``-exec-next``.
+``trace_mode="into"`` issues ``-exec-step`` on lines that call a non-libc function, or
+call through a pointer (which may hold one), and ``-exec-next`` otherwise; ``"over"``
+always issues ``-exec-next``.
 ``step-mode`` is off, so GDB steps over functions without line info, but libc
 *with* debug info (``libc6-dbg``) or inline code from system headers can still
 be entered. Any stop outside the user's source file is treated as foreign and
@@ -37,6 +38,9 @@ SYSTEM_ENTRY_FUNCTIONS = frozenset(
 """The C runtime's entry and exit path: reaching one ends the trace."""
 FOREIGN_PATH_PREFIXES = ("/usr/include/", "/usr/lib/", "/usr/src/", "/lib/", "/build/")
 MAX_HOPS_PER_STEP = 64
+MAX_HOPS_STEPPING_IN = MAX_HOPS_PER_STEP // 2
+"""Past these hops the rest of the line is stepped over: a one-line loop calling library
+code with debug info through a pointer enters and leaves it on every turn."""
 RUNTIME_CALLERS_OF_MAIN = frozenset({"__libc_start_call_main", "__libc_start_main"})
 UNNAMED_FRAMES = frozenset({"", "??"})
 """How GDB names a frame of a stripped library (no symbols, no line)."""
@@ -122,7 +126,7 @@ class Stepper:
             after_finish = user_return = False
         command = self._command(anchor.line)
 
-        for _ in range(MAX_HOPS_PER_STEP):
+        for hop in range(MAX_HOPS_PER_STEP):
             if stop.terminal:
                 return self._end(stop)
             if stop.reason == "error":
@@ -149,7 +153,8 @@ class Stepper:
                         self._record(level, returned)
                         anchor, command = outer, self._command(outer.line)
                         continue
-                    stop = self.session.execute(command)
+                    stepping_in = hop < MAX_HOPS_STEPPING_IN
+                    stop = self.session.execute(command if stepping_in else "-exec-next")
                     after_finish = user_return = False
                     continue
                 if returned and loc.func == anchor.func and self._closes_function(loc):

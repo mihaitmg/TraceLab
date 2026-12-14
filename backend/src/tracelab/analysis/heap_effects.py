@@ -67,9 +67,6 @@ RUNS_A_CALLBACK = frozenset({"qsort", "bsearch"})
 """Calls of :data:`NEVER_RETAINS` that run user code: what they are handed is never kept,
 but the callback may hand memory to a library while no stop sees it."""
 
-_PAREN_CALLEE_RE = re.compile(r"\(([^()]*)\)\s*\(")
-_SUBSCRIPT_CALLEE_RE = re.compile(r"\]\s*\(")
-_MEMBER_CALLEE_RE = re.compile(rf"(?:->|\.)\s*{IDENT}\s*\(")
 _TYPE_WORDS = frozenset(
     {
         "char", "short", "int", "long", "float", "double", "void", "signed", "unsigned",
@@ -94,10 +91,7 @@ def calls_through_expression(line_text: str) -> bool:
     Where such a call lands cannot be known from the source, so it may write the heap or
     hand memory to a library that retains it.
     """
-    for match in _PAREN_CALLEE_RE.finditer(line_text):
-        if not _is_cast(match.group(1)):
-            return True
-    return bool(_SUBSCRIPT_CALLEE_RE.search(line_text) or _MEMBER_CALLEE_RE.search(line_text))
+    return any(char == "(" and _callee_at(line_text, i) == "" for i, char in enumerate(line_text))
 
 
 _THREAD_LOCAL_RE = re.compile(r"\b(?:_Thread_local|__thread|thread_local)\b")

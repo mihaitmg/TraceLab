@@ -112,6 +112,45 @@ def test_casts_shifts_and_comparisons_have_none(expr: str) -> None:
     assert is_side_effect_free(expr)
 
 
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        ("(*hook)(n);", True),
+        ("fns[i](n);", True),
+        ("(*ops->cb)(n);", True),
+        ("(ops->cb)(n);", True),
+        ("ops->free(n);", True),  # a member named like a libc function
+        ("free(n);", False),
+        ("n = (int)(x);", False),
+        ("if (n) (x)++;", False),
+    ],
+)
+def test_a_call_through_a_pointer_may_be_a_user_call(line: str, expected: bool) -> None:
+    assert CSourceIndex(line).has_user_call(1) is expected
+
+
+@pytest.mark.parametrize(
+    "header",
+    [
+        "static int (*pick(char *from, int n))(int)",
+        "int (*(*pick(char *from, int n))(int))(char)",
+        "int (*pick(char *from, int n))[4]",
+        "int (*\npick(char *from, int n))(int)",
+    ],
+)
+def test_functions_returning_pointers_to_functions_or_rows_are_indexed(header: str) -> None:
+    index = CSourceIndex(f"{header} {{\n    return 0;\n}}\nint main(void) {{\n    return 0;\n}}\n")
+    assert set(index.functions) == {"pick", "main"}
+    span = index.functions["pick"]
+    assert span.params == ("from", "n")
+    assert index.clean_line(span.end_line) == "}"
+    assert index.clean_line(span.header_line).count("pick") == 1
+
+
+def test_an_initialised_function_pointer_table_is_no_function() -> None:
+    assert not CSourceIndex("int (*table[2])(int) = { up, down };\n").functions
+
+
 def test_lexicon_helpers() -> None:
     assert extract_ordered_identifiers("i - 1 + f(j) + k * i") == ["i", "j", "k"]
     assert is_side_effect_free("i - 1")

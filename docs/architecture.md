@@ -317,14 +317,18 @@ with a `selectors` loop over non-blocking pipes:
 
 `gdb/stepper.py`:
 
-- **`into`** (default): `-exec-step` on lines that call a non-libc function
-  (`CSourceIndex.has_user_call`), `-exec-next` otherwise.
+- **`into`** (default): `-exec-step` on lines that call a non-libc function, or call
+  through a pointer that may hold one (`(*hook)(n)`, `table[i](n)`, `ops->free(p)`,
+  `pick()(n)`; `CSourceIndex.has_user_call`), `-exec-next` otherwise. A pointer that holds
+  a library function is stepped over by GDB, or left as foreign code (below).
 - **`over`**: always `-exec-next`; every call is one step.
 - Any stop outside the user's source file, in a path under `/usr/include/`, `/usr/lib/`,
   `/usr/src/`, `/lib/` or `/build/`, or without line information, is *foreign* and is
   left with `-exec-finish`. When that lands back in the middle of the line it started
   from, the original step command is re-issued, so the rest of the line, including a
-  second user call on it, still runs. At most 64 hops per step.
+  second user call on it, still runs. At most 64 hops per step; past 32 the rest of the
+  line is stepped over with `-exec-next`, so a one-line loop calling library code with
+  debug info through a pointer never ends the trace.
 - **Returns in `into` mode.** GDB finishes a line with the stepping mode of the frame
   that started the command, so a plain step out of a callee that returned mid-line would
   step *over* every later user call on that line (`use(make())` would never enter
@@ -718,7 +722,8 @@ reads. Before a line is stepped, `ExactnessGate.check` looks for two cases:
   a retaining library call while no stop sees it (a helper stepped over in `over` mode,
   a callback handed to a library, a call through an expression). In that unseen code a
   call through an expression counts as a retaining one, since the pointer may hold
-  `putenv` itself. A callback is looked for in every library call that may run one,
+  `putenv` itself; in `over` mode so does what a call through a pointer (`(*hook)(n)`,
+  `hook(n)`) lands in. A callback is looked for in every library call that may run one,
   `qsort` and `bsearch` included (they keep nothing themselves): a function named in the
   arguments (`cmp`, `&cmp`, `desc ? a : b`) or a local whose type is a function pointer,
   typedefs resolved (`TypeResolver.is_function_pointer`). A callback read from a struct
