@@ -91,8 +91,12 @@ _COMMENT_OR_LITERAL_RE = re.compile(
     r"//[^\n]*|/\*.*?\*/|\"(?:\\.|[^\"\\\n])*\"|'(?:\\.|[^'\\\n])*'",
     re.DOTALL,
 )
-# Increments, (compound) assignments, and anything shaped like a function call.
-_SIDE_EFFECT_RE = re.compile(rf"\+\+|--|(?<![=!<>])=(?!=)|\b{IDENT}\s*\(")
+_SIDE_EFFECT_RE = re.compile(
+    r"\+\+|--|(?:<<|>>)=|(?<![=!<>])=(?!=)"
+    rf"|\b(?!sizeof\b){IDENT}\s*\(|\]\s*\(|\(\s*\*+\s*{IDENT}[^()]*\)\s*\("
+)
+"""Increments, (compound) assignments, and calls: by name, ``fns[i](x)``, ``(*fp)(x)``.
+``(T)(x)`` may be a cast and is let through: GDB itself is told never to call functions."""
 
 
 def strip_comments_and_literals(text: str) -> str:

@@ -5,7 +5,13 @@ from __future__ import annotations
 import pytest
 
 from tracelab.config import Settings
+from tracelab.contracts.protocol import TraceMode
+from tracelab.gdb.evaluator import ExpressionEvaluator
+from tracelab.gdb.session import GdbSession
+from tracelab.sandbox.compiler import compile_c
+from tracelab.sandbox.workspace import session_workspace
 
+from .conftest import fixture_source
 from .heap_trace import HeapTrace, heap_trace
 
 pytestmark = pytest.mark.integration
@@ -106,3 +112,24 @@ def test_blocks_stored_through_unnamed_lvalues_never_leak(settings: Settings) ->
     run = heap_trace("hidden_heap_writes.c", settings)
     assert run.leaks == []
     assert run.exit_report().lost_blocks == 0
+
+
+@pytest.mark.parametrize("mode", ["into", "over"])
+def test_judging_a_line_never_runs_the_code_written_on_it(
+    settings: Settings, mode: TraceMode
+) -> None:
+    """The traced program prints what it prints alone: no call runs twice, no step twice."""
+    run = heap_trace("side_effect_expressions.c", settings, mode=mode)
+    assert run.stdout.splitlines() == ["made 1", "calls 4", "i 2 sum 12"]
+    assert run.leaks == []
+    assert run.warnings("out_of_bounds") == []
+
+
+def test_gdb_refuses_to_call_functions_of_the_program(settings: Settings) -> None:
+    with session_workspace(settings.workspace_root) as workdir:
+        source = fixture_source("side_effect_expressions.c")
+        compiled = compile_c(source, workdir, settings)
+        with GdbSession(compiled.binary_path, settings) as session:
+            session.start()
+            evaluator = ExpressionEvaluator(session)
+            assert evaluator.evaluate_many(["next()", "calls"]) == {"next()": None, "calls": "0"}

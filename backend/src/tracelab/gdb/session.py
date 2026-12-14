@@ -185,7 +185,12 @@ class GdbSession:
         results = self.commands(setup)
         for command, result in zip(setup, results, strict=True):
             if not result.ok and command.startswith(
-                ("-break-insert", "-inferior-tty-set", "-gdb-set environment")
+                (
+                    "-break-insert",
+                    "-inferior-tty-set",
+                    "-gdb-set environment",
+                    "-gdb-set may-call-functions",
+                )
             ):
                 raise GdbProcessError(f"{command} failed: {result.error_message}")
             if not result.ok and command == self._load_extension_command():
@@ -222,6 +227,8 @@ class GdbSession:
             "-gdb-set debuginfod enabled off",
             "-gdb-set disable-randomization on",
             "-gdb-set step-mode off",
+            # Inspecting a stop must never run the program's own code.
+            "-gdb-set may-call-functions off",
             "-gdb-set print pretty off",
             "-gdb-set print address on",
             "-gdb-set print symbol off",

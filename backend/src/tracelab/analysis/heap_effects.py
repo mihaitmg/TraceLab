@@ -20,6 +20,7 @@ from tracelab.analysis.c_lexicon import (
     C_SYNTAX_KEYWORDS,
     CALL_SITE_RE,
     IDENT,
+    is_side_effect_free,
 )
 from tracelab.analysis.memory_writes import writes_through_pointer
 from tracelab.contracts.protocol import TraceMode
@@ -165,9 +166,10 @@ RELEASING_THROUGH_ADDRESS = ("argz_", "envz_")
 the journal never sees it, so a tracked block handed that way leaves the ledger inexact."""
 
 _LITERAL_RE = re.compile(r"^(?:[0-9][\w.]*|''|\"\"|NULL)$")
-_SCALAR_RESULT_RE = re.compile(r"==|!=|<=|>=|&&|\|\||(?<![-<])<(?!<)|(?<![->])>(?!>)|^!|^sizeof\b")
+_SCALAR_RESULT_RE = re.compile(
+    r"==|!=|(?<!<)<=|(?<!>)>=|&&|\|\||(?<![-<])<(?!<)|(?<![->])>(?!>)|^!|^sizeof\b"
+)
 """An argument whose value is a truth value or a size: it carries no pointer."""
-_SIDE_EFFECT_RE = re.compile(r"\+\+|--|(?<![=!<>])=(?!=)")
 _NAME_PATH_RE = re.compile(rf"{IDENT}(?:\s*(?:->|\.)\s*{IDENT})*")
 
 
@@ -273,7 +275,7 @@ def _read_paths(arg: str) -> list[str]:
 
 
 def _has_call(arg: str) -> bool:
-    return any(_callee_at(arg, m.end() - 1) is not None for m in CALL_SITE_RE.finditer(arg))
+    return any(char == "(" and _callee_at(arg, i) is not None for i, char in enumerate(arg))
 
 
 @lru_cache(maxsize=4096)
@@ -294,7 +296,7 @@ def retained_by_library(text: str, user_functions: frozenset[str]) -> tuple[Reta
             computed = _has_call(arg)
             if computed:
                 retained.append(RetainedArgument(callee, arg, computed=True))
-            if computed or _SIDE_EFFECT_RE.search(arg):
+            if computed or not is_side_effect_free(arg):
                 retained.extend(
                     RetainedArgument(callee, p, computed=False) for p in _read_paths(arg)
                 )

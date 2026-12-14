@@ -129,6 +129,20 @@ def test_library_calls_tell_callee_expressions_from_names(
     assert list(library_calls(line, frozenset({"visit"}))) == calls
 
 
+@pytest.mark.parametrize("maker", ["(*maker)()", "makers[0]()", "pick()()", "ops->make()"])
+def test_a_value_made_through_a_pointer_is_computed(maker: str) -> None:
+    retained = _retained(f"putenv({maker});")
+    assert ("putenv", maker, True) in retained
+    assert ("putenv", maker, False) not in retained
+
+
+def test_a_shifted_index_is_never_an_expression_to_evaluate() -> None:
+    assert _retained("putenv(envs[i >>= 1]);") == [
+        ("putenv", "envs", False),
+        ("putenv", "i", False),
+    ]
+
+
 def test_compiler_extensions_are_no_calls() -> None:
     line = "static void boot(void) __attribute__((constructor)); typeof(p) q;"
     assert _retained(line, frozenset({"boot"})) == []
