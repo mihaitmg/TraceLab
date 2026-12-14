@@ -499,6 +499,12 @@ ALLOCATED ──free() observed──▶ FREED ──no longer referenced, later
   `(chunk >> 12) ^ next` in the first word, the per-process key in the second) in a block
   previously observed clean. That marks a block released out of the journal's sight
   (`freed_via: "tcache"`), a backstop that turns the ledger inexact.
+  A number in the first member is only a suspect, since a counter passes through the page
+  number the link of an empty bin holds (1029 for page `0x405`). `inspect/freed_chunks.py`
+  then reads the first 16 bytes: they must be a whole 64-bit link followed by a word past
+  the user address space (the key), and the members stored in that second word must have
+  changed since the block was last crawled live. A struct whose counter reaches the page
+  number on the very step its second word takes such a value is the one case left.
   A live pointer is never taken for metadata: a "pointer" counts as the key only past the
   user address space, and a first member that is a possible address, aligned for the type
   it points at (`dwarf/alignment.py`), is no encoded link. A struct counts as aligned like

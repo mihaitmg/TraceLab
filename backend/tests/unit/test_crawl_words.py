@@ -88,12 +88,14 @@ def address_layout(
 
 
 class FakeEvaluator:
-    """Answers expressions from a table; the crawler never reads raw memory."""
+    """Answers expressions from a table; raw memory only where a test put some."""
 
     def __init__(self, answers: Mapping[str, str]) -> None:
         self.answers = dict(answers)
         self.broken: dict[str, Exception] = {}
         """Expressions whose evaluation raises (a debugger failure mid-crawl)."""
+        self.memory: dict[tuple[int, int], bytes] = {}
+        self.memory_reads = 0
 
     def evaluate(self, expr: str) -> str | None:
         return self.evaluate_many([expr])[expr]
@@ -112,7 +114,9 @@ class FakeEvaluator:
     def read_memory_many(
         self, ranges: Sequence[tuple[int, int]]
     ) -> dict[tuple[int, int], bytes | None]:
-        raise AssertionError("the crawler decodes typed values only")
+        assert self.memory, "the crawler decodes typed values only"
+        self.memory_reads += 1
+        return {r: self.memory.get(r) for r in ranges}
 
 
 def deref(struct: str, addr: str) -> str:
@@ -413,14 +417,52 @@ def test_function_or_image_pointers_keep_the_owner_complete() -> None:
 
 
 CLEAN = {deref("struct Link", A): "{tag = 1, next = 0x0}"}
-# glibc's tcache writes ``addr >> 12`` into the first word of a chunk it frees.
-POISONED = {deref("struct Link", A): f"{{tag = {int(A, 16) >> 12}, next = 0x0}}"}
+# glibc's tcache writes ``addr >> 12`` into the first word of a chunk it frees, its key
+# into the second.
+PAGE = int(A, 16) >> 12
+TCACHE_KEY = 0xD903FA0C9348E75F
+POISONED = {deref("struct Link", A): f"{{tag = {PAGE}, next = {TCACHE_KEY:#x}}}"}
 
 
 def _crawl_then_poison(ins: Inspectors, evaluator: FakeEvaluator) -> None:
     crawl(ins, {"chain": (A, "struct Link")}, step=1)
     evaluator.answers = dict(POISONED)
     crawl(ins, {"chain": (A, "struct Link")}, step=2)
+
+
+def _item(number: int, score: str) -> dict[str, str]:
+    return {deref("struct Item", A): f"{{id = {number}, score = {score}}}"}
+
+
+def _crawl_items(second_word: int, *states: dict[str, str]) -> tuple[Inspectors, FakeEvaluator]:
+    """One crawl per state; the chunk's raw head is the page number and ``second_word``."""
+    ins, evaluator = make(states[0])
+    head = PAGE.to_bytes(8, "little") + second_word.to_bytes(8, "little")
+    evaluator.memory = {(int(A, 16), 16): head}
+    for step, answers in enumerate(states, start=1):
+        evaluator.answers = dict(answers)
+        crawl(ins, {"item": (A, "struct Item")}, step=step)
+    return ins, evaluator
+
+
+def test_a_chunk_of_numbers_freed_out_of_sight_is_found_by_its_key() -> None:
+    ins, evaluator = _crawl_items(TCACHE_KEY, _item(1, "2.5"), _item(PAGE, "-5.6e+210"))
+    assert ins.heap.is_released(A)
+    assert evaluator.memory_reads == 1  # only once the first member looked like a link
+
+
+def test_a_counter_passing_the_page_number_stays_live() -> None:
+    ins, _ = _crawl_items(0, _item(PAGE - 1, "0"), _item(PAGE, "0"), _item(PAGE + 1, "0"))
+    assert not ins.heap.is_released(A)
+    assert ins.heap.exact
+
+
+def test_a_second_word_no_free_wrote_proves_nothing() -> None:
+    """``2.5`` is past the user address space as a word, but it was there before."""
+    two_and_a_half = 0x4004000000000000
+    live = (_item(PAGE - 1, "2.5"), _item(PAGE, "2.5"), _item(PAGE, "2.5"))
+    ins, _ = _crawl_items(two_and_a_half, *live)
+    assert not ins.heap.is_released(A)
 
 
 def test_a_freed_buffer_of_structs_is_never_read_again() -> None:

@@ -23,7 +23,6 @@ from typing import Any
 
 from tracelab.analysis.c_lexicon import is_system_or_runtime_symbol
 from tracelab.contracts.snapshot import ArraySnapshot, GraphEdge, GraphNode, GraphSnapshot
-from tracelab.dwarf.alignment import pointee_alignment
 from tracelab.dwarf.ptype_parser import array_base_type, array_element_type, array_length
 from tracelab.dwarf.type_resolver import FieldShape, TypeKind
 from tracelab.gdb.errors import TraceAbort
@@ -41,7 +40,6 @@ from tracelab.heap.address_space import (
     is_valid_heap_or_data_address,
 )
 from tracelab.heap.lifecycle import UNKNOWN_BLOCK_TYPE, BlockState
-from tracelab.heap.tcache import looks_tcache_poisoned
 from tracelab.inspect.arrays import StructArrayReader, typed_slice_expr
 from tracelab.inspect.classifier import ClassifiedFrame, display_name
 from tracelab.inspect.context import Inspectors, StepFrame
@@ -55,6 +53,7 @@ from tracelab.inspect.crawl_state import (
     Wave,
     WorkItem,
 )
+from tracelab.inspect.freed_chunks import shows_free_list_metadata
 from tracelab.inspect.struct_reads import StructReads
 
 logger = logging.getLogger(__name__)
@@ -203,13 +202,7 @@ class PointerCrawler:
         field_types = ins.types.struct_fields(struct_type)
         block = ins.heap.ensure(addr, struct_type, wave.step.step)
 
-        poisoned = looks_tcache_poisoned(
-            addr,
-            raw_fields,
-            field_types,
-            ins.heap.is_known,
-            lambda decl: pointee_alignment(ins.types, decl),
-        )
+        poisoned = shows_free_list_metadata(ins, block, struct_type, raw_fields)
         if poisoned and block.observed_clean:
             if block.state is BlockState.ALLOCATED and block.size is not None:
                 ins.heap.mark_inexact(
@@ -248,6 +241,7 @@ class PointerCrawler:
         if wave.state.references.get(addr, 0) > 0:
             block.last_seen_step = wave.step.step
         block.fields = dict(node.fields)
+        block.last_members = raw_fields
         block.label = label
         block.self_ref_order = list(self_refs)
         block.edges = node.out_edges

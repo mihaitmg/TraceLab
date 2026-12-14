@@ -7,7 +7,7 @@ import pytest
 
 from tracelab.contracts.snapshot import AllocationSite, LeakSite
 from tracelab.heap.lifecycle import BlockState, HeapLedger
-from tracelab.heap.tcache import looks_tcache_poisoned
+from tracelab.heap.tcache import holds_free_list_entry, looks_tcache_poisoned
 
 ADDR = "0x4052a0"
 OTHER = "0x4052c0"
@@ -103,9 +103,15 @@ def _poisoned(
     types: dict[str, str],
     known: set[str] | None = None,
     address: str = ADDR,
+    confirmed: bool = False,
 ) -> bool:
     return looks_tcache_poisoned(
-        address, fields, types, _known(known or set()), lambda decl: ALIGNMENTS.get(decl, 1)
+        address,
+        fields,
+        types,
+        _known(known or set()),
+        alignment_of=lambda decl: ALIGNMENTS.get(decl, 1),
+        confirm=lambda: confirmed,
     )
 
 
@@ -117,7 +123,50 @@ def test_tcache_empty_bin_safe_link() -> None:
 
 def test_tcache_safe_link_decoding_to_known_chunk() -> None:
     encoded = (int(ADDR, 16) >> 12) ^ int(OTHER, 16)
-    assert _poisoned({"value": str(encoded)}, {"value": "long"}, {OTHER})
+    fields, types = {"value": str(encoded)}, {"value": "long"}
+    assert _poisoned(fields, types, {OTHER}, confirmed=True)
+    assert not _poisoned(fields, types, {OTHER})
+
+
+@pytest.mark.parametrize("decl", ["int", "long", "unsigned int"])
+def test_a_number_is_a_safe_link_only_when_the_chunk_itself_confirms_it(decl: str) -> None:
+    """A counter passes through the block's page number (``0x405`` is 1029)."""
+    fields, types = {"id": str(int(ADDR, 16) >> 12), "n": "0"}, {"id": decl, "n": "int"}
+    assert _poisoned(fields, types, confirmed=True)
+    assert not _poisoned(fields, types)
+
+
+def _head(first: int, second: int) -> bytes:
+    return first.to_bytes(8, "little") + second.to_bytes(8, "little")
+
+
+PAGE = int(ADDR, 16) >> 12
+TCACHE_KEY = 0xD903FA0C9348E75F
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "known", "expected"),
+    [
+        (PAGE, TCACHE_KEY, set(), True),  # the only entry of its bin
+        (PAGE ^ 0x405060, TCACHE_KEY, set(), True),  # linked to a chunk of the same page
+        (PAGE ^ 0x406010, TCACHE_KEY, {"0x406010"}, True),
+        (PAGE ^ 0x406010, TCACHE_KEY, set(), False),
+        (PAGE ^ 0x405068, TCACHE_KEY, set(), False),  # no chunk is 8-byte aligned only
+        (PAGE | 2 << 32, TCACHE_KEY, set(), False),  # {id = 1029, kind = 2}
+        (PAGE, 0, set(), False),
+        (PAGE, 0x4052C0, set(), False),  # a live pointer beside the number
+        (PAGE, 3 | 4 << 32, set(), False),
+    ],
+)
+def test_a_free_list_entry_is_a_link_and_a_key(
+    first: int, second: int, known: set[str], expected: bool
+) -> None:
+    assert holds_free_list_entry(ADDR, _head(first, second), _known(known)) is expected
+
+
+def test_a_chunk_nobody_could_read_confirms_nothing() -> None:
+    assert not holds_free_list_entry(ADDR, None, _known(set()))
+    assert not holds_free_list_entry(ADDR, bytes(8), _known(set()))
 
 
 def test_tcache_safe_link_in_a_pointer_is_misaligned_for_what_it_points_at() -> None:
