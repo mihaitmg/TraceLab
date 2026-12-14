@@ -26,7 +26,12 @@ from functools import lru_cache
 from typing import Literal
 
 from tracelab.analysis.c_lexicon import C_SYNTAX_KEYWORDS, IDENT
-from tracelab.analysis.declarations import parse_declaration, split_c_declarators
+from tracelab.analysis.declarations import (
+    declares_in_parentheses,
+    parenthesised_name,
+    parse_declaration,
+    split_c_declarators,
+)
 from tracelab.analysis.pointer_usage import is_unary_star
 
 AccessKind = Literal["member", "deref", "subscript"]
@@ -189,17 +194,16 @@ def _statement(stmt: str, out: _Collector, *, may_declare: bool = True) -> None:
     text, may_declare = strip_leading_keywords(stmt, may_declare)
     if not text:
         return
-    if may_declare and parse_declaration(text):
+    if may_declare and (parse_declaration(text) or declares_in_parentheses(text)):
         for item in split_c_declarators(text):
             eq = _assignment_at(item)
             if eq is None:
                 continue
-            lhs = _TRAILING_DIMS_RE.sub("", item[: eq[0]]).strip()
-            name = _LAST_IDENT_RE.search(lhs)
+            name = _declared_name(item[: eq[0]])
             if name is None:
                 continue
-            out.assigned.add(name.group(1))
-            _expression(item[eq[1] :], out, target=name.group(1))
+            out.assigned.add(name)
+            _expression(item[eq[1] :], out, target=name)
         return
 
     eq = _assignment_at(text)
@@ -216,6 +220,15 @@ def _statement(stmt: str, out: _Collector, *, may_declare: bool = True) -> None:
     if _assignment_at(rhs) is not None:
         _statement(rhs, out, may_declare=False)  # chained ``a = b = c``
     _expression(rhs, out, target=target)
+
+
+def _declared_name(declarator: str) -> str | None:
+    """``a`` of ``int *a[3]``, ``ft`` of ``int (*ft[2])(int)``."""
+    open_idx = declarator.find("(")
+    if open_idx != -1:
+        return parenthesised_name(declarator[open_idx:])
+    name = _LAST_IDENT_RE.search(_TRAILING_DIMS_RE.sub("", declarator).strip())
+    return name.group(1) if name else None
 
 
 def _assignment_at(text: str) -> tuple[int, int] | None:

@@ -38,6 +38,12 @@ def test_allocations_smaller_than_one_element_are_out_of_bounds(settings: Settin
     }
 
 
+def test_dimensions_of_parenthesised_declarators_are_no_subscripts(settings: Settings) -> None:
+    run = heap_trace("parenthesised_declarators.c", settings)
+    past_end = run.line("seen += pa[n + 1] != NULL;")
+    assert _found(run, "out_of_bounds") == {(past_end, "pa[n + 1]", 3, 3)}
+
+
 @pytest.mark.parametrize("stdin", ["sort", "tree"])
 def test_a_block_kept_by_a_library_callback_never_leaks(settings: Settings, stdin: str) -> None:
     run = heap_trace("library_callbacks.c", settings, stdin=stdin)
