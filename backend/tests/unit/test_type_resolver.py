@@ -184,6 +184,12 @@ def test_strip_qualifiers_and_tail() -> None:
         ("LinkTable", TypeKind.OTHER, "LinkTable"),
         ("LinkRows", TypeKind.OTHER, "LinkRows"),
         ("LinkRef3", TypeKind.OTHER, "LinkRef3"),
+        # The same shapes spelled out.
+        ("struct Item *(*)(int)", TypeKind.OTHER, "struct Item *(*)(int)"),
+        ("struct Item (*)(int)", TypeKind.OTHER, "struct Item (*)(int)"),
+        ("struct Item (*)[4]", TypeKind.OTHER, "struct Item (*)[4]"),
+        ("struct Item [4]", TypeKind.OTHER, "struct Item [4]"),
+        ("struct Item *[4]", TypeKind.OTHER, "struct Item *[4]"),
     ],
 )
 def test_resolve_shapes(resolver: TypeResolver, spelling: str, kind: TypeKind, target: str) -> None:

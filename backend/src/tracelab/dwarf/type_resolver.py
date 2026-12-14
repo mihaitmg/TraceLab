@@ -430,6 +430,8 @@ class TypeResolver:
             return self._remember(clean, TypeInfo(promoted, base_info.target))
 
         if clean.startswith("struct "):
+            if "(" in clean or "[" in clean:  # ``struct Node *(*)(int)``, ``struct Node [4]``
+                return self._remember(clean, TypeInfo(TypeKind.OTHER, clean))
             layout = self._layout(clean)
             if not layout.fields and is_system_or_runtime_symbol(layout.name, layout.name):
                 return self._remember(clean, TypeInfo(TypeKind.OTHER, clean))

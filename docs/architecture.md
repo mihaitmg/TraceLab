@@ -417,7 +417,7 @@ its target by: the address is kept as a word for the leak pass, and no card is d
 `ptype` prints the struct body for every typedef built on a struct, so only the text after
 the body says what the typedef is: nothing, `*` or `**`. An array
 (`typedef struct Node Pair[2]`), a function pointer (`typedef struct Node *(*Maker)(int)`)
-or a `***` is never read as the struct. A member declared with such an array typedef is
+or a `***` is never read as the struct, whether named by a typedef or spelled out. A member declared with such an array typedef is
 drawn like the array it names; a local is not drawn, and since no source shows its
 elements, leak checks stay `inconclusive` while it is in scope.
 
