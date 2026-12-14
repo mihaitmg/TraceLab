@@ -182,3 +182,45 @@ def test_a_product_where_no_declaration_may_stand_is_an_expression(
 )
 def test_declarations_still_assign_their_names(line: str, assigned: set[str]) -> None:
     assert analyze_line(line).assigned == assigned
+
+
+@pytest.mark.parametrize(
+    ("line", "assigned", "expected"),
+    [
+        ("int (*ft[2])(int) = {up, up};", {"ft"}, []),
+        ("int (*pa[3])[4] = {&q, &q, &q};", {"pa", "q"}, []),
+        ("int (*ft[2])(int);", set(), []),
+        ("struct Node *(*make)(int) = table[1];", {"make"}, ["table[1]"]),
+        ("static unsigned (* const volatile fp)(void) = s->run;", {"fp"}, ["s->run"]),
+        ("Row (*rows)[4] = grid[i];", {"rows"}, ["grid[i]"]),
+        ("int(*rows)[4] = grid[i];", {"rows"}, ["grid[i]"]),
+        ("int (*(*deep)[3])(int) = &ft;", {"deep", "ft"}, []),
+        ("int n = v[0], (*pa[3])[4] = {&q};", {"n", "pa", "q"}, ["v[0]"]),
+        ("for (int (*r)[4] = m; r < end; r++)", {"r"}, []),
+    ],
+)
+def test_declarators_in_parentheses_declare_and_access_nothing(
+    line: str, assigned: set[str], expected: list[str]
+) -> None:
+    effects = analyze_line(line)
+    assert effects.assigned == assigned
+    assert [a.expression for a in effects.accesses] == expected
+
+
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        ("(*ft[0])(1);", ["ft[0]", "*ft[0]"]),
+        ("int y = (*ft[i])(3);", ["ft[i]", "*ft[i]"]),
+        ("return ft[0](0);", ["ft[0]"]),
+        ("return (*pa[0])[1];", ["pa[0]", "*pa[0]"]),
+        ("x = n * (*pa[2])[1];", ["pa[2]", "*pa[2]"]),
+        ("get(*i)[3] = 1;", ["*i"]),
+        ("foo (*p->f)(3);", ["p->f", "*p->f"]),
+        ("use (*p);", ["*p"]),
+    ],
+)
+def test_calls_and_products_are_no_parenthesised_declarators(
+    line: str, expected: list[str]
+) -> None:
+    assert [a.expression for a in analyze_line(line).accesses] == expected

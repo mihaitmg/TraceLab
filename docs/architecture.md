@@ -616,7 +616,8 @@ source line into `LineEffects`:
 
 `sizeof` operands are never evaluated and `&p->f` / `&a[i]` only compute addresses, so
 neither counts as an access. `n * p[i]` declares `p` only where a declaration may stand,
-never after `return` or in a condition. Shapes it cannot follow (casts of expressions, calls
+never after `return` or in a condition, and `int (*ft[2])(int) = …` declares `ft`: the
+numbers in a declarator are dimensions, not subscripts. Shapes it cannot follow (casts of expressions, calls
 returning pointers) are skipped, not guessed.
 
 **Runtime judgement** (`inspect/memory_safety.py`, `MemorySafetyMonitor`):

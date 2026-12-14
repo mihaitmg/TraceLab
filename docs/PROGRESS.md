@@ -1482,3 +1482,6 @@ analysis, breakpoints, diagnostics and profiling data are still keyed by
 - Review of the backend sweep (wire schema v6 unchanged), six older misreadings fixed:
   *Writes:* the second `=` of a chained initializer (`void *old = tab[1] = b;`) counts as a
   write through a pointer, so a block stored that way is no longer reported leaked.
+  *Bounds:* declarators in parentheses (`int (*ft[2])(int) = {up, up};`,
+  `int (*pa[3])[4] = …`) are declarations: their dimensions had been judged as subscripts
+  and reported out of bounds.

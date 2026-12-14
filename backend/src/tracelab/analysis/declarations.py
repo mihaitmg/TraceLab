@@ -15,6 +15,7 @@ from tracelab.analysis.c_lexicon import (
     C_CONTROL_KEYWORDS,
     C_SYNTAX_KEYWORDS,
     C_TYPE_MODIFIERS,
+    IDENT,
     STATEMENT_KEYWORDS,
 )
 
@@ -26,6 +27,10 @@ _FIRST_DECLARATOR_RE = re.compile(
 )
 _EXTRA_DECLARATOR_RE = re.compile(r"^[\s\*]*([a-zA-Z_][a-zA-Z0-9_]*)\s*(?:\[[^\]]*\])*\s*$")
 _TYPE_TOKEN_RE = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_]*$")
+_PAREN_DECLARATOR_RE = re.compile(
+    rf"^\(\s*\*(?:[\s*(]|(?:const|volatile|restrict)\b)*({IDENT})\s*(?=[\[()])"
+)
+"""``(*name``, ``(*name[2]``, ``(*(*name)[3]``: pointers bound to a name by parentheses."""
 _PARAM_NAME_RE = re.compile(r"([a-zA-Z_][a-zA-Z0-9_]*)\s*$")
 
 
@@ -131,6 +136,46 @@ def parse_declaration(stmt: str) -> list[Declarator]:
         if ext and ext.group(1) not in C_SYNTAX_KEYWORDS:
             results.append(Declarator(ext.group(1), extra_eq != -1))
     return results
+
+
+def declares_in_parentheses(stmt: str) -> bool:
+    """``stmt`` declares a name inside parentheses: ``int (*ft[2])(int) = …``, ``Row (*r)[4]``.
+
+    A call reads the same when its name could be a type, so an unknown word counts as one
+    only when a space or a ``*`` follows it: ``get(*i)[3] = 1`` stays an expression.
+    """
+    open_idx = stmt.find("(")
+    if open_idx <= 0:
+        return False
+    head = stmt[:open_idx]
+    words = re.split(r"[\s*]+", head.strip("* \t\n"))
+    if not all(_TYPE_TOKEN_RE.match(word) for word in words):
+        return False
+    if any(word in C_CONTROL_KEYWORDS or word in STATEMENT_KEYWORDS for word in words):
+        return False
+    if not head.endswith((" ", "\t", "\n", "*")) and words[-1] not in C_SYNTAX_KEYWORDS:
+        return False
+    eq = _top_level_eq(stmt)
+    first = split_c_declarators(stmt[:eq] if eq != -1 else stmt)[0]
+    return parenthesised_name(first[open_idx:]) is not None
+
+
+def parenthesised_name(declarator: str) -> str | None:
+    """``ft`` of ``(*ft[2])(int)``; ``None`` unless only ``(…)`` / ``[…]`` follow the group."""
+    match = _PAREN_DECLARATOR_RE.match(declarator)
+    if match is None or match.group(1) in C_SYNTAX_KEYWORDS:
+        return None
+    groups = 0
+    depth = 0
+    for char in declarator.rstrip("; \t\n"):
+        if char in "([":
+            groups += depth == 0
+            depth += 1
+        elif char in ")]":
+            depth -= 1
+        elif depth == 0 and not char.isspace():
+            return None
+    return match.group(1) if groups > 1 and depth == 0 else None
 
 
 def parse_parameter_names(params: str) -> list[str]:
