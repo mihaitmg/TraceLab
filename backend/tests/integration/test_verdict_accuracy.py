@@ -10,6 +10,7 @@ from tracelab.gdb.evaluator import ExpressionEvaluator
 from tracelab.gdb.session import GdbSession
 from tracelab.sandbox.compiler import compile_c
 from tracelab.sandbox.workspace import session_workspace
+from tracelab.trace.engine import TraceEngine
 
 from .conftest import fixture_source
 from .heap_trace import HeapTrace, heap_trace
@@ -62,6 +63,19 @@ def test_a_block_kept_by_a_library_callback_never_leaks(settings: Settings, stdi
 
 def test_a_block_kept_by_a_callback_held_in_a_variable_never_leaks(settings: Settings) -> None:
     run = heap_trace("library_callback_through_pointers.c", settings)
+    assert run.leaks == []
+    assert "inconclusive" in run.verdicts()
+
+
+@pytest.mark.parametrize("mode", ["into", "over"])
+@pytest.mark.parametrize("spelling", ["", "#define NAMED\n"])
+def test_a_block_kept_by_a_callback_held_in_a_global_never_leaks(
+    settings: Settings, mode: TraceMode, spelling: str
+) -> None:
+    source = spelling + fixture_source("library_callback_global.c")
+    events = list(TraceEngine(settings).run(source, mode=mode))
+    run = HeapTrace(source, events)
+    assert run.completed.exit_code == 0
     assert run.leaks == []
     assert "inconclusive" in run.verdicts()
 

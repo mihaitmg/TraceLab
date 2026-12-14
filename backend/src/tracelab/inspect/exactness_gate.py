@@ -195,17 +195,25 @@ class ExactnessGate:
         for name in handed:
             if name not in leaf and name in self.retaining_unseen:
                 return f"{name}()"
-            if self.retaining_unseen and self._is_function_pointer(leaf.get(name)):
+            if self.retaining_unseen and self._holds_function(name, leaf):
                 return "a function pointer"
         # Stepped over, what it lands in runs unseen, its own calls through pointers too.
         over = self.ins.trace_mode == "over"
         if not (self.retaining_unseen if over else self.retaining):
             return None
         through = any(
-            callee == "" or (over and self._is_function_pointer(leaf.get(callee)))
+            callee == "" or (over and self._holds_function(callee, leaf))
             for callee, _ in library_calls(statement, self._skipped)
         )
         return "a function pointer" if through else None
+
+    def _holds_function(self, name: str, leaf: dict[str, FrameVar]) -> bool:
+        """``name`` is a function pointer, of the frame or of the file."""
+        if name in leaf:
+            return self._is_function_pointer(leaf[name])
+        return name in self.ins.source.file_scope_names and self.ins.types.names_function_pointer(
+            name
+        )
 
     def _is_function_pointer(self, var: FrameVar | None) -> bool:
         return var is not None and self.ins.types.is_function_pointer(var.type)

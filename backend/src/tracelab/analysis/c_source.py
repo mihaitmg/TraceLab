@@ -11,6 +11,7 @@ from __future__ import annotations
 import re
 from bisect import bisect_right
 from dataclasses import dataclass
+from functools import cached_property
 
 from tracelab.analysis.c_lexicon import (
     C_CONTROL_KEYWORDS,
@@ -214,6 +215,22 @@ class CSourceIndex:
     @property
     def defined_functions(self) -> frozenset[str]:
         return frozenset(self.functions)
+
+    @cached_property
+    def file_scope_names(self) -> frozenset[str]:
+        """Names written outside every brace, functions defined here left out: the file's
+        variables, with the types and prototypes its declarations mention."""
+        outside: list[str] = []
+        depth = start = 0
+        for brace in re.finditer(r"[{}]", self.code_text):
+            if depth == 0:
+                outside.append(self.code_text[start : brace.start()])
+            depth = depth + 1 if brace.group() == "{" else max(0, depth - 1)
+            start = brace.end()
+        if depth == 0:
+            outside.append(self.code_text[start:])
+        names = {name for text in outside for name in C_IDENT_RE.findall(text)}
+        return frozenset(names - C_SYNTAX_KEYWORDS - self.defined_functions)
 
     def function_at_line(self, line: int) -> FunctionSpan | None:
         for span in self.functions.values():
