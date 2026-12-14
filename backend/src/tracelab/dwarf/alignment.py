@@ -1,7 +1,12 @@
 """The alignment a live pointer must have, read from the DWARF type it points at.
 
 The answer is a lower bound: a type whose alignment is not known reads as 1, so "this
-address is misaligned" is only ever said of a type that proves it.
+address is misaligned" is only ever said of a type that proves it. DWARF does not mark a
+packed struct, and GDB's ``_Alignof`` ignores the attribute, so a struct is aligned like its
+widest member only when its offsets and its size agree.
+
+It is what C asks of a pointer, not what the hardware does: a pointer to a packed struct's
+``int`` member is misaligned for ``int``, and reads as such.
 """
 
 from __future__ import annotations
@@ -52,6 +57,20 @@ def _value_alignment(types: TypeResolver, decl: str, depth: int) -> int:
     if info.kind is TypeKind.PRIMITIVE:
         return _PRIMITIVE_ALIGNMENTS.get(info.target, 1)
     if info.kind is TypeKind.STRUCT_VAL:
-        members = types.struct_fields(info.target).values()
-        return max((_value_alignment(types, m, depth + 1) for m in members), default=1)
+        return _struct_alignment(types, info.target, depth)
     return 1
+
+
+def _struct_alignment(types: TypeResolver, struct: str, depth: int) -> int:
+    members = types.struct_fields(struct).values()
+    alignments = [_value_alignment(types, member, depth + 1) for member in members]
+    if max(alignments, default=1) == 1:
+        return 1
+    layout = types.struct_offsets(struct)
+    if layout is None or len(layout[0]) != len(alignments):
+        return 1
+    offsets, size = layout
+    placed = [(o, a) for o, a in zip(offsets, alignments, strict=True) if o is not None]
+    widest = max((a for _, a in placed), default=1)
+    natural = size % widest == 0 and all(o % a == 0 for o, a in placed)
+    return widest if natural else 1

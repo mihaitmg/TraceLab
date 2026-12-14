@@ -1492,3 +1492,9 @@ analysis, breakpoints, diagnostics and profiling data are still keyed by
   *Callbacks:* a callback handed to a library through a variable (`qsort(v, n, s, order)`)
   is judged like one handed by name. One that passes a block on through a pointer of its own
   had let that block be reported leaked.
+  *Packed structs:* a live packed struct whose own `next` is misaligned is no longer shown
+  as freed. DWARF does not mark packing, so `dwarf/alignment.py` reads member offsets with
+  `ptype /o`, and a struct it cannot prove naturally laid out counts as unaligned. Known
+  limits: a packed struct laid out exactly like an unpacked one cannot be told apart, and a
+  first member that points at a misaligned *member* of a packed struct (an `int *`, which C
+  leaves undefined) can still read as metadata.
