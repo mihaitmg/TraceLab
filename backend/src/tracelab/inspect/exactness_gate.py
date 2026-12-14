@@ -195,11 +195,10 @@ class ExactnessGate:
         for name in handed:
             if name not in leaf and name in self.retaining_unseen:
                 return f"{name}()"
-        handed_pointer = any(self._is_function_pointer(leaf.get(name)) for name in handed)
+            if self.retaining_unseen and self._is_function_pointer(leaf.get(name)):
+                return "a function pointer"
         through = any(callee == "" for callee, _ in library_calls(statement, self._skipped))
-        if (handed_pointer or through) and self.retaining:
-            return "a function pointer"
-        return None
+        return "a function pointer" if through and self.retaining else None
 
     def _is_function_pointer(self, var: FrameVar | None) -> bool:
         return var is not None and self.ins.types.is_function_pointer(var.type)

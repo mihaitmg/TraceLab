@@ -54,6 +54,12 @@ def test_a_block_kept_by_a_library_callback_never_leaks(settings: Settings, stdi
     assert "inconclusive" in run.verdicts()
 
 
+def test_a_block_kept_by_a_callback_held_in_a_variable_never_leaks(settings: Settings) -> None:
+    run = heap_trace("library_callback_through_pointers.c", settings)
+    assert run.leaks == []
+    assert "inconclusive" in run.verdicts()
+
+
 def test_unnamed_members_are_shown_and_judged_by_what_they_hold(settings: Settings) -> None:
     run = heap_trace("anonymous_members.c", settings)
     assert run.leaks == []  # ``held.text`` in main owns the block while ``visit`` runs
