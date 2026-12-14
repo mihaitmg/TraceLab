@@ -412,6 +412,12 @@ member is shown as one opaque field, `<anonymous 1>`, `<anonymous 2>` and so on
 `{...}` are assumed to hide a pointer. A pointer member that aims at rows
 (`int (*mat)[4]`), at code or at an untagged struct names no type the crawl could read
 its target by: the address is kept as a word for the leak pass, and no card is drawn.
+`ptype` prints the struct body for every typedef built on a struct, so only the text after
+the body says what the typedef is: nothing, `*` or `**`. An array
+(`typedef struct Node Pair[2]`), a function pointer (`typedef struct Node *(*Maker)(int)`)
+or a `***` is never read as the struct. A member declared with such an array typedef is
+drawn like the array it names; a local is not drawn, and since no source shows its
+elements, leak checks stay `inconclusive` while it is in scope.
 
 **Address windows** (`heap/address_space.py`). With `-no-pie` and ASLR disabled, text and
 data start at `0x400000` and the kernel maps the main stack just below the top of the

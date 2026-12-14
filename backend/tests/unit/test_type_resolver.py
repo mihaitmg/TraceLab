@@ -34,6 +34,21 @@ PTYPES = {
     "struct Opaque": "type = struct Opaque {\n    <incomplete type>\n}",
     "union Hollow": "type = union Hollow {\n    <incomplete type>\n}",
 }
+_LINK_BODY = "type = struct Link {\n    int tag;\n    struct Link *next;\n}"
+PTYPES |= {
+    "LinkMaker": f"{_LINK_BODY} *(*)(int)",
+    "LinkByValue": f"{_LINK_BODY} (*)(int)",
+    "LinkArray": f"{_LINK_BODY} [4]",
+    "LinkTable": f"{_LINK_BODY} *[4]",
+    "LinkRows": f"{_LINK_BODY} (*)[4]",
+    "LinkRef3": f"{_LINK_BODY} ***",
+    "LinkRef2": f"{_LINK_BODY} **",
+    "FixedRef": f"{_LINK_BODY} * const",
+    "PointArray": "type = struct {\n    int x;\n    int y;\n} [2]",
+    "ScoreArray": "type = int [4]",
+    "struct Shelf": "type = struct Shelf {\n    LinkTable slots;\n}",
+    "struct Maker": "type = struct Maker {\n    LinkMaker make;\n}",
+}
 """``Lost``, ``struct Mystery`` and ``union Gone`` are names ``ptype`` cannot resolve."""
 
 
@@ -152,6 +167,15 @@ def test_strip_qualifiers_and_tail() -> None:
         ("Count *", TypeKind.PRIMITIVE_PTR, "unsigned long"),
         ("Color", TypeKind.OTHER, "Color"),
         ("struct _IO_FILE *", TypeKind.OTHER, "struct _IO_FILE *"),
+        ("LinkRef2", TypeKind.STRUCT_PTR_ARRAY, "struct Link"),
+        ("FixedRef", TypeKind.STRUCT_PTR, "struct Link"),
+        # A struct body in the dump is the type's only when nothing but stars follows it.
+        ("LinkMaker", TypeKind.OTHER, "LinkMaker"),
+        ("LinkByValue", TypeKind.OTHER, "LinkByValue"),
+        ("LinkArray", TypeKind.OTHER, "LinkArray"),
+        ("LinkTable", TypeKind.OTHER, "LinkTable"),
+        ("LinkRows", TypeKind.OTHER, "LinkRows"),
+        ("LinkRef3", TypeKind.OTHER, "LinkRef3"),
     ],
 )
 def test_resolve_shapes(resolver: TypeResolver, spelling: str, kind: TypeKind, target: str) -> None:
@@ -237,6 +261,12 @@ def test_struct_target_resolves_typedef(resolver: TypeResolver) -> None:
         ("struct { int x; } (*)[3]", 0),
         ("struct {  }", 2),  # no member could be read
         ("enum { OFF = 0, ON = 1 }", None),
+        ("LinkMaker", 0),
+        ("LinkByValue", 0),  # a function pointer, whatever the function returns
+        ("LinkRows", 0),
+        ("LinkRef3", 0),
+        ("LinkArray", 1),
+        ("LinkTable", 1),  # an array of pointers is no single pointer
     ],
 )
 def test_pointer_nesting(resolver: TypeResolver, decl: str, nesting: int | None) -> None:
@@ -315,6 +345,35 @@ def test_points_at_pointers_queries_each_spelling_once(
 
 
 @pytest.mark.parametrize(
+    ("decl", "spelled"),
+    [
+        ("LinkArray", "struct Link [4]"),
+        ("LinkTable", "struct Link *[4]"),
+        ("PointArray", "struct { int x; int y; } [2]"),
+        ("ScoreArray", "ScoreArray"),  # only struct arrays hide links
+        ("LinkRef", "LinkRef"),
+        ("LinkRows", "LinkRows"),
+        ("Vertex", "Vertex"),
+        ("struct Link *[2]", "struct Link *[2]"),
+        ("Lost", "Lost"),
+    ],
+)
+def test_spelled_array(resolver: TypeResolver, decl: str, spelled: str) -> None:
+    assert resolver.spelled_array(decl) == spelled
+
+
+def test_struct_links_through_typedefs(resolver: TypeResolver) -> None:
+    assert resolver.has_struct_links("struct Shelf")
+    assert not resolver.has_struct_links("struct Maker")  # it returns a struct, it holds none
+
+
+def test_a_pointer_typedef_has_no_layout_of_its_own(resolver: TypeResolver) -> None:
+    """``*((LinkRef3 *)p)`` is a pointer: it must not be read as the struct it leads to."""
+    assert resolver.struct_fields("LinkRef3") == {}
+    assert resolver.deref_expr("LinkRef3", "0x4052a0") == "*((LinkRef3 *)0x4052a0)"
+
+
+@pytest.mark.parametrize(
     ("decl", "pointer"),
     [
         ("struct { int *p; }", False),
@@ -339,6 +398,10 @@ def test_untagged_aggregates_are_pointers_by_their_declarator_alone(
         ("void (*(*)(int))(void *)", True),  # returns a function pointer
         ("Callback", True),
         ("Action *", True),
+        ("NodeMaker", True),
+        ("NodeByValue", True),
+        ("NodeRows", False),
+        ("NodeMakers", False),  # a table of function pointers is data
         ("void_fn", True),
         ("void *", False),
         ("int (*)[4]", False),
@@ -359,6 +422,10 @@ def test_is_function_pointer(decl: str, expected: bool) -> None:
         "Callback *": "type = void (**)(void *)",
         "Action": "type = void (void *)",
         "Action *": "type = void (*)(void *)",
+        "NodeMaker": "type = struct Node {\n    void (*run)(void *);\n} *(*)(int)",
+        "NodeByValue": "type = struct Node {\n    void (*run)(void *);\n} (*)(int)",
+        "NodeRows": "type = struct Node {\n    void (*run)(void *);\n} (*)[4]",
+        "NodeMakers": "type = struct Node {\n    void (*run)(void *);\n} *(**)(int)",
         "struct Node": "type = struct Node {\n    void (*run)(void *);\n}",
     }
     assert TypeResolver(lambda name: dumps.get(name, "")).is_function_pointer(decl) is expected

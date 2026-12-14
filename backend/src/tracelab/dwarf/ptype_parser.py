@@ -109,7 +109,7 @@ def ptype_struct_header(ptype_output: str) -> str | None:
 
 
 def ptype_tail(ptype_output: str) -> str:
-    """Declarator text after the closing brace: ``""``, ``"*"`` or ``"**"``."""
+    """Declarator text after the closing brace: ``""``, ``"*"``, ``"[4]"``, ``"*(*)(int)"``…"""
     end = ptype_output.rfind("}")
     return ptype_output[end + 1 :].strip() if end != -1 else ""
 

@@ -1458,3 +1458,7 @@ analysis, breakpoints, diagnostics and profiling data are still keyed by
   which broke the array view.
   *Demo recordings:* the generator writes the envelope's `window: null`; the committed
   files predate it and load unchanged, so they were not regenerated.
+  *Types:* a typedef counts as a struct, `S *` or `S **` only when nothing but stars follows
+  the struct body in `ptype`. Arrays (`typedef struct Node Pair[2]`), function pointers that
+  return a struct and triple pointers had been read as the struct itself, which drew garbage
+  nodes and reported a live block held by `pair[1].next` as leaked.
