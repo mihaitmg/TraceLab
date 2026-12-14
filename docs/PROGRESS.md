@@ -1456,3 +1456,5 @@ analysis, breakpoints, diagnostics and profiling data are still keyed by
   foreign one instead of failing the handshake with HTTP 500.
   *Values:* a `long double` past `DBL_MAX` is sent as text (`"1e+400"`) instead of `null`,
   which broke the array view.
+  *Demo recordings:* the generator writes the envelope's `window: null`; the committed
+  files predate it and load unchanged, so they were not regenerated.

@@ -93,6 +93,7 @@ def test_build_recording_envelope_matches_format_v1() -> None:
         "stdin",
         "preset_id",
         "trace_mode",
+        "window",
         "status",
         "frames",
         "terminal",
@@ -106,6 +107,7 @@ def test_build_recording_envelope_matches_format_v1() -> None:
     assert recording["stdin"] == "42\n"
     assert recording["preset_id"] == "hello-world"
     assert recording["trace_mode"] == "into"
+    assert recording["window"] is None  # every preset is recorded whole
     assert recording["status"] == "completed"
 
 
