@@ -33,7 +33,7 @@ from tracelab.analysis.c_lexicon import IDENT, INT_LITERAL_RE, is_side_effect_fr
 from tracelab.analysis.context import StopContext
 from tracelab.analysis.memory_access import MemoryAccess, PathStep, analyze_line
 from tracelab.contracts.snapshot import LocalHazard, MemoryWarning
-from tracelab.dwarf.array_types import leading_dimension, points_at_array, subscript_type
+from tracelab.dwarf.array_types import leading_dimension, subscript_type
 from tracelab.dwarf.type_resolver import TypeKind
 from tracelab.gdb.frames import FrameSnapshot, FrameVar
 from tracelab.gdb.mi_values import parse_scalar
@@ -184,8 +184,7 @@ class MemorySafetyMonitor:
         return out
 
     def _dangling(self, var: FrameVar) -> LocalHazard | None:
-        to_array = points_at_array(var.type)
-        if var.value is None or ("[" in var.type and not to_array):
+        if var.value is None:
             return None
         address = extract_hex_address(var.value)
         if address is None:
@@ -193,8 +192,9 @@ class MemorySafetyMonitor:
         block = self.ins.heap.get(address)
         if block is None or not block.is_released:
             return None
-        if not (to_array or self.ins.types.resolve(var.type).is_pointer):
-            return None
+        types = self.ins.types
+        if types.pointer_nesting(var.type) != 0 or types.is_function_pointer(var.type):
+            return None  # only a pointer to data dangles
         return LocalHazard(kind="dangling", address=address, freed_via=block.freed_via)
 
     # ------------------------------------------------------------------ judging

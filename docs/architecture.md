@@ -656,7 +656,8 @@ sequenceDiagram
   line, not the stop's line). The local that received a value from freed or
   out-of-bounds memory is tainted (`uaf_read` / `oob_read`) until a line in that frame
   assigns it again or the frame returns.
-- `dangling` hazards are recomputed at every stop from pointer values: any local holding
+- `dangling` hazards are recomputed at every stop from pointer values: any local data
+  pointer (typedefs, `void *` and pointers to rows included, function pointers not) holding
   the address of a `FREED`, tcache-detected or `PURGED` block.
 - Leaf values come from the frame's already collected variables, so the common
   `p->field` and `a[i]` cost no extra round trip; nested bases are evaluated level by
