@@ -114,5 +114,6 @@ describe("ArrayVisualizer frames", () => {
     load(snapshot(0, { call_stack: ["main", "f"] }));
     render(<ArrayVisualizer />);
     expect(screen.getByText("No arrays or matrices in scope")).toBeInTheDocument();
+    expect(screen.getByText("int *v = malloc(...)")).toBeInTheDocument();
   });
 });
