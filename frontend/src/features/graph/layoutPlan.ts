@@ -29,8 +29,50 @@ export interface LayoutPlan {
   components: PlannedComponent[];
 }
 
-/** `cose` from the lane seed on a headless core, then the anti-overlap guard. */
+/** Settled organic components kept across steps; least recently used dropped first. */
+const ORGANIC_CACHE_LIMIT = 64;
+const organicCache = new Map<string, Positions>();
+
+/**
+ * Everything `cose` and the guard read, in order: card sizes, seed, and links. With
+ * `randomize: false` the result is a function of exactly these inputs.
+ */
+function organicKey(nodes: readonly LayoutNode[], edges: readonly LayoutEdge[], seed: Positions): string {
+  const cards = nodes.map((n) => {
+    const p = seed.get(n.id);
+    return [n.id, n.width, n.height, p?.x ?? null, p?.y ?? null];
+  });
+  return JSON.stringify([cards, edges.map((e) => [e.source, e.target])]);
+}
+
+function copyPositions(positions: Positions): Positions {
+  return new Map([...positions].map(([id, p]) => [id, { ...p }]));
+}
+
+/**
+ * `cose` from the lane seed on a headless core, then the anti-overlap guard. An
+ * unchanged component (same cards, links and seed) reuses its settled positions instead
+ * of stalling the main thread on another synchronous `cose` run.
+ */
 export function organicPositions(nodes: readonly LayoutNode[], edges: readonly LayoutEdge[], seed: Positions): Positions {
+  const links = simpleEdges(new Set(nodes.map((n) => n.id)), edges);
+  const key = organicKey(nodes, links, seed);
+  const cached = organicCache.get(key);
+  if (cached) {
+    organicCache.delete(key);
+    organicCache.set(key, cached);
+    return copyPositions(cached);
+  }
+  const settled = settleOrganic(nodes, links, seed);
+  organicCache.set(key, settled);
+  if (organicCache.size > ORGANIC_CACHE_LIMIT) {
+    const oldest = organicCache.keys().next().value;
+    if (oldest !== undefined) organicCache.delete(oldest);
+  }
+  return copyPositions(settled);
+}
+
+function settleOrganic(nodes: readonly LayoutNode[], links: readonly LayoutEdge[], seed: Positions): Positions {
   const cy = cytoscape({
     headless: true,
     styleEnabled: true,
@@ -38,7 +80,7 @@ export function organicPositions(nodes: readonly LayoutNode[], edges: readonly L
   });
   try {
     cy.add(nodes.map((n) => ({ group: "nodes" as const, data: { id: n.id, width: n.width, height: n.height }, position: { ...(seed.get(n.id) ?? { x: 0, y: 0 }) } })));
-    cy.add(simpleEdges(new Set(nodes.map((n) => n.id)), edges).map((e, i) => ({ group: "edges" as const, data: { id: `e${String(i)}`, source: e.source, target: e.target } })));
+    cy.add(links.map((e, i) => ({ group: "edges" as const, data: { id: `e${String(i)}`, source: e.source, target: e.target } })));
     cy.layout(COSE_OPTIONS).run();
     return separate(new Map(cy.nodes().map((n) => [n.id(), { ...n.position() }])), new Map(nodes.map((n) => [n.id, n])));
   } finally {
