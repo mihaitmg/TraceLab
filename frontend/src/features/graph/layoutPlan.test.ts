@@ -1,16 +1,23 @@
 // @vitest-environment node
 /// <reference types="node" />
 import { readFileSync } from "node:fs";
-import { describe, expect, it } from "vitest";
+import cytoscape from "cytoscape";
+import { describe, expect, it, vi } from "vitest";
 import type { ExecutionSnapshot } from "../../api/contracts";
 import { parseRecording } from "../../api/recording";
 import { snapshot } from "../../test/builders";
 import { graphFrames, heapNode, link, topologyOf, viewOf } from "../../test/graphFixtures";
 import { computeBends } from "./edgeBends";
 import { buildViewGraph, layoutInput, type ViewGraph } from "./graphModel";
-import { planLayout, type LayoutPlan } from "./layoutPlan";
+import { organicPositions, planLayout, type LayoutPlan } from "./layoutPlan";
 import { chooseStrategy, computePositions, type LayoutMode, type LayoutNode } from "./layouts";
 import { BADGE_RESERVE, COMPONENT_GAP, intersects, weakComponents, type Extent } from "./packing";
+
+// Pass-through spy: counts the headless cores `organicPositions` creates.
+vi.mock("cytoscape", async (importOriginal) => {
+  const actual = await importOriginal<{ default: typeof cytoscape }>();
+  return { default: vi.fn(actual.default) };
+});
 
 const MODES: readonly LayoutMode[] = ["auto", "hierarchical", "organic", "circular"];
 
@@ -203,5 +210,59 @@ describe("planLayout: showcase BFS", () => {
       compared++;
     }
     expect(compared).toBeGreaterThan(20);
+  });
+});
+
+describe("organicPositions cache", () => {
+  const ring = (prefix: string, width = 120): LayoutNode[] => ["a", "b", "c", "d"].map((id) => ({ id: `${prefix}${id}`, width, height: 80, pointers: [] }));
+  const ringEdges = (prefix: string) => ["a>b", "b>c", "c>d", "d>a", "a>c"].map((pair, slot) => {
+    const [source = "", target = ""] = pair.split(">");
+    return { source: `${prefix}${source}`, target: `${prefix}${target}`, label: "next", slot };
+  });
+  const seed = (nodes: LayoutNode[]) => new Map(nodes.map((n, i) => [n.id, { x: i * 200, y: (i % 2) * 150 }]));
+  const cores = () => vi.mocked(cytoscape).mock.calls.length;
+
+  it("settles an unchanged component once and reuses its positions", () => {
+    const nodes = ring("cache-hit-");
+    const before = cores();
+    const first = organicPositions(nodes, ringEdges("cache-hit-"), seed(nodes));
+    expect(cores()).toBe(before + 1);
+    const second = organicPositions(nodes, ringEdges("cache-hit-"), seed(nodes));
+    expect(cores()).toBe(before + 1);
+    expect(second).toEqual(first);
+    // Callers get their own copy: editing one never corrupts the cache.
+    second.get("cache-hit-a")!.x += 999;
+    expect(organicPositions(nodes, ringEdges("cache-hit-"), seed(nodes))).toEqual(first);
+  });
+
+  it("matches a fresh computation on a hit", () => {
+    const nodes = ring("cache-fresh-");
+    const cached = organicPositions(nodes, ringEdges("cache-fresh-"), seed(nodes));
+    const renamed = ring("cache-fresh2-");
+    const fresh = organicPositions(renamed, ringEdges("cache-fresh2-"), seed(renamed));
+    expect([...fresh.values()]).toEqual([...cached.values()]);
+  });
+
+  it("settles again when a card size, a link or the seed changes", () => {
+    const nodes = ring("cache-miss-");
+    organicPositions(nodes, ringEdges("cache-miss-"), seed(nodes));
+    const before = cores();
+    const wider = ring("cache-miss-", 180);
+    organicPositions(wider, ringEdges("cache-miss-"), seed(wider));
+    organicPositions(nodes, ringEdges("cache-miss-").slice(0, 4), seed(nodes));
+    organicPositions(nodes, ringEdges("cache-miss-"), new Map([...seed(nodes)].map(([id, p]) => [id, { x: p.x + 1, y: p.y }])));
+    expect(cores()).toBe(before + 3);
+  });
+
+  it("stays bounded, dropping the least recently used component first", () => {
+    const first = ring("cache-lru-0-");
+    organicPositions(first, ringEdges("cache-lru-0-"), seed(first));
+    for (let i = 1; i <= 64; i++) {
+      const nodes = ring(`cache-lru-${String(i)}-`);
+      organicPositions(nodes, ringEdges(`cache-lru-${String(i)}-`), seed(nodes));
+    }
+    const before = cores();
+    organicPositions(first, ringEdges("cache-lru-0-"), seed(first));
+    expect(cores()).toBe(before + 1);
   });
 });
