@@ -314,10 +314,15 @@ class PointerCrawler:
 
         if shape.kind is TypeKind.PRIMITIVE_PTR:
             if not ins.heap.is_released(target):
-                length = ins.bounds.infer(
-                    wave.step.ctx, name, node.sisters, wave.frame.scalars, target
-                )
-                if length and 1 <= length <= ins.settings.max_struct_buffer_elements:
+                cap = ins.settings.max_struct_buffer_elements
+                proven = ins.buffer_sizes.length(target, shape.target, name)
+                if proven is not None:
+                    length: int | None = min(proven, cap)  # a long block shows its head
+                else:
+                    length = ins.bounds.infer(
+                        wave.step.ctx, name, node.sisters, wave.frame.scalars, target
+                    )
+                if length and 1 <= length <= cap:
                     expr = typed_slice_expr(shape.target, target, length)
                     wave.buffers.append(
                         PendingBuffer(
