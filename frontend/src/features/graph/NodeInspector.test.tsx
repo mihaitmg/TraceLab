@@ -57,6 +57,15 @@ describe("NodeInspector", () => {
     expect(editorStore.getState().reveal).toMatchObject({ line: 30, tone: "warning" });
   });
 
+  it("shows a block lost before the recording window as plain text, not a link", () => {
+    const leaked = heapNode("0x4052a0", { status: "leaked", leak: { line: 0, function: "", step: 0, kind: "definite", holder: "" } });
+    const graph = buildViewGraph({ frame: snapshot(12, { graph: { nodes: [leaked], edges: [], logical_graph: null } }), history: [], requested: "physical" });
+    render(<NodeInspector node={graph.nodes[0]!} graph={graph} onSelect={vi.fn()} onClose={vi.fn()} />);
+    expect(screen.getByText("Lost before the recording window opened")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Lost/ })).toBeNull();
+    expect(screen.queryByText(/line 0/)).toBeNull();
+  });
+
   it("closes", () => {
     const { onClose } = setup("dijkstra_active_edge", "vertex-0", "logical");
     expect(screen.getByText("No local or struct pointer references this node.")).toBeInTheDocument();

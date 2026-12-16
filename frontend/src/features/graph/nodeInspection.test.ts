@@ -42,6 +42,18 @@ describe("allocation and loss sites", () => {
     expect(inspectNode(nodeOf(viewOf("avl_tree"), "0x405010"), viewOf("avl_tree")).origin).toBeNull();
   });
 
+  it("a block lost before the recording window opened has no loss site to link", () => {
+    const leaked = heapNode("0x4052a0", { status: "leaked", leak: { line: 0, function: "", step: 0, kind: "definite", holder: "" } });
+    const graph = buildViewGraph({ frame: snapshot(12, { graph: { nodes: [leaked], edges: [], logical_graph: null } }), history: [], requested: "physical" });
+    expect(inspectNode(nodeOf(graph, "0x4052a0"), graph).loss).toEqual({ text: "Lost before the recording window opened", line: null });
+  });
+
+  it("a loss site without a line is named but not linked", () => {
+    const leaked = heapNode("0x4052a0", { status: "leaked", leak: { line: 0, function: "free_all", step: 7, kind: "indirect", holder: null } });
+    const graph = buildViewGraph({ frame: snapshot(12, { graph: { nodes: [leaked], edges: [], logical_graph: null } }), history: [], requested: "physical" });
+    expect(inspectNode(nodeOf(graph, "0x4052a0"), graph).loss).toEqual({ text: "Lost at an unknown line · step 7", line: null });
+  });
+
   it("an allocation site without a line (a library ran the allocation) is no link", () => {
     const block = heapNode("0x4052a0", { allocation: { line: 0, function: "", size: 8, step: 3 } });
     const graph = buildViewGraph({ frame: snapshot(3, { graph: { nodes: [block], edges: [], logical_graph: null } }), history: [], requested: "physical" });

@@ -92,7 +92,9 @@ function lossOf(node: ViewNode): SiteLink | null {
   const leak = node.leak;
   if (!leak) return null;
   const holder = leak.holder ? ` · last held by ${leak.holder}` : "";
-  return { text: `Lost at line ${String(leak.line)} in ${leak.function}() · step ${String(leak.step)}${holder}`, line: leak.line };
+  // The backend sends line 0 and step 0 for a block lost before the recording window opened.
+  if (leak.step === 0 && leak.line <= 0) return { text: `Lost before the recording window opened${holder}`, line: null };
+  return { text: `Lost at ${sourcePlace(leak.line, leak.function)} · step ${String(leak.step)}${holder}`, line: leak.line > 0 ? leak.line : null };
 }
 
 export function inspectNode(node: ViewNode, graph: Pick<ViewGraph, "nodes" | "edges">): NodeInspection {
