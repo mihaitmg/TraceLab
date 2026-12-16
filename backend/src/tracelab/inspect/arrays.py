@@ -3,8 +3,8 @@
 * ``S **`` tables whose element struct links to other structs become logical
   vertex tables (each slot is a graph root ``table[i]``); tables of plain value
   structs become compound arrays.
-* Fixed arrays, heap buffers (length inferred syntactically) and fixed 2D
-  matrices are read in one batched round trip.
+* Fixed arrays, heap buffers (length proven by the heap ledger, else inferred
+  syntactically) and fixed 2D matrices are read in one batched round trip.
 * ``T **`` row-pointer matrices read their row pointers, then every row, each
   in one batch. (The legacy engine silently dropped these: it reused a column
   count left over from the fixed-matrix loop.)
@@ -18,12 +18,11 @@ line, its own scalars, and expressions bound to them (``dp[i - 1][j]`` in
 from __future__ import annotations
 
 import logging
-import re
 from collections.abc import Mapping
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 
-from tracelab.analysis.c_lexicon import C_SYNTAX_KEYWORDS, extract_ordered_identifiers
+from tracelab.analysis.buffer_bounds import allocation_size_identifiers
 from tracelab.analysis.context import IntEvaluator, StopContext, bind_to_scalars
 from tracelab.contracts.snapshot import (
     ArrayElement,
@@ -314,8 +313,13 @@ class ArrayInspector:
                 continue
             if buf.frame_level and buf.name in frame.locals:
                 continue  # a caller buffer shadowed by a leaf local of the same name
-            length = ins.bounds.infer(step.ctx, buf.name, {}, frame.scalars, buf.address)
-            if not length or not 1 <= length <= ins.settings.max_array_elements:
+            cap = ins.settings.max_array_elements
+            proven = ins.buffer_sizes.length(buf.address, buf.target, buf.name)
+            if proven is not None:
+                length: int | None = min(proven, cap)  # a long block shows its head
+            else:
+                length = ins.bounds.infer(step.ctx, buf.name, {}, frame.scalars, buf.address)
+            if not length or not 1 <= length <= cap:
                 continue
             seen.add(buf.name)
             expr = typed_slice_expr(buf.target, buf.address, length)
@@ -398,15 +402,7 @@ class ArrayInspector:
         """Identifiers sizing ``m[i] = malloc(cols * ...)`` row allocations."""
         cached = self._row_alloc_cache.get(leaf)
         if cached is None:
-            pattern = re.compile(
-                rf"\b{re.escape(leaf)}\s*\[[^\]]+\]\s*=\s*(?:\([^\)]*\)\s*)?"
-                rf"(?:malloc|calloc|realloc)\s*\(\s*([^,\)]+)"
-            )
-            cached = []
-            for match in pattern.finditer(self.ins.source.clean_text):
-                for ident in extract_ordered_identifiers(match.group(1)):
-                    if ident not in C_SYNTAX_KEYWORDS and ident not in cached:
-                        cached.append(ident)
+            cached = allocation_size_identifiers(self.ins.source.code_text, leaf, rows=True)
             self._row_alloc_cache[leaf] = cached
         return cached
 

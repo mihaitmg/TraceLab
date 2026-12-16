@@ -72,6 +72,9 @@ PRIMITIVE_TYPES = frozenset(
     }
 )  # fmt: skip
 
+CHARACTER_TYPES = frozenset({"char", "signed char", "unsigned char"})
+"""Element types of C strings: a ``char *`` is text unless the program indexes it."""
+
 IDENT = r"[a-zA-Z_][a-zA-Z0-9_]*"
 C_IDENT_RE = re.compile(rf"\b({IDENT})\b")
 CALL_SITE_RE = re.compile(rf"\b({IDENT})\s*\(")

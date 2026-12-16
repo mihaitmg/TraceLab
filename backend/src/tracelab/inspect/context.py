@@ -24,6 +24,7 @@ from tracelab.gdb.extension import CrawlReply, CrawlRoot
 from tracelab.heap.address_space import is_valid_heap_or_data_address
 from tracelab.heap.journal import JournalBatch
 from tracelab.heap.lifecycle import HeapLedger
+from tracelab.inspect.heap_buffers import HeapBufferSizer
 
 
 class Evaluator(Protocol):
@@ -108,6 +109,11 @@ class Inspectors:
     containers: ContainerRegistry = field(default_factory=ContainerRegistry)
     stack_addresses: dict[tuple[int, str, str], str] = field(default_factory=dict)
     """``(absolute depth, function, array) -> &array[0]`` captured while the frame was the leaf."""
+    buffer_sizes: HeapBufferSizer = field(init=False)
+    """Lengths of ``T *`` heap buffers proven by the heap ledger."""
+
+    def __post_init__(self) -> None:
+        self.buffer_sizes = HeapBufferSizer(self.heap, self.evaluator, self.bounds)
 
     def is_live_struct_address(self, address: str | None) -> bool:
         return is_valid_heap_or_data_address(address) and not self.heap.is_released(address)

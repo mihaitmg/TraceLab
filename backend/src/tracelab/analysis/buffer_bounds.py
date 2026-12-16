@@ -1,7 +1,9 @@
 """Infer how many elements a ``T *`` heap buffer holds.
 
-DWARF only knows ``int *``; the element count lives in the program logic. The
-inference tries, in order: an address already validated this session; the
+DWARF only knows ``int *``; the element count lives in the program logic. A block the
+heap ledger tracks is sized from its proven extent first
+(:class:`~tracelab.inspect.heap_buffers.HeapBufferSizer`); this inference is the
+fallback. It tries, in order: an address already validated this session; the
 identifier used in the buffer's ``malloc``/``calloc``/``realloc`` size (or in a
 ``< n`` / ``n - 1`` bound when the buffer is subscripted) found among the owning
 struct's scalar fields; the smallest non-cursor sibling scalar; the same bound
@@ -29,6 +31,59 @@ from tracelab.analysis.index_cursors import IndexCursorAnalyzer
 
 PLAUSIBLE_LENGTH_MAX = 4096
 
+_SIZEOF_RE = re.compile(
+    r"\bsizeof\s*(?:\((?:[^()]|\([^()]*\))*\)"
+    r"|[\s*&]*[A-Za-z_]\w*(?:\s*(?:->|\.)\s*[A-Za-z_]\w*|\s*\[[^\]]*\])*)"
+)
+"""A ``sizeof(T)`` / ``sizeof *p`` / ``sizeof p->f`` term: an element size, never a count."""
+
+
+def _call_arguments(text: str, start: int) -> list[str] | None:
+    """Top-level arguments of the call whose ``(`` ends right before ``start``."""
+    depth = 0
+    args: list[str] = []
+    begin = start
+    for pos in range(start, len(text)):
+        char = text[pos]
+        if char in "([":
+            depth += 1
+        elif char in ")]":
+            if depth == 0:
+                args.append(text[begin:pos])
+                return args
+            depth -= 1
+        elif char == "," and depth == 0:
+            args.append(text[begin:pos])
+            begin = pos + 1
+    return None
+
+
+def allocation_size_identifiers(code: str, ptr_leaf: str, *, rows: bool = False) -> list[str]:
+    """Identifiers counting the elements of allocations stored into ``ptr_leaf``.
+
+    Every argument of ``malloc`` / ``calloc`` / ``realloc`` (``realloc``'s old pointer
+    excepted) is read in full, with ``sizeof`` terms dropped: ``sizeof(int) * n``,
+    ``sizeof *v * n`` and ``n * sizeof(int)`` all name ``n``. With ``rows``, only
+    allocations stored into a subscript (``m[i] = malloc(...)``) count.
+    """
+    subscript = r"\s*\[[^\]]+\]" if rows else r"\s*(?:\[[^\]]+\])?"
+    call_re = re.compile(
+        rf"\b{re.escape(ptr_leaf)}{subscript}\s*=\s*(?:\([^\)]*\)\s*)?"
+        rf"(malloc|calloc|realloc)\s*\("
+    )
+    found: list[str] = []
+    for match in call_re.finditer(code):
+        args = _call_arguments(code, match.end())
+        if args is None:
+            continue
+        if match.group(1) == "realloc":
+            args = args[1:]
+        for arg in args:
+            for ident in extract_ordered_identifiers(_SIZEOF_RE.sub(" ", arg)):
+                if ident not in C_SYNTAX_KEYWORDS and ident not in found:
+                    found.append(ident)
+    return found
+
 
 class BufferBoundsInferer:
     def __init__(
@@ -46,6 +101,7 @@ class BufferBoundsInferer:
         self._ledger: dict[str, int] = {}
         self._bound_candidates: dict[str, list[str]] = {}
         self._alloc_candidates: dict[str, list[str]] = {}
+        self._subscripted: dict[str, bool] = {}
 
     def remember(self, address: str, length: int) -> None:
         """Record a length proven elsewhere (a fixed array's DWARF bound) for its address."""
@@ -63,16 +119,16 @@ class BufferBoundsInferer:
         """Identifiers in the size of an allocation stored into ``ptr_leaf``."""
         cached = self._alloc_candidates.get(ptr_leaf)
         if cached is None:
-            alloc_re = re.compile(
-                rf"\b{re.escape(ptr_leaf)}\s*(?:\[[^\]]+\])?\s*=\s*(?:\([^\)]*\)\s*)?"
-                rf"(?:malloc|calloc|realloc)\s*\(\s*([^,\)\*]+)"
-            )
-            cached = []
-            for match in alloc_re.finditer(self.source.code_text):
-                for ident in extract_ordered_identifiers(match.group(1)):
-                    if ident not in C_SYNTAX_KEYWORDS and ident not in cached:
-                        cached.append(ident)
+            cached = allocation_size_identifiers(self.source.code_text, ptr_leaf)
             self._alloc_candidates[ptr_leaf] = cached
+        return cached
+
+    def is_subscripted(self, ptr_leaf: str) -> bool:
+        """``ptr_leaf[...]`` appears in the program: it is used as an array."""
+        cached = self._subscripted.get(ptr_leaf)
+        if cached is None:
+            cached = bool(re.search(rf"\b{re.escape(ptr_leaf)}\s*\[", self.source.code_text))
+            self._subscripted[ptr_leaf] = cached
         return cached
 
     def bound_candidates(self, ptr_leaf: str) -> list[str]:
@@ -82,7 +138,7 @@ class BufferBoundsInferer:
             return cached
         src = self.source.code_text
         found = list(self.alloc_candidates(ptr_leaf))
-        if re.search(rf"\b{re.escape(ptr_leaf)}\s*\[", src):
+        if self.is_subscripted(ptr_leaf):
             for pattern in (BOUND_LT_RE, MINUS_ONE_RE):
                 for match in pattern.finditer(src):
                     ident = match.group(1)

@@ -103,6 +103,25 @@ class HeapBlock:
         return "free" if self.freed_by_expr else "tcache"
 
 
+@dataclass(frozen=True, slots=True)
+class BlockExtent:
+    """The tracked block holding an address, and how far into it the address points."""
+
+    start: str
+    size: int
+    """Requested size in bytes."""
+    offset: int
+    released: bool
+    """The block was freed (or purged): nothing in it may be read."""
+
+
+def _as_address(text: str) -> int | None:
+    try:
+        return int(text, 16)
+    except ValueError:
+        return None
+
+
 def before_window(block: HeapBlock) -> bool:
     """Allocated before a recording window opened and never proven reachable since: a
     loss of such a block may have happened out of sight, on no known line."""
@@ -155,6 +174,32 @@ class HeapLedger:
         if not self.exact or block is None or block.size is None:
             return None
         return block.size if block.state in (BlockState.ALLOCATED, BlockState.LEAKED) else None
+
+    def extent(self, address: str) -> BlockExtent | None:
+        """The tracked block ``address`` points into (its start or an interior byte).
+
+        A live block wins over released ones covering the same bytes (the allocator
+        reused them). ``None`` when no block with a proven size holds the address, or
+        once the ledger is inexact (a lost free would leave a stale extent).
+        """
+        if not self.exact or is_null_or_invalid_address(address):
+            return None
+        value = _as_address(address)
+        if value is None:
+            return None
+        held = self._blocks.get(address)
+        if held is not None and held.size is not None and not held.is_released:
+            return BlockExtent(address, held.size, 0, released=False)
+        released: BlockExtent | None = None
+        for block in self._blocks.values():
+            start = _as_address(block.address)
+            if block.size is None or start is None or not start <= value < start + block.size:
+                continue
+            extent = BlockExtent(block.address, block.size, value - start, block.is_released)
+            if not extent.released:
+                return extent
+            released = released or extent
+        return released
 
     def tracked_live(self) -> list[HeapBlock]:
         """Allocated blocks with a proven size (leak candidates), leaked ones excluded."""
