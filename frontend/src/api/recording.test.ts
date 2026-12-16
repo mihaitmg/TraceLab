@@ -84,8 +84,41 @@ describe("recording format v1", () => {
     [JSON.stringify({ ...rec, status: "running" }), "This recording is malformed (status)."],
     [JSON.stringify({ ...rec, stdin: 5 }), "This recording is malformed (stdin)."],
     [JSON.stringify({ ...rec, terminal: { event: "snapshot" } }), "This recording is malformed (terminal)."],
+    [JSON.stringify({ ...rec, frames: [{ ...first, logical_graph: {} }] }), "Step 1 of this recording is malformed (logical_graph.nodes)."],
+    [JSON.stringify({ ...rec, frames: [{ ...first, logical_graph: [] }] }), "Step 1 of this recording is malformed (logical_graph)."],
+    [JSON.stringify({ ...rec, frames: [{ ...first, logical_graph: { nodes: [], edges: {}, is_forest: false } }] }), "Step 1 of this recording is malformed (logical_graph.edges)."],
+    [JSON.stringify({ ...rec, frames: [{ ...first, logical_graph: { nodes: [], edges: [] } }] }), "Step 1 of this recording is malformed (logical_graph.is_forest)."],
+    [JSON.stringify({ ...rec, frames: [{ ...first, graph: { ...first.graph, logical_graph: { edges: [] } } }] }), "Step 1 of this recording is malformed (graph.logical_graph.nodes)."],
+    [JSON.stringify({ ...rec, terminal: { event: "completed" } }), "This recording is malformed (terminal.total_steps)."],
+    [JSON.stringify({ ...rec, terminal: { ...completed(3), exit_code: "0" } }), "This recording is malformed (terminal.exit_code)."],
+    [JSON.stringify({ ...rec, terminal: { ...completed(3), signal: 9 } }), "This recording is malformed (terminal.signal)."],
+    [JSON.stringify({ ...rec, terminal: { ...completed(3), stdout_delta: [] } }), "This recording is malformed (terminal.stdout_delta)."],
+    [JSON.stringify({ ...rec, terminal: { ...completed(3), heap_exit: 1 } }), "This recording is malformed (terminal.heap_exit)."],
+    [JSON.stringify({ ...rec, terminal: { ...completed(3), window: "all" } }), "This recording is malformed (terminal.window)."],
+    [JSON.stringify({ ...rec, terminal: { event: "error", detail: "boom" } }), "This recording is malformed (terminal.error_type)."],
+    [JSON.stringify({ ...rec, terminal: { event: "error", error_type: "Crash" } }), "This recording is malformed (terminal.detail)."],
+    [JSON.stringify({ ...rec, terminal: { event: "compile_error" } }), "This recording is malformed (terminal.stderr)."],
   ])("refuses %#", (text, message) => {
     expect(() => parseRecording(text)).toThrow(new RecordingError(message));
+  });
+
+  it("accepts frames without a logical graph, or with a null or well-formed one", () => {
+    const missing = structuredClone(first) as unknown as Record<string, unknown>;
+    delete missing.logical_graph;
+    const logical = { nodes: [], edges: [], is_forest: true };
+    const parsed = parseRecording(JSON.stringify({ ...rec, frames: [missing, { ...second, logical_graph: null }, { ...second, logical_graph: logical, graph: { ...second.graph, logical_graph: logical } }] }));
+    expect(parsed.frames.map((f) => f.logical_graph ?? null)).toEqual([null, null, logical]);
+  });
+
+  it("accepts every well-formed terminal event", () => {
+    for (const terminal of [
+      completed(3),
+      { ...completed(3), exit_code: null, signal: "SIGSEGV", stdout_delta: "out", window: { start_reached: true, stop_reached: false, stop_line: null, tail_fast_forwarded: false } },
+      { event: "error", error_type: "Timeout", detail: "too slow" },
+      { event: "compile_error", stderr: "main.c:1: error" },
+    ]) {
+      expect(parseRecording(JSON.stringify({ ...rec, status: "failed", terminal })).terminal).toEqual(terminal);
+    }
   });
 
   it("rejects schema 3 and 7 with the existing messages", () => {

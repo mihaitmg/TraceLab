@@ -5,9 +5,10 @@
  *
  * `parseRecording` treats the file as untrusted. It checks, in order: size, JSON,
  * `format`, `version`, `schema_version`, the envelope fields, the top-level shape of every
- * frame (the first fault names its field path) and the terminal event. Unknown envelope
- * keys are dropped, so additive fields need no version bump; a truncated file is invalid
- * JSON, never a shorter trace.
+ * frame, its logical projections included (the first fault names its field path), and
+ * every field of the terminal event, so a malformed file never reaches the views (or
+ * half-replaces the workspace). Unknown envelope keys are dropped, so additive fields
+ * need no version bump; a truncated file is invalid JSON, never a shorter trace.
  */
 import { type ExecutionSnapshot, type RecordingWindow, SCHEMA_VERSION, type TerminalEvent, type TraceMode } from "./contracts";
 
@@ -122,6 +123,8 @@ export function parseRecording(text: string): TraceRecording {
   }
   if (!(terminal === null || (isRecord(terminal) && isKey(TERMINAL_EVENTS, terminal.event)))) throw malformed("terminal");
   const upgradedTerminal = isLegacySchema(schema) && isRecord(terminal) && terminal.event === "completed" ? { heap_exit: null, window: null, ...terminal } : terminal;
+  const endFault = upgradedTerminal === null ? null : terminalFault(upgradedTerminal);
+  if (endFault !== null) throw malformed(`terminal.${endFault}`);
 
   return {
     format: RECORDING_FORMAT,
@@ -206,12 +209,45 @@ function frameFault(frame: unknown): string | null {
   if (!isRecord(frame.graph)) return "graph";
   if (!isList(frame.graph.nodes)) return "graph.nodes";
   if (!isList(frame.graph.edges)) return "graph.edges";
+  const nestedLogical = logicalGraphFault(frame.graph.logical_graph);
+  if (nestedLogical !== null) return `graph.${nestedLogical}`;
+  const logical = logicalGraphFault(frame.logical_graph);
+  if (logical !== null) return logical;
   const stackFault = stackFramesFault(frame.stack_frames);
   if (stackFault !== null) return stackFault;
   if (!isRecord(frame.value_origins)) return "value_origins";
   if (!isList(frame.memory_warnings)) return "memory_warnings";
   if (!isNullableString(frame.stdout_delta)) return "stdout_delta";
   return null;
+}
+
+/** A logical projection is absent (wire schemas before it), null, or `{nodes, edges, is_forest}`. */
+function logicalGraphFault(logical: unknown): string | null {
+  if (logical === undefined || logical === null) return null;
+  if (!isRecord(logical)) return "logical_graph";
+  if (!isList(logical.nodes)) return "logical_graph.nodes";
+  if (!isList(logical.edges)) return "logical_graph.edges";
+  if (typeof logical.is_forest !== "boolean") return "logical_graph.is_forest";
+  return null;
+}
+
+/** The first field of a terminal event (kind already checked) without its wire shape, or null. */
+function terminalFault(terminal: Record<string, unknown>): string | null {
+  if (terminal.event === "completed") {
+    if (!isInteger(terminal.total_steps)) return "total_steps";
+    if (!(terminal.exit_code === null || isInteger(terminal.exit_code))) return "exit_code";
+    if (!isNullableString(terminal.signal)) return "signal";
+    if (!isNullableString(terminal.stdout_delta)) return "stdout_delta";
+    if (!(terminal.heap_exit === null || isRecord(terminal.heap_exit))) return "heap_exit";
+    if (!(terminal.window === null || isRecord(terminal.window))) return "window";
+    return null;
+  }
+  if (terminal.event === "error") {
+    if (typeof terminal.error_type !== "string") return "error_type";
+    if (typeof terminal.detail !== "string") return "detail";
+    return null;
+  }
+  return typeof terminal.stderr === "string" ? null : "stderr";
 }
 
 function stackFramesFault(stack: unknown): string | null {
