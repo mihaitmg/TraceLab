@@ -349,7 +349,10 @@ date.
    execution trace…`) and a working *Cancel*; each run's result also appears in its
    tab. Every run uses the source and stdin you had when you pressed the button. A run
    that fails is listed, and *Export remaining sections* exports the rest with the gap
-   named in the report. Re-running an outdated trace replaces the loaded replay.
+   named in the report (when nothing is left, for SARIF without its audit for example,
+   the dialog says so instead). A trace whose recording window never opened is kept as
+   *Partial* with zero steps. Re-running an outdated trace replaces the loaded replay.
+   Reports export over plain HTTP too, not only from `localhost` or HTTPS.
 
    | Format | File | Contents |
    | --- | --- | --- |

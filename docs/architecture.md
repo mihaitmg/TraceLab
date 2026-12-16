@@ -1251,7 +1251,11 @@ flowchart LR
   *Continue* jumps to the next arriving stop that matches a breakpoint (or the last
   frame), *reverse continue* to the previous one (or frame 0), and *run to cursor* to the
   next arrival at the caret's location; with none it does not move, and the button says
-  why. Matching goes through a `FrameMatcher` built from `SourceLocation`s.
+  why. Matching goes through a `FrameMatcher` built from `SourceLocation`s. The arrival
+  flags and the program output after each stop are worked out once per `frames` array
+  (cached in a `WeakMap`; the store never changes a frames array in place), and *continue*,
+  *reverse continue* and *run to* scan from the cursor and stop at the first hit, so a
+  step costs no pass over the whole trace.
 - **`frames.ts`**: the stack frames of one stop. The leaf is `call_stack.at(-1)` with
   `stack_frames.locals`; suspended callers come from `stack_frames.callers`. A selection
   names a caller by depth and function, survives stepping inside the same callee, and
@@ -1886,10 +1890,13 @@ dependency. `features/report/` has four layers, each importing only the ones bef
 
 **Section status.** *Source* is always ready. The trace is *Outdated* when the last
 request's code, stdin, trace mode or recording window differs from the workspace and the
-granularity menu; a trace that ended in an error event after recording frames
-(`StepLimitExceeded`, for example), a cancelled trace and a window that never reached its
-start or stop are *Partial*; a compile, connection or schema failure without frames is
-*Failed*. The audit is *Outdated* when `isStale`, *Partial* on `status: "timeout"`. The
+granularity menu, a live trace included (the export replaces it rather than waiting for
+it); a trace that ended in an error event after recording frames (`StepLimitExceeded`, for
+example), a cancelled trace, a completed run whose window's start was never reached (no
+frames, still reported, with zero steps) and one that ended before the requested stop
+are *Partial* (the outcome names `stop_line` only once the stop is reached, so the missed
+stop is read from the request); a compile, connection or schema failure without frames
+is *Failed*. The audit is *Outdated* when `isStale`, *Partial* on `status: "timeout"`. The
 profile is also *Outdated* when the dialog's *Simulate cache* differs from
 `result.cache !== null` or *Resolve symbols before `main`* from `result.bind_now`; its
 options start from a fresh profile's own options, else from `profileViewStore`. In the
@@ -1902,15 +1909,22 @@ captured when the button was pressed, and `collectInput(captured)` checks each r
 against that same program, so an edit made while the runs are in flight cannot mix two
 programs in one report: a result produced from another source is left out and named
 (*Produced from a different source*). An audit or profile already in flight for the same
-program (the on-demand store exposes its `pending` source) is awaited, not restarted.
+program (the on-demand store exposes its `pending` source) is awaited, not restarted; so
+is a trace whose request has the same program, trace mode and recording window.
 The profile step writes its two options to `profileViewStore` first, so the *CPU &
 cache* tab shows how it ran. A failed step does not stop the next one. *Cancel* aborts
 the signal: the running store's own `cancel()` reaps its request or socket, the rest are
 skipped, and the finished sections stay exportable through *Export remaining sections*.
+That button is offered only when something can still be exported: not after the export
+itself failed, not when every checked section failed, and not in SARIF once the audit
+failed; the dialog says why instead. One export runs at a time (a double click exports
+once), and nothing is downloaded or printed after the dialog has closed.
 
 **Report content.** `ReportData` holds the metadata (timestamp, `__TRACELAB_VERSION__`
 injected by `vite.config.ts` from `package.json`, the source's SHA-256 from
-`crypto.subtle`, and `COMPILE_FLAGS`, whose parity with the backend's `gcc_flags` a test
+`crypto.subtle` (or, where the page is not a secure context and Web Crypto has no
+`subtle`, as on plain HTTP from a host other than localhost, the dependency-free
+`model/sha256.ts`), and `COMPILE_FLAGS`, whose parity with the backend's `gcc_flags` a test
 checks by reading `config.py`), an executive summary, and one section per analysis:
 
 - *Trace*: heap series (live and leaked bytes per stop, downsampled to at most 600
@@ -1935,7 +1949,8 @@ checks by reading `config.py`), an executive summary, and one section per analys
 order. HTML is a standalone A4 print document with inline SVG charts, inline styles, a
 `Content-Security-Policy` of `default-src 'none'` and no script. PDF prints that document
 from a hidden `<iframe srcdoc>` sandboxed with `allow-same-origin allow-modals` and
-without `allow-scripts`, then removes it on `afterprint` (or after 60 s); because the
+without `allow-scripts`, then removes it on `afterprint` (or after 60 s); a frame that has
+not loaded within 30 s is removed and the print rejected; because the
 SHA-256 is computed asynchronously, the dialog always offers *Print / Save PDF* as a
 fresh click. LaTeX targets pdflatex (`booktabs`, `longtable`, `listings`, `xcolor`,
 `hyperref`, `\tl…` summary macros). CSV is a stored ZIP (CRC-32 writer in `format/zip.ts`)
