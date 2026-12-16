@@ -161,7 +161,8 @@ function Configure({ state }: { state: ReportExport }) {
 
 function Done({ state }: { state: ReportExport }) {
   if (state.phase.kind !== "done") return null;
-  const { outcomes, file, failures, error } = state.phase;
+  const { outcomes, file, error } = state.phase;
+  const { remainder } = state;
   const steps = (Object.keys(outcomes) as StepId[]).filter((s) => outcomes[s] && outcomes[s].kind !== "skipped");
   return (
     <div className="space-y-3 text-sm">
@@ -182,7 +183,8 @@ function Done({ state }: { state: ReportExport }) {
           {state.format === "pdf" ? "The print dialog was opened for the report. If it did not appear, use Print / Save PDF." : `Saved ${file.name}.`}
         </p>
       )}
-      {!file && !error && failures.length > 0 && <p className="text-slate-300">The sections that did not finish are left out; the rest can still be exported, labelled as such.</p>}
+      {remainder?.kind === "available" && <p className="text-slate-300">The sections that did not finish are left out; the rest can still be exported, labelled as such.</p>}
+      {remainder?.kind === "empty" && <p className="text-slate-300">{remainder.reason}</p>}
       {error && <p role="alert" className="text-rose-300">Export failed: {error}</p>}
     </div>
   );
@@ -223,7 +225,7 @@ export default function ExportReportDialog({ onClose }: { onClose: () => void })
               Print / Save PDF
             </button>
           )}
-          {phase.kind === "done" && !phase.file && (
+          {state.remainder?.kind === "available" && (
             <button type="button" className="h-8 cursor-pointer rounded-md border border-sky-500 bg-sky-600 px-3 text-xs font-semibold text-white hover:bg-sky-500" onClick={state.exportRemaining}>
               Export remaining sections
             </button>

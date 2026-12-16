@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { downloadBlob } from "../../../lib/download";
-import { deliver, PRINT_SANDBOX, printHtml } from "./deliver";
+import { deliver, PRINT_LOAD_TIMEOUT_MS, PRINT_SANDBOX, printHtml } from "./deliver";
 
 function stubObjectUrls() {
   const created: Blob[] = [];
@@ -66,6 +66,45 @@ describe("printHtml", () => {
     await done;
     vi.advanceTimersByTime(60_000);
     expect(document.querySelector("iframe")).toBeNull();
+  });
+});
+
+describe("printHtml when the frame never loads", () => {
+  /** Holds back the frame's `load` listener (its only one), so it never runs; returns a way to run it late. */
+  function withholdLoad() {
+    const held: EventListener[] = [];
+    vi.spyOn(HTMLIFrameElement.prototype, "addEventListener").mockImplementation((type: string, listener: EventListenerOrEventListenerObject | null) => {
+      if (type === "load" && typeof listener === "function") held.push(listener);
+    });
+    return () => {
+      for (const listener of held) listener(new Event("load"));
+    };
+  }
+
+  it("rejects and removes the frame once the load timeout passes", async () => {
+    vi.useFakeTimers();
+    withholdLoad();
+    const view = Object.assign(new EventTarget(), { print: vi.fn(), focus: vi.fn() });
+    vi.spyOn(HTMLIFrameElement.prototype, "contentWindow", "get").mockReturnValue(view as unknown as Window);
+    const done = printHtml("<p>x</p>");
+    const outcome = expect(done).rejects.toThrow(/did not load/);
+    expect(document.querySelector("iframe")).not.toBeNull();
+    vi.advanceTimersByTime(PRINT_LOAD_TIMEOUT_MS);
+    await outcome;
+    expect(document.querySelector("iframe")).toBeNull();
+  });
+
+  it("does not print when the frame loads after giving up", async () => {
+    vi.useFakeTimers();
+    const loadLate = withholdLoad();
+    const view = Object.assign(new EventTarget(), { print: vi.fn(), focus: vi.fn() });
+    vi.spyOn(HTMLIFrameElement.prototype, "contentWindow", "get").mockReturnValue(view as unknown as Window);
+    const done = printHtml("<p>x</p>");
+    const outcome = expect(done).rejects.toThrow();
+    vi.advanceTimersByTime(PRINT_LOAD_TIMEOUT_MS);
+    await outcome;
+    loadLate();
+    expect(view.print).not.toHaveBeenCalled();
   });
 });
 

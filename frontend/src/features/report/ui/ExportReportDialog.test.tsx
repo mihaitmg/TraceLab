@@ -148,6 +148,69 @@ describe("ExportReportDialog", () => {
     expect(json.failures.map((f) => f.section)).toEqual(["profile"]);
   });
 
+  it("exports once when Export is clicked twice", async () => {
+    const dialog = await openDialog();
+    fireEvent.click(within(dialog).getByRole("radio", { name: "Markdown" }));
+    const exportButton = within(dialog).getByRole("button", { name: "Export" });
+    fireEvent.click(exportButton);
+    fireEvent.click(exportButton);
+    expect(await within(dialog).findByText(/Saved tracelab-report-main/)).toBeInTheDocument();
+    await settle();
+    expect(downloadBlob).toHaveBeenCalledOnce();
+  });
+
+  it("delivers nothing when the dialog closes while the report is still being built", async () => {
+    const dialog = await openDialog();
+    fireEvent.click(within(dialog).getByRole("radio", { name: "Markdown" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Export" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await settle();
+    await settle();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(downloadBlob).not.toHaveBeenCalled();
+  });
+
+  it("offers no remaining export in SARIF when the audit it needs failed", async () => {
+    const dialog = await openDialog();
+    fireEvent.click(within(dialog).getByRole("checkbox", { name: "Memory audit (Memcheck)" }));
+    fireEvent.click(within(dialog).getByRole("radio", { name: "SARIF" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Run missing & Export" }));
+    await within(dialog).findByText("1/1 Running memory audit…");
+    await act(async () => {
+      audits[0]?.reject(new BackendRequestError("busy", "All workers are busy."));
+      await Promise.resolve();
+    });
+    expect(await within(dialog).findByText(/Server busy: All workers are busy\./)).toBeInTheDocument();
+    expect(within(dialog).queryByRole("button", { name: "Export remaining sections" })).toBeNull();
+    expect(within(dialog).getByText(/SARIF holds only the memory audit/)).toBeInTheDocument();
+  });
+
+  it("offers no remaining export when no selected section finished", async () => {
+    const dialog = await openDialog();
+    fireEvent.click(within(dialog).getByRole("checkbox", { name: "Source & methodology" }));
+    fireEvent.click(within(dialog).getByRole("checkbox", { name: "Memory audit (Memcheck)" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Run missing & Export" }));
+    await within(dialog).findByText("1/1 Running memory audit…");
+    await act(async () => {
+      audits[0]?.reject(new BackendRequestError("busy", "All workers are busy."));
+      await Promise.resolve();
+    });
+    expect(await within(dialog).findByText(/Server busy/)).toBeInTheDocument();
+    expect(within(dialog).queryByRole("button", { name: "Export remaining sections" })).toBeNull();
+    expect(within(dialog).getByText(/None of the selected sections finished/)).toBeInTheDocument();
+  });
+
+  it("offers no remaining export after the export itself failed", async () => {
+    vi.mocked(downloadBlob).mockImplementationOnce(() => {
+      throw new Error("Disk full");
+    });
+    const dialog = await openDialog();
+    fireEvent.click(within(dialog).getByRole("radio", { name: "Markdown" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Export" }));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("Export failed: Disk full");
+    expect(within(dialog).queryByRole("button", { name: "Export remaining sections" })).toBeNull();
+  });
+
   it("closes on Escape while idle", async () => {
     await openDialog();
     fireEvent.keyDown(document, { key: "Escape" });

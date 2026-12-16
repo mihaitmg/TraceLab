@@ -44,6 +44,20 @@ function failuresOf(outcomes: Partial<Record<StepId, StepOutcome>>): ReportFailu
   return failures;
 }
 
+export type Remainder = { kind: "available" } | { kind: "empty"; reason: string };
+
+/**
+ * After some steps did not finish, whether the sections that did can still be exported
+ * (`null` when no step failed, the report was made, or making it failed).
+ */
+export function remainingExport(phase: Phase, sections: ReadonlySet<SectionId>, format: ExportFormat): Remainder | null {
+  if (phase.kind !== "done" || phase.file !== null || phase.error !== null || phase.failures.length === 0) return null;
+  const failed = new Set(phase.failures.map((f) => f.section));
+  if (format === "sarif" && failed.has("audit")) return { kind: "empty", reason: "SARIF holds only the memory audit, which did not finish, so there is nothing to export." };
+  if (![...sections].some((id) => !failed.has(id))) return { kind: "empty", reason: "None of the selected sections finished, so there is nothing to export." };
+  return { kind: "available" };
+}
+
 export function useReportExport() {
   const workspace = useWorkspace((s) => s);
   const trace = useTrace((s) => s);
@@ -63,7 +77,16 @@ export function useReportExport() {
   const controller = useRef<AbortController | null>(null);
   const captured = useRef<{ code: string; stdin: string } | null>(null);
 
-  useEffect(() => () => controller.current?.abort(), []);
+  // Reports are delivered only while the dialog is open, and one export runs at a time.
+  const alive = useRef(true);
+  const busy = useRef(false);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+      controller.current?.abort();
+    };
+  }, []);
 
   const toggle = <T,>(set: ReadonlySet<T>, item: T, on: boolean): ReadonlySet<T> => {
     const next = new Set(set);
@@ -84,43 +107,58 @@ export function useReportExport() {
         const data = buildReport(input, { sections, appendices }, await reportMeta(input), failures);
         const raw = { ...(data.audit && input.audit ? { audit: input.audit.result } : {}), ...(data.profile && input.profile ? { profile: input.profile.result } : {}) };
         const file = renderReport(effectiveFormat, data, raw);
+        if (!alive.current) return;
         setPhase({ kind: "done", outcomes, file, failures: data.failures, error: null });
         await deliver(effectiveFormat, file);
       } catch (error) {
-        setPhase({ kind: "done", outcomes, file: null, failures, error: error instanceof Error ? error.message : String(error) });
+        if (alive.current) setPhase({ kind: "done", outcomes, file: null, failures, error: error instanceof Error ? error.message : String(error) });
       }
     },
     [sections, appendices, effectiveFormat],
   );
 
   const start = useCallback(() => {
+    if (busy.current) return;
+    busy.current = true;
+    const release = () => {
+      busy.current = false;
+    };
     const { code, stdin, window } = workspaceStore.getState();
     captured.current = { code, stdin };
     if (steps.length === 0) {
-      void exportReport({});
+      void exportReport({}).finally(release);
       return;
     }
     const abort = new AbortController();
     controller.current = abort;
     setPhase({ kind: "running", progress: null });
     void runMissing({ steps, code, stdin, window, profile: profileOptions }, { trace: traceStore, audit: auditStore, profile: profileStore, profileView: profileViewStore }, abort.signal, (progress) => {
-      setPhase({ kind: "running", progress });
-    }).then((outcomes) => {
-      controller.current = null;
-      const failures = failuresOf(outcomes);
-      // With every step through, export at once; otherwise let the user decide.
-      if (failures.length === 0) void exportReport(outcomes);
-      else setPhase({ kind: "done", outcomes, file: null, failures, error: null });
-    });
+      if (alive.current) setPhase({ kind: "running", progress });
+    })
+      .then(async (outcomes) => {
+        controller.current = null;
+        if (!alive.current) return;
+        const failures = failuresOf(outcomes);
+        // With every step through, export at once; otherwise let the user decide.
+        if (failures.length === 0) await exportReport(outcomes);
+        else setPhase({ kind: "done", outcomes, file: null, failures, error: null });
+      })
+      .finally(release);
   }, [steps, profileOptions, exportReport]);
 
   const cancel = useCallback(() => {
     controller.current?.abort();
   }, []);
 
+  const remainder = remainingExport(phase, sections, effectiveFormat);
+
   const exportRemaining = useCallback(() => {
-    if (phase.kind === "done") void exportReport(phase.outcomes);
-  }, [phase, exportReport]);
+    if (busy.current || phase.kind !== "done" || remainder?.kind !== "available") return;
+    busy.current = true;
+    void exportReport(phase.outcomes).finally(() => {
+      busy.current = false;
+    });
+  }, [phase, remainder?.kind, exportReport]);
 
   /** A fresh click for the print dialog, when the browser refused one after an await. */
   const printAgain = useCallback(() => {
@@ -147,11 +185,9 @@ export function useReportExport() {
     setProfileOptions,
     start,
     cancel,
+    remainder,
     exportRemaining,
     printAgain,
-    reset: () => {
-      setPhase({ kind: "configure" });
-    },
   };
 }
 
