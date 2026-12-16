@@ -120,7 +120,7 @@ replies bypass it ([§3.4](#34-gdbmi-transport)). Tooling: `uv`, `ruff`,
 | `dwarf/` | Type and symbol queries through GDB | `type_resolver.py`, `alignment.py`, `ptype_parser.py`, `array_types.py`, `symbols.py` |
 | `analysis/` | Pure syntactic analysis of the C source (no GDB) | `c_source.py`, `declarations.py`, `scope_filter.py`, `index_cursors.py`, `matrix_access.py`, `buffer_bounds.py`, `evaluation_guards.py`, `value_origins.py`, `index_forest.py`, `memory_access.py`, `memory_writes.py`, `pointer_usage.py`, `heap_effects.py`, `retention_lines.py` |
 | `heap/` | Null guards, address windows, heap ledger and counters, the allocator journal ABI and reader, tcache detection, pure reachability | `address_space.py`, `lifecycle.py`, `accounting.py`, `journal.py`, `tcache.py`, `reachability.py` |
-| `inspect/` | Snapshot passes over one stop | `classifier.py`, `arrays.py`, `pointer_crawler.py` (`crawl_state.py`, `crawl_reads.py`), `logical_graph.py`, `graph_semantics.py`, `memory_safety.py`, `allocation_journal.py`, `exactness_gate.py`, `frame_values.py`, `inferior_layout.py`, `leak_evidence.py`, `leak_detector.py`, `leak_exit.py`, `snapshot_builder.py` |
+| `inspect/` | Snapshot passes over one stop | `classifier.py`, `arrays.py`, `pointer_crawler.py` (`crawl_state.py`, `crawl_reads.py`), `heap_buffers.py`, `logical_graph.py`, `graph_semantics.py`, `memory_safety.py`, `allocation_journal.py`, `exactness_gate.py`, `frame_values.py`, `inferior_layout.py`, `leak_evidence.py`, `leak_detector.py`, `leak_exit.py`, `snapshot_builder.py` |
 | `valgrind/` | Memcheck and Callgrind runners, shared process handling, parsers and reductions | `process.py`, `runner.py`, `xml_parser.py`, `text_summary.py`, `callgrind.py`, `xtree_memory.py`, `report.py`, `profile.py`, `profile_runner.py` |
 | `trace/` | Engine, recording windows, async bridge, session registry | `engine.py`, `window.py`, `runner.py`, `registry.py` |
 | `contracts/` | Wire models and JSON Schema export | `snapshot.py`, `protocol.py`, `audit.py`, `profile.py`, `schema.py` |
@@ -403,7 +403,7 @@ pass is wrapped in a guard: an exception drops only that pass's output, while
 | --- | --- | --- |
 | 0. Journal replay | `allocation_journal.py`, `exactness_gate.py` | Allocations (exact size and site line), frees and reallocs journaled since the previous stop, replayed into the heap ledger; blocks a library may retain pinned ([§3.8](#38-heap-lifecycle), [§3.10](#310-live-leak-detection)) |
 | 1. Classify | `classifier.py` | Scope-filtered locals sorted by type shape; pointers null-guarded; stack addresses of fixed arrays and structs resolved in one batch; caller locals |
-| 2. Arrays | `arrays.py` | 1D arrays, compound (struct) arrays, fixed `T[R][C]` matrices, `T **` row-pointer matrices, struct pointer tables; each with `active_indices`, `access` and `frame_depth` |
+| 2. Arrays | `arrays.py` (`heap_buffers.py`) | 1D arrays, heap buffers sized by the ledger, compound (struct) arrays, fixed `T[R][C]` matrices, `T **` row-pointer matrices, struct pointer tables; each with `active_indices`, `access` and `frame_depth` |
 | 3. Pointer crawl | `pointer_crawler.py` | BFS over the struct graph; one `-tracelab-crawl` prefetches the struct closure of the roots (typed fields, bounded by node and byte budgets) and a miss costs one more; tables and buffers stay on batched `evaluate_many`; freed blocks replayed from the ledger, never dereferenced (a struct's freed buffer included); buffers owned by structs (`s->data`) |
 | 4. Logical projection | `logical_graph.py`, `graph_semantics.py` | `G = (V, E)` from vertex tables, adjacency lists or index forests; variable roles (vertex, metric, traversal pointer) |
 | 5. Value origins | `value_origins.py` | `x = arr[expr]` loads resolved to a slot |
@@ -449,11 +449,29 @@ a line and are indexed as `\n`, while a form feed or a Unicode separator ends no
   caller's matrix, the expressions are evaluated in frame 0 after `bind_to_scalars`
   substitutes that caller's integer locals; any other identifier makes the access
   unevaluable rather than resolved in the wrong frame.
-- `buffer_bounds.py`: the element count of a `T *` heap buffer, from the identifiers in
-  its allocation size, `< n` / `n - 1` loop bounds, sibling struct fields or frame
-  locals. These lengths are *inferred*. Separately, the byte size of every allocation
+- `buffer_bounds.py`: the element count of a `T *` heap buffer when the heap ledger
+  cannot prove it (see `inspect/heap_buffers.py` below). It comes from the identifiers
+  in the allocation size, `< n` / `n - 1` loop bounds, sibling struct fields or frame
+  locals. `allocation_size_identifiers` reads every argument of `malloc` / `calloc` /
+  `realloc` (not `realloc`'s old pointer) and drops `sizeof` terms, so
+  `sizeof(int) * n`, `sizeof *v * n` and `n * sizeof(int)` all name `n`. These lengths
+  are *inferred*. Separately, the byte size of every allocation
   whose size expression is side-effect free is evaluated just before it runs and stored
   as a *proven* extent.
+- `inspect/heap_buffers.py` (`HeapBufferSizer`): the length of a `T *` buffer that
+  points into a tracked block is `(size - offset) // sizeof(T)`, where
+  `HeapLedger.extent` returns the block holding the address (its start or an interior
+  byte, a live block winning over released ones). `sizeof(T)` is measured in the
+  inferior once per type and session. This covers literal sizes, macros, `calloc`,
+  growing and shrinking `realloc`, and interior pointers (`v + 2`). A released block,
+  or one smaller than one element (`malloc(3)` for `int *`), proves the pointer empty:
+  no array is drawn and no fallback runs. Untracked blocks, an inexact ledger and
+  unknown element sizes fall back to `buffer_bounds.py`. A character pointer the
+  program never subscripts (a `strdup` string) is left to that fallback too. `void *`
+  and struct pointers are never buffers (struct nodes stay in the pointer graph), and
+  struct buffers (`StructArrayReader`) keep the syntactic inference. The arrays pass
+  and the crawler's `int *` struct fields use the sizer. Out-of-bounds verdicts still
+  read only `proven_size` at block starts.
 - `index_forest.py`: an `int` buffer encodes a forest when syntax proves self-indexing
   (`p[p[x]]`, `p[i] = i`, `x != p[x]`).
 - `value_origins.py`: `x = arr[expr]` is confirmed by re-evaluating the subscript, or by
