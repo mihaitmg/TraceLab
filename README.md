@@ -85,9 +85,12 @@ one that calls it `AVLNode`.
   overrides the choice. Independent structures (a graph and its BFS queue, a list
   and a detached freed card) are laid out one by one and packed into separate
   boxes, so their edges never cross.
-- **Arrays and matrices.** Bars or cells for 1D arrays, `int dp[R][C]` and `int **`
-  matrices, struct arrays, and buffers owned by structs. Index cursors appear only
-  where the source proves the variable is used as a subscript of that array.
+- **Arrays and matrices.** Bars or cells for 1D arrays, heap buffers
+  (`int *v = malloc(sizeof *v * n)`, `calloc`, `realloc`), `int dp[R][C]` and `int **`
+  matrices, struct arrays, and buffers owned by structs. A heap buffer's length is the
+  allocated size divided by its element size, so it follows `realloc` and does not
+  depend on how the size is spelled. Index cursors appear only where the source proves
+  the variable is used as a subscript of that array.
 - **Time travel.** The whole run is recorded, so step back, scrub the timeline, inspect
   a caller frame, or replay at any speed without re-running the program.
 - **Breakpoints over the recording.** Click the gutter (or press `F9`) to set

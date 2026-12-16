@@ -1620,3 +1620,31 @@ analysis, breakpoints, diagnostics and profiling data are still keyed by
   Cytoscape core, every run settled with no node animating and none outside the canvas.
   After a wheel zoom, the camera stayed put on all 151 steps that kept the drawn
   structure (29 structural steps in between). No console errors.
+- Dynamic 1D heap arrays (`fix/dynamic-1d-arrays`, wire schema v6 unchanged). A
+  standalone `T *v = malloc(...)` buffer was sized only from the source text, and that
+  parser stopped at the first `*`. So `sizeof(int) * n`, `sizeof *v * n`, literal sizes,
+  `calloc(5, …)` and `realloc` named no count. Such buffers vanished from *Arrays &
+  matrices* or borrowed an unrelated `< n` loop bound: a 3-element block was read as 5
+  elements, a `CAP`-sized one was cut short, and `realloc` growth and shrinking were
+  never followed. An interior pointer (`v + 2`) read past its block and kept reading
+  freed memory after `free(v)`.
+  *Fix:* `HeapLedger.extent` returns the tracked block holding an address (its start or
+  an interior byte). `inspect/heap_buffers.py` divides what is left of the block by
+  `sizeof(T)`, measured once per type, and the arrays pass and the crawler's `int *`
+  struct fields use that length first. A released block, or one smaller than one element
+  (`malloc(3)` for `int *`), draws nothing. Untracked blocks and an inexact ledger fall
+  back to `buffer_bounds.py`, whose `allocation_size_identifiers` now reads every
+  argument and drops `sizeof` terms; the `T **` row-size lookup uses it too. A
+  `char *` the program never subscripts (a `strdup` string), `void *`, `NULL` and
+  single struct nodes stay out of the panel, and struct nodes stay in the pointer graph.
+  Struct buffers (`StructArrayReader`) and out-of-bounds proofs are unchanged. The
+  empty state names heap buffers (`int *v = malloc(...)`).
+- Verified (dynamic 1D arrays): the new `dynamic_1d_arrays.c` integration tests failed
+  first on `main` (`literal` read with capacity 5 instead of 3). `make ci` (ruff,
+  `mypy --strict`, 1,965 backend tests at 96 % coverage; ESLint, `tsc -b`, 1,110 Vitest
+  tests in 116 files, both Vite builds, no contract drift). In Chromium against
+  `make dev`, stepping the fixture through all 90 steps: `product[5]`, `deref[5]`,
+  `literal[3]`, `zeroed[4]`, `macro[10]`; `bare` going from 2 to 6 elements with
+  `realloc` growth, then `shrunk[3]`; `middle[3]` for `product + 2`. Each card left the
+  panel on the step after its `free`, and `text`, `opaque`, `tiny`, `none` and `head`
+  never appeared. The new empty-state hint rendered, with no console errors.
