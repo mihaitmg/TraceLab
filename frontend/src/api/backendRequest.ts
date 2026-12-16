@@ -1,7 +1,8 @@
 /**
  * One JSON `POST` to an on-demand backend endpoint (Memcheck audit, Callgrind profile).
- * Every failure (busy server, unreachable server, bad request, malformed reply, cancel)
- * becomes a typed `BackendRequestError`, so callers only tell a report from a failure.
+ * Every failure (busy server, unreachable server or proxy gateway error, bad request,
+ * malformed reply, cancel at any point) becomes a typed `BackendRequestError`, so callers
+ * only tell a report from a failure.
  */
 
 export type BackendErrorKind = "busy" | "unreachable" | "rejected" | "protocol" | "cancelled";
@@ -22,6 +23,9 @@ export interface RequestOptions {
   signal?: AbortSignal;
   fetch?: FetchLike;
 }
+
+/** Bad Gateway and Gateway Timeout: a proxy could not get an answer from the server. */
+const GATEWAY_FAILURES: ReadonlySet<number> = new Set([502, 504]);
 
 /** How messages name the request: `{ action: "audit", report: "an audit report" }`. */
 export interface RequestNouns {
@@ -53,6 +57,8 @@ export async function postJson<Res>(
   options: RequestOptions = {},
 ): Promise<Res> {
   const send: FetchLike = options.fetch ?? ((input, init) => fetch(input, init));
+  // A cancel can land while the body is read too: it is a cancel there, never a bad reply.
+  const cancelled = () => new BackendRequestError("cancelled", `The ${nouns.action} was cancelled.`);
   let response: Response;
   try {
     response = await send(url, {
@@ -62,19 +68,26 @@ export async function postJson<Res>(
       ...(options.signal ? { signal: options.signal } : {}),
     });
   } catch (error) {
-    if (options.signal?.aborted) throw new BackendRequestError("cancelled", `The ${nouns.action} was cancelled.`);
+    if (options.signal?.aborted) throw cancelled();
     throw new BackendRequestError("unreachable", `Could not reach the TraceLab server (${error instanceof Error ? error.message : String(error)}).`);
   }
-  if (response.status === 503) {
-    throw new BackendRequestError("busy", `The server is busy running other sessions: ${await errorDetail(response)}. Try again in a moment.`);
-  }
   if (!response.ok) {
-    throw new BackendRequestError("rejected", `The server rejected the ${nouns.action} request: ${await errorDetail(response)}.`);
+    const detail = await errorDetail(response);
+    if (options.signal?.aborted) throw cancelled();
+    if (response.status === 503) {
+      throw new BackendRequestError("busy", `The server is busy running other sessions: ${detail}. Try again in a moment.`);
+    }
+    // A gateway answered for the server: the server itself is down or too slow to answer.
+    if (GATEWAY_FAILURES.has(response.status)) {
+      throw new BackendRequestError("unreachable", `Could not reach the TraceLab server through its proxy (${detail}).`);
+    }
+    throw new BackendRequestError("rejected", `The server rejected the ${nouns.action} request: ${detail}.`);
   }
   let payload: unknown;
   try {
     payload = await response.json();
   } catch {
+    if (options.signal?.aborted) throw cancelled();
     throw new BackendRequestError("protocol", `The server sent ${nouns.report} that is not valid JSON.`);
   }
   if (!isResponse(payload)) throw new BackendRequestError("protocol", `The server sent ${nouns.report} in an unexpected format.`);
