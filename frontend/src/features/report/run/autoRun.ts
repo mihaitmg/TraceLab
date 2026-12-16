@@ -6,6 +6,7 @@
  * an abort cancels the running step and skips the rest.
  */
 import type { StoreApi } from "zustand";
+import type { RecordingWindow } from "../../../api/contracts";
 import type { AuditStore } from "../../../session/auditStore";
 import type { RunSource } from "../../../session/onDemandStore";
 import type { ProfileStore } from "../../../session/profileStore";
@@ -14,7 +15,7 @@ import type { TraceStore } from "../../../session/traceStore";
 import { verdictOf } from "../../audit/auditModel";
 import { isPartial } from "../../profile/profileModel";
 import type { ProfileRunOptions } from "../model/reportTypes";
-import { tracePartial } from "../model/sectionStatus";
+import { sameWindow, tracePartial } from "../model/sectionStatus";
 
 export type StepId = "trace" | "audit" | "profile";
 export type StepOutcome = { kind: "ok"; partial: string | null } | { kind: "failed"; title: string; detail: string } | { kind: "cancelled" } | { kind: "skipped" };
@@ -30,6 +31,8 @@ export interface AutoRunPlan {
   steps: readonly StepId[];
   code: string;
   stdin: string;
+  /** The recording window the trace step records. */
+  window: RecordingWindow | null;
   profile: ProfileRunOptions;
 }
 
@@ -83,7 +86,12 @@ const isLive = (s: TraceStore) => s.status === "connecting" || s.status === "str
 async function runTrace(plan: AutoRunPlan, store: StoreApi<TraceStore>, signal: AbortSignal): Promise<StepOutcome> {
   const current = store.getState();
   const request = current.lastRequest;
-  const sameRun = isLive(current) && request?.code === plan.code && (request.stdin ?? "") === plan.stdin && (request.trace_mode ?? "into") === current.traceMode;
+  const sameRun =
+    isLive(current) &&
+    request?.code === plan.code &&
+    (request.stdin ?? "") === plan.stdin &&
+    (request.trace_mode ?? "into") === current.traceMode &&
+    sameWindow(request.window, plan.window);
   if (!sameRun) store.getState().run(plan.code, plan.stdin);
   if ((await waitFor(store, (s) => !isLive(s), signal)) === "aborted") {
     store.getState().cancel();

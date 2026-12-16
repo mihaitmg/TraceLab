@@ -94,7 +94,7 @@ export function useReportExport() {
   );
 
   const start = useCallback(() => {
-    const { code, stdin } = workspaceStore.getState();
+    const { code, stdin, window } = workspaceStore.getState();
     captured.current = { code, stdin };
     if (steps.length === 0) {
       void exportReport({});
@@ -103,7 +103,7 @@ export function useReportExport() {
     const abort = new AbortController();
     controller.current = abort;
     setPhase({ kind: "running", progress: null });
-    void runMissing({ steps, code, stdin, profile: profileOptions }, { trace: traceStore, audit: auditStore, profile: profileStore, profileView: profileViewStore }, abort.signal, (progress) => {
+    void runMissing({ steps, code, stdin, window, profile: profileOptions }, { trace: traceStore, audit: auditStore, profile: profileStore, profileView: profileViewStore }, abort.signal, (progress) => {
       setPhase({ kind: "running", progress });
     }).then((outcomes) => {
       controller.current = null;
