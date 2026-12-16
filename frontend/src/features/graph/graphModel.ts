@@ -324,7 +324,7 @@ export function frameShape(frame: ExecutionSnapshot, requested: ViewMode | null,
 }
 
 /** Shapes of the recorded stops within `radius` of `index` that show the same view. */
-export function neighbourShapes(frames: readonly ExecutionSnapshot[], index: number, view: ViewMode, requested: ViewMode | null, mode: LayoutMode, radius = 2): FrameShape[] {
+export function neighbourShapes(frames: readonly (ExecutionSnapshot | undefined)[], index: number, view: ViewMode, requested: ViewMode | null, mode: LayoutMode, radius = 2): FrameShape[] {
   const result: FrameShape[] = [];
   for (let i = index - radius; i <= index + radius; i++) {
     const frame = frames[i];

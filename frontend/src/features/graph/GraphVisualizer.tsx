@@ -6,7 +6,7 @@
 import { Share2 } from "lucide-react";
 import { useCallback, useMemo, useRef, useState } from "react";
 import { EmptyState } from "../../components/EmptyState";
-import { useTrace } from "../../session/traceStore";
+import { selectFrameNear, useTrace } from "../../session/traceStore";
 import type { Insets } from "./cyRenderer";
 import { GraphLegend } from "./GraphLegend";
 import { GraphToolbar } from "./GraphToolbar";
@@ -21,27 +21,36 @@ import { useGraphCanvas } from "./useGraphCanvas";
 export const BADGE_ALLOWANCE = 44;
 /** Space between the framed graph and the legend in the bottom corner. */
 const LEGEND_CLEARANCE = 8;
+/** Stops on each side of the current one that smooth the strategy (`neighbourShapes`). */
+const NEIGHBOUR_RADIUS = 2;
+const BEFORE_PREVIOUS = selectFrameNear(-2);
+const PREVIOUS = selectFrameNear(-1);
+const CURRENT = selectFrameNear(0);
+const NEXT = selectFrameNear(1);
+const AFTER_NEXT = selectFrameNear(2);
 
 export function GraphVisualizer() {
-  const frames = useTrace((s) => s.frames);
-  const cursor = useTrace((s) => s.cursor);
+  // Only the five-stop window: streamed batches past it never re-render the graph.
+  const beforePrevious = useTrace(BEFORE_PREVIOUS);
+  const previous = useTrace(PREVIOUS);
+  const current = useTrace(CURRENT);
+  const next = useTrace(NEXT);
+  const afterNext = useTrace(AFTER_NEXT);
   const [requested, setRequested] = useState<ViewMode | null>(null);
   const [layoutMode, setLayoutMode] = useState<LayoutMode>("auto");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const toolbarRef = useRef<HTMLDivElement | null>(null);
   const legendRef = useRef<HTMLDivElement | null>(null);
 
-  const index = Math.min(Math.max(0, cursor), frames.length - 1);
-  const frame = frames[index] ?? null;
-  const previous = frames[index - 1];
-  const beforePrevious = frames[index - 2];
+  const frame = current ?? null;
+  const nearby = useMemo(() => [beforePrevious, previous, current, next, afterNext], [beforePrevious, previous, current, next, afterNext]);
 
   const graph = useMemo(() => {
     const history = [previous, beforePrevious].filter((f) => f !== undefined).slice(0, GRACE_FRAMES);
     return buildViewGraph({ frame, history, requested });
   }, [frame, previous, beforePrevious, requested]);
   const topology = useMemo(() => detectTopology(graph.nodes, graph.edges, { forest: graph.isForest }), [graph]);
-  const neighbours = useMemo(() => neighbourShapes(frames, index, graph.view, requested, layoutMode), [frames, index, graph.view, requested, layoutMode]);
+  const neighbours = useMemo(() => neighbourShapes(nearby, NEIGHBOUR_RADIUS, graph.view, requested, layoutMode), [nearby, graph.view, requested, layoutMode]);
   const strategy = useMemo(() => {
     const own = chooseStrategy(graph.view, topology, layoutMode);
     return layoutMode === "auto" ? smoothStrategy(own, neighbours.map((s) => s.strategy)) : own;

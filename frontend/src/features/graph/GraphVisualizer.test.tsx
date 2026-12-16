@@ -1,7 +1,15 @@
-import { render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import type { CytoscapeOptions } from "cytoscape";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { traceStore } from "../../session/traceStore";
+import { snapshot } from "../../test/builders";
 import { GraphVisualizer } from "./GraphVisualizer";
+import { neighbourShapes } from "./graphModel";
+
+vi.mock("./graphModel", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./graphModel")>();
+  return { ...actual, neighbourShapes: vi.fn(actual.neighbourShapes) };
+});
 
 const CY_CONTAINER_CLASS = "__________cytoscape_container";
 
@@ -39,5 +47,34 @@ describe("GraphVisualizer canvas mount", () => {
     expect(frame?.classList).toContain("absolute");
     expect(frame?.classList).toContain("inset-0");
     expect(frame?.className).not.toContain(CY_CONTAINER_CLASS);
+  });
+});
+
+describe("GraphVisualizer store subscription", () => {
+  afterEach(() => {
+    act(() => {
+      traceStore.setState({ frames: [], cursor: 0 });
+    });
+    vi.mocked(neighbourShapes).mockClear();
+  });
+
+  it("ignores streamed frames outside its five-step window", () => {
+    act(() => {
+      traceStore.setState({ frames: [snapshot(0), snapshot(1), snapshot(2), snapshot(3)], cursor: 0 });
+    });
+    render(<GraphVisualizer />);
+    const calls = vi.mocked(neighbourShapes).mock.calls.length;
+    expect(calls).toBeGreaterThan(0);
+
+    act(() => {
+      traceStore.setState((s) => ({ frames: s.frames.concat([snapshot(4), snapshot(5)]) }));
+    });
+    expect(vi.mocked(neighbourShapes).mock.calls.length).toBe(calls);
+
+    // A frame entering the window is a real neighbour change.
+    act(() => {
+      traceStore.setState({ cursor: 1 });
+    });
+    expect(vi.mocked(neighbourShapes).mock.calls.length).toBeGreaterThan(calls);
   });
 });

@@ -369,6 +369,15 @@ export function selectCurrentFrame(state: TraceState): ExecutionSnapshot | null 
   return state.frames[clampIndex(state.cursor, state.frames.length)] ?? null;
 }
 
+/**
+ * Selector of the frame `offset` steps from the current one (`undefined` past either end).
+ * It returns a stored reference, so a subscriber re-renders only when that frame changes,
+ * not on every streamed batch.
+ */
+export function selectFrameNear(offset: number): (state: TraceState) => ExecutionSnapshot | undefined {
+  return (state) => (state.frames.length === 0 ? undefined : state.frames[clampIndex(state.cursor, state.frames.length) + offset]);
+}
+
 export function selectPreviousFrame(state: TraceState): ExecutionSnapshot | null {
   if (state.frames.length === 0 || state.cursor <= 0) return null;
   return state.frames[clampIndex(state.cursor - 1, state.frames.length)] ?? null;
