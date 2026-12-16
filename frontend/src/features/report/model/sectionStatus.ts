@@ -13,10 +13,17 @@ import type { TraceState } from "../../../session/traceStore";
 import type { WorkspaceState } from "../../../session/workspaceStore";
 import type { ProfileRunOptions, SectionId, SectionStatus } from "./reportTypes";
 
+/** What the report reads of a trace: its frames only by count, which a 40 ms flush changes. */
+export type TraceFacts = Pick<TraceState, "status" | "terminal" | "lastRequest"> & { frameCount: number };
+
+export function traceFacts(state: Pick<TraceState, "status" | "frames" | "terminal" | "lastRequest">): TraceFacts {
+  return { status: state.status, frameCount: state.frames.length, terminal: state.terminal, lastRequest: state.lastRequest };
+}
+
 export interface StatusInput {
   demo: boolean;
   workspace: Pick<WorkspaceState, "code" | "stdin" | "window">;
-  trace: Pick<TraceState, "status" | "frames" | "terminal" | "lastRequest" | "traceMode" | "failure">;
+  trace: TraceFacts & Pick<TraceState, "traceMode" | "failure">;
   audit: Pick<AuditState, "status" | "result" | "source" | "failure">;
   profile: Pick<ProfileState, "status" | "result" | "source" | "failure">;
   profileOptions: ProfileRunOptions;
@@ -31,20 +38,19 @@ export function sameWindow(a: RecordingWindow | null | undefined, b: RecordingWi
   return norm(a) === norm(b);
 }
 
-type TraceFacts = Pick<TraceState, "status" | "frames" | "terminal" | "lastRequest">;
 
 /**
  * Whether the trace store holds a recording to report: frames, or a run that completed
  * without recording any (a recording window whose start the program never reached).
  */
-export function hasTrace(trace: Pick<TraceFacts, "frames" | "terminal">): boolean {
-  return trace.frames.length > 0 || trace.terminal?.event === "completed";
+export function hasTrace(trace: Pick<TraceFacts, "frameCount" | "terminal">): boolean {
+  return trace.frameCount > 0 || trace.terminal?.event === "completed";
 }
 
 /** Why a recorded trace does not cover what was asked of it, or `null`. */
 export function tracePartial(trace: TraceFacts): string | null {
   const { terminal } = trace;
-  if (trace.status === "cancelled") return `Stopped by the user after ${String(trace.frames.length)} recorded steps.`;
+  if (trace.status === "cancelled") return `Stopped by the user after ${String(trace.frameCount)} recorded steps.`;
   if (terminal?.event === "error") return `${terminal.error_type}: ${terminal.detail}`;
   if (terminal?.event === "completed" && terminal.window) {
     const { window } = terminal;
