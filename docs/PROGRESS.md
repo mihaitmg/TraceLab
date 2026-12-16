@@ -1577,3 +1577,46 @@ analysis, breakpoints, diagnostics and profiling data are still keyed by
   that grows and shrinks with the cursor, a double-clicked *Export* giving one download,
   a SARIF export after a real audit, and a window that never opened shown as *Partial*
   and kept in the Markdown report, with no console errors.
+- Frontend visualizer and API sweep (`fix/frontend-visualizer-api`, frontend only, wire
+  schema v6 unchanged), eleven review findings fixed. None was wrong; four mattered less
+  than reported (noted below):
+  *Layouts:* `runLayout` returns a handle, and the canvas stops the layout in flight
+  before every step, *Re-Layout* and unmount. Overlapping 220 ms animations no longer
+  fight over node positions. Cytoscape's `stop()` emits `layoutstop`, so the handle clears
+  its live flag first: a superseded run never frames the camera.
+  *Organic layouts:* `cose` cools below `minTemp` after about 688 iterations, so
+  `numIter: 1000` never applies and lowering it would only stop the layout early. It is
+  unchanged. Instead `organicPositions` keeps up to 64 settled components in a least
+  recently used cache keyed by card ids and sizes, seed and links (`randomize: false`
+  makes the result depend on exactly these), so a structural step re-settles only the
+  components that changed.
+  *Subscriptions:* `GraphVisualizer` selects the five frames around the cursor, not the
+  frames array, so a 40 ms streaming flush past that window no longer re-renders it.
+  *Inspector:* a block lost before the recording window (loss site line 0, step 0) reads
+  *Lost before the recording window opened*, not "Lost at line 0 in () · step 0" with a
+  button revealing line 0. The unused `node[?leaving]` style is gone.
+  *Recordings:* `parseRecording` checks the logical projections (`logical_graph`, top
+  level and in `graph`) and every field of the terminal event. `"logical_graph": {}`
+  had crashed the visualizer tabs. A terminal with only its kind had crashed the import
+  after the workspace was already replaced. v4 and v5 recordings, which have no logical
+  graph, still load. `isCompoundElement(null)` is false (only reachable from an
+  untrusted recording).
+  *Trace connection:* a server terminal closes the socket and settles the connection
+  before `onEvent` runs, so a throwing callback cannot add a second terminal. A
+  `cancel()` from `onRetry` clears the retry timer (it had left a harmless no-op timer).
+  A start request that cannot be sent is a failed attempt. A bare 1013 close before any
+  snapshot is retried like a `ServerBusy` frame (the backend still closes with 1013 when
+  sending the frame fails) and ends as `ServerBusy` once attempts run out. A frame
+  followed by its close still schedules one retry.
+  *On-demand requests:* `postJson` reports a cancel during a body read as `cancelled`
+  (the on-demand store already ignored those rejections, so nothing showed), and a
+  proxy's 502 or 504 as `unreachable`, keeping the status line. The *Memory audit* badge
+  counts the diagnostics of timed-out and failed audits, as the panel lists them.
+- Verified (visualizer and API sweep): `make ci` (ruff, `mypy --strict`, 1,924 backend
+  tests at 96 % coverage; ESLint, `tsc -b`, 1,110 Vitest tests in 116 files, both Vite
+  builds, no contract drift). In Chromium against `make dev`, on the Dijkstra, AVL and
+  full showcase presets: 120 single steps 15 ms apart, playback at 40 ms (steps 0 to 79),
+  and six layout-mode plus six view switches in quick succession. Read from the live
+  Cytoscape core, every run settled with no node animating and none outside the canvas.
+  After a wheel zoom, the camera stayed put on all 151 steps that kept the drawn
+  structure (29 structural steps in between). No console errors.

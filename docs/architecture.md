@@ -1165,7 +1165,7 @@ Testing Library. Monaco and Cytoscape are split into their own chunks.
 
 | Path | Contents |
 | --- | --- |
-| `api/` | `contracts.gen.ts` (generated), `contracts.ts` (friendly names, runtime guards), `traceClient.ts`, `backendRequest.ts` (one JSON `POST` with typed `BackendRequestError` kinds), `auditClient.ts`, `profileClient.ts`, `endpoints.ts`, `recording.ts` (recording format v1: build, serialize, strict parse), `demoRecordings.ts` (static demo: recording URL and fetch) |
+| `api/` | `contracts.gen.ts` (generated), `contracts.ts` (friendly names, runtime guards), `traceClient.ts`, `backendRequest.ts` (one JSON `POST` with typed `BackendRequestError` kinds: `busy` for 503, `unreachable` for a network failure or a proxy's 502/504, `rejected`, `protocol`, and `cancelled` whenever the signal aborts, during a body read too), `auditClient.ts`, `profileClient.ts`, `endpoints.ts`, `recording.ts` (recording format v1: build, serialize, strict parse), `demoRecordings.ts` (static demo: recording URL and fetch) |
 | `lib/` | `cn.ts`, `demoMode.ts` (`IS_DEMO_MODE`, `REPOSITORY_URL`), `format.ts` (value classification), `cLexer.ts` (comment-, literal- and directive-aware C tokens with positions), `cCursor.ts` (lexical and directive context at a caret), `cDirectives.ts` (`#include` and `#define` scan) |
 | `session/` | `traceStore.ts`, `runFailure.ts` (terminal event or refused import → banner model), `navigation.ts`, `frames.ts`, `onDemandStore.ts` (one on-demand request at a time, `isStale`), `auditStore.ts`, `profileStore.ts`, `workspaceStore.ts`, `editorStore.ts`, `breakpoints.ts` (`(file, line)` lists, edit remapping), `sourceFiles.ts` (recorded file → editor buffer seam) |
 | `features/editor/` | `CodeEditor` (Monaco, read-only while a trace is loaded), `ReplayLock` (the *Replay* lock and *Edit source*), `monacoSetup.ts`, `theme.ts`, `decorations.ts` (one builder per layer), `useDecorationLayer`, `useBreakpointGutter`, `codeBlocks.ts`, `coverage.ts` (heat, unreached blocks), `inlineValues.ts`, `hoverValues.ts`, `useValueHover` (runtime value, else static declaration), `useEditorOverlays`, `HeatModeToggle` (*Heat: Steps \| Allocations \| CPU*), `useHeatSources` (which heat the strip shows), `EditorCorner` (the toggle and `ReplayLock` in one top-right row), `editorOptions.ts`, `cProviders.ts` (completion and signature-help adapters), `useCIntellisense` |
@@ -1180,7 +1180,7 @@ Testing Library. Monaco and Cytoscape are split into their own chunks.
 | `features/safety/` | `memorySafety.ts`, `MemoryWarningBanner` |
 | `features/audit/` | `auditModel.ts`, `AuditPanel`, `DiagnosticCard`, `StackTrace` (main and auxiliary stacks), `HeapSitesTable`, `tones.ts` |
 | `features/profile/` | `profileModel.ts` (rows, sorting, summary, CPU heat in the active metric), `profileMetrics.ts` (metrics, start-up frames, scope counts, min-share filter, cost breakdown, simulated access mix), `ProfilePanel` (run options), `ProfileControls` (scope, min share, active metric), `ProfileSummary`, `CostDistribution` (breakdown and access bars, CSS only), `FunctionsTable`, `HotLinesTable`, `costCells` (sortable headers, share bars, dashes, hidden-row count), `profileHelp` (ⓘ copy), `useSort.ts`, `CacheGeometryNote` |
-| `features/visualizer/`, `features/shell/`, `features/io/` | Tabbed visualizer panel (`suggestTab`), splitter, preset picker, status pill, failure banner, stdin and program output drawer |
+| `features/visualizer/`, `features/shell/`, `features/io/` | Tabbed visualizer panel (`suggestTab`; the *Memory audit* badge is `auditIssueCount`, counted for every audit but a compile error, timed-out and failed ones included), splitter, preset picker, status pill, failure banner, stdin and program output drawer |
 | `lib/download.ts` | `downloadBlob`: one file download through a temporary anchor (recordings, reports) |
 | `components/` | `Dropdown` (dark listbox), `ErrorBoundary`, `IconButton`, `OutputDrawer` (collapsible raw text), `useDismiss` / `useEscapeKey` |
 | `presets/` | Bundled C programs, each traced to completion by the backend before shipping, led by the showcase; `defaultPresetId()`; `recordings.test.ts` checks the static demo's recording of each |
@@ -1192,10 +1192,15 @@ Testing Library. Monaco and Cytoscape are split into their own chunks.
 - every server event is delivered in order through `onEvent`;
 - unless `cancel()` was called, exactly one terminal event is delivered. Connection
   failures are synthesized locally as `ServerUnreachable`, `ConnectionLost` or
-  `ProtocolError`, so callers have a single completion path;
-- reconnection with exponential backoff happens only before the first snapshot (the
-  socket never opened, or the server answered `ServerBusy` with close code 1013). A
-  stream that drops mid-trace cannot resume, because its debugger session is gone;
+  `ProtocolError`, so callers have a single completion path. A server terminal settles
+  the connection and closes its socket before `onEvent` runs, so even a throwing callback
+  cannot let the close add a second terminal;
+- reconnection with exponential backoff happens only before the first snapshot: the
+  socket never opened, the start request could not be sent, or the server answered
+  `ServerBusy` (its frame, or a bare close code 1013 when sending the frame failed). The
+  retry timer is armed before `onRetry` runs, so a `cancel()` there clears it. Once the
+  attempts are used up a busy server ends as `ServerBusy`. A stream that drops mid-trace
+  cannot resume, because its debugger session is gone;
 - after `cancel()`, which closes the socket and so cancels the server session, no
   callback fires again.
 
@@ -1416,7 +1421,9 @@ topology chip uses the same vote, so the drawing changes only on real structural
   slot (`adj[2]`) that heads it.
 - `ringLayout`: circular lists on an ordered perimeter (`cycleOrder`).
 - `organic`: Cytoscape `cose` seeded with the lane layout, followed by `separate()`, a
-  radial anti-overlap guard enforcing `MIN_RADIAL = 155` px between card centres.
+  radial anti-overlap guard enforcing `MIN_RADIAL = 155` px between card centres. `cose`
+  runs synchronously and cools below `minTemp` after about 688 iterations, so its
+  `numIter: 1000` cap is never reached; a lower cap would only stop it early.
 
 **Independent structures** (`layoutPlan.ts`, `packing.ts`): the drawn graph is split
 into weakly connected components (edges taken undirected, self-loops ignored; pointer
@@ -1430,7 +1437,10 @@ badges and `[FREED]` tags are overlays of their card, so they stay with it).
   strategy (`chooseStrategy` for the current mode, so a manual override applies to every
   component). An organic component settles on a headless Cytoscape core (`cose` from the
   lane seed, then `separate()`), so every position is final and the canvas applies it
-  with `preset` (`LayoutRun.packed`). Bends are computed per component.
+  with `preset` (`LayoutRun.packed`). With `randomize: false` the result depends only on
+  the card ids and sizes, the seed and the links, so `organicPositions` keeps up to 64
+  settled components in a least recently used cache keyed by exactly those: a structural
+  step re-settles only the components that changed. Bends are computed per component.
 - Each component's box (`componentExtent`) covers its cards, the widest badge row over
   each card (`badgeWidth`), a root's self-loop (`LOOP_RESERVE = 56`), the apex of every
   bent skip edge, and a constant `BADGE_RESERVE = 56` above it, so a badge appearing on
@@ -1453,7 +1463,13 @@ badges and `[FREED]` tags are overlays of their card, so they stay with it).
   removed. Stepping never wipes the canvas or moves untouched nodes.
 - The layout reruns only when `structureKey` (node ids, card heights and edge pairs),
   the strategy or the layout mode changes. Deterministic layouts are applied through
-  Cytoscape's `preset` layout; dragged nodes stay pinned.
+  Cytoscape's `preset` layout; dragged nodes stay pinned. `runLayout` returns a handle,
+  and the hook stops the layout in flight before every new one (step, *Re-Layout*,
+  unmount): its 220 ms animations never overlap the next layout's, and a stopped run
+  never reports done, so it cannot frame the camera late.
+- `GraphVisualizer` subscribes to the five frames around the cursor
+  (`selectFrameNear(-2 … 2)`), not to the frames array, so a 40 ms streaming flush past
+  that window re-renders nothing.
 - `fitViewport()` frames all elements inside the canvas area left free by the toolbar,
   the legend in the bottom corner (when shown) and the badge allowance (padding 48, zoom 0.02–3, never zooming in past 1.15). Framing
   runs in `requestAnimationFrame` after every layout, container resize and step, until
@@ -1491,6 +1507,9 @@ wrapper and never positioned with Tailwind utilities. Node styles keep
 - **Leaked cards.** `graphModel.ts` maps `status: "leaked"` nodes to an orange card
   tagged `LEAKED` (`LEAKED · INDIRECT` for an indirect leak); the node inspector shows
   the allocation and loss lines, both click-to-jump, and the legend explains the tone.
+  A block lost before the recording window opened (loss site line 0, step 0) reads
+  *Lost before the recording window opened*, and like any site without a line it is not
+  a link.
 - **Heap strip and readout.** `heapProfile.ts` turns each frame's `heap` into a 12 px
   strip under the call-depth strip, sharing its x-scale and peak-preserving downsampling:
   live bytes in emerald, leaked bytes in orange, an orange tick per leak warning. The
@@ -1642,9 +1661,16 @@ later without a backend:
    integer `step` and `line`, `source_file`, a string `call_stack`, `arrays`, `graph`
    nodes and edges, `stack_frames` with `locals`, `hazards` and every caller's `depth`,
    `function`, `line`, `locals` and `hazards`, `value_origins`, `memory_warnings` and
-   `stdout_delta`. The first fault names its step and field path, for example
-   "Step 1 of this recording is malformed (stack_frames.callers[0].locals).";
-6. the terminal event: null, or `completed`, `error` or `compile_error`.
+   `stdout_delta`, and the logical projections (`logical_graph` and
+   `graph.logical_graph`): missing (wire schemas before them), null, or `nodes` and
+   `edges` lists with a boolean `is_forest`. The first fault names its step and field
+   path, for example "Step 1 of this recording is malformed (stack_frames.callers[0].locals).";
+6. the terminal event: null, or one of `completed` (integer `total_steps`, `exit_code`
+   integer or null, `signal` and `stdout_delta` strings or null, `heap_exit` and `window`
+   objects or null, after the legacy upgrade), `error` (string `error_type` and `detail`)
+   or `compile_error` (string `stderr`), the first faulty field named
+   ("malformed (terminal.stderr)"). Validating it here keeps a malformed terminal from
+   crashing the import after the workspace was already replaced.
 
 Unknown envelope keys are dropped, so additive fields need no version bump. Importing
 (`features/recording/recordingIo.ts`) opens single-source recordings only, asks before it
