@@ -1535,3 +1535,45 @@ analysis, breakpoints, diagnostics and profiling data are still keyed by
   make docker-smoke TRACELAB_PORT=18080`. The first `docker-test` run hit the known
   Memcheck flake (`test_segfault_reports_signal_and_invalid_write` timed out at 8 s under
   load); the file passed three times alone and the full integration run then passed.
+- Frontend session and report sweep (`fix/frontend-session-report`, frontend only, wire
+  schema v6 unchanged), nine of ten review findings fixed. The SARIF one was wrong:
+  §3.28.2 allows any non-negative location `id`, `0` included. One more bug turned up on
+  the way:
+  *Insecure origins:* `crypto.subtle` is missing outside a secure context, so every
+  export failed on plain HTTP from a host other than localhost. The source hash now falls
+  back to a dependency-free SHA-256 (`model/sha256.ts`, checked against the FIPS 180-4
+  vectors and Node's hash).
+  *Zero-step traces:* a completed run whose recording window never opened has no frames.
+  The dialog had marked it *Not run*, re-run it, and then left the trace out of the report
+  without a word. It is now *Partial* (start never reached) and is reported with zero steps.
+  *Found on the way:* the backend names `stop_line` only once the stop is reached, so
+  "stop never reached" could never be reported. The missed stop is now read from the
+  request: *The program ended before the recording window's stop (line N).*
+  *Window-aware reuse:* the export awaits a live trace only if it records the same window.
+  A live trace of another program or window is *Outdated*, not *Running…*.
+  *Dialog guards:* one export runs at a time, so a double click exports once. Nothing is
+  delivered after the dialog closes. *Export remaining sections* is offered only when
+  something can still be exported: not after the export itself failed, not when every
+  checked section failed, and not in SARIF once the audit failed (it used to end in "SARIF
+  needs the memory audit section"); the dialog says why instead. A print frame that never
+  loads is removed after 30 s and the print rejected, where before it leaked and never
+  settled. The unused `reset` action is gone.
+  *Navigation:* each step re-derived the whole trace's arrival flags (through the
+  run-to-cursor state) and re-joined the output up to the cursor, so a full walk cost
+  quadratic time. Both are now cached per frames array. *Continue*, *reverse continue* and
+  *run to* scan from the cursor and stop at the first hit.
+  *Subscriptions:* the export dialog selects only the fields its section statuses read,
+  with the trace's frames by count. Stepping, playback and selection no longer re-render
+  it. A streaming trace still does, once per 40 ms flush, because the frame count is
+  shown in a cancelled trace's *Partial* note.
+  *LaTeX:* `\title`, `\author` and `\date` collapse line breaks like every other
+  one-line field.
+- Verified (frontend sweep): `make ci` (ruff, `mypy --strict`, 1,924 backend tests at 96 %
+  coverage; ESLint, `tsc -b`, 1,063 Vitest tests in 115 files, both Vite builds, no
+  contract drift). The first run hit the known Memcheck flake
+  (`test_segfault_reports_signal_and_invalid_write` timed out under load); it passed three
+  times alone and the full run then passed. In Chromium against `make dev`: step into and
+  back, continue and reverse continue over four breakpoint hits, run to cursor, output
+  that grows and shrinks with the cursor, a double-clicked *Export* giving one download,
+  a SARIF export after a real audit, and a window that never opened shown as *Partial*
+  and kept in the Markdown report, with no console errors.
