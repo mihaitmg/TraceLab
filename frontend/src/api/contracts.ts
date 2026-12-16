@@ -104,8 +104,9 @@ export function isTerminalEvent(event: TraceEventMessage): event is TerminalEven
   return event.event !== "snapshot";
 }
 
-export function isCompoundElement(element: ArrayElement): element is CompoundElement {
-  return typeof element === "object";
+/** `null` is accepted: elements of an imported recording are not validated one by one. */
+export function isCompoundElement(element: ArrayElement | null): element is CompoundElement {
+  return element !== null && typeof element === "object";
 }
 
 export class ProtocolError extends Error {

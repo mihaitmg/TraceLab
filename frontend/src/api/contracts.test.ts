@@ -81,4 +81,8 @@ describe("guards", () => {
     expect(isCompoundElement("∞")).toBe(false);
     expect(isCompoundElement({ fields: { a: 1 }, label: "a", value: 1, secondary: "", address: null })).toBe(true);
   });
+
+  it("never takes a null element (from an untrusted recording) for a compound one", () => {
+    expect(isCompoundElement(null)).toBe(false);
+  });
 });
