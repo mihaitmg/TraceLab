@@ -291,7 +291,10 @@ with a `selectors` loop over non-blocking pipes:
 - `send_many()` writes a whole batch in one pipe write; `wait_results()` collects all of
   their tokens. `ExpressionEvaluator.evaluate_many()` builds on this: each distinct
   expression gets its own token, and a `^error` on one yields `None` for that expression
-  only. Expressions that would dereference a `0x0` cast are never sent.
+  only. Expressions that would dereference a `0x0` cast are never sent, and neither is a
+  source expression with a side effect (`tab[i++]`, `a[i <<= 1]`, any call;
+  `c_lexicon.is_side_effect_free`): it has no value, and a value made through a pointer
+  counts as computed, so its block is pinned.
 - **JSON fast path.** Every in-GDB extension command replies
   `<token>^done,json="<c-string>"`. Such a record skips pygdbmi: one regex unescapes
   GDB's c-string quoting (the extension emits ASCII-only JSON) and `json.loads` decodes
@@ -711,7 +714,7 @@ first failing state and emits no leak:
 | `inconclusive` | No roots are hidden (sticky, see *Hidden roots*) |
 | `inconclusive` | No journaled allocator call is still in progress at this stop (`HeapLedger.lagging`, this stop only) |
 | `truncated` | The crawl was not cut by `max_graph_nodes` |
-| `inconclusive` | No visible stack aggregate hides a pointer behind a nested struct or union member (an unnamed or untagged one counts by its real members), or a type whose layout `ptype` could not resolve (`TypeResolver.pointer_nesting`) |
+| `inconclusive` | No visible stack aggregate hides a pointer behind a nested struct or union member (an unnamed or untagged one counts by its real members), or a type whose layout `ptype` could not resolve, an incomplete struct or union included, by tag or typedef (`TypeResolver.pointer_nesting`) |
 | `inconclusive` | The raw scan fits `leak_scan_max_bytes` (256 KiB) and every range reads |
 | `inconclusive` | No reached container whose words nobody could read may hold a pointer (see *Suspect words*) |
 | `inconclusive` | The pass raised: it is logged and the raw-word cache dropped (`TraceAbort` still propagates) |
