@@ -91,6 +91,14 @@ describe("renderLatex review fixes", () => {
     expect(renderLatex(data)).not.toMatch(/\\subsection\{[^}]*\r/);
   });
 
+  it("keeps the title, author and date on one line each", () => {
+    const report = fullReport();
+    const tex = renderLatex({ ...report, meta: { ...report.meta, sourceName: "odd\n\nname.c", tracelabVersion: "0.1\r\n\r\n0", generatedAt: "2026\n\n12" } });
+    expect(tex).toMatch(/^\\title\{[^\r\n]* odd name\.c\}$/m);
+    expect(tex).toMatch(/^\\author\{TraceLab 0\.1 0\}$/m);
+    expect(tex).toMatch(/^\\date\{2026 12\}$/m);
+  });
+
   it("notes that the miss-rate macros are simulated", () => {
     expect(renderLatex(fullReport())).toMatch(/^%.*\\tlIOneMiss.*Simulated/m);
   });
