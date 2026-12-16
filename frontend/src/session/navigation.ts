@@ -52,12 +52,19 @@ export function stepBackIndex(frames: Frames, current: number): number {
   return clampIndex(current - 1, frames.length);
 }
 
-/** Per stop: whether it arrives at its line (see the module comment). */
-export function arrivalFlags(frames: readonly LocatedFrame[]): boolean[] {
+const arrivalCache = new WeakMap<readonly LocatedFrame[], readonly boolean[]>();
+
+/**
+ * Per stop: whether it arrives at its line (see the module comment). Worked out once per
+ * trace: frames are never changed in place, so a new recording is a new array.
+ */
+export function arrivalFlags(frames: readonly LocatedFrame[]): readonly boolean[] {
+  const cached = arrivalCache.get(frames);
+  if (cached) return cached;
   const lastLine: number[] = [];
   const lastFunc: (string | undefined)[] = [];
   let previousDepth = 0;
-  return frames.map((frame, i) => {
+  const flags = frames.map((frame, i) => {
     const depth = frame.call_stack.length;
     const func = frame.call_stack[depth - 1];
     const newActivation = i === 0 || depth > previousDepth || lastFunc[depth] !== func;
@@ -69,6 +76,8 @@ export function arrivalFlags(frames: readonly LocatedFrame[]): boolean[] {
     previousDepth = depth;
     return arrival;
   });
+  arrivalCache.set(frames, flags);
+  return flags;
 }
 
 /** Indices of the stops that arrive at a matching location. */
@@ -81,6 +90,16 @@ export function breakpointHits(frames: readonly LocatedFrame[], matches: FrameMa
   return hits;
 }
 
+/** The first arrival at a matching location from `from` on, stepping by `step`, or `null`. */
+function seekHit(frames: readonly LocatedFrame[], from: number, step: 1 | -1, matches: FrameMatcher): number | null {
+  const arrivals = arrivalFlags(frames);
+  for (let i = from; i >= 0 && i < frames.length; i += step) {
+    const frame = frames[i];
+    if (frame && arrivals[i] === true && matches(frame)) return i;
+  }
+  return null;
+}
+
 /** The next hit after `current`; with none left, the last frame (the program runs to completion). */
 export function continueIndex(frames: readonly LocatedFrame[], current: number, matches: FrameMatcher): number {
   return runToIndex(frames, current, matches) ?? clampIndex(frames.length - 1, frames.length);
@@ -88,28 +107,43 @@ export function continueIndex(frames: readonly LocatedFrame[], current: number, 
 
 /** The previous hit before `current`; with none, the first frame. */
 export function reverseContinueIndex(frames: readonly LocatedFrame[], current: number, matches: FrameMatcher): number {
-  const earlier = breakpointHits(frames, matches).filter((i) => i < current);
-  return earlier.at(-1) ?? 0;
+  return seekHit(frames, Math.min(current, frames.length) - 1, -1, matches) ?? 0;
 }
 
 /** The next arrival at a matching location after `current`, or `null` when there is none. */
 export function runToIndex(frames: readonly LocatedFrame[], current: number, matches: FrameMatcher): number | null {
-  return breakpointHits(frames, matches).find((i) => i > current) ?? null;
+  return seekHit(frames, Math.max(current + 1, 0), 1, matches);
+}
+
+type StdoutFrames = readonly Pick<ExecutionSnapshot, "stdout_delta">[];
+
+/** A trace's whole output, and where it stands after each frame; built once per trace. */
+const stdoutCache = new WeakMap<StdoutFrames, { text: string; ends: Uint32Array }>();
+
+function stdoutOf(frames: StdoutFrames): { text: string; ends: Uint32Array } {
+  const cached = stdoutCache.get(frames);
+  if (cached) return cached;
+  const parts: string[] = [];
+  const ends = new Uint32Array(frames.length);
+  let length = 0;
+  frames.forEach((frame, i) => {
+    const delta = frame.stdout_delta;
+    if (delta) {
+      parts.push(delta);
+      length += delta.length;
+    }
+    ends[i] = length;
+  });
+  const built = { text: parts.join(""), ends };
+  stdoutCache.set(frames, built);
+  return built;
 }
 
 /** Program output produced up to and including `index` (plus the exit flush at the end). */
-export function stdoutUpTo(
-  frames: readonly Pick<ExecutionSnapshot, "stdout_delta">[],
-  index: number,
-  completion: Pick<CompletedEvent, "stdout_delta"> | null,
-): string {
+export function stdoutUpTo(frames: StdoutFrames, index: number, completion: Pick<CompletedEvent, "stdout_delta"> | null): string {
   if (frames.length === 0) return "";
   const last = clampIndex(index, frames.length);
-  let out = "";
-  for (let i = 0; i <= last; i++) {
-    const delta = frames[i]?.stdout_delta;
-    if (delta) out += delta;
-  }
-  if (completion?.stdout_delta && last === frames.length - 1) out += completion.stdout_delta;
-  return out;
+  const { text, ends } = stdoutOf(frames);
+  const out = text.slice(0, ends[last]);
+  return completion?.stdout_delta && last === frames.length - 1 ? out + completion.stdout_delta : out;
 }

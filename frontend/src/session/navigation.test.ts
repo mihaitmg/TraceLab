@@ -65,6 +65,28 @@ describe("stdoutUpTo", () => {
     expect(stdoutUpTo(frames, 2, done)).toBe("a=1\n");
     expect(stdoutUpTo(frames, 3, done)).toBe("a=1\nb=2\nbye\n");
   });
+
+  it("reads each frame's output once per trace, however often the cursor moves", () => {
+    let reads = 0;
+    const counted = Array.from({ length: 50 }, (_, i) => {
+      const delta = i % 3 === 0 ? `line ${String(i)}\n` : null;
+      return Object.defineProperty({}, "stdout_delta", {
+        get: () => {
+          reads++;
+          return delta;
+        },
+      }) as { stdout_delta: string | null };
+    });
+    const expected = (index: number) => counted.slice(0, index + 1).map((_, i) => (i % 3 === 0 ? `line ${String(i)}\n` : "")).join("");
+    for (let i = 0; i < counted.length; i++) expect(stdoutUpTo(counted, i, null)).toBe(expected(i));
+    for (let i = counted.length - 1; i >= 0; i--) expect(stdoutUpTo(counted, i, { stdout_delta: "end\n" })).toBe(expected(i) + (i === counted.length - 1 ? "end\n" : ""));
+    expect(reads).toBe(counted.length);
+  });
+
+  it("clamps the cursor into the trace", () => {
+    expect(stdoutUpTo(frames, 99, null)).toBe("a=1\nb=2\n");
+    expect(stdoutUpTo(frames, -5, null)).toBe("");
+  });
 });
 
 const onLines =
@@ -139,6 +161,38 @@ describe("breakpoint navigation", () => {
   it("reverse-continues to the previous hit, else to the first frame", () => {
     expect(reverseContinueIndex(REC, 7, onLines(24))).toBe(1);
     expect(reverseContinueIndex(REC, 1, onLines(24))).toBe(0);
+  });
+
+  it("works out the arrivals once per trace", () => {
+    expect(arrivalFlags(REC)).toBe(arrivalFlags(REC));
+  });
+
+  /** A matcher that records which stops it was asked about. */
+  function spying(matches: FrameMatcher) {
+    const seen: number[] = [];
+    const matcher: FrameMatcher = (f) => {
+      seen.push(REC.indexOf(f as (typeof REC)[number]));
+      return matches(f);
+    };
+    return { matcher, seen };
+  }
+
+  it("runs to a location by asking only about the arrivals after the cursor, up to the hit", () => {
+    const { matcher, seen } = spying(onLines(26));
+    expect(runToIndex(REC, 1, matcher)).toBe(6);
+    expect(seen).toEqual([2, 3, 4, 6]);
+  });
+
+  it("continues forward from the cursor and stops at the first hit", () => {
+    const { matcher, seen } = spying(onLines(24));
+    expect(continueIndex(REC, 1, matcher)).toBe(7);
+    expect(seen).toEqual([2, 3, 4, 6, 7]);
+  });
+
+  it("reverse-continues backward from the cursor and stops at the first hit", () => {
+    const { matcher, seen } = spying(onLines(24));
+    expect(reverseContinueIndex(REC, 7, matcher)).toBe(1);
+    expect(seen).toEqual([6, 4, 3, 2, 1]);
   });
 
   it("runs to the next arrival at a location, or reports none", () => {
