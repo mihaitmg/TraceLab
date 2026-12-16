@@ -6,6 +6,7 @@ import { workspaceStore } from "../../../session/workspaceStore";
 import { auditResult, heapStats, profileResult, snapshot } from "../testing/fixtures";
 import { buildReport, type ReportInput, type ReportMeta, type ReportOptions } from "./buildReport";
 import { collectInput, reportMeta } from "./collectInput";
+import { renderReport } from "../format";
 import type { SectionId } from "./reportTypes";
 
 const CODE = "int main(void) {\n  int a = 1;\n  return a;\n}\n";
@@ -82,6 +83,28 @@ describe("buildReport", () => {
   });
 });
 
+describe("a trace that recorded no step", () => {
+  const empty = input({
+    trace: {
+      frames: [],
+      terminal: { event: "completed", total_steps: 0, exit_code: 0, signal: null, stdout_delta: "out\n", heap_exit: null, window: { start_reached: false, stop_reached: false, stop_line: null, tail_fast_forwarded: false } },
+      request: { action: "start", code: CODE, stdin: null, trace_mode: "into", window: { start: { line: 3, hit: 1 } } },
+      partial: "The recording window's start was never reached.",
+    },
+  });
+
+  it("is reported with its reason, not dropped", () => {
+    const report = buildReport(empty, options(["source", "trace"]), meta);
+    expect(report.trace).toMatchObject({ steps: 0, partial: "The recording window's start was never reached.", stdout: "out\n" });
+    expect(report.failures).toEqual([]);
+  });
+
+  it.each(["pdf", "html", "latex", "markdown", "csv", "json", "sarif"] as const)("renders as %s", (format) => {
+    const report = buildReport(empty, options(["source", "trace", "audit"]), meta);
+    expect(() => renderReport(format, report, { audit: auditResult() })).not.toThrow();
+  });
+});
+
 describe("collectInput", () => {
   afterEach(() => {
     traceStore.getState().reset();
@@ -99,6 +122,20 @@ describe("collectInput", () => {
     expect(collected.trace?.frames).toBe(frames);
     expect(collected.audit?.durationMs).toBe(5);
     expect(collected.profile).toBeNull();
+  });
+
+  it("keeps a completed trace that recorded no step, because its window never opened", () => {
+    const window = { start: { line: 3, hit: 1 } };
+    workspaceStore.setState({ code: CODE, stdin: "", sourceName: "prog.c", window });
+    traceStore.setState({
+      status: "completed",
+      frames: [],
+      terminal: { event: "completed", total_steps: 0, exit_code: 0, signal: null, stdout_delta: "out\n", heap_exit: null, window: { start_reached: false, stop_reached: false, stop_line: null, tail_fast_forwarded: false } },
+      lastRequest: { action: "start", code: CODE, stdin: null, trace_mode: "into", window },
+    });
+    const collected = collectInput();
+    expect(collected.trace).toMatchObject({ frames: [], partial: "The recording window's start was never reached." });
+    workspaceStore.setState({ window: null });
   });
 
   it("reports the program captured when the export started, not later edits", () => {

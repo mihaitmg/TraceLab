@@ -63,6 +63,45 @@ describe("sectionStatus", () => {
     expect(status.kind === "ready" && status.partial).toMatch(/5000 steps/);
   });
 
+  describe("recording windows", () => {
+    const windowed = (window: NonNullable<StatusInput["workspace"]["window"]>, outcome: { start_reached: boolean; stop_reached: boolean; stop_line: number | null }, frames = completedTrace.frames): Pick<StatusInput, "workspace" | "trace"> => ({
+      workspace: { code: CODE, stdin: "", window },
+      trace: {
+        ...completedTrace,
+        frames,
+        terminal: { event: "completed", total_steps: frames.length, exit_code: 0, signal: null, stdout_delta: null, heap_exit: null, window: { ...outcome, tail_fast_forwarded: outcome.stop_reached } },
+        lastRequest: { action: "start", code: CODE, stdin: null, trace_mode: "into", window },
+      },
+    });
+
+    it("keeps a completed trace whose window start was never reached, with no steps, as partial", () => {
+      const status = sectionStatus("trace", input(windowed({ start: { line: 7, hit: 1 } }, { start_reached: false, stop_reached: false, stop_line: null }, [])));
+      expect(status).toEqual({ kind: "ready", partial: "The recording window's start was never reached." });
+    });
+
+    it("still re-runs a zero-step trace whose source changed", () => {
+      const state = windowed({ start: { line: 7, hit: 1 } }, { start_reached: false, stop_reached: false, stop_line: null }, []);
+      expect(sectionStatus("trace", input({ ...state, workspace: { ...state.workspace, code: "int y;\n" } })).kind).toBe("outdated");
+    });
+
+    it("marks a trace whose program ended before the requested stop as partial", () => {
+      const status = sectionStatus("trace", input(windowed({ start: { line: 1, hit: 1 }, stop: { line: 9, hit: 2 } }, { start_reached: true, stop_reached: false, stop_line: null })));
+      expect(status).toEqual({ kind: "ready", partial: "The program ended before the recording window's stop (line 9)." });
+    });
+
+    it("keeps a stop-only window whose stop was reached as a whole result", () => {
+      const status = sectionStatus("trace", input(windowed({ stop: { line: 9, hit: 1 } }, { start_reached: true, stop_reached: true, stop_line: 9 })));
+      expect(status).toEqual({ kind: "ready", partial: null });
+    });
+
+    it("marks a live trace recording another window as outdated, not running", () => {
+      const state = windowed({ start: { line: 1, hit: 1 } }, { start_reached: true, stop_reached: false, stop_line: null });
+      const status = sectionStatus("trace", input({ ...state, workspace: { ...state.workspace, window: { start: { line: 2, hit: 1 } } }, trace: { ...state.trace, status: "streaming", terminal: null } }));
+      expect(status.kind).toBe("outdated");
+      expect(sectionStatus("trace", input({ ...state, trace: { ...state.trace, status: "streaming", terminal: null } })).kind).toBe("running");
+    });
+  });
+
   it("reports a compile error as failed", () => {
     const status = sectionStatus("trace", input({
       trace: { ...completedTrace, status: "failed", frames: [], terminal: { event: "compile_error", stderr: "main.c:1: error" }, failure: { kind: "compile", errorType: "CompileError", title: "Compilation failed", detail: "main.c:1: error" } },

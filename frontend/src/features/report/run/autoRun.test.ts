@@ -41,7 +41,7 @@ function setup() {
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 const CODE = "int main(void) { return 0; }\n";
-const plan = (steps: AutoRunPlan["steps"]): AutoRunPlan => ({ steps, code: CODE, stdin: "", profile: { simulateCache: true, bindNow: false } });
+const plan = (steps: AutoRunPlan["steps"], window: AutoRunPlan["window"] = null): AutoRunPlan => ({ steps, code: CODE, stdin: "", window, profile: { simulateCache: true, bindNow: false } });
 const completed = { event: "completed" as const, total_steps: 1, exit_code: 0, signal: null, stdout_delta: null, heap_exit: null, window: null };
 
 afterEach(() => {
@@ -135,6 +135,32 @@ describe("runMissing", () => {
     expect(audits[0]?.signal.aborted).toBe(true);
     audits[1]?.resolve(auditResult());
     expect((await done).audit.kind).toBe("ok");
+  });
+
+  it("waits for a trace already running on the same program and window", async () => {
+    const { stores, traces } = setup();
+    workspaceStore.setState({ window: { start: { line: 1, hit: 1 } } });
+    stores.trace.getState().run(CODE, "");
+    const done = runMissing(plan(["trace"], { start: { line: 1, hit: 1 } }), stores, new AbortController().signal, () => undefined);
+    expect(traces).toHaveLength(1);
+    traces[0]?.callbacks.onEvent(snapshot(1, 1));
+    traces[0]?.callbacks.onEvent(completed);
+    await expect(done).resolves.toMatchObject({ trace: { kind: "ok" } });
+    workspaceStore.setState({ window: null });
+  });
+
+  it("restarts a trace already running with another recording window", async () => {
+    const { stores, traces } = setup();
+    workspaceStore.setState({ window: { start: { line: 1, hit: 1 } } });
+    stores.trace.getState().run(CODE, "");
+    workspaceStore.setState({ window: { start: { line: 2, hit: 1 } } });
+    const done = runMissing(plan(["trace"], { start: { line: 2, hit: 1 } }), stores, new AbortController().signal, () => undefined);
+    expect(traces).toHaveLength(2);
+    expect(traces[1]?.request.window).toEqual({ start: { line: 2, hit: 1 } });
+    traces[1]?.callbacks.onEvent(snapshot(1, 2));
+    traces[1]?.callbacks.onEvent(completed);
+    await expect(done).resolves.toMatchObject({ trace: { kind: "ok" } });
+    workspaceStore.setState({ window: null });
   });
 
   it("writes the profile options to the CPU & cache tab before running", () => {

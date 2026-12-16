@@ -3,7 +3,7 @@
  * run at all. Pure: a function of a snapshot of the session stores and the dialog's
  * profile options, so the dialog and the tests read the same rules.
  */
-import type { RecordingWindow, TerminalEvent, TraceStartRequest } from "../../../api/contracts";
+import type { RecordingWindow, TraceStartRequest } from "../../../api/contracts";
 import { verdictOf } from "../../audit/auditModel";
 import { isPartial } from "../../profile/profileModel";
 import { type AuditState } from "../../../session/auditStore";
@@ -24,21 +24,34 @@ export interface StatusInput {
 
 const READY: SectionStatus = { kind: "ready", partial: null };
 
-function sameWindow(a: RecordingWindow | null | undefined, b: RecordingWindow | null | undefined): boolean {
+/** Whether two recording windows bound the same stops (an absent `hit` is the first). */
+export function sameWindow(a: RecordingWindow | null | undefined, b: RecordingWindow | null | undefined): boolean {
   const norm = (w: RecordingWindow | null | undefined) =>
     JSON.stringify({ start: w?.start ? { line: w.start.line, hit: w.start.hit ?? 1 } : null, stop: w?.stop ? { line: w.stop.line, hit: w.stop.hit ?? 1 } : null });
   return norm(a) === norm(b);
 }
 
-/** Why a trace that produced frames does not cover the whole run, or `null`. */
-export function tracePartial(trace: { status: TraceState["status"]; frames: readonly unknown[]; terminal: TerminalEvent | null }): string | null {
+type TraceFacts = Pick<TraceState, "status" | "frames" | "terminal" | "lastRequest">;
+
+/**
+ * Whether the trace store holds a recording to report: frames, or a run that completed
+ * without recording any (a recording window whose start the program never reached).
+ */
+export function hasTrace(trace: Pick<TraceFacts, "frames" | "terminal">): boolean {
+  return trace.frames.length > 0 || trace.terminal?.event === "completed";
+}
+
+/** Why a recorded trace does not cover what was asked of it, or `null`. */
+export function tracePartial(trace: TraceFacts): string | null {
   const { terminal } = trace;
   if (trace.status === "cancelled") return `Stopped by the user after ${String(trace.frames.length)} recorded steps.`;
   if (terminal?.event === "error") return `${terminal.error_type}: ${terminal.detail}`;
   if (terminal?.event === "completed" && terminal.window) {
     const { window } = terminal;
     if (!window.start_reached) return "The recording window's start was never reached.";
-    if (window.stop_line !== null && !window.stop_reached) return "The recording window's stop was never reached.";
+    // The outcome names the stop line only once reached, so the request says which was missed.
+    const stop = trace.lastRequest?.window?.stop;
+    if (stop && !window.stop_reached) return `The program ended before the recording window's stop (line ${String(stop.line)}).`;
   }
   return null;
 }
@@ -55,8 +68,12 @@ function traceOutdated(request: TraceStartRequest | null, input: StatusInput): s
 
 function traceStatus(input: StatusInput): SectionStatus {
   const { trace } = input;
-  if (trace.status === "connecting" || trace.status === "streaming") return { kind: "running" };
-  if (trace.frames.length === 0) {
+  if (trace.status === "connecting" || trace.status === "streaming") {
+    // A run of another program or window is replaced by the export, not awaited.
+    const reason = trace.lastRequest ? traceOutdated(trace.lastRequest, input) : null;
+    return reason ? { kind: "outdated", reason } : { kind: "running" };
+  }
+  if (!hasTrace(trace)) {
     if (input.demo) return { kind: "needsBackend" };
     const failure = trace.failure;
     if (failure && failure.kind !== "import") return { kind: "failed", title: failure.title, detail: failure.detail };
