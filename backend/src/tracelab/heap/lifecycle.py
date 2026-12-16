@@ -113,6 +113,9 @@ class BlockExtent:
     offset: int
     released: bool
     """The block was freed (or purged): nothing in it may be read."""
+    struct_type: str | None = None
+    """The struct the crawler found in the block (``None``: an untyped buffer). A pointer
+    into a struct reaches one member, never an array running to the block's end."""
 
 
 def _as_address(text: str) -> int | None:
@@ -120,6 +123,10 @@ def _as_address(text: str) -> int | None:
         return int(text, 16)
     except ValueError:
         return None
+
+
+def _struct(block: HeapBlock) -> str | None:
+    return block.type if block.type and block.type != UNKNOWN_BLOCK_TYPE else None
 
 
 def before_window(block: HeapBlock) -> bool:
@@ -140,6 +147,8 @@ class HeapLedger:
         self._counters = HeapCounters()
         self._inexact_reason: str | None = None
         self._roots_hidden_reason: str | None = None
+        self._span: tuple[int, int] | None = None
+        """``[low, high)`` covering every tracked block ever recorded (extent fast path)."""
         self.lagging = False
         """At this stop an allocator call is still in progress (a signal handler or library
         callback interrupted it): the ledger may lag the heap until it returns."""
@@ -188,18 +197,43 @@ class HeapLedger:
         if value is None:
             return None
         held = self._blocks.get(address)
-        if held is not None and held.size is not None and not held.is_released:
-            return BlockExtent(address, held.size, 0, released=False)
+        if held is not None and not held.is_released:
+            if held.size is None:
+                return None  # live but allocated out of sight: nothing is proven
+            return BlockExtent(address, held.size, 0, released=False, struct_type=_struct(held))
+        if self._span is None or not self._span[0] <= value < self._span[1]:
+            return None  # outside every tracked block (a stack or global buffer)
         released: BlockExtent | None = None
+        untracked_live: list[int] = []
         for block in self._blocks.values():
             start = _as_address(block.address)
-            if block.size is None or start is None or not start <= value < start + block.size:
+            if start is None or start > value:
                 continue
-            extent = BlockExtent(block.address, block.size, value - start, block.is_released)
+            if block.size is None:
+                if not block.is_released:
+                    untracked_live.append(start)
+                continue
+            if value >= start + block.size:
+                continue
+            extent = BlockExtent(
+                block.address, block.size, value - start, block.is_released, _struct(block)
+            )
             if not extent.released:
                 return extent
             released = released or extent
+        if released is not None:
+            floor = int(released.start, 16)
+            if any(floor <= start for start in untracked_live):
+                return None  # a live block of unknown size reuses the freed bytes
         return released
+
+    def _widen_span(self, address: str, size: int) -> None:
+        start = _as_address(address)
+        if start is None:
+            return
+        end = start + max(size, 1)
+        low, high = self._span or (start, end)
+        self._span = (min(low, start), max(high, end))
 
     def tracked_live(self) -> list[HeapBlock]:
         """Allocated blocks with a proven size (leak candidates), leaked ones excluded."""
@@ -337,6 +371,7 @@ class HeapLedger:
         )
         self._blocks[address] = block
         self._counters.on_alloc(size)
+        self._widen_span(address, size)
         return block
 
     def release_by_realloc(self, address: str, step: int) -> HeapBlock | None:

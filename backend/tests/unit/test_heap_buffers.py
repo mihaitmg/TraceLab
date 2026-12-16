@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
-from typing import ClassVar
+from typing import ClassVar, NoReturn
 
 import pytest
 
@@ -56,6 +56,41 @@ def test_a_live_block_reusing_freed_memory_wins() -> None:
     ledger.mark_freed(hex(BASE), 2, freed_by="v")
     ledger.record_allocation(hex(BASE + 16), 8, _site(8))
     assert ledger.extent(hex(BASE + 20)) == BlockExtent(hex(BASE + 16), 8, 4, released=False)
+
+
+def test_extent_names_the_struct_a_block_holds() -> None:
+    ledger = _ledger(16)
+    ledger.ensure(hex(BASE), "struct Stats", 2)  # the crawler typed it
+    extent = ledger.extent(hex(BASE + 4))
+    assert extent is not None
+    assert extent.struct_type == "struct Stats"
+    assert _ledger().extent(hex(BASE)) == BlockExtent(hex(BASE), 20, 0, released=False)
+
+
+def test_a_live_untracked_block_wins_over_freed_memory_it_reuses() -> None:
+    ledger = _ledger(64)
+    ledger.mark_freed(hex(BASE), 2, freed_by="v")
+    ledger.ensure(hex(BASE + 16), "struct Hidden", 3)  # allocated out of the journal's sight
+    assert ledger.extent(hex(BASE + 16)) is None  # its own start
+    assert ledger.extent(hex(BASE + 24)) is None  # inside it, size unknown
+    released = ledger.extent(hex(BASE + 8))  # before it: still the freed block
+    assert released is not None
+    assert released.released
+
+
+class _NoScan(dict[str, object]):
+    def values(self) -> NoReturn:
+        raise AssertionError("extent scanned every block")
+
+
+def test_addresses_outside_every_tracked_block_return_without_a_scan() -> None:
+    ledger = _ledger()
+    ledger.record_allocation(hex(BASE + 0x100), 8, _site(8))
+    blocks = ledger._blocks  # observe the scan
+    ledger._blocks = _NoScan(blocks)  # type: ignore[assignment]
+    assert ledger.extent("0x7ffffffde000") is None  # a stack array passed as T *
+    assert ledger.extent(hex(BASE - 0x40)) is None
+    assert ledger.extent(hex(BASE + 0x108)) is None  # one past the last block
 
 
 def test_blocks_without_a_proven_size_or_an_inexact_ledger_prove_nothing() -> None:
@@ -153,6 +188,14 @@ def test_released_block_is_proven_empty() -> None:
     assert sizer.length(hex(BASE + 4), "int", "middle") == 0
 
 
+def test_pointer_into_a_struct_block_falls_back_to_inference() -> None:
+    ledger = _ledger(16)
+    ledger.ensure(hex(BASE), "struct Stats", 2)
+    sizer, _ = _sizer(ledger)
+    assert sizer.length(hex(BASE), "int", "first") is None  # &stats->hits
+    assert sizer.length(hex(BASE + 4), "int", "items") is None  # bag->items
+
+
 def test_untracked_address_falls_back_to_inference() -> None:
     sizer, _ = _sizer(_ledger())
     assert sizer.length(hex(BASE + 0x1000), "int", "v") is None
@@ -194,6 +237,9 @@ def test_character_pointers_need_a_subscript_to_be_sized_by_the_ledger(elem_type
         ("v = realloc(v, sizeof *v * (cap + extra));", ["cap", "extra"]),
         ("node->items = malloc(sizeof(*node->items) * node->cap);", ["node", "cap"]),
         ("int *v = malloc(sizeof(struct Pair) * pairs);", ["pairs"]),
+        ("v = malloc(n * sizeof(((struct S *)0)->f));", ["n"]),
+        ("v = malloc(sizeof (((struct S *)(0))->arr[0]) * (n + 1));", ["n"]),
+        ("v = malloc(count * sizeof(*(v)));", ["count"]),
     ],
 )
 def test_allocation_size_identifiers(statement: str, expected: list[str]) -> None:

@@ -1648,3 +1648,21 @@ analysis, breakpoints, diagnostics and profiling data are still keyed by
   `realloc` growth, then `shrunk[3]`; `middle[3]` for `product + 2`. Each card left the
   panel on the step after its `free`, and `text`, `opaque`, `tiny`, `none` and `head`
   never appeared. The new empty-state hint rendered, with no console errors.
+- Dynamic 1D arrays review (`fix/dynamic-1d-arrays`), four findings fixed:
+  *Struct interiors:* an indexed pointer into a heap struct (`&s->hits`, `bag->items`)
+  was sized to the end of the struct block, reading the next members and pointer bits as
+  elements. `BlockExtent.struct_type` names the struct the crawler found in the block,
+  and the sizer leaves such pointers to the syntactic inference, which draws nothing for
+  them, as on `main`. Interior pointers into plain buffers (`plain + 4`) keep their
+  proven length. New fixture: `heap_struct_interior.c`.
+  *Fast path:* `extent` returns in O(1) for addresses outside every tracked block, so a
+  stack array passed as `T *` never scans the ledger.
+  *Untracked reuse:* a live block of unknown size inside freed memory makes the extent
+  unknown, so the buffer falls back to inference instead of being hidden.
+  *Nested `sizeof`:* `strip_sizeof_terms` matches the operand's parentheses at any
+  depth.
+- Verified (dynamic 1D arrays review): the new tests failed first (`first` drawn as
+  `int[4]` with pointer bits, `items` as `int[8]`). `make ci` (ruff, `mypy --strict`,
+  1,978 backend tests at 96 % coverage; ESLint, `tsc -b`, 1,110 Vitest tests in 116
+  files, both Vite builds, no contract drift). Best of three traces of the 24-node AVL
+  fixture (2,491 events): 4.48 s, against 5.11 s on `main`.

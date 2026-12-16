@@ -453,7 +453,8 @@ a line and are indexed as `\n`, while a form feed or a Unicode separator ends no
   cannot prove it (see `inspect/heap_buffers.py` below). It comes from the identifiers
   in the allocation size, `< n` / `n - 1` loop bounds, sibling struct fields or frame
   locals. `allocation_size_identifiers` reads every argument of `malloc` / `calloc` /
-  `realloc` (not `realloc`'s old pointer) and drops `sizeof` terms, so
+  `realloc` (not `realloc`'s old pointer) and drops `sizeof` terms, matching nested
+  parentheses (`sizeof(((struct S *)0)->f)`), so
   `sizeof(int) * n`, `sizeof *v * n` and `n * sizeof(int)` all name `n`. These lengths
   are *inferred*. Separately, the byte size of every allocation
   whose size expression is side-effect free is evaluated just before it runs and stored
@@ -461,13 +462,19 @@ a line and are indexed as `\n`, while a form feed or a Unicode separator ends no
 - `inspect/heap_buffers.py` (`HeapBufferSizer`): the length of a `T *` buffer that
   points into a tracked block is `(size - offset) // sizeof(T)`, where
   `HeapLedger.extent` returns the block holding the address (its start or an interior
-  byte, a live block winning over released ones). `sizeof(T)` is measured in the
+  byte, a live block winning over released ones). Addresses outside the range of every
+  tracked block (stack and global arrays passed as `T *`) return in O(1), without
+  scanning the ledger. A live block allocated out of the journal's sight (no proven
+  size) at or before the address, inside a freed block, makes the extent unknown rather
+  than released. `sizeof(T)` is measured in the
   inferior once per type and session. This covers literal sizes, macros, `calloc`,
   growing and shrinking `realloc`, and interior pointers (`v + 2`). A released block,
   or one smaller than one element (`malloc(3)` for `int *`), proves the pointer empty:
   no array is drawn and no fallback runs. Untracked blocks, an inexact ledger and
-  unknown element sizes fall back to `buffer_bounds.py`. A character pointer the
-  program never subscripts (a `strdup` string) is left to that fallback too. `void *`
+  unknown element sizes fall back to `buffer_bounds.py`. Two more cases are left to that
+  fallback. A character pointer the program never subscripts (a `strdup` string) is one.
+  A pointer into a block the crawler typed as a struct (`&s->hits`, `bag->items`) is the
+  other: it reaches one member, never an array running to the end of the struct. `void *`
   and struct pointers are never buffers (struct nodes stay in the pointer graph), and
   struct buffers (`StructArrayReader`) keep the syntactic inference. The arrays pass
   and the crawler's `int *` struct fields use the sizer. Out-of-bounds verdicts still

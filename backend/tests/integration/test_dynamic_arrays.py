@@ -107,3 +107,41 @@ def test_program_is_clean(run: HeapTrace) -> None:
     assert run.warnings("oob_read") == []
     assert run.warnings("oob_write") == []
     assert run.leaks == []
+
+
+# --------------------------------------------------------------------------- struct interiors
+@pytest.fixture(scope="module")
+def interior(tmp_path_factory: pytest.TempPathFactory) -> HeapTrace:
+    settings = Settings(
+        workspace_root=tmp_path_factory.mktemp("interior") / "workspace",
+        session_timeout_sec=30.0,
+        step_inactivity_timeout_sec=3.0,
+    )
+    return heap_trace("heap_struct_interior.c", settings)
+
+
+@pytest.mark.parametrize("name", ["first", "second", "deep"])
+def test_a_pointer_to_a_struct_member_is_not_sized_to_the_struct_end(
+    interior: HeapTrace, name: str
+) -> None:
+    assert all(name not in arrays(s) for s in interior.snapshots)
+
+
+def test_a_pointer_to_a_member_array_never_runs_past_it(interior: HeapTrace) -> None:
+    sized = [a for s in interior.snapshots if (a := arrays(s).get("items")) is not None]
+    assert all((a.capacity or 0) <= 4 for a in sized), [a.capacity for a in sized]
+
+
+def test_interior_pointers_into_plain_buffers_still_work(interior: HeapTrace) -> None:
+    seen = arrays(stop_at(interior, "printf("))
+    assert seen["plain"].elements == [0, 1, 2, 3, 5, 5]
+    assert seen["tail"].capacity == 2
+    assert seen["tail"].elements == [5, 5]
+
+
+def test_struct_interiors_keep_the_graph_and_output(interior: HeapTrace) -> None:
+    snap = stop_at(interior, "printf(")
+    assert sum(1 for n in snap.graph.nodes if not n.is_freed) == 3
+    assert interior.stdout.split() == ["4", "5", "7", "30", "5"]
+    assert interior.warnings("oob_read") == []
+    assert interior.warnings("oob_write") == []
