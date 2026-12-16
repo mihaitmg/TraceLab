@@ -4,6 +4,7 @@
  * export starts, and the report is built and delivered from that program only.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useShallow } from "zustand/react/shallow";
 import { IS_DEMO_MODE } from "../../../lib/demoMode";
 import { auditStore, useAudit } from "../../../session/auditStore";
 import { profileStore, useProfile } from "../../../session/profileStore";
@@ -13,7 +14,7 @@ import { useWorkspace, workspaceStore } from "../../../session/workspaceStore";
 import { buildReport, type ReportFailure } from "../model/buildReport";
 import { collectInput, reportMeta } from "../model/collectInput";
 import { type AppendixId, type ExportFormat, type ProfileRunOptions, SECTION_IDS, type SectionId, type SectionStatus } from "../model/reportTypes";
-import { needsRun, sectionStatus } from "../model/sectionStatus";
+import { needsRun, sectionStatus, traceFacts } from "../model/sectionStatus";
 import { renderReport, type ReportFile } from "../format";
 import { type Progress, runMissing, type StepId, type StepOutcome } from "../run/autoRun";
 import { deliver, printHtml } from "../run/deliver";
@@ -59,10 +60,12 @@ export function remainingExport(phase: Phase, sections: ReadonlySet<SectionId>, 
 }
 
 export function useReportExport() {
-  const workspace = useWorkspace((s) => s);
-  const trace = useTrace((s) => s);
-  const audit = useAudit((s) => s);
-  const profile = useProfile((s) => s);
+  // Only what the section statuses read, so stepping, playback and stream flushes do not
+  // re-render the dialog (a streaming trace still does, through its frame count).
+  const workspace = useWorkspace(useShallow((s) => ({ code: s.code, stdin: s.stdin, window: s.window })));
+  const trace = useTrace(useShallow((s) => ({ ...traceFacts(s), traceMode: s.traceMode, failure: s.failure })));
+  const audit = useAudit(useShallow((s) => ({ status: s.status, result: s.result, source: s.source, failure: s.failure })));
+  const profile = useProfile(useShallow((s) => ({ status: s.status, result: s.result, source: s.source, failure: s.failure })));
   const [profileOptions, setProfileOptions] = useState<ProfileRunOptions>(initialProfileOptions);
 
   const statuses = useMemo(() => {

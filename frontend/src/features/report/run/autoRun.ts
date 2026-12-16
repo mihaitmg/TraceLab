@@ -15,7 +15,7 @@ import type { TraceStore } from "../../../session/traceStore";
 import { verdictOf } from "../../audit/auditModel";
 import { isPartial } from "../../profile/profileModel";
 import type { ProfileRunOptions } from "../model/reportTypes";
-import { sameWindow, tracePartial } from "../model/sectionStatus";
+import { sameWindow, traceFacts, tracePartial } from "../model/sectionStatus";
 
 export type StepId = "trace" | "audit" | "profile";
 export type StepOutcome = { kind: "ok"; partial: string | null } | { kind: "failed"; title: string; detail: string } | { kind: "cancelled" } | { kind: "skipped" };
@@ -98,10 +98,10 @@ async function runTrace(plan: AutoRunPlan, store: StoreApi<TraceStore>, signal: 
     return { kind: "cancelled" };
   }
   const s = store.getState();
-  if (s.status === "completed") return { kind: "ok", partial: tracePartial(s) };
+  if (s.status === "completed") return { kind: "ok", partial: tracePartial(traceFacts(s)) };
   if (s.status === "cancelled") return { kind: "cancelled" };
   const failure = s.failure;
-  if (s.frames.length > 0 && failure?.kind === "runtime") return { kind: "ok", partial: tracePartial(s) };
+  if (s.frames.length > 0 && failure?.kind === "runtime") return { kind: "ok", partial: tracePartial(traceFacts(s)) };
   return { kind: "failed", title: failure?.title ?? "Trace failed", detail: failure?.detail ?? "" };
 }
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { auditResult, profileResult, snapshot } from "../testing/fixtures";
+import { auditResult, profileResult } from "../testing/fixtures";
 import { badgeLabel, needsRun, sectionStatus, type StatusInput } from "./sectionStatus";
 
 const CODE = "int main(void) { return 0; }\n";
@@ -8,7 +8,7 @@ function input(overrides: Partial<StatusInput> = {}): StatusInput {
   return {
     demo: false,
     workspace: { code: CODE, stdin: "", window: null },
-    trace: { status: "idle", frames: [], terminal: null, lastRequest: null, traceMode: "into", failure: null },
+    trace: { status: "idle", frameCount: 0, terminal: null, lastRequest: null, traceMode: "into", failure: null },
     audit: { status: "idle", result: null, source: null, failure: null },
     profile: { status: "idle", result: null, source: null, failure: null },
     profileOptions: { simulateCache: true, bindNow: true },
@@ -18,7 +18,7 @@ function input(overrides: Partial<StatusInput> = {}): StatusInput {
 
 const completedTrace: StatusInput["trace"] = {
   status: "completed",
-  frames: [snapshot(1, 1)],
+  frameCount: 1,
   terminal: { event: "completed", total_steps: 1, exit_code: 0, signal: null, stdout_delta: null, heap_exit: null, window: null },
   lastRequest: { action: "start", code: CODE, stdin: null, trace_mode: "into" },
   traceMode: "into",
@@ -64,23 +64,23 @@ describe("sectionStatus", () => {
   });
 
   describe("recording windows", () => {
-    const windowed = (window: NonNullable<StatusInput["workspace"]["window"]>, outcome: { start_reached: boolean; stop_reached: boolean; stop_line: number | null }, frames = completedTrace.frames): Pick<StatusInput, "workspace" | "trace"> => ({
+    const windowed = (window: NonNullable<StatusInput["workspace"]["window"]>, outcome: { start_reached: boolean; stop_reached: boolean; stop_line: number | null }, frameCount = completedTrace.frameCount): Pick<StatusInput, "workspace" | "trace"> => ({
       workspace: { code: CODE, stdin: "", window },
       trace: {
         ...completedTrace,
-        frames,
-        terminal: { event: "completed", total_steps: frames.length, exit_code: 0, signal: null, stdout_delta: null, heap_exit: null, window: { ...outcome, tail_fast_forwarded: outcome.stop_reached } },
+        frameCount,
+        terminal: { event: "completed", total_steps: frameCount, exit_code: 0, signal: null, stdout_delta: null, heap_exit: null, window: { ...outcome, tail_fast_forwarded: outcome.stop_reached } },
         lastRequest: { action: "start", code: CODE, stdin: null, trace_mode: "into", window },
       },
     });
 
     it("keeps a completed trace whose window start was never reached, with no steps, as partial", () => {
-      const status = sectionStatus("trace", input(windowed({ start: { line: 7, hit: 1 } }, { start_reached: false, stop_reached: false, stop_line: null }, [])));
+      const status = sectionStatus("trace", input(windowed({ start: { line: 7, hit: 1 } }, { start_reached: false, stop_reached: false, stop_line: null }, 0)));
       expect(status).toEqual({ kind: "ready", partial: "The recording window's start was never reached." });
     });
 
     it("still re-runs a zero-step trace whose source changed", () => {
-      const state = windowed({ start: { line: 7, hit: 1 } }, { start_reached: false, stop_reached: false, stop_line: null }, []);
+      const state = windowed({ start: { line: 7, hit: 1 } }, { start_reached: false, stop_reached: false, stop_line: null }, 0);
       expect(sectionStatus("trace", input({ ...state, workspace: { ...state.workspace, code: "int y;\n" } })).kind).toBe("outdated");
     });
 
@@ -104,7 +104,7 @@ describe("sectionStatus", () => {
 
   it("reports a compile error as failed", () => {
     const status = sectionStatus("trace", input({
-      trace: { ...completedTrace, status: "failed", frames: [], terminal: { event: "compile_error", stderr: "main.c:1: error" }, failure: { kind: "compile", errorType: "CompileError", title: "Compilation failed", detail: "main.c:1: error" } },
+      trace: { ...completedTrace, status: "failed", frameCount: 0, terminal: { event: "compile_error", stderr: "main.c:1: error" }, failure: { kind: "compile", errorType: "CompileError", title: "Compilation failed", detail: "main.c:1: error" } },
     }));
     expect(status).toEqual({ kind: "failed", title: "Compilation failed", detail: "main.c:1: error" });
   });

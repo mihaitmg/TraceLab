@@ -6,7 +6,7 @@ import { traceStore } from "../../../session/traceStore";
 import { workspaceStore } from "../../../session/workspaceStore";
 import type { ReportInput, ReportMeta } from "./buildReport";
 import { COMPILE_FLAGS, sha256Hex, TRACELAB_VERSION } from "./methodology";
-import { hasTrace, tracePartial } from "./sectionStatus";
+import { hasTrace, traceFacts, tracePartial } from "./sectionStatus";
 
 /**
  * `captured`: the program an export run was started for. Results are checked against it,
@@ -25,7 +25,7 @@ export function collectInput(captured?: { code: string; stdin: string }): Report
       presetId: workspace.presetId,
       window: workspace.window,
     },
-    trace: hasTrace(trace) ? { frames: trace.frames, terminal: trace.terminal, request: trace.lastRequest, partial: tracePartial(trace) } : null,
+    trace: hasTrace(traceFacts(trace)) ? { frames: trace.frames, terminal: trace.terminal, request: trace.lastRequest, partial: tracePartial(traceFacts(trace)) } : null,
     audit: audit.result && audit.source ? { result: audit.result, source: audit.source, durationMs: audit.durationMs } : null,
     profile: profile.result && profile.source ? { result: profile.result, source: profile.source, durationMs: profile.durationMs } : null,
     demo: IS_DEMO_MODE,
