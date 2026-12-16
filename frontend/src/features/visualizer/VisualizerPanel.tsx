@@ -12,7 +12,7 @@ import { selectCurrentFrame, useTrace } from "../../session/traceStore";
 import { useAudit } from "../../session/auditStore";
 import { ArrayVisualizer } from "../arrays/ArrayVisualizer";
 import { AuditPanel } from "../audit/AuditPanel";
-import { errorCount, leakRecordCount } from "../audit/auditModel";
+import { auditIssueCount } from "../audit/auditModel";
 import { DEMO_AUDIT_BODY, DEMO_AUDIT_TITLE, DEMO_PROFILE_BODY, DEMO_PROFILE_TITLE } from "../demo/demoCopy";
 import { DemoBackendNotice } from "../demo/DemoBackendNotice";
 import { GraphVisualizer } from "../graph/GraphVisualizer";
@@ -27,7 +27,7 @@ export function VisualizerPanel() {
 
   const arrayCount = frame?.arrays.length ?? 0;
   const graphCount = Math.max(frame?.graph.nodes.length ?? 0, frame?.logical_graph?.nodes.length ?? 0);
-  const auditIssues = useAudit((s) => (s.result?.status === "completed" ? errorCount(s.result.errors) + leakRecordCount(s.result.errors) : 0));
+  const auditIssues = useAudit((s) => auditIssueCount(s.result));
 
   // Follow the data, but keep the last clear choice while a frame holds both kinds.
   const suggestion = suggestTab(arrayCount, graphCount);

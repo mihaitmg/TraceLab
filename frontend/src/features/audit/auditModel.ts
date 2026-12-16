@@ -77,6 +77,16 @@ export function leakRecordCount(errors: readonly ValgrindDiagnostic[]): number {
   return errors.filter(isLeak).length;
 }
 
+/**
+ * Issues behind the Memory audit tab badge: memory errors plus leak records. A timed-out
+ * or failed audit still lists the diagnostics Valgrind reported before it stopped (as the
+ * panel shows them); only a compile error has none.
+ */
+export function auditIssueCount(result: Pick<AuditResponse, "status" | "errors"> | null): number {
+  if (!result || result.status === "compile_error") return 0;
+  return errorCount(result.errors) + leakRecordCount(result.errors);
+}
+
 function exitText(result: Pick<AuditResponse, "exit_code" | "signal">): string {
   if (result.signal) return `The program was killed by ${result.signal}.`;
   if (result.exit_code !== null) return `The program exited with code ${String(result.exit_code)}.`;

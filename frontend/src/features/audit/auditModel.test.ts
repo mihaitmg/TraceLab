@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { auditResponse, diagnostic } from "../../test/auditFixtures";
 import {
   allocationHeat,
+  auditIssueCount,
   categorize,
   editorMarkers,
   errorCount,
@@ -225,5 +226,20 @@ describe("allocationHeat", () => {
   it("allocationHeat describes a free-only site", () => {
     const cell = allocationHeat(sites, "target.c").find((c) => c.line === 36);
     expect(cell).toEqual({ line: 36, level: 2, tooltip: "Line 36 · 16 B freed · via free" });
+  });
+});
+
+describe("auditIssueCount", () => {
+  const errors = [diagnostic(), diagnostic({ id: "0xa", kind: "Leak_DefinitelyLost", bytes_leaked: 16, blocks_leaked: 1 })];
+
+  it.each(["completed", "timeout", "error"] as const)("counts the diagnostics of a %s audit", (status) => {
+    const result = { ...auditResponse("leak_and_uaf"), status, errors };
+    expect(auditIssueCount(result)).toBe(errorCount(errors) + leakRecordCount(errors));
+    expect(auditIssueCount(result)).toBeGreaterThan(0);
+  });
+
+  it("counts nothing without a run or when compilation failed", () => {
+    expect(auditIssueCount(null)).toBe(0);
+    expect(auditIssueCount({ ...auditResponse("compile_error"), errors })).toBe(0);
   });
 });
