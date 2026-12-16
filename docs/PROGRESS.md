@@ -1498,9 +1498,40 @@ analysis, breakpoints, diagnostics and profiling data are still keyed by
   limits: a packed struct laid out exactly like an unpacked one cannot be told apart, and a
   first member that points at a misaligned *member* of a packed struct (an `int *`, which C
   leaves undefined) can still read as metadata.
-  Open: a user function called as `(*hook)(n)` is stepped over in both trace modes, and the
-  leak pass does not treat what it did as unseen. A block it hands to a library through a
-  pointer of its own is then reported leaked.
+  The `(*hook)(n)` item left open here was fixed by the final sweep below.
 - Verified (sweep review): `make ci` (ruff, `mypy --strict`, 1,753 backend tests at 95 %
   coverage; ESLint, `tsc -b`, 1,024 Vitest tests in 113 files, both Vite builds, no
   contract drift) and `DOCKER_CONTEXT=default make docker-smoke TRACELAB_PORT=18080`.
+- Final backend sweep (`fix/backend-final-sweep`, wire schema v6 unchanged), five findings
+  plus two bugs found on the way:
+  *No user code while judging:* GDB runs with `may-call-functions off`, and source
+  expressions with a side effect are never sent: `putenv((*maker)())` had run `maker`
+  twice, `tab[i++]->v` stepped `i` twice and `a[i <<= 1]` changed `i`. A value made
+  through a pointer counts as computed, so its block is pinned.
+  *Calls through pointers:* `(*hook)(n)`, `table[i](n)`, `(*ops->cb)(n)` and members named
+  like libc functions are stepped into in `into` mode, and `pick()(n)` enters what it
+  calls (a function returning a function pointer had been missing from the index). In
+  `over` mode the leak pass treats such a call as unseen code. A line that keeps entering
+  library code with debug info is stepped over after 32 hops instead of ending the trace.
+  This closes the `(*hook)(n)` item left open by the sweep review.
+  *tcache:* a numeric first member equal to the block's page number (1029 in page `0x405`)
+  is only a suspect; the chunk's first 16 bytes must hold a whole safe link and a key past
+  the user address space, and the members in the second word must have changed since the
+  block was last seen live.
+  *Guards:* an access after `&&`, `||`, `?` or in the body of an `if`/`while`/`for` on its
+  line is reported only when its conditions prove that it runs (`analysis/evaluation_guards.py`);
+  a wrong guard (`i <= 4`, `p != NULL` on a freed block) is still caught.
+  *Incomplete unions:* a pointer to a union never defined in the program, by tag or by
+  typedef, keeps its block reachable (`inconclusive`, never leaked) on both Arch's and
+  Ubuntu's GDB (`incomplete_unions.c`); one GDB version names the type, another refuses it.
+  *Found on the way:* the step of a `for` header is judged only after the loop's body ran,
+  so entering `for (p = q; p; p = p->next)` with a stale `p` is no use-after-free; and a
+  callback held in a file-scope variable (`qsort(v, n, s, order)`, `hook(n)` in `over`
+  mode) is judged like one held in a local, its type read from DWARF.
+- Verified (final sweep): `make ci` (ruff, `mypy --strict`, 1,924 backend tests at 96 %
+  coverage; ESLint, `tsc -b`, 1,024 Vitest tests in 113 files, both Vite builds, no
+  contract drift), `DOCKER_CONTEXT=default make docker-test` (GDB 15.1 on Ubuntu 24.04;
+  227 integration tests, the incomplete-union ones included) and `DOCKER_CONTEXT=default
+  make docker-smoke TRACELAB_PORT=18080`. The first `docker-test` run hit the known
+  Memcheck flake (`test_segfault_reports_signal_and_invalid_write` timed out at 8 s under
+  load); the file passed three times alone and the full integration run then passed.
