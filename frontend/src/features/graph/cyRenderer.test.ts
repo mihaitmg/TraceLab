@@ -166,6 +166,48 @@ describe("layout and camera", () => {
     expect(core.getElementById("0x405070").position()).toEqual({ x: -500, y: -500 });
   });
 
+  it("reports an animated layout done once its animations end", async () => {
+    const core = headless();
+    const graph = viewOf("doubly_list");
+    reconcile(core, graph, () => ({ x: 0, y: 0 }));
+    const { nodes, edges } = layoutInput(graph);
+    const positions = computePositions("lanes", nodes, edges, detectTopology(graph.nodes, graph.edges));
+    const done = vi.fn();
+    runLayout(core, { strategy: "lanes", positions, pinned: new Map(), animate: true, onDone: done });
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    expect(done).toHaveBeenCalledTimes(1);
+    expect(core.getElementById("0x405010").position()).toEqual(positions.get("0x405010"));
+  });
+
+  it("stops a superseded animated layout without reporting it done", async () => {
+    const core = headless();
+    const graph = viewOf("doubly_list");
+    reconcile(core, graph, () => ({ x: 0, y: 0 }));
+    const { nodes, edges } = layoutInput(graph);
+    const positions = computePositions("lanes", nodes, edges, detectTopology(graph.nodes, graph.edges));
+    const stale = vi.fn();
+    const first = runLayout(core, { strategy: "lanes", positions, pinned: new Map(), animate: true, onDone: stale });
+    first.stop();
+    const fresh = vi.fn();
+    runLayout(core, { strategy: "lanes", positions, pinned: new Map(), animate: false, onDone: fresh });
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    expect(stale).not.toHaveBeenCalled();
+    expect(fresh).toHaveBeenCalledTimes(1);
+    expect(core.getElementById("0x405010").position()).toEqual(positions.get("0x405010"));
+  });
+
+  it("reports an organic layout done once, and a stopped one never", () => {
+    const core = headless();
+    const graph = viewOf("doubly_list");
+    reconcile(core, graph, () => ({ x: 0, y: 0 }));
+    const { nodes, edges } = layoutInput(graph);
+    const positions = computePositions("lanes", nodes, edges, detectTopology(graph.nodes, graph.edges));
+    const done = vi.fn();
+    const handle = runLayout(core, { strategy: "organic", positions, pinned: new Map(), animate: false, onDone: done });
+    handle.stop();
+    expect(done).toHaveBeenCalledTimes(1);
+  });
+
   it("never zooms in past the readable maximum when fitting", () => {
     const core = headless();
     reconcile(core, physical([heapNode("0x1")], []), () => ({ x: 0, y: 0 }));
