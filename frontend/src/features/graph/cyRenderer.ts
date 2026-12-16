@@ -220,10 +220,20 @@ export interface LayoutRun {
   onDone?: () => void;
 }
 
-export function runLayout(cy: Core, run: LayoutRun): void {
-  if (cy.nodes().empty()) return;
+/** A started layout: `stop` halts its animations, and a stopped run never reports done. */
+export interface LayoutHandle {
+  stop: () => void;
+}
+
+const IDLE_LAYOUT: LayoutHandle = { stop: () => undefined };
+
+export function runLayout(cy: Core, run: LayoutRun): LayoutHandle {
+  if (cy.nodes().empty()) return IDLE_LAYOUT;
   const target = (node: NodeSingular): Point => run.pinned.get(node.id()) ?? run.positions.get(node.id()) ?? node.position();
+  let live = true;
   const finish = () => {
+    if (!live) return;
+    live = false;
     run.onDone?.();
   };
 
@@ -237,7 +247,14 @@ export function runLayout(cy: Core, run: LayoutRun): void {
     } as LayoutOptions);
     layout.one("layoutstop", finish);
     layout.run();
-    return;
+    return {
+      stop: () => {
+        if (!live) return;
+        // Cleared first: `stop()` emits `layoutstop`, which must not frame a superseded run.
+        live = false;
+        layout.stop();
+      },
+    };
   }
 
   cy.batch(() => {
@@ -245,6 +262,7 @@ export function runLayout(cy: Core, run: LayoutRun): void {
       node.position(target(node));
     });
   });
+  // Synchronous (`animate: false`): done before this returns, so there is nothing to stop.
   const cose = cy.layout(COSE_OPTIONS);
   cose.one("layoutstop", () => {
     // Radial anti-overlap guard: cose alone can still crush cards together.
@@ -257,6 +275,7 @@ export function runLayout(cy: Core, run: LayoutRun): void {
     finish();
   });
   cose.run();
+  return IDLE_LAYOUT;
 }
 
 /**

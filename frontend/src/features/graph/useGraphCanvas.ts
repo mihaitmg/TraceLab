@@ -12,7 +12,7 @@
 import cytoscape, { type Core } from "cytoscape";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { GRAPH_STYLESHEET } from "./cyStyles";
-import { MAX_ZOOM, MIN_ZOOM, NO_INSETS, ZOOM_STEP, badgeAnchors, fitCamera, reconcile, runLayout, zoomBy, type Insets } from "./cyRenderer";
+import { MAX_ZOOM, MIN_ZOOM, NO_INSETS, ZOOM_STEP, badgeAnchors, fitCamera, reconcile, runLayout, zoomBy, type Insets, type LayoutHandle, type LayoutRun } from "./cyRenderer";
 import { NO_BENDS, type Bends } from "./edgeBends";
 import type { ViewGraph, ViewMode } from "./graphModel";
 import { planLayout } from "./layoutPlan";
@@ -40,6 +40,8 @@ export function useGraphCanvas({ graph, topology, strategy, layoutMode, layoutKe
   /** Edge bends of the last layout, re-applied to every step's edges until the next one. */
   const bends = useRef<Bends>(NO_BENDS);
   const applied = useRef<{ key: string; view: ViewMode | null; mode: LayoutMode | null }>({ key: "", view: null, mode: null });
+  /** The layout in flight: stopped before the next one starts, so animations never overlap. */
+  const layout = useRef<LayoutHandle | null>(null);
   const scheduleSync = useRef<() => void>(() => undefined);
   const scheduleFrame = useRef<() => void>(() => undefined);
   /** The user panned or zoomed since the last automatic framing: resizes keep their view. */
@@ -133,6 +135,8 @@ export function useGraphCanvas({ graph, topology, strategy, layoutMode, layoutKe
     pinned.current.clear();
     userCamera.current = false;
     return () => {
+      layout.current?.stop();
+      layout.current = null;
       observer?.disconnect();
       container.removeEventListener("wheel", onWheel);
       cancelAnimationFrame(syncFrame);
@@ -142,6 +146,12 @@ export function useGraphCanvas({ graph, topology, strategy, layoutMode, layoutKe
       cy.destroy();
       cyRef.current = null;
     };
+  }, []);
+
+  /** Supersede the layout in flight, then frame the camera once the new one settles. */
+  const startLayout = useCallback((cy: Core, run: Omit<LayoutRun, "onDone">) => {
+    layout.current?.stop();
+    layout.current = runLayout(cy, { ...run, onDone: () => { scheduleFrame.current(); } });
   }, []);
 
   useEffect(() => {
@@ -167,13 +177,13 @@ export function useGraphCanvas({ graph, topology, strategy, layoutMode, layoutKe
     reconcile(cy, graph, (id) => plan?.positions.get(id), bends.current);
     if (plan) {
       state.key = layoutKey;
-      runLayout(cy, { strategy, positions: plan.positions, packed: plan.packed, pinned: pinned.current, animate: hadNodes, onDone: () => { scheduleFrame.current(); } });
+      startLayout(cy, { strategy, positions: plan.positions, packed: plan.packed, pinned: pinned.current, animate: hadNodes });
     } else if (!userCamera.current) {
       // Auto-fit stays on until the user pans or zooms: keep the step framed.
       scheduleFrame.current();
     }
     scheduleSync.current();
-  }, [graph, topology, strategy, layoutMode, layoutKey]);
+  }, [graph, topology, strategy, layoutMode, layoutKey, startLayout]);
 
   useEffect(() => {
     const cy = cyRef.current;
@@ -194,15 +204,8 @@ export function useGraphCanvas({ graph, topology, strategy, layoutMode, layoutKe
     const plan = planLayout(graph, topology, strategy, layoutMode);
     bends.current = plan.bends;
     reconcile(cy, graph, (id) => plan.positions.get(id), bends.current);
-    runLayout(cy, {
-      strategy,
-      positions: plan.positions,
-      packed: plan.packed,
-      pinned: pinned.current,
-      animate: true,
-      onDone: () => { scheduleFrame.current(); },
-    });
-  }, [graph, strategy, topology, layoutMode]);
+    startLayout(cy, { strategy, positions: plan.positions, packed: plan.packed, pinned: pinned.current, animate: true });
+  }, [graph, strategy, topology, layoutMode, startLayout]);
 
   const zoom = useCallback((direction: "in" | "out") => {
     const cy = cyRef.current;
