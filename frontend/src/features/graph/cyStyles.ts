@@ -42,7 +42,6 @@ export const GRAPH_STYLESHEET = [
   { selector: "node[?vertex]", style: { shape: "ellipse", width: VERTEX_SIZE, height: VERTEX_SIZE } },
   { selector: "node[?retained]", style: { opacity: 0.45 } },
   { selector: "node[?released]", style: { opacity: 0.85 } },
-  { selector: "node[?leaving]", style: { opacity: 0.15 } },
   { selector: "node:selected", style: { "overlay-color": "#f59e0b", "overlay-padding": 6, "overlay-opacity": 0.2 } },
   { selector: "edge", style: EDGE_BASE },
   {
