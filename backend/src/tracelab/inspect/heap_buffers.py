@@ -57,6 +57,8 @@ class HeapBufferSizer:
             return None
         if extent.released:
             return 0
+        if extent.struct_type is not None:
+            return None  # a member of a struct: its extent is not the block's
         size = self.element_size(elem_type)
         if size is None:
             return None

@@ -31,11 +31,43 @@ from tracelab.analysis.index_cursors import IndexCursorAnalyzer
 
 PLAUSIBLE_LENGTH_MAX = 4096
 
-_SIZEOF_RE = re.compile(
-    r"\bsizeof\s*(?:\((?:[^()]|\([^()]*\))*\)"
-    r"|[\s*&]*[A-Za-z_]\w*(?:\s*(?:->|\.)\s*[A-Za-z_]\w*|\s*\[[^\]]*\])*)"
-)
-"""A ``sizeof(T)`` / ``sizeof *p`` / ``sizeof p->f`` term: an element size, never a count."""
+_SIZEOF_RE = re.compile(r"\bsizeof\b\s*")
+_UNARY_OPERAND_RE = re.compile(r"[\s*&]*[A-Za-z_]\w*(?:\s*(?:->|\.)\s*[A-Za-z_]\w*|\s*\[[^\]]*\])*")
+
+
+def _matching_paren(text: str, open_at: int) -> int:
+    """Index just past the ``)`` closing the ``(`` at ``open_at`` (``len(text)`` if none)."""
+    depth = 0
+    for pos in range(open_at, len(text)):
+        if text[pos] == "(":
+            depth += 1
+        elif text[pos] == ")":
+            depth -= 1
+            if depth == 0:
+                return pos + 1
+    return len(text)
+
+
+def strip_sizeof_terms(expr: str) -> str:
+    """``expr`` without its ``sizeof`` terms: an element size, never a count.
+
+    ``sizeof(T)`` loses its whole parenthesised operand, however deeply nested
+    (``sizeof(((struct S *)0)->f)``); ``sizeof *p`` / ``sizeof p->f[0]`` lose their
+    unary operand.
+    """
+    out: list[str] = []
+    pos = 0
+    while (match := _SIZEOF_RE.search(expr, pos)) is not None:
+        out.append(expr[pos : match.start()])
+        operand = match.end()
+        if operand < len(expr) and expr[operand] == "(":
+            pos = _matching_paren(expr, operand)
+        else:
+            unary = _UNARY_OPERAND_RE.match(expr, operand)
+            pos = unary.end() if unary else operand
+        out.append(" ")
+    out.append(expr[pos:])
+    return "".join(out)
 
 
 def _call_arguments(text: str, start: int) -> list[str] | None:
@@ -79,7 +111,7 @@ def allocation_size_identifiers(code: str, ptr_leaf: str, *, rows: bool = False)
         if match.group(1) == "realloc":
             args = args[1:]
         for arg in args:
-            for ident in extract_ordered_identifiers(_SIZEOF_RE.sub(" ", arg)):
+            for ident in extract_ordered_identifiers(strip_sizeof_terms(arg)):
                 if ident not in C_SYNTAX_KEYWORDS and ident not in found:
                     found.append(ident)
     return found
