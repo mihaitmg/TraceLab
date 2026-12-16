@@ -122,9 +122,9 @@ ${lstset}
 % \\tlIOneMiss, \\tlDOneMiss and \\tlLLMiss are Simulated cache miss rates (Callgrind), not measured ones.
 ${macros(data)}
 
-\\title{${escapeLatex(reportTitle(data))}}
-\\author{TraceLab ${escapeLatex(data.meta.tracelabVersion)}}
-\\date{${escapeLatex(data.meta.generatedAt)}}
+\\title{${inline(reportTitle(data))}}
+\\author{TraceLab ${inline(data.meta.tracelabVersion)}}
+\\date{${inline(data.meta.generatedAt)}}
 
 \\begin{document}
 \\maketitle
