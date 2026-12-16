@@ -14,7 +14,8 @@
  * - after `cancel()` no callback fires again.
  *
  * Reconnects are only attempted while no snapshot has been received yet: when the
- * socket cannot be opened, or when the server answers `ServerBusy` (close code 1013).
+ * socket cannot be opened or the start request cannot be sent, or when the server
+ * answers `ServerBusy` (its frame, or a bare close code 1013 when the frame was lost).
  * A stream that drops mid-trace cannot resume (its debugger session is gone), so it
  * surfaces as `ConnectionLost` and the caller can start a fresh run.
  */
@@ -61,6 +62,7 @@ export const SERVER_UNREACHABLE = "ServerUnreachable";
 export const CONNECTION_LOST = "ConnectionLost";
 
 const NORMAL_CLOSURE = 1000;
+const TRY_AGAIN_LATER = 1013;
 const SOCKET_CONNECTING = 0;
 const SOCKET_OPEN = 1;
 
@@ -139,8 +141,15 @@ export class TraceConnection {
     this.socket = socket;
     socket.onopen = () => {
       if (!this.isActive || this.socket !== socket) return;
+      try {
+        socket.send(JSON.stringify(this.request));
+      } catch (err) {
+        // The server never got the request: a failed connection attempt, not an open one.
+        this.dispose(NORMAL_CLOSURE);
+        this.handleConnectFailure(`the start request could not be sent (${err instanceof Error ? err.message : String(err)})`);
+        return;
+      }
       this.opened = true;
-      socket.send(JSON.stringify(this.request));
       this.callbacks.onOpen?.();
     };
     socket.onmessage = (message: MessageEvent) => {
@@ -175,13 +184,22 @@ export class TraceConnection {
       this.busyRetryPending = true;
       return;
     }
+    if (isTerminalEvent(event)) {
+      // Settled before the caller runs: a throwing callback cannot let the close add a second terminal.
+      this.finished = true;
+      this.dispose(NORMAL_CLOSURE);
+    }
     this.callbacks.onEvent(event);
-    if (isTerminalEvent(event)) this.finished = true;
   }
 
   private handleClose(close: CloseEvent): void {
-    if (this.busyRetryPending) {
-      this.scheduleRetry("The server is at capacity.");
+    // A bare 1013 is ServerBusy whose frame was lost (the server still closes with it).
+    if (this.busyRetryPending || (close.code === TRY_AGAIN_LATER && this.snapshots === 0)) {
+      if (this.attempt < this.maxAttempts) {
+        this.scheduleRetry("The server is at capacity.");
+        return;
+      }
+      this.finish(localError(SERVER_BUSY, close.reason || "The server is at capacity. Try again in a moment."));
       return;
     }
     if (!this.opened) {
@@ -211,11 +229,12 @@ export class TraceConnection {
 
   private scheduleRetry(reason: string): void {
     const delayMs = backoffDelay(this.attempt, this.baseBackoffMs, this.maxBackoffMs);
-    this.callbacks.onRetry?.({ attempt: this.attempt + 1, maxAttempts: this.maxAttempts, delayMs, reason });
+    // Armed before the caller hears of it, so a `cancel()` from `onRetry` clears it.
     this.retryTimer = this.setTimer(() => {
       this.retryTimer = null;
       if (this.isActive) this.connect();
     }, delayMs);
+    this.callbacks.onRetry?.({ attempt: this.attempt + 1, maxAttempts: this.maxAttempts, delayMs, reason });
   }
 
   private finish(event: ErrorEvent): void {
