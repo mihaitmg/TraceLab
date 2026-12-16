@@ -6,6 +6,7 @@ import pytest
 
 from tracelab.config import Settings
 from tracelab.contracts.protocol import TraceMode
+from tracelab.dwarf.type_resolver import UNKNOWN_NESTING, TypeResolver
 from tracelab.gdb.evaluator import ExpressionEvaluator
 from tracelab.gdb.session import GdbSession
 from tracelab.sandbox.compiler import compile_c
@@ -78,6 +79,32 @@ def test_a_block_kept_by_a_callback_held_in_a_global_never_leaks(
     assert run.completed.exit_code == 0
     assert run.leaks == []
     assert "inconclusive" in run.verdicts()
+
+
+@pytest.mark.parametrize("spelling", ["", "#define NAMED\n"])
+def test_a_block_behind_a_pointer_to_an_incomplete_union_never_leaks(
+    settings: Settings, spelling: str
+) -> None:
+    source = spelling + fixture_source("incomplete_unions.c")
+    run = HeapTrace(source, list(TraceEngine(settings).run(source)))
+    assert run.completed.exit_code == 0
+    assert run.leaks == []
+    assert "inconclusive" in run.verdicts()
+
+
+@pytest.mark.parametrize(("spelling", "name"), [("", "union Opaque"), ("#define NAMED\n", "Alias")])
+def test_the_layout_of_an_incomplete_union_is_unknown(
+    settings: Settings, spelling: str, name: str
+) -> None:
+    """GDB names such a union or refuses it, by version; neither proves it pointer-free."""
+    with session_workspace(settings.workspace_root) as workdir:
+        source = spelling + fixture_source("incomplete_unions.c")
+        compiled = compile_c(source, workdir, settings)
+        with GdbSession(compiled.binary_path, settings) as session:
+            session.start()
+            types = TypeResolver(lambda spelled: "".join(session.console(f"ptype {spelled}")))
+            assert types.pointer_nesting(name) == UNKNOWN_NESTING
+            assert types.points_at_pointers(f"{name} *")
 
 
 def test_unnamed_members_are_shown_and_judged_by_what_they_hold(settings: Settings) -> None:
