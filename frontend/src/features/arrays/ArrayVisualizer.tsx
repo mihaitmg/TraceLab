@@ -23,8 +23,9 @@ export function ArrayVisualizer() {
     return (
       <div className="min-h-0 flex-1">
         <EmptyState icon={<BarChart3 className="size-10" strokeWidth={1.5} />} title="No arrays or matrices in scope">
-          Step into code that declares a 1D array (<code className="text-sky-400">int a[N]</code>), a 2D matrix (
-          <code className="text-indigo-400">int dp[R][C]</code>, <code className="text-indigo-400">int **m</code>) or a struct-owned buffer.
+          Step into code that declares a 1D array (<code className="text-sky-400">int a[N]</code>), a heap buffer (
+          <code className="text-sky-400">int *v = malloc(...)</code>), a 2D matrix (<code className="text-indigo-400">int dp[R][C]</code>,{" "}
+          <code className="text-indigo-400">int **m</code>) or a struct-owned buffer.
         </EmptyState>
       </div>
     );
