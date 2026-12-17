@@ -72,6 +72,11 @@ PRIMITIVE_TYPES = frozenset(
     }
 )  # fmt: skip
 
+STANDARD_TYPEDEFS = frozenset(
+    {"intptr_t", "uintptr_t", "intmax_t", "uintmax_t", "wchar_t", "max_align_t"}
+)
+"""``<stdint.h>`` / ``<stddef.h>`` type names :data:`PRIMITIVE_TYPES` leaves out."""
+
 CHARACTER_TYPES = frozenset({"char", "signed char", "unsigned char"})
 """Element types of C strings: a ``char *`` is text unless the program indexes it."""
 

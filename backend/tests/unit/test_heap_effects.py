@@ -38,6 +38,14 @@ from tracelab.contracts.protocol import TraceMode
         ("n = (int)(a + b);", False),
         ("q = (char *)(p + 1);", False),
         ("r = (unsigned long)(x);", False),
+        ("uintptr_t addr = (uintptr_t)(p);", False),
+        ("v = (uint64_t)(p) >> 4;", False),
+        ("d = (intptr_t)(p) - (intptr_t)(q);", False),
+        ("n = (int32_t)(x);", False),
+        ("ok = (bool)(p);", False),
+        ("off = (ptrdiff_t)(q - p);", False),
+        ("w = (wchar_t)(c);", False),
+        ("(handler_t)(x);", True),
     ],
 )
 def test_calls_through_expression(line: str, expected: bool) -> None:
