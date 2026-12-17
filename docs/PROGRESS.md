@@ -1721,3 +1721,38 @@ analysis, breakpoints, diagnostics and profiling data are still keyed by
   - *Streaming:* a 732-frame `avl-rotations` run took 38 React commits. `VisualizerPanel`
     received new props 2 times, against 28 of 29 commits on `main`.
   - Heat and the active line followed scrubbing, with no console errors.
+- Backend analysis safety (`fix/backend-analysis-safety`, backend only, wire schema v6
+  unchanged). Six audit findings, each reproduced end to end or by a failing unit test
+  first:
+  - **Same-line rebinding.** GDB stops before a line runs, so on
+    `p = malloc(sizeof *p); p->id = 1;` the pointer still held the block freed on the
+    line before, and the monitor reported a false use-after-free (likewise a false
+    out-of-bounds for `q = big; q[5] = 1;` after `q = small`). `analyze_line` now marks
+    an access `rebound` when an earlier statement of the line assigns its root or a
+    prefix of its base (`q->buf = …; q->buf[3]`), and the monitor skips it. `for`
+    clauses are left out, and `p = p->next` is still judged.
+  - **Ternary middles.** `_assignment_at` took the `=` in `ok ? x = a[99] : 0;` as the
+    statement's own, so `a[99]` lost its `ok` guard. An `=` inside an open `?:` is now
+    left to the middle operand, which is read as an assignment under its condition.
+  - **Chained stores.** `a = *p = 5;` also walked `*p = 5` as a read, adding a read
+    warning and a `uaf_read` taint on `a`. Chains now write every left-hand side and
+    read only the rightmost value, into every plain target; `int a = *p = 5;` too.
+  - **Null-cast filter.** The evaluator skipped any expression containing `" 0x0)"`, so
+    a guard written `p != 0x0` was never evaluated and the guarded warning was dropped,
+    while `*(struct Node *) 0x0` and `((struct Node *)0x0)->next` slipped through. A
+    regex now matches pointer casts of `0x0` only.
+  - **Constructor threads.** Without a window, `threads_spawned` was first consulted
+    after step 1, which reported a block handed to a constructor-started thread as a
+    definite leak under `complete`. Roots are now hidden before the first build.
+  - **Standard typedef casts.** `(uintptr_t)(p)`, `(uint64_t)(p)` and `(bool)(p)` read
+    as calls through an expression and pinned the line as a retention line. The cast
+    check now uses `c_lexicon.PRIMITIVE_TYPES`, `C_TYPE_MODIFIERS` and a new
+    `STANDARD_TYPEDEFS`; an unknown user typedef still reads as a call.
+- Verified (backend analysis safety): new fixtures `same_line_rebinding.c` (six false
+  warnings and a false taint on `main`, one real use-after-free write now) and
+  `constructor_thread.c` (a false definite leak on `main`). `make ci` passed (ruff,
+  `mypy --strict`, 2,016 backend tests at 96 % coverage; ESLint, `tsc -b`, 1,127 Vitest
+  tests in 119 files, both Vite builds, no contract drift), and so did `make docker-smoke`
+  (the evaluator is under `gdb/`). Best of three traces of the
+  24-node AVL fixture (2,491 events), interleaved: 3.84–3.99 s on the branch against
+  3.78–3.93 s on `main`.
