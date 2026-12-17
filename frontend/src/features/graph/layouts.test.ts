@@ -134,6 +134,41 @@ describe("treeLayout", () => {
     expect(overlapping(positions, nodes)).toEqual([]);
   });
 
+  const binaryTree = topo("tree", { binary: true });
+  const subtreeSpan = (positions: Positions, nodes: readonly LayoutNode[], ids: readonly string[]) => {
+    const xs = ids.flatMap((id) => {
+      const half = (nodes.find((n) => n.id === id)?.width ?? 0) / 2;
+      return [at(positions, id).x - half, at(positions, id).x + half];
+    });
+    return { left: Math.min(...xs), right: Math.max(...xs) };
+  };
+
+  it("keeps the inner grandchildren of the BST 50 / 30 / 70 / 40 / 60 apart", () => {
+    // 50 -> 30 (left), 50 -> 70 (right), 30 -> 40 (right), 70 -> 60 (left).
+    const nodes = ["50", "30", "70", "40", "60"].map((id) => box(id, 120));
+    const edges = [edge("50", "30", "left", 0), edge("50", "70", "right", 1), edge("30", "40", "right", 1), edge("70", "60", "left", 0)];
+    const positions = computePositions("tree", nodes, edges, binaryTree);
+    expect(overlapping(positions, nodes)).toEqual([]);
+    expect(subtreeSpan(positions, nodes, ["30", "40"]).right).toBeLessThanOrEqual(subtreeSpan(positions, nodes, ["70", "60"]).left);
+    expect(at(positions, "40").x).toBeGreaterThan(at(positions, "30").x);
+    expect(at(positions, "60").x).toBeLessThan(at(positions, "70").x);
+  });
+
+  it("keeps wide single-child chains inside their own subtree", () => {
+    const left = ["a", "a1", "a2", "a3"];
+    const right = ["b", "b1", "b2", "b3"];
+    const nodes = ["r", ...left, ...right].map((id) => box(id, 120));
+    const chain = (ids: string[], label: string, slot: number) => ids.slice(1).map((id, i) => edge(ids[i]!, id, label, slot));
+    const edges = [edge("r", "a", "left", 0), edge("r", "b", "right", 1), ...chain(left, "right", 1), ...chain(right, "left", 0)];
+    const positions = computePositions("tree", nodes, edges, binaryTree);
+    expect(overlapping(positions, nodes)).toEqual([]);
+    expect(subtreeSpan(positions, nodes, left).right).toBeLessThanOrEqual(subtreeSpan(positions, nodes, right).left);
+    for (const e of edges) {
+      if (e.label === "left") expect(at(positions, e.target).x).toBeLessThan(at(positions, e.source).x);
+      if (e.label === "right") expect(at(positions, e.target).x).toBeGreaterThan(at(positions, e.source).x);
+    }
+  });
+
   it("orients children from the roots and ignores back links", () => {
     const { roots, children } = treeChildren([box("r", 70, ["root"]), box("a"), box("b")], [edge("r", "a", "right", 1), edge("r", "b", "left", 0), edge("a", "r", "up", 2)], false);
     expect(roots).toEqual(["r"]);
