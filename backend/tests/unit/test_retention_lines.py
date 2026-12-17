@@ -43,6 +43,22 @@ def test_threads_and_calls_through_expressions_are_listed() -> None:
     assert {5, 7} <= retention_lines(CSourceIndex(code))
 
 
+def test_standard_integer_casts_of_a_pointer_hand_it_to_nothing() -> None:
+    code = (
+        "#include <stdbool.h>\n"
+        "#include <stdint.h>\n"
+        "#include <stdlib.h>\n"
+        "int main(void) {\n"
+        "    int *p = malloc(4);\n"
+        "    uintptr_t addr = (uintptr_t)(p);\n"
+        "    bool set = (bool)(p);\n"
+        "    free(p);\n"
+        "    return (int)(addr & 1) + set - 1;\n"
+        "}\n"
+    )
+    assert retention_lines(CSourceIndex(code)) == frozenset()
+
+
 def test_a_program_without_library_handoffs_has_none() -> None:
     code = (
         "#include <stdlib.h>\n"

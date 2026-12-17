@@ -18,8 +18,11 @@ from functools import lru_cache
 from tracelab.analysis.c_lexicon import (
     C_CONTROL_KEYWORDS,
     C_SYNTAX_KEYWORDS,
+    C_TYPE_MODIFIERS,
     CALL_SITE_RE,
     IDENT,
+    PRIMITIVE_TYPES,
+    STANDARD_TYPEDEFS,
     is_side_effect_free,
 )
 from tracelab.analysis.memory_writes import writes_through_pointer
@@ -69,10 +72,13 @@ but the callback may hand memory to a library while no stop sees it."""
 
 _TYPE_WORDS = frozenset(
     {
-        "char", "short", "int", "long", "float", "double", "void", "signed", "unsigned",
-        "const", "volatile", "struct", "union", "enum", "size_t", "ssize_t", "_Bool",
+        "void",
+        *C_TYPE_MODIFIERS,
+        *STANDARD_TYPEDEFS,
+        *(w for t in PRIMITIVE_TYPES for w in t.split()),
     }
-)  # fmt: skip
+)
+"""Words only a type name is made of: ``(uintptr_t)(p)`` is a cast, never a call."""
 _CAST_RE = re.compile(rf"^(?:{IDENT}\s+)*{IDENT}\s*\**$")
 
 
