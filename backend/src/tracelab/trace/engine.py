@@ -229,6 +229,9 @@ class TraceEngine:
                     frame = frames.collect(location, opening=opening is not None and not steps)
                     if opening is not None and not steps:
                         builder.open_window(frame, ran_before, threads=session.threads_spawned)
+                    elif not steps and session.threads_spawned:
+                        # A constructor started it: what it holds no scan reads.
+                        builder.hide_roots("a thread started before main")
                     steps += 1
                     snapshot = builder.build(
                         frame,
