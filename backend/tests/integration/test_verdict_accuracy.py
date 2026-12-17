@@ -222,3 +222,12 @@ def test_accesses_are_judged_by_the_values_they_really_go_through(settings: Sett
         if hazard.kind != "dangling"
     }
     assert tainted == set()
+
+
+def test_a_thread_started_before_main_hides_roots_from_the_first_step(
+    settings: Settings,
+) -> None:
+    run = heap_trace("constructor_thread.c", settings)
+    assert run.completed.exit_code == 0
+    assert run.leaks == []
+    assert run.heap(run.snapshots[0]).leak_check == "inconclusive"
