@@ -8,7 +8,7 @@
 import { useEffect, useMemo } from "react";
 import { IS_DEMO_MODE } from "../../lib/demoMode";
 import { useAudit } from "../../session/auditStore";
-import { editorStore, useEditorRequests } from "../../session/editorStore";
+import { editorStore, type HeatMode, useEditorRequests } from "../../session/editorStore";
 import { isStale } from "../../session/onDemandStore";
 import { useProfile } from "../../session/profileStore";
 import { useProfileView } from "../../session/profileViewStore";
@@ -33,7 +33,17 @@ export function cpuHeatTitle(metric: Metric): string {
   return `${info.needsCache ? `Simulated ${info.unit}` : "Instructions (Ir)"} Callgrind counted on each line`;
 }
 
-export function useHeatSources(code: string, stdin: string, sourceName: string, executionHeat: HeatCell[]): { heat: HeatCell[]; toggle: HeatModeToggleProps } {
+export interface HeatSources {
+  /** The heat drawn: the mode picked, or execution heat when its report is missing or stale. */
+  source: HeatMode;
+  /** The on-demand source's cells; empty for execution heat, which the recording provides. */
+  cells: HeatCell[];
+  toggle: HeatModeToggleProps;
+}
+
+const NO_CELLS: HeatCell[] = [];
+
+export function useHeatSources(code: string, stdin: string, sourceName: string): HeatSources {
   const audit = useAudit((s) => s.result);
   const auditSource = useAudit((s) => s.source);
   const profile = useProfile((s) => s.result);
@@ -56,11 +66,13 @@ export function useHeatSources(code: string, stdin: string, sourceName: string, 
   const metric = effectiveMetric(useProfileView((s) => s.metric), profiled);
   const cpuCells = useMemo(() => (profiled ? cpuHeat(profiled, sourceName, singleSourceMapper(sourceName), metric) : []), [profiled, sourceName, metric]);
 
-  let heat = executionHeat;
-  if (mode === "allocations" && allocations) heat = allocationCells;
-  if (mode === "cpu" && cpu) heat = cpuCells;
+  let source: HeatMode = "execution";
+  let cells = NO_CELLS;
+  if (mode === "allocations" && allocations) [source, cells] = ["allocations", allocationCells];
+  if (mode === "cpu" && cpu) [source, cells] = ["cpu", cpuCells];
   return {
-    heat,
+    source,
+    cells,
     toggle: { available: { allocations, cpu }, unavailableReason: REASONS, cpuPartial: profiled !== null && isPartial(profiled), cpuTitle: cpuHeatTitle(metric) },
   };
 }

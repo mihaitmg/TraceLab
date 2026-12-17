@@ -52,10 +52,23 @@ export function runToCursorState(
   return target === null ? { enabled: false, title: `Line ${cursor.line} is not reached after this step` } : { enabled: true, title: `Run to line ${cursor.line}` };
 }
 
+const NO_HITS: readonly number[] = [];
+
+/** The last hits worked out, shared by every view of the same recording and breakpoints. */
+let lastHits: { frames: readonly LocatedFrame[]; breakpoints: readonly SourceLocation[]; sourceName: string; hits: readonly number[] } | null = null;
+
+function sharedHits(frames: readonly LocatedFrame[], breakpoints: readonly SourceLocation[], sourceName: string): readonly number[] {
+  if (breakpoints.length === 0) return NO_HITS;
+  if (lastHits?.frames === frames && lastHits.breakpoints === breakpoints && lastHits.sourceName === sourceName) return lastHits.hits;
+  const hits = breakpointHits(frames, matcherFor(breakpoints, sourceName));
+  lastHits = { frames, breakpoints, sourceName, hits };
+  return hits;
+}
+
 /** Indices of the recorded stops that arrive at a breakpoint, for the chip and the timeline. */
-export function useBreakpointHits(): number[] {
+export function useBreakpointHits(): readonly number[] {
   const frames = useTrace((s) => s.frames);
   const breakpoints = useWorkspace((s) => s.breakpoints);
   const sourceName = useWorkspace((s) => s.sourceName);
-  return useMemo(() => (breakpoints.length === 0 ? [] : breakpointHits(frames, matcherFor(breakpoints, sourceName))), [frames, breakpoints, sourceName]);
+  return useMemo(() => sharedHits(frames, breakpoints, sourceName), [frames, breakpoints, sourceName]);
 }
