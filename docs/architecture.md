@@ -1473,7 +1473,10 @@ topology chip uses the same vote, so the drawing changes only on real structural
 **Placement** (`layouts.ts`, deterministic and pure):
 
 - `treeLayout`: a tidy tree; a binary node's lone child keeps its side, using
-  `self_ref_order`.
+  `self_ref_order`. Every subtree reserves its left and right reach from its root
+  separately: the lone child's offset makes a subtree lopsided, and siblings are packed
+  by those reaches, so sibling subtrees never overlap (the BST 50 / 30 / 70 / 40 / 60
+  keeps 40 and 60 a full node apart).
 - `layeredLayout`: Sugiyama-style. Back edges found by a depth-first search are ignored
   for ranking, nodes are ranked by longest path over the remaining edges and spread with
   `NODE_SEP = 48` / `RANK_SEP = 90`, plus `LABEL_RANK_PAD = 40` between ranks when edges
@@ -1533,7 +1536,8 @@ badges and `[FREED]` tags are overlays of their card, so they stay with it).
 - `reconcile()` updates the live graph in one `cy.batch`: existing nodes and edges are
   updated in place, new ones are added at computed positions, and vanished ones are
   removed. Stepping never wipes the canvas or moves untouched nodes.
-- The layout reruns only when `structureKey` (node ids, card heights and edge pairs),
+- The layout reruns only when `structureKey` (node ids, card heights, and edge pairs
+  with their slots, so a lone child moving from `left` to `right` moves sides),
   the strategy or the layout mode changes. Deterministic layouts are applied through
   Cytoscape's `preset` layout; dragged nodes stay pinned. `runLayout` returns a handle,
   and the hook stops the layout in flight before every new one (step, *Re-Layout*,

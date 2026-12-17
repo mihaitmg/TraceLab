@@ -1825,3 +1825,26 @@ analysis, breakpoints, diagnostics and profiling data are still keyed by
   (2 of 10 failed on unmodified `main`) and 6 of 6 in the container. 24-node AVL fixture
   (2,490 stops): identical MI command counts on the branch and on `main` (11,689 commands
   in 11,671 batches), 4.49–4.92 s against 4.57 s wall time, within run-to-run noise.
+- Frontend graph layout (`fix/frontend-graph-layout`, frontend only, wire schema v6
+  unchanged). Audit findings TL-022 and TL-021, reproduced first by failing Vitest tests:
+  - **Sibling subtrees overlapped (TL-022).** `treeLayout` reserved a symmetric
+    `total + 0.65·unit` for a binary node's lone child but shifted it by
+    `max(0.65·unit, 0.35·total)` to one side, so the subtree spilled past its reservation
+    into its sibling's. In the BST 50 / 30 / 70 / 40 / 60 the inner grandchildren 40 and
+    60 landed on one row with overlapping cards. Each subtree now records its reach left
+    and right of its root; a lone child's shift is added to its side only, siblings are
+    packed by those reaches and roots start at their left reach. Symmetric subtrees keep
+    their previous positions.
+  - **A lone child stayed on the wrong side (TL-021).** `structureKey` hashed edge
+    endpoints but not their slots, so a lone child moving from `left` to `right` in one
+    step kept the old key and the old layout. Each edge now adds `@slot` to the key.
+- Verified (frontend graph layout): new unit tests for the BST, for two wide
+  single-child chains (sibling subtree spans disjoint, every child on its side) and for
+  the slot-aware key. On the running `make dev`, a real gcc/gdb trace of the BST with a
+  lone child flipped `right` → `left` → `right` had no overlapping cards at any of the
+  three stops, 40 changed sides with each flip, and the console had no errors. The same
+  script with the fix stashed found 40 overlapping 60 and 40 stuck on the right after the
+  flip. The AVL rotations preset (732 stops, 61 sampled, up to 9 cards) showed no
+  overlapping cards. `make ci` passed (ruff, `mypy --strict`, 2,070 backend tests at 96 %
+  coverage; ESLint, `tsc -b`, 1,130 Vitest tests in 119 files, both Vite builds, no
+  contract drift).
