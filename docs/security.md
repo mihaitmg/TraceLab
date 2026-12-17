@@ -306,7 +306,11 @@ records by default, `TRACELAB_ALLOC_JOURNAL_CAPACITY`). GDB passes its path in t
 once in a constructor, then only writes into the mapping: the program never extends the
 file, so `RLIMIT_FSIZE` cannot trigger, and a full journal sets an overflow bit instead
 of growing. It uses no syscall the program could not already make (`open`, `lseek`,
-`mmap`, `munmap`, `close`, `sched_yield`), so the seccomp profile is unchanged.
+`mmap`, `munmap`, `close`, `sched_yield`), so the seccomp profile is unchanged. Before the
+journal goes live, the constructor also allocates and frees one 16-byte chunk through
+glibc to read the tcache key glibc writes into it (journal ABI v3). It then allocates the
+chunk again and keeps it, and writes the key into the header. The program's own heap is
+unchanged apart from that one 32-byte chunk, which no record mentions.
 
 The journal's path is in the program's environment and the file belongs to the same
 user, so the program can open, shrink or replace it. The backend therefore never maps
@@ -478,7 +482,11 @@ journal with `lseek` rather than `fstat`, so it leaves no inode or timestamp byt
 stack. A program that reads uninitialised locals usually prints the same values on every
 run, but not always: in the hardened container about one run in ten still differs
 (`journal_uninitialised.c`, on `main` as well as M15.5), a known flake whose source is
-not identified yet.
+not identified yet. The tcache key probe leaves glibc's random key in the stack frames of
+its allocator calls (glibc 2.39 in the image does), so the constructor clears 4 KiB of
+stack where those frames were; without that, every container run differed. With it, 10
+runs on the host and 6 in the container all matched, against 2 failures in 10 on `main`
+on the host, but the old flake is not proven gone.
 One per-run value is visible to the program: `TRACELAB_ALLOC_JOURNAL` in its environment
 holds the session workspace path, so a program that prints its environment (or reads
 that variable) gets different output on every run.
