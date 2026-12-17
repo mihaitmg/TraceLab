@@ -178,6 +178,26 @@ describe("CodeEditor active line", () => {
     expect(reveal).not.toHaveBeenCalled();
   });
 
+  it("ignores reveal requests for lines outside the buffer", async () => {
+    const { instance } = await mountPausedAt(30);
+    const reveal = vi.spyOn(instance, "revealLineInCenter");
+    const place = vi.spyOn(instance, "setPosition");
+
+    // Written straight into the store: the editor must not rely on revealLine()'s own guard.
+    [0, -1, 2.5, 41].forEach((line, nonce) => {
+      act(() => {
+        editorStore.setState({ reveal: { line, tone: "info", nonce: 100 + nonce } });
+      });
+    });
+    expect(reveal).not.toHaveBeenCalled();
+    expect(place).not.toHaveBeenCalled();
+
+    act(() => {
+      editorStore.getState().revealLine(2);
+    });
+    expect(reveal).toHaveBeenCalledWith(2, monaco.editor.ScrollType.Smooth);
+  });
+
   it("keeps the next stop in view again after the user scrolled", async () => {
     const { instance, node, view } = await mountPausedAt(30);
     node.dispatchEvent(new WheelEvent("wheel", { deltaY: -400 }));
