@@ -1756,3 +1756,36 @@ analysis, breakpoints, diagnostics and profiling data are still keyed by
   (the evaluator is under `gdb/`). Best of three traces of the
   24-node AVL fixture (2,491 events), interleaved: 3.84–3.99 s on the branch against
   3.78–3.93 s on `main`.
+- Backend crawl and arrays (`fix/backend-crawl-and-arrays`, backend only, wire schema v6
+  unchanged). Three audit findings, each reproduced by a failing unit test and a real
+  gcc/gdb fixture first:
+  - **Empty GNU structs.** A pointer to `struct Empty {};` (or a struct holding only a
+    zero-length array) made `-tracelab-crawl` call `read_memory` with a zero count. GDB
+    raises a `ValueError` for that, which ended the whole trace with a `DebuggerError`.
+    A zero-sized block is no longer read; its members, if any, are still formatted
+    from the lvalue. The fake `gdb` module now refuses a zero count as GDB does.
+  - **Literal- and macro-sized tables.** `S **` tables and `T **` row counts and
+    columns were inferred only from frame scalars, so `malloc(3 * sizeof(int *))` or
+    `calloc(SIZE, sizeof(struct Node *))` drew nothing: a `#define SIZE` hash table
+    was an empty canvas. The arrays pass now asks `HeapBufferSizer` first and infers
+    only where the ledger proves nothing. A released table is proven empty and no
+    longer read. `StructArrayReader.read` takes the caller's proven length.
+  - **Crawl routing.** Any member with `**` in its type was read as a table with
+    every `*` stripped, so a `struct Node ***` drew its `struct Node **` table as a
+    bogus `struct Node` card. `void *` and `enum E *` targets were typed `"void"` /
+    `"enum E"`, which hid their ledger length from a later `int *` view (a guessed
+    length of 2 instead of 4). `TypeResolver.pointee_aggregate` strips exactly one
+    `*` (two for a table) and names the struct or union behind it, replacing
+    `struct_target`. Union members and union tables are still crawled. Every other
+    pointee stays an aimed word of its owner for the leak pass.
+- Verified (backend crawl and arrays): new fixtures `empty_structs.c` (the trace used
+  to end in a `DebuggerError`), `literal_sized_tables.c` (no matrix, no value-struct
+  table and no bucket chain used to be drawn) and `crawl_field_routing.c` (a bogus
+  node and a guessed buffer length). `make ci` passed (ruff, `mypy --strict`, 2,057
+  backend tests at 96 % coverage; ESLint, `tsc -b`, 1,127 Vitest tests in 119 files,
+  both Vite builds, no contract drift), and so did `make docker-smoke` (the extension is
+  under `gdb/`). The known `test_uninitialised_stack_bytes_are_the_same_every_run` flake
+  failed one `make ci` run; it fails 4 runs in 10 on unmodified `main` in the same
+  checkout too. 24-node AVL fixture (2,490 stops), interleaved: identical MI command
+  counts per verb on the branch and on `main` (23,360), and 4.62–6.59 s against
+  4.62–5.47 s wall time, within run-to-run noise.
