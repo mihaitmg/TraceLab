@@ -68,11 +68,17 @@ export function heapChartSvg(series: HeapSeries, opts: { width?: number; height?
   parts.push(`<path d="${live.fill}" fill="${LIVE_COLOR}" fill-opacity="0.18"/><path d="${live.stroke}" fill="none" stroke="${LIVE_COLOR}" stroke-width="2"/>`);
   if (hasLeak) parts.push(`<path d="${leaked.fill}" fill="${LEAK_COLOR}" fill-opacity="0.28"/><path d="${leaked.stroke}" fill="none" stroke="${LEAK_COLOR}" stroke-width="2"/>`);
 
-  const peakX = x(Math.min(last, Math.max(first, series.peak.step)));
   const peakY = y(series.peak.bytes);
-  const label = `Peak ${formatBytes(series.peak.bytes)} @ step ${formatCount(series.peak.step)}`;
-  parts.push(`<circle cx="${peakX.toFixed(1)}" cy="${peakY.toFixed(1)}" r="4" fill="${LIVE_COLOR}" stroke="#ffffff" stroke-width="2"/>`);
-  parts.push(text(Math.min(Math.max(peakX, m.left + 70), m.left + plotW - 70), Math.max(m.top - 6, peakY - 8), label, 'text-anchor="middle" font-weight="600"'));
+  if (series.peak.atStop) {
+    const peakX = x(Math.min(last, Math.max(first, series.peak.step)));
+    const label = `Peak ${formatBytes(series.peak.bytes)} @ step ${formatCount(series.peak.step)}`;
+    parts.push(`<circle cx="${peakX.toFixed(1)}" cy="${peakY.toFixed(1)}" r="4" fill="${LIVE_COLOR}" stroke="#ffffff" stroke-width="2"/>`);
+    parts.push(text(Math.min(Math.max(peakX, m.left + 70), m.left + plotW - 70), Math.max(m.top - 6, peakY - 8), label, 'text-anchor="middle" font-weight="600"'));
+  } else {
+    // No recorded stop held the peak live, so it has no point on the curve: mark its level.
+    parts.push(`<line x1="${String(m.left)}" x2="${String(m.left + plotW)}" y1="${peakY.toFixed(1)}" y2="${peakY.toFixed(1)}" stroke="${LIVE_COLOR}" stroke-width="1.5" stroke-dasharray="6 4"/>`);
+    parts.push(text(m.left + 6, Math.max(m.top - 6, peakY - 6), `Peak ${formatBytes(series.peak.bytes)}, between recorded stops`, 'font-weight="600"'));
+  }
 
   parts.push(text(m.left + plotW / 2, height - 4, "Step", `text-anchor="middle" fill="${MUTED}"`));
   parts.push(text(12, m.top + plotH / 2, "Heap bytes", `text-anchor="middle" fill="${MUTED}" transform="rotate(-90 12 ${(m.top + plotH / 2).toFixed(1)})"`));

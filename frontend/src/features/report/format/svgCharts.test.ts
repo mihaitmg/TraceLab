@@ -22,6 +22,22 @@ describe("heapChartSvg", () => {
     expect(svg).not.toContain("<script");
   });
 
+  it("puts the peak dot on the live curve when a recorded stop held the peak", () => {
+    expect(heapChartSvg(series)).toMatch(/<circle [^>]*cy="([\d.]+)"/);
+    expect(heapChartSvg(series)).not.toContain("stroke-dasharray");
+  });
+
+  it("draws a peak no recorded stop held as a dashed level, not a dot above the curve", () => {
+    const windowed = heapSeries([
+      snapshot(40, 2, { heap: heapStats({ live_bytes: 16, peak_bytes: 4096 }) }),
+      snapshot(41, 3, { heap: heapStats({ live_bytes: 32, peak_bytes: 4096 }) }),
+    ]);
+    const svg = heapChartSvg(windowed);
+    expect(svg).not.toContain("<circle");
+    expect(svg).toContain("stroke-dasharray");
+    expect(svg).toContain("Peak 4,096 B, between recorded stops");
+  });
+
   it("says so when nothing was allocated", () => {
     expect(heapChartSvg(heapSeries([snapshot(1, 1)]))).toContain("No heap activity recorded");
   });

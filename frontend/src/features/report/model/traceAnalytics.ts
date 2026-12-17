@@ -20,8 +20,12 @@ export interface HeapPoint {
 
 export interface HeapSeries {
   points: HeapPoint[];
-  /** The highest tracked heap and the first step that reached it; `null` without heap stats. */
-  peak: { step: number; bytes: number } | null;
+  /**
+   * The highest tracked heap and the first step that reached it; `null` without heap stats.
+   * `atStop` is false when no recorded stop held it live (it came before the recording
+   * window, or inside a stepped-over call), so it is not a point on the live curve.
+   */
+  peak: { step: number; bytes: number; atStop: boolean } | null;
   exitLiveBytes: number;
   exitLeakedBytes: number;
   downsampled: boolean;
@@ -56,7 +60,7 @@ export function heapSeries(frames: readonly HeapFrame[], maxPoints = HEAP_CHART_
   let peak: HeapSeries["peak"] = null;
   for (const { frame, heap } of withHeap) {
     const bytes = Math.max(heap.peak_bytes, heap.live_bytes);
-    if (peak === null || bytes > peak.bytes) peak = { step: frame.step, bytes };
+    if (peak === null || bytes > peak.bytes) peak = { step: frame.step, bytes, atStop: heap.live_bytes === bytes };
   }
   return {
     points,
