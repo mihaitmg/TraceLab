@@ -5,6 +5,10 @@ first member proves nothing on its own: without PIE the heap starts at page ``0x
 and a counter passes through 1029. Only then is the head of the chunk read raw, and the
 members in its second word must have changed since the block was last seen live, as the key
 ``free`` writes there changes them.
+
+Once the allocation journal knows the process's tcache key, every match is settled on the raw
+head instead: its second word must be that key. Without the key, a block the exact journal
+tracks is never judged by its members: a live struct may hold the same words (TL-005).
 """
 
 from __future__ import annotations
@@ -26,18 +30,26 @@ def shows_free_list_metadata(
     ins: Inspectors, block: HeapBlock, struct_type: str, raw_fields: Mapping[str, str]
 ) -> bool:
     """The members read at ``block`` are what glibc leaves in a freed chunk."""
+    key = ins.heap.tcache_key
+    if key is None and ins.heap.exact and block.size is not None:
+        return False
+
+    def head_holds_entry() -> bool:
+        head = (int(block.address, 16), FREE_LIST_ENTRY_BYTES)
+        data = ins.evaluator.read_memory_many([head])[head]
+        return holds_free_list_entry(block.address, data, ins.heap.is_known, key=key)
 
     def confirm() -> bool:
+        if key is not None:
+            return True  # the head is read once, below, for every match
         previous = block.last_members
         if previous is not None and not _second_word_changed(
             ins, struct_type, previous, raw_fields
         ):
             return False
-        head = (int(block.address, 16), FREE_LIST_ENTRY_BYTES)
-        data = ins.evaluator.read_memory_many([head])[head]
-        return holds_free_list_entry(block.address, data, ins.heap.is_known)
+        return head_holds_entry()
 
-    return looks_tcache_poisoned(
+    matched = looks_tcache_poisoned(
         block.address,
         raw_fields,
         ins.types.struct_fields(struct_type),
@@ -45,6 +57,7 @@ def shows_free_list_metadata(
         alignment_of=lambda decl: pointee_alignment(ins.types, decl),
         confirm=confirm,
     )
+    return matched and (key is None or head_holds_entry())
 
 
 def _second_word_changed(

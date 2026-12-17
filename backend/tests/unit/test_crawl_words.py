@@ -509,9 +509,15 @@ def test_only_freed_blocks_still_drawn_are_sent_to_be_skipped() -> None:
     assert "tag" not in stale[B].fields
 
 
+def _head(second_word: int) -> dict[tuple[int, int], bytes]:
+    return {(int(A, 16), 16): PAGE.to_bytes(8, "little") + second_word.to_bytes(8, "little")}
+
+
 def test_tracked_block_freed_out_of_sight_makes_the_ledger_inexact() -> None:
     ins, evaluator = make(CLEAN)
     ins.heap.record_allocation(A, 16, SITE)
+    ins.heap.tcache_key = TCACHE_KEY
+    evaluator.memory = _head(TCACHE_KEY)
     _crawl_then_poison(ins, evaluator)
 
     block = ins.heap.get(A)
@@ -522,6 +528,29 @@ def test_tracked_block_freed_out_of_sight_makes_the_ledger_inexact() -> None:
     assert ins.heap.inexact_reason == (
         f"tracked block {A} was freed out of sight (tcache metadata)"
     )
+
+
+def test_a_tracked_block_holding_a_key_lookalike_stays_live() -> None:
+    """``{page, -1.5}`` in a live struct: the process's own key is not there (TL-005)."""
+    minus_one_and_a_half = 0xBFF8000000000000
+    ins, evaluator = _crawl_items(minus_one_and_a_half, _item(1, "0"))
+    ins.heap.record_allocation(A, 16, SITE)
+    ins.heap.tcache_key = TCACHE_KEY
+    evaluator.answers = _item(PAGE, "-1.5")
+    crawl(ins, {"item": (A, "struct Item")}, step=2)
+    assert not ins.heap.is_released(A)
+    assert ins.heap.exact
+    assert evaluator.memory_reads == 1  # settled on the raw head
+
+
+def test_without_the_key_a_tracked_block_is_never_judged_by_its_members() -> None:
+    ins, evaluator = make(CLEAN)
+    ins.heap.record_allocation(A, 16, SITE)
+    evaluator.memory = _head(TCACHE_KEY)
+    _crawl_then_poison(ins, evaluator)
+    assert not ins.heap.is_released(A)
+    assert ins.heap.exact
+    assert evaluator.memory_reads == 0
 
 
 def test_untracked_block_freed_out_of_sight_keeps_the_ledger_exact() -> None:

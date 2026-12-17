@@ -16,6 +16,10 @@ is a possible pointer, aligned for what it points at, is no evidence. A freed bl
 encoded link happens to be aligned is then missed: this is a backstop behind the allocation
 journal, and a missed release costs less than a live block shown as freed.
 
+A live struct may hold the very same two words (its page number, then a negative ``long``
+or ``double``), so once the process's own key is known (the allocation journal's shim
+learns it at attach) only that exact key in the chunk's second word marks it freed.
+
 A freshly allocated chunk carries the *same* bytes until the program initialises
 it, so callers only trust this signal for blocks whose contents were already
 observed clean (see :attr:`HeapBlock.observed_clean`).
@@ -63,16 +67,25 @@ def _possible_pointer(raw: str, value: int, decl: str, alignment_of: Callable[[s
 
 
 def holds_free_list_entry(
-    address: str, head: bytes | None, is_known_chunk: Callable[[str], bool]
+    address: str,
+    head: bytes | None,
+    is_known_chunk: Callable[[str], bool],
+    *,
+    key: int | None = None,
 ) -> bool:
     """The first bytes of the chunk are a whole safe link and a word that can be the key.
 
-    The key is random, so all but one in 2**16 lie past the user address space, where no
-    pointer, small number or zero does. The targets are little-endian (x86-64, arm64).
+    With the process's ``key`` known, the second word must be that key: 64 random bits no
+    live value matches by chance. Without it, a word that can be the key: it is random, so
+    all but one in 2**16 lie past the user address space, where no pointer, small number or
+    zero does (a negative number does). The targets are little-endian (x86-64, arm64).
     """
     if head is None or len(head) < FREE_LIST_ENTRY_BYTES:
         return False
-    if not is_beyond_user_space(int.from_bytes(head[KEY_OFFSET:FREE_LIST_ENTRY_BYTES], "little")):
+    second = int.from_bytes(head[KEY_OFFSET:FREE_LIST_ENTRY_BYTES], "little")
+    if key is not None:
+        return second == key
+    if not is_beyond_user_space(second):
         return False
     page = int(address, 16) >> _PAGE_SHIFT
     following = int.from_bytes(head[:KEY_OFFSET], "little") ^ page

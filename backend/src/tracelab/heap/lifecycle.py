@@ -152,6 +152,9 @@ class HeapLedger:
         self.lagging = False
         """At this stop an allocator call is still in progress (a signal handler or library
         callback interrupted it): the ledger may lag the heap until it returns."""
+        self.tcache_key: int | None = None
+        """The word glibc writes into every chunk it puts on a tcache bin, once the
+        allocation journal learned it (:mod:`tracelab.heap.tcache`)."""
 
     # ------------------------------------------------------------------ queries
     def get(self, address: str) -> HeapBlock | None:
