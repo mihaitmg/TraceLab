@@ -424,6 +424,11 @@ member is shown as one opaque field, `<anonymous 1>`, `<anonymous 2>` and so on
 `{...}` are assumed to hide a pointer. A pointer member that aims at rows
 (`int (*mat)[4]`), at code or at an untagged struct names no type the crawl could read
 its target by: the address is kept as a word for the leak pass, and no card is drawn.
+The crawl follows a pointer member only to a struct or union
+(`TypeResolver.pointee_aggregate`, which strips exactly one `*`, or two for a table):
+`void *`, `enum E *`, `int **` and `struct Node ***` members stay words of their owner,
+so the crawl never types their blocks (a `struct Node ***` used to draw its
+`struct Node **` table as a node).
 `ptype` prints the struct body for every typedef built on a struct, so only the text after
 the body says what the typedef is: nothing, `*` or `**`. An array
 (`typedef struct Node Pair[2]`), a function pointer (`typedef struct Node *(*Maker)(int)`)
@@ -475,11 +480,15 @@ a line and are indexed as `\n`, while a form feed or a Unicode separator ends no
   unknown element sizes fall back to `buffer_bounds.py`. Two more cases are left to that
   fallback. A character pointer the program never subscripts (a `strdup` string) is one.
   A pointer into a block the crawler typed as a struct (`&s->hits`, `bag->items`) is the
-  other: it reaches one member, never an array running to the end of the struct. `void *`
-  and struct pointers are never buffers (struct nodes stay in the pointer graph), and
-  struct buffers (`StructArrayReader`) keep the syntactic inference. The arrays pass
-  and the crawler's `int *` struct fields use the sizer. Out-of-bounds verdicts still
-  read only `proven_size` at block starts.
+  other: it reaches one member, never an array running to the end of the struct. Only a
+  block reached through a struct or union pointer is typed that way, so a block behind a
+  `void *` or `enum E *` member keeps its length. `void *` and struct pointers are never
+  buffers (struct nodes stay in the pointer graph). The arrays pass uses the sizer for
+  heap buffers and for the slots of `S **` tables and the rows and columns of `T **`
+  matrices (`malloc(3 * sizeof(int *))`, `calloc(SIZE, sizeof(struct Node *))`), and so
+  do the crawler's `int *` struct fields. Struct buffers and tables reached through a
+  struct member (`StructArrayReader`, `s->table`) keep the syntactic inference.
+  Out-of-bounds verdicts still read only `proven_size` at block starts.
 - `index_forest.py`: an `int` buffer encodes a forest when syntax proves self-indexing
   (`p[p[x]]`, `p[i] = i`, `x != p[x]`).
 - `value_origins.py`: `x = arr[expr]` is confirmed by re-evaluating the subscript, or by
@@ -997,7 +1006,7 @@ frozen dataclasses.
 | `-tracelab-hello` | Protocol number (`PROTOCOL`, checked at start), GDB and Python versions, pointer size, byte order |
 | `-tracelab-frames` | Every user frame's variables, as `-stack-list-variables --simple-values` lists them, through `Frame.read_var`; bounded by `max_stack_frames` |
 | `-tracelab-symbols` | DWARF declaration lines and argument flags of frame 0's locals, innermost binding first |
-| `-tracelab-crawl` | Typed struct fields of the blocks reachable from given roots; one cached layout per type, one `read_memory` per block, bounded by node and byte budgets. `skip` lists the `FREED` blocks only: one purged address per block ever freed would slow every later stop |
+| `-tracelab-crawl` | Typed struct fields of the blocks reachable from given roots; one cached layout per type, one `read_memory` per block (none for a zero-sized GNU empty struct), bounded by node and byte budgets. `skip` lists the `FREED` blocks only: one purged address per block ever freed would slow every later stop |
 | `-tracelab-journal-arm` / `-tracelab-journal-spill` | Arm the journal's lap spill; return spilled laps as base64 pages ([§3.8](#38-heap-lifecycle)) |
 
 The split is strict: **the extension reads; the backend decides.** Arguments are one JSON
