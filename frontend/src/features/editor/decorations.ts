@@ -31,7 +31,8 @@ const Z_SAFETY = 30;
 const Z_FLASH = 40;
 
 const lineRange = (line: number): monaco.IRange => ({ startLineNumber: line, startColumn: 1, endLineNumber: line, endColumn: 1 });
-const inRange = (line: number | null, lineCount: number): line is number => line !== null && Number.isInteger(line) && line >= 1 && line <= lineCount;
+/** Whether `line` is a whole line number of a buffer with `lineCount` lines. */
+export const inRange = (line: number | null, lineCount: number): line is number => line !== null && Number.isInteger(line) && line >= 1 && line <= lineCount;
 
 export function executionLayer(active: number | null, previous: number | null, lineCount: number): Decorations {
   const out: Decorations = [];

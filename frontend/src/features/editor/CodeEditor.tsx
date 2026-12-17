@@ -19,7 +19,7 @@ import type { ShortcutAction } from "../controls/shortcuts";
 import { EDITOR_KEYBINDINGS } from "../controls/shortcuts";
 import type { LineRange } from "./codeBlocks";
 import type { HeatCell } from "./coverage";
-import { auditLayer, executionLayer, flashLayer, heatLayer, inlineValuesLayer, laneReservationLayer, safetyLayer, unreachedLayer } from "./decorations";
+import { auditLayer, executionLayer, flashLayer, heatLayer, inlineValuesLayer, inRange, laneReservationLayer, safetyLayer, unreachedLayer } from "./decorations";
 import { editorOptions } from "./editorOptions";
 import type { HoverResolver } from "./hoverValues";
 import type { InlineValue } from "./inlineValues";
@@ -209,7 +209,7 @@ export function CodeEditor({
   }, [editor]);
 
   useEffect(() => {
-    if (!editor || activeLine === null || activeLine < 1 || activeLine > countLines(code)) return;
+    if (!editor || !inRange(activeLine, countLines(code))) return;
     followActiveLine.current = true;
     editor.revealLineInCenterIfOutsideViewport(activeLine);
     // A trace loaded before the editor mounts (the static demo opens on one) is revealed
@@ -224,8 +224,7 @@ export function CodeEditor({
   }, [editor, activeLine, code]);
 
   useEffect(() => {
-    if (!editor || !reveal) return;
-    if (reveal.line > (editor.getModel()?.getLineCount() ?? 0)) return;
+    if (!editor || !reveal || !inRange(reveal.line, editor.getModel()?.getLineCount() ?? 0)) return;
     followActiveLine.current = false;
     editor.revealLineInCenter(reveal.line, monacoApi.editor.ScrollType.Smooth);
     editor.setPosition({ lineNumber: reveal.line, column: 1 });
