@@ -40,6 +40,11 @@ describe("heapProfile", () => {
     expect(heapProfile([stats(0), null])).toBeNull();
   });
 
+  it("profiles recordings longer than the engine's argument limit", () => {
+    const series = Array.from({ length: 300_000 }, (_, i) => (i === 150_000 ? stats(4096, 64) : stats(8)));
+    expect(heapProfile(series)?.peakBytes).toBe(4096);
+  });
+
   it("downsamples by bucket peak and treats missing stats as zero", () => {
     const series = Array.from({ length: 4000 }, (_, i) => (i === 2001 ? stats(100) : i % 3 === 0 ? null : stats(1)));
     const profile = heapProfile(series, 100)!;

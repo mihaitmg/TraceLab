@@ -13,6 +13,12 @@ describe("depthProfile", () => {
     expect(points).toContain("666.7,2.0");
   });
 
+  it("profiles recordings longer than the engine's argument limit", () => {
+    const depths = Array.from({ length: 300_000 }, (_, i) => (i === 150_000 ? 7 : 1));
+    const points = depthProfile(depths).split(" ");
+    expect(points.some((p) => p.endsWith(",2.0"))).toBe(true);
+  });
+
   it("downsamples long traces by keeping each bucket's peak", () => {
     const depths = Array.from({ length: 5000 }, (_, i) => (i === 2500 ? 9 : 1));
     const points = depthProfile(depths, 100).split(" ");

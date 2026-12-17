@@ -19,7 +19,8 @@ export function peakBuckets(values: readonly number[], maxPoints: number): { ind
 /** SVG polygon points (viewBox 1000 x STRIP_HEIGHT) for the call depth of every step. */
 export function depthProfile(depths: readonly number[], maxPoints = MAX_POINTS): string {
   if (depths.length === 0) return "";
-  const maxDepth = Math.max(1, ...depths);
+  let maxDepth = 1;
+  for (const depth of depths) maxDepth = Math.max(maxDepth, depth);
   const width = Math.max(1, depths.length - 1);
   const points = peakBuckets(depths, maxPoints).map(({ index, value }) => {
     const x = (index / width) * 1000;
