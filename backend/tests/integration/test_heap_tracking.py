@@ -361,6 +361,18 @@ def test_live_packed_structs_are_never_taken_for_tcache_metadata(settings: Setti
     assert run.warnings("use_after_free") == []
 
 
+def test_live_structs_holding_a_safe_link_and_a_key_lookalike_stay_live(
+    settings: Settings,
+) -> None:
+    """Page number then a negative word: only the process's own tcache key means freed."""
+    run = heap_trace("tcache_lookalike.c", settings)
+    assert run.completed.exit_code == 0
+    nodes = [n for s in run.snapshots for n in s.graph.nodes]
+    assert {n.freed_via for n in nodes} <= {None, "free"}
+    assert run.warnings("use_after_free") == []
+    assert run.verdicts() == {"complete"}
+
+
 def test_blocks_freed_out_of_sight_are_found_by_their_tcache_metadata(settings: Settings) -> None:
     run = heap_trace("hidden_free.c", settings)
     last = run.snapshots[-1]

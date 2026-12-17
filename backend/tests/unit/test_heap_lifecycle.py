@@ -164,9 +164,30 @@ def test_a_free_list_entry_is_a_link_and_a_key(
     assert holds_free_list_entry(ADDR, _head(first, second), _known(known)) is expected
 
 
+MINUS_ONE_AND_A_HALF = 0xBFF8000000000000  # the bits of the double -1.5
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "expected"),
+    [
+        (PAGE, TCACHE_KEY, True),
+        (PAGE ^ 0x406010, TCACHE_KEY, True),  # an exact key needs no link to vouch for it
+        (PAGE, MINUS_ONE_AND_A_HALF, False),  # {count = page, total = -1.5}, a live struct
+        (PAGE, 0xFFFFFFFFFFFFFFFF, False),  # {first = page, last = -1}
+        (PAGE, TCACHE_KEY ^ 1, False),
+    ],
+)
+def test_with_the_process_key_known_only_that_key_marks_a_free_list_entry(
+    first: int, second: int, expected: bool
+) -> None:
+    head = _head(first, second)
+    assert holds_free_list_entry(ADDR, head, _known(set()), key=TCACHE_KEY) is expected
+
+
 def test_a_chunk_nobody_could_read_confirms_nothing() -> None:
     assert not holds_free_list_entry(ADDR, None, _known(set()))
     assert not holds_free_list_entry(ADDR, bytes(8), _known(set()))
+    assert not holds_free_list_entry(ADDR, None, _known(set()), key=TCACHE_KEY)
 
 
 def test_tcache_safe_link_in_a_pointer_is_misaligned_for_what_it_points_at() -> None:
