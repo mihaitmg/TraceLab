@@ -161,7 +161,7 @@ function Configure({ state }: { state: ReportExport }) {
 
 function Done({ state }: { state: ReportExport }) {
   if (state.phase.kind !== "done") return null;
-  const { outcomes, file, error } = state.phase;
+  const { outcomes, file, error, printError } = state.phase;
   const { remainder } = state;
   const steps = (Object.keys(outcomes) as StepId[]).filter((s) => outcomes[s] && outcomes[s].kind !== "skipped");
   return (
@@ -186,6 +186,7 @@ function Done({ state }: { state: ReportExport }) {
       {remainder?.kind === "available" && <p className="text-slate-300">The sections that did not finish are left out; the rest can still be exported, labelled as such.</p>}
       {remainder?.kind === "empty" && <p className="text-slate-300">{remainder.reason}</p>}
       {error && <p role="alert" className="text-rose-300">Export failed: {error}</p>}
+      {printError && <p role="alert" className="text-rose-300">Printing failed: {printError}</p>}
     </div>
   );
 }

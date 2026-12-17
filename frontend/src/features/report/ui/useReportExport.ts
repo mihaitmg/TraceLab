@@ -22,7 +22,15 @@ import { deliver, printHtml } from "../run/deliver";
 export type Phase =
   | { kind: "configure" }
   | { kind: "running"; progress: Progress | null }
-  | { kind: "done"; outcomes: Partial<Record<StepId, StepOutcome>>; file: ReportFile | null; failures: ReportFailure[]; error: string | null };
+  | {
+      kind: "done";
+      outcomes: Partial<Record<StepId, StepOutcome>>;
+      file: ReportFile | null;
+      failures: ReportFailure[];
+      error: string | null;
+      /** Why the last "Print / Save PDF" click could not print the report. */
+      printError: string | null;
+    };
 
 const RUNNABLE: readonly StepId[] = ["trace", "audit", "profile"];
 
@@ -34,6 +42,8 @@ function initialProfileOptions(): ProfileRunOptions {
   const view = profileViewStore.getState();
   return { simulateCache: view.simulateCache, bindNow: view.bindNow };
 }
+
+const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
 function failuresOf(outcomes: Partial<Record<StepId, StepOutcome>>): ReportFailure[] {
   const failures: ReportFailure[] = [];
@@ -111,10 +121,10 @@ export function useReportExport() {
         const raw = { ...(data.audit && input.audit ? { audit: input.audit.result } : {}), ...(data.profile && input.profile ? { profile: input.profile.result } : {}) };
         const file = renderReport(effectiveFormat, data, raw);
         if (!alive.current) return;
-        setPhase({ kind: "done", outcomes, file, failures: data.failures, error: null });
+        setPhase({ kind: "done", outcomes, file, failures: data.failures, error: null, printError: null });
         await deliver(effectiveFormat, file);
       } catch (error) {
-        if (alive.current) setPhase({ kind: "done", outcomes, file: null, failures, error: error instanceof Error ? error.message : String(error) });
+        if (alive.current) setPhase({ kind: "done", outcomes, file: null, failures, error: messageOf(error), printError: null });
       }
     },
     [sections, appendices, effectiveFormat],
@@ -144,7 +154,7 @@ export function useReportExport() {
         const failures = failuresOf(outcomes);
         // With every step through, export at once; otherwise let the user decide.
         if (failures.length === 0) await exportReport(outcomes);
-        else setPhase({ kind: "done", outcomes, file: null, failures, error: null });
+        else setPhase({ kind: "done", outcomes, file: null, failures, error: null, printError: null });
       })
       .finally(release);
   }, [steps, profileOptions, exportReport]);
@@ -165,7 +175,20 @@ export function useReportExport() {
 
   /** A fresh click for the print dialog, when the browser refused one after an await. */
   const printAgain = useCallback(() => {
-    if (phase.kind === "done" && phase.file && typeof phase.file.body === "string") void printHtml(phase.file.body);
+    if (phase.kind !== "done" || !phase.file || typeof phase.file.body !== "string") return;
+    const report = phase.file;
+    const html = phase.file.body;
+    const settle = (printError: string | null) => {
+      if (alive.current) setPhase((current) => (current.kind === "done" && current.file === report ? { ...current, printError } : current));
+    };
+    printHtml(html).then(
+      () => {
+        settle(null);
+      },
+      (error: unknown) => {
+        settle(messageOf(error));
+      },
+    );
   }, [phase]);
 
   return {
