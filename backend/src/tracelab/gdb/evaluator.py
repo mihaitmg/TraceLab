@@ -10,6 +10,7 @@ ranges starting in the first page, are never sent.
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Iterable, Sequence
 from typing import Any
 
@@ -21,7 +22,9 @@ from tracelab.heap.address_space import LOW_ADDRESS_GUARD
 
 logger = logging.getLogger(__name__)
 
-_NULL_DEREF_MARKERS = ("(0x0)", " 0x0)")
+_NULL_CAST_RE = re.compile(r"\(\s*[A-Za-z_][\w\s\[\]*]*\*\s*\)\s*\(?\s*0x0\b")
+"""A pointer cast of the NULL address (``(struct Node *) 0x0``, ``(int[3]*)(0x0)``), as
+built from a pointer value; a comparison with ``0x0`` (``p != 0x0``) is no such cast."""
 _UNREADABLE_MARKERS = ("Cannot access memory", "<optimized out>", "<error:")
 
 
@@ -35,7 +38,7 @@ class ExpressionEvaluator:
     def evaluate_many(self, exprs: Iterable[str]) -> dict[str, str | None]:
         ordered = list(dict.fromkeys(exprs))
         results: dict[str, str | None] = dict.fromkeys(ordered)
-        safe = [e for e in ordered if e and not any(m in e for m in _NULL_DEREF_MARKERS)]
+        safe = [e for e in ordered if e and not _NULL_CAST_RE.search(e)]
         if not safe:
             return results
         try:
