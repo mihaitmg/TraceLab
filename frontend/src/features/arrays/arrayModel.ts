@@ -115,9 +115,23 @@ function sameShape(a: ArraySnapshot, b: ArraySnapshot): boolean {
   return a.kind === b.kind && a.type === b.type && a.element_type === b.element_type;
 }
 
+/** The owning frame's depth, or `undefined` from a backend that predates `frame_depth`. */
+function ownerDepth(array: ArraySnapshot): number | undefined {
+  return (array as { frame_depth?: number | null }).frame_depth ?? undefined;
+}
+
+/**
+ * The same array in the previous stop: same name and owning frame, so a recursive call's
+ * copy is never diffed against its caller's. Without frame depths, the name alone.
+ */
 export function findPrevious(array: ArraySnapshot, previous: ExecutionSnapshot | null): ArraySnapshot | null {
   if (!previous) return null;
-  const match = previous.arrays.find((a) => a.name === array.name);
+  const depth = ownerDepth(array);
+  const match = previous.arrays.find((a) => {
+    if (a.name !== array.name) return false;
+    const other = ownerDepth(a);
+    return depth === undefined || other === undefined || other === depth;
+  });
   return match && sameShape(match, array) ? match : null;
 }
 

@@ -196,6 +196,29 @@ describe("diff detection", () => {
     expect(changedSlots(current, null).size).toBe(0);
   });
 
+  it("diffs a recursive array against the same frame's previous copy", () => {
+    // quick_sort(arr) calling itself: the caller's `arr` (depth 1) is listed before the callee's (depth 2).
+    const caller = array({ name: "arr", frame_depth: 1, elements: [5, 1, 4, 2] });
+    const before = snapshot(0, { arrays: [caller, array({ name: "arr", frame_depth: 2, elements: [1, 4, 2, 7] })] });
+    const current = array({ name: "arr", frame_depth: 2, elements: [1, 2, 4, 7] });
+    const previous = findPrevious(current, before);
+    expect(previous?.frame_depth).toBe(2);
+    expect([...changedSlots(current, previous)]).toEqual([1, 2]);
+    expect(findPrevious(caller, before)?.frame_depth).toBe(1);
+  });
+
+  it("does not diff a new activation against its caller's array of the same name", () => {
+    const before = snapshot(0, { arrays: [array({ name: "arr", frame_depth: 1 })] });
+    expect(findPrevious(array({ name: "arr", frame_depth: 2 }), before)).toBeNull();
+  });
+
+  it("falls back to the name for snapshots without frame depths", () => {
+    const before = withoutCallerFields(snapshot(0, { arrays: [array({ name: "arr", elements: [1, 2, 3, 4] })] }));
+    const current = withoutCallerFields(snapshot(1, { arrays: [array({ name: "arr", elements: [1, 9, 3, 4] })] })).arrays[0]!;
+    expect([...changedSlots(current, findPrevious(current, before))]).toEqual([1]);
+    expect(findPrevious(array({ name: "arr", frame_depth: 2 }), before)).not.toBeNull();
+  });
+
   it("only compares slots both stops hold", () => {
     const grown = array({ elements: [1, 9, 3, 4, 5] });
     expect([...changedSlots(grown, array())]).toEqual([1]);
