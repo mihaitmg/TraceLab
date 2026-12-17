@@ -8,7 +8,7 @@ import type { LocatedFrame } from "../../session/navigation";
 import type { FileMapper } from "../../session/sourceFiles";
 import { type CodeBlock, type LineRange, unreachedRanges } from "./codeBlocks";
 
-export const HEAT_LEVELS = 5;
+const HEAT_LEVELS = 5;
 
 /** One bar of the editor's heat strip (execution or allocation heat). */
 export interface HeatCell {

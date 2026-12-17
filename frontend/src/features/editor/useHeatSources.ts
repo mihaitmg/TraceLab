@@ -20,7 +20,7 @@ import { cpuHeat, hasLineCosts, isPartial } from "../profile/profileModel";
 import type { HeatCell } from "./coverage";
 import type { HeatModeToggleProps } from "./HeatModeToggle";
 
-export const ALLOCATION_HEAT_HINT = "Run the Memory audit on this code to see allocation heat";
+const ALLOCATION_HEAT_HINT = "Run the Memory audit on this code to see allocation heat";
 export const CPU_HEAT_HINT = "Run the CPU profile on this code to see CPU heat";
 
 const REASONS: HeatModeToggleProps["unavailableReason"] = IS_DEMO_MODE
@@ -28,12 +28,12 @@ const REASONS: HeatModeToggleProps["unavailableReason"] = IS_DEMO_MODE
   : { allocations: ALLOCATION_HEAT_HINT, cpu: CPU_HEAT_HINT };
 
 /** The CPU heat toggle's title for the profile's active metric. */
-export function cpuHeatTitle(metric: Metric): string {
+function cpuHeatTitle(metric: Metric): string {
   const info = metricInfo(metric);
   return `${info.needsCache ? `Simulated ${info.unit}` : "Instructions (Ir)"} Callgrind counted on each line`;
 }
 
-export interface HeatSources {
+interface HeatSources {
   /** The heat drawn: the mode picked, or execution heat when its report is missing or stale. */
   source: HeatMode;
   /** The on-demand source's cells; empty for execution heat, which the recording provides. */

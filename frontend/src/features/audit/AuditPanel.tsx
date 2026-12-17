@@ -82,7 +82,7 @@ export function AuditPanel() {
   );
 }
 
-export function AuditReport({ result }: { result: AuditResponse }) {
+function AuditReport({ result }: { result: AuditResponse }) {
   const verdict = verdictOf(result);
   const completed = result.status === "completed";
   return (

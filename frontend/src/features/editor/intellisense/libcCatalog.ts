@@ -4,7 +4,6 @@
  * `libcData*` modules, one per header group; prototypes omit `restrict` for readability.
  */
 
-import type { IncludeDirective } from "../../../lib/cDirectives";
 import { parsePrototype } from "./declarations";
 import { LIBC_CORE } from "./libcDataCore";
 import { LIBC_IO } from "./libcDataIo";
@@ -39,9 +38,4 @@ export function libcSignature(symbol: LibcSymbol): FunctionDecl | null {
   const parsed = parsePrototype(symbol.prototype);
   SIGNATURES.set(symbol.name, parsed);
   return parsed;
-}
-
-/** True when one of the symbol's headers is `#include <…>`d. */
-export function isIncluded(symbol: LibcSymbol, includes: readonly IncludeDirective[]): boolean {
-  return includes.some((i) => i.system && symbol.headers.includes(i.header));
 }

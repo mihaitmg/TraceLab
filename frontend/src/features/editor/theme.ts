@@ -80,17 +80,3 @@ export const EDITOR_THEME_COLORS: Monaco.editor.IColors = {
   "editorHoverWidget.highlightForeground": "#7dd3fc",
   "editorHoverWidget.statusBarBackground": "#111a2e",
 };
-
-/**
- * The foreground the theme gives a token type, resolved the way Monaco resolves it: the
- * longest rule whose token equals the type or is a whole-segment prefix of it wins.
- */
-export function themeForegroundFor(tokenType: string): string | null {
-  let best: Monaco.editor.ITokenThemeRule | null = null;
-  for (const rule of EDITOR_THEME_RULES) {
-    if (rule.foreground === undefined) continue;
-    const matches = tokenType === rule.token || tokenType.startsWith(`${rule.token}.`);
-    if (matches && (best === null || rule.token.length > best.token.length)) best = rule;
-  }
-  return best?.foreground ?? null;
-}

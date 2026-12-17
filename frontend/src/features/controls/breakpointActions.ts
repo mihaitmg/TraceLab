@@ -15,7 +15,7 @@ function matcherFor(locations: readonly SourceLocation[], sourceName: string): F
 }
 
 /** Matches stops at any breakpoint of the workspace. */
-export function currentMatcher(): FrameMatcher {
+function currentMatcher(): FrameMatcher {
   const { breakpoints, sourceName } = workspaceStore.getState();
   return matcherFor(breakpoints, sourceName);
 }

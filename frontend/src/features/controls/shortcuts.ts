@@ -13,7 +13,7 @@ export type ShortcutAction =
   | "runToCursor"
   | "toggleBreakpoint";
 
-export interface KeyBinding {
+interface KeyBinding {
   action: ShortcutAction;
   /** `KeyboardEvent.key`, also a valid Monaco `KeyCode` member name. */
   key: "F5" | "F8" | "F9" | "F10" | "F11" | "Enter";
@@ -24,7 +24,7 @@ export interface KeyBinding {
   label: string;
 }
 
-export const KEYBINDINGS: readonly KeyBinding[] = [
+const KEYBINDINGS: readonly KeyBinding[] = [
   { action: "run", key: "Enter", ctrlCmd: true, label: "Ctrl+Enter" },
   { action: "stepOver", key: "F10", label: "F10" },
   { action: "stepInto", key: "F11", label: "F11" },

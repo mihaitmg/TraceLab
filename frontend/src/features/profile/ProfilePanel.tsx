@@ -128,7 +128,7 @@ export function ProfilePanel() {
   );
 }
 
-export function ProfileReport({ result }: { result: ProfileResponse }) {
+function ProfileReport({ result }: { result: ProfileResponse }) {
   const hasCosts = result.status === "completed" || result.status === "timeout";
   return (
     <div className="flex flex-col gap-4 p-4">

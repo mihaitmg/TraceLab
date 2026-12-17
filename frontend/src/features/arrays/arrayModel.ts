@@ -62,13 +62,13 @@ export function barHeight(cell: Cell, max: number): number {
 }
 
 // ------------------------------------------------------------------ cursors
-export interface Cursor {
+interface Cursor {
   name: string;
   index: number;
   outOfBounds: boolean;
 }
 
-export interface CursorLayout {
+interface CursorLayout {
   cursors: Cursor[];
   bySlot: Map<number, string[]>;
 }
@@ -172,7 +172,7 @@ export function isMatrix(array: ArraySnapshot): boolean {
   return array.kind === "matrix" && Array.isArray(array.rows);
 }
 
-export interface MatrixGeometry {
+interface MatrixGeometry {
   rows: Scalar[][];
   rowCount: number;
   colCount: number;
@@ -191,7 +191,7 @@ export interface AxisAccess {
   inBounds: boolean;
 }
 
-export interface MatrixFocus {
+interface MatrixFocus {
   row: AxisAccess | null;
   col: AxisAccess | null;
   /** In-bounds target cell (`[row][col]`), when both coordinates resolve inside the matrix. */
@@ -226,7 +226,7 @@ export function ownerNode(arrayName: string, nodes: readonly GraphNode[]): Graph
 // ------------------------------------------------------------------ presentation
 export type ArrayLayout = "bars" | "cells";
 
-export const MAX_BAR_ELEMENTS = 48;
+const MAX_BAR_ELEMENTS = 48;
 
 export function defaultLayout(array: ArraySnapshot, cells: readonly Cell[]): ArrayLayout {
   if (array.is_compound || cells.length > MAX_BAR_ELEMENTS) return "cells";
@@ -244,7 +244,7 @@ export interface ArrayGroup {
   arrays: ArraySnapshot[];
 }
 
-export interface FrameArrays {
+interface FrameArrays {
   /** Arrays of the inspected frame (the leaf unless a caller is selected). */
   inspected: ArrayGroup;
   /** Callers of the inspected frame that hold arrays, innermost first. */

@@ -11,7 +11,7 @@ import { aggregateFor, functionNamed, resolveTypedefs, visibleVariables } from "
 import { tokensBefore } from "./tokenScan";
 import type { MemberDecl, Pos, SymbolIndex, TypeRef } from "./types";
 
-export interface MemberContext {
+interface MemberContext {
   op: "." | "->";
   members: readonly MemberDecl[];
   /** Column where the member prefix starts (the caret column when nothing is typed yet). */
@@ -183,7 +183,7 @@ class ReceiverParser {
 }
 
 /** Type of a receiver token slice (identifier, `.`/`->` chains, `[…]`, `(*x)`, `(&x)`, calls of known functions). */
-export function expressionType(receiver: Tokens, index: SymbolIndex, at: Pos): TypeRef | null {
+function expressionType(receiver: Tokens, index: SymbolIndex, at: Pos): TypeRef | null {
   if (receiver.length === 0) return null;
   return new ReceiverParser(receiver, index, at).parse();
 }

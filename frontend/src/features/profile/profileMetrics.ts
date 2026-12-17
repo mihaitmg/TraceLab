@@ -8,7 +8,7 @@ import type { Metric } from "../../session/profileViewStore";
 
 export type { Metric, Scope } from "../../session/profileViewStore";
 
-export interface MetricInfo {
+interface MetricInfo {
   id: Metric;
   /** Selector label. */
   label: string;
@@ -66,7 +66,7 @@ export function isStartupFrame(fn: FunctionCost, totals: ProfileCosts): boolean 
   return fn.self_cost.ir === 0 && totals.ir > 0 && fn.inclusive_cost.ir >= totals.ir;
 }
 
-export interface ScopeCounts {
+interface ScopeCounts {
   user: number;
   /** Library functions, start-up frames excluded. */
   library: number;
