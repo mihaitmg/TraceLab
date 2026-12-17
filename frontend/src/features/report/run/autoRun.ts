@@ -3,7 +3,8 @@
  * through the same stores the tabs use, so every result also shows in its tab. Each step
  * runs the program captured when the export started; a run already in flight for that
  * program is awaited instead of restarted. A failed step does not stop the next one, and
- * an abort cancels the running step and skips the rest.
+ * an abort cancels the running step and every planned step it never reached. `skipped`
+ * stays only on steps outside the plan (their sections needed no run).
  */
 import type { StoreApi } from "zustand";
 import type { RecordingWindow } from "../../../api/contracts";
@@ -139,7 +140,10 @@ export async function runMissing(plan: AutoRunPlan, stores: AutoRunStores, signa
   const matches = sameSource(plan);
 
   for (const [i, step] of steps.entries()) {
-    if (signal.aborted) break;
+    if (signal.aborted) {
+      for (const unreached of steps.slice(i)) outcomes[unreached] = { kind: "cancelled" };
+      break;
+    }
     onProgress({ index: i + 1, total: steps.length, step, label: progressLabel(i + 1, steps.length, step) });
     if (step === "trace") {
       outcomes.trace = await runTrace(plan, stores.trace, signal);
