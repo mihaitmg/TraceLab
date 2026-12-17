@@ -252,15 +252,31 @@ class TypeResolver:
         element = ptype_struct_header(dump) or body[: body.rindex("}") + 1]
         return f"{element} {tail}"
 
-    def struct_target(self, spelling: str, fallback: str) -> str:
-        """Canonical struct name for an element/target type spelled in a declaration."""
-        clean = strip_qualifiers(spelling).rstrip("*").strip() or fallback
-        if clean.startswith("struct "):
-            return clean
+    def pointee_aggregate(self, decl: str, levels: int) -> str | None:
+        """The struct or union exactly ``levels`` spelled ``*`` behind ``decl``.
+
+        ``struct Node *`` (1) and ``struct Node **`` (2) give ``struct Node``;
+        ``union U *`` gives ``union U``, the name the in-GDB crawl looks a union up by
+        (typedefs of either kept as spelled). ``None`` when anything else sits there:
+        ``void``, an enum, a scalar, a deeper pointer (``struct Node ***`` at 2), code,
+        an untagged aggregate, or a type nobody can resolve.
+        """
+        clean = strip_qualifiers(decl)
+        for _ in range(levels):
+            if not clean.endswith("*"):
+                return None
+            clean = clean[:-1].strip()
+        if not clean or any(mark in clean for mark in "*([{"):
+            return None
         info = self.resolve(clean)
-        if info.kind in {TypeKind.STRUCT_VAL, TypeKind.STRUCT_PTR, TypeKind.STRUCT_PTR_ARRAY}:
+        if info.kind is TypeKind.STRUCT_VAL:
             return info.target
-        return clean
+        if info.kind is not TypeKind.OTHER:
+            return None
+        dump = self._query(clean)
+        if dump.startswith("type = union") and "{" in dump and not ptype_tail(dump):
+            return clean
+        return None
 
     # ------------------------------------------------------------------ internals
     def _aims_at_pointers(self, clean: str) -> bool:

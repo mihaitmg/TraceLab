@@ -320,9 +320,34 @@ def test_field_shape_is_memoised_per_declared_type_but_not_per_value(
     assert resolver.field_shape("Color", "0x10").is_pointer
 
 
-def test_struct_target_resolves_typedef(resolver: TypeResolver) -> None:
-    assert resolver.struct_target("Vertex *", "struct X") == "struct Vertex"
-    assert resolver.struct_target("struct Item *", "struct X") == "struct Item"
+@pytest.mark.parametrize(
+    ("decl", "levels", "pointee"),
+    [
+        ("Vertex *", 1, "struct Vertex"),
+        ("const struct Link *", 1, "struct Link"),
+        ("union U *", 1, "union U"),
+        ("union Hollow *", 1, "union Hollow"),  # incomplete: still a union to crawl
+        ("struct Link **", 2, "struct Link"),
+        ("union U **", 2, "union U"),
+        ("struct Link * const *", 2, "struct Link"),
+        ("void *", 1, None),
+        ("Color *", 1, None),  # an enum
+        ("enum Color *", 1, None),
+        ("int *", 1, None),
+        ("int **", 2, None),
+        ("struct Link **", 1, None),  # a table, not a struct
+        ("struct Link ***", 2, None),  # a table of tables
+        ("struct Link *", 2, None),
+        ("LinkRef", 1, None),  # a pointer typedef has no star of its own to strip
+        ("Mystery *", 1, None),  # nothing ptype can resolve
+        ("struct { int x; } *", 1, None),
+        ("void (*)(int)", 1, None),
+    ],
+)
+def test_pointee_aggregate_strips_exactly_the_given_stars(
+    resolver: TypeResolver, decl: str, levels: int, pointee: str | None
+) -> None:
+    assert resolver.pointee_aggregate(decl, levels) == pointee
 
 
 @pytest.mark.parametrize(
