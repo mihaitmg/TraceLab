@@ -167,6 +167,12 @@ interface Child {
   slot: number;
 }
 
+/** Horizontal reach of a laid-out subtree on each side of its root's centre. */
+interface Reach {
+  left: number;
+  right: number;
+}
+
 /**
  * Children of every node, oriented from the roots. For parent-pointer forests the
  * edges are reversed (a node's children are the nodes pointing at it). Edges back to
@@ -205,9 +211,10 @@ export function treeChildren(nodes: readonly LayoutNode[], edges: readonly Layou
 }
 
 /**
- * Tidy top-down tree: subtree widths, aligned depth rows, and (for binary nodes) a
+ * Tidy top-down tree: subtree extents, aligned depth rows, and (for binary nodes) a
  * lone child offset to its own side, so a right child never sits under the left slot.
- * Roots without children go into a grid on the right.
+ * Each subtree reserves its left and right reach from its root separately, because a
+ * lone child's offset makes it lopsided. Roots without children go into a grid on the right.
  */
 export function treeLayout(nodes: readonly LayoutNode[], edges: readonly LayoutEdge[], topology: Pick<Topology, "containers" | "reversed" | "binary">): Positions {
   const positions: Positions = new Map();
@@ -218,15 +225,32 @@ export function treeLayout(nodes: readonly LayoutNode[], edges: readonly LayoutE
 
   const depthOf = new Map<string, number>();
   const rowHeight: number[] = [];
-  const width = new Map<string, number>();
-  const measure = (id: string, depth: number): number => {
+  /** How far a subtree reaches left and right of its root's centre. */
+  const reach = new Map<string, Reach>();
+  const reachOf = (id: string): Reach => reach.get(id) ?? { left: unit / 2, right: unit / 2 };
+  const span = (r: Reach) => r.left + r.right;
+  /** Signed centre offset of a binary node's lone child: toward its own side. */
+  const loneShift = (only: Child) => {
+    const shift = Math.max(unit * 0.65, span(reachOf(only.id)) * 0.35);
+    return only.slot === 0 ? -shift : shift;
+  };
+  const measure = (id: string, depth: number): Reach => {
     depthOf.set(id, depth);
     rowHeight[depth] = Math.max(rowHeight[depth] ?? 0, byId.get(id)?.height ?? 0);
     const kids = children.get(id) ?? [];
-    const total = kids.reduce((sum, c) => sum + measure(c.id, depth + 1), 0);
-    const w = kids.length === 0 ? unit : topology.binary && kids.length === 1 ? total + unit * 0.65 : Math.max(unit, total);
-    width.set(id, w);
-    return w;
+    for (const c of kids) measure(c.id, depth + 1);
+    const only = kids[0];
+    let r: Reach;
+    if (topology.binary && kids.length === 1 && only) {
+      const shift = loneShift(only);
+      const child = reachOf(only.id);
+      r = { left: Math.max(unit / 2, child.left - shift), right: Math.max(unit / 2, child.right + shift) };
+    } else {
+      const half = Math.max(unit, kids.reduce((sum, c) => sum + span(reachOf(c.id)), 0)) / 2;
+      r = { left: half, right: half };
+    }
+    reach.set(id, r);
+    return r;
   };
   const connected = roots.filter((r) => (children.get(r) ?? []).length > 0);
   const lonely = roots.filter((r) => (children.get(r) ?? []).length === 0);
@@ -242,22 +266,21 @@ export function treeLayout(nodes: readonly LayoutNode[], edges: readonly LayoutE
     const kids = children.get(id) ?? [];
     const only = kids[0];
     if (topology.binary && kids.length === 1 && only) {
-      const shift = Math.max(unit * 0.65, (width.get(only.id) ?? unit) * 0.35);
-      place(only.id, only.slot === 0 ? centerX - shift : centerX + shift);
+      place(only.id, centerX + loneShift(only));
       return;
     }
-    let left = centerX - kids.reduce((sum, c) => sum + (width.get(c.id) ?? unit), 0) / 2;
+    let left = centerX - kids.reduce((sum, c) => sum + span(reachOf(c.id)), 0) / 2;
     for (const child of kids) {
-      const w = width.get(child.id) ?? unit;
-      place(child.id, left + w / 2);
-      left += w;
+      const r = reachOf(child.id);
+      place(child.id, left + r.left);
+      left += span(r);
     }
   };
   let cursor = ORIGIN.x;
-  for (const r of connected) {
-    const w = width.get(r) ?? unit;
-    place(r, cursor + w / 2);
-    cursor += w + NODE_SEP;
+  for (const root of connected) {
+    const r = reachOf(root);
+    place(root, cursor + r.left);
+    cursor += span(r) + NODE_SEP;
   }
 
   gridLayout(lonely.map((id) => byId.get(id)).filter((n): n is LayoutNode => n !== undefined), positions, connected.length > 0 ? rightEdgeOf(positions, byId) : null);
