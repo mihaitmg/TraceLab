@@ -205,3 +205,20 @@ def test_the_step_of_a_for_loop_is_judged_only_after_its_body(settings: Settings
     assert {(w.line, w.expression) for w in run.warnings("use_after_free")} == {
         (run.line("for (p = lost;"), "p->next")
     }
+
+
+def test_accesses_are_judged_by_the_values_they_really_go_through(settings: Settings) -> None:
+    """Rebound pointers, a false ternary's middle and a chained store: one real access."""
+    run = heap_trace("same_line_rebinding.c", settings)
+    assert run.completed.exit_code == 0
+    assert run.warnings("out_of_bounds") == []
+    assert [(w.line, w.expression, w.access) for w in run.warnings("use_after_free")] == [
+        (run.line("a = slot[3] = 5;"), "slot[3]", "write")
+    ]
+    tainted = {
+        name
+        for s in run.snapshots
+        for name, hazard in s.stack_frames.hazards.items()
+        if hazard.kind != "dangling"
+    }
+    assert tainted == set()

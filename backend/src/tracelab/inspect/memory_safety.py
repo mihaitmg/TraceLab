@@ -53,12 +53,7 @@ _ARRAY_VALUE = "{array}"
 
 def path_prefixes(access: MemoryAccess) -> dict[str, tuple[PathStep, ...]]:
     """Every prefix of ``access.base`` (spelled as the analyzer spells it) and its path."""
-    prefix = access.root
-    out: dict[str, tuple[PathStep, ...]] = {prefix: ()}
-    for k, step in enumerate(access.path):
-        prefix = f"{prefix}[{step.arg}]" if step.op == "[]" else f"{prefix}{step.op}{step.arg}"
-        out[prefix] = access.path[: k + 1]
-    return out
+    return {prefix: access.path[:k] for k, prefix in enumerate(access.prefixes())}
 
 
 def _is_array_value(raw: str | None) -> bool:
@@ -144,7 +139,8 @@ class MemorySafetyMonitor:
             judged = [
                 a
                 for a in effects.accesses
-                if reads_current_values(
+                if not a.rebound  # goes through a value only the line itself sets
+                and reads_current_values(
                     self.ins.source, a, ctx.line, came_from=came_from, assigned=effects.assigned
                 )
             ]

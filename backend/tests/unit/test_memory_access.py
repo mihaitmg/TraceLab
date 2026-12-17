@@ -224,6 +224,28 @@ def test_calls_and_products_are_no_parenthesised_declarators(
     assert [a.expression for a in analyze_line(line).accesses] == expected
 
 
+# --------------------------------------------------------------------------- same-line rebinding
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        ("p = malloc(sizeof *p); p->id = 1;", {"p->id": True}),
+        ("p = big; p[5] = 1;", {"p[5]": True}),
+        ("int *r = make(); r[2] = 0;", {"r[2]": True}),
+        ("q->buf = malloc(n); q->buf[3] = 0;", {"q->buf": False, "q->buf[3]": True}),
+        ("q = other; q->buf[3] = 0;", {"q->buf": True, "q->buf[3]": True}),
+        ("p = p->next;", {"p->next": False}),
+        ("x = p->id; p = q;", {"p->id": False}),
+        ("p->id = 1; p = q;", {"p->id": False}),
+        ("for (p = h; p->id; p = p->next)", {"p->id": False, "p->next": False}),
+    ],
+)
+def test_an_access_through_a_pointer_an_earlier_statement_rebinds_is_marked(
+    line: str, expected: dict[str, bool]
+) -> None:
+    """Before the line runs, such a pointer still holds its old value: not the one used."""
+    assert {a.expression: a.rebound for a in analyze_line(line).accesses} == expected
+
+
 # --------------------------------------------------------------------------- ternary middles
 def test_an_assignment_in_the_middle_of_a_ternary_keeps_its_guard() -> None:
     effects = analyze_line("ok ? x = a[99] : 0;")

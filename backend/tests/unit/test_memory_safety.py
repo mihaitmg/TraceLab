@@ -54,6 +54,7 @@ int main(void) {
         walk(gone);
     for (; gone->id; total++)
         walk(gone);
+    gone = fresh; total = gone->id; scores[k] = gone->id;
     return 0;
 }
 """
@@ -64,6 +65,7 @@ GUARDED_WRITE, GUARDED_READ, GUARDED_FREED, NULL_CHECKED = 17, 18, 19, 20
 UNPROVEN_READ, SPLIT_READ = 21, 23
 FOR_LINE, FOR_BODY, BARE_FOR_LINE = 25, 26, 27
 PAST_LOOPS, MOVING_TEST, STILL_TEST = 30, 31, 33
+REBOUND_LINE = 35
 
 CELL_PTYPE = "type = struct Cell {\n    int id;\n    struct Cell *next;\n}"
 A, B = "0x405030", "0x405060"
@@ -158,6 +160,21 @@ def test_reading_through_a_freed_pointer_warns_and_taints_the_destination() -> N
     assert report.leaf["stale"].kind == "uaf_read"
     assert report.leaf["stale"].expression == "gone->id"
     assert gdb.sent == []  # the pointer value came with the frame's variables
+
+
+def test_an_access_through_a_pointer_the_line_rebinds_first_is_never_judged() -> None:
+    """``gone = fresh; total = gone->id;``: the stop before the line still sees ``gone``
+    pointing at the freed block, but the read goes through ``fresh``."""
+    ins, _ = make()
+    ins.heap.ensure(A, "struct Cell", 1)
+    ins.heap.mark_freed(A, 2, freed_by="gone")
+    monitor = MemorySafetyMonitor(ins)
+    before = frame(var("gone", "struct Cell *", A), var("fresh", "struct Cell *", B))
+
+    monitor.prepare(before, ctx(REBOUND_LINE))
+    report = monitor.observe(before, ctx(REBOUND_LINE + 1))
+    assert report.warnings == []
+    assert "total" not in report.leaf
 
 
 def test_a_taint_lasts_until_the_variable_is_assigned_again() -> None:
