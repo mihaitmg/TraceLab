@@ -1,25 +1,40 @@
-import { useCallback, useRef } from "react";
+import { useCallback, useEffect, useRef } from "react";
+
+/** Every way a drag can end: released, cancelled by the browser, or capture lost. */
+const END_EVENTS = ["pointerup", "pointercancel", "lostpointercapture"] as const;
 
 /** Vertical drag handle that reports the pointer position as a fraction of its parent. */
 export function Splitter({ onResize, label }: { onResize: (fraction: number) => void; label: string }) {
   const ref = useRef<HTMLDivElement | null>(null);
+  const endDrag = useRef<(() => void) | null>(null);
+
+  useEffect(
+    () => () => {
+      endDrag.current?.();
+    },
+    [],
+  );
 
   const onPointerDown = useCallback(
     (event: React.PointerEvent<HTMLDivElement>) => {
       const handle = ref.current;
       const parent = handle?.parentElement;
       if (!handle || !parent) return;
-      handle.setPointerCapture(event.pointerId);
+      endDrag.current?.();
       const rect = parent.getBoundingClientRect();
+      if (rect.width <= 0) return;
       const move = (e: PointerEvent) => { onResize((e.clientX - rect.left) / rect.width); };
-      const up = () => {
+      const end = () => {
         handle.removeEventListener("pointermove", move);
-        handle.removeEventListener("pointerup", up);
+        for (const type of END_EVENTS) handle.removeEventListener(type, end);
         document.body.style.cursor = "";
+        if (endDrag.current === end) endDrag.current = null;
       };
+      endDrag.current = end;
+      handle.setPointerCapture(event.pointerId);
       document.body.style.cursor = "col-resize";
       handle.addEventListener("pointermove", move);
-      handle.addEventListener("pointerup", up);
+      for (const type of END_EVENTS) handle.addEventListener(type, end);
     },
     [onResize],
   );
