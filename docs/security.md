@@ -144,7 +144,10 @@ trace:
    GDB lacks it would fail every trace.
 8. `setarch -R` is tried. If it fails, a warning says the container was started without
    the TraceLab seccomp profile and that addresses will change between runs.
-9. Anything a previous run left in the workspace is deleted.
+9. Anything a previous run left in the workspace is deleted. A run killed before its own
+   cleanup can leave directories it locked (`chmod 000`) on a persistent mount, so every
+   directory is first made accessible to the service user (`find -execdir chmod u+rwx`,
+   applied before find descends; symlinks are never followed), then the tree is deleted.
 
 ## 4. Custom seccomp profile
 
@@ -410,7 +413,7 @@ exit path.
   `tini -g` forwards the container's stop signal to the whole group and reaps anything
   left.
 - **Container start.** The entrypoint wipes the workspace, in case a persistent mount
-  replaced the tmpfs.
+  replaced the tmpfs, unlocking directories a killed run left without permissions.
 
 ## 7. Bounded session registry
 

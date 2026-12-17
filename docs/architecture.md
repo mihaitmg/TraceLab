@@ -1193,9 +1193,9 @@ Testing Library. Monaco and Cytoscape are split into their own chunks.
 | `api/` | `contracts.gen.ts` (generated), `contracts.ts` (friendly names, runtime guards), `traceClient.ts`, `backendRequest.ts` (one JSON `POST` with typed `BackendRequestError` kinds: `busy` for 503, `unreachable` for a network failure or a proxy's 502/504, `rejected`, `protocol`, and `cancelled` whenever the signal aborts, during a body read too), `auditClient.ts`, `profileClient.ts`, `endpoints.ts`, `recording.ts` (recording format v1: build, serialize, strict parse), `demoRecordings.ts` (static demo: recording URL and fetch) |
 | `lib/` | `cn.ts`, `demoMode.ts` (`IS_DEMO_MODE`, `REPOSITORY_URL`), `format.ts` (value classification), `cLexer.ts` (comment-, literal- and directive-aware C tokens with positions), `cCursor.ts` (lexical and directive context at a caret), `cDirectives.ts` (`#include` and `#define` scan) |
 | `session/` | `traceStore.ts`, `runFailure.ts` (terminal event or refused import → banner model), `navigation.ts`, `frames.ts`, `onDemandStore.ts` (one on-demand request at a time, `isStale`), `auditStore.ts`, `profileStore.ts`, `workspaceStore.ts`, `editorStore.ts`, `breakpoints.ts` (`(file, line)` lists, edit remapping), `sourceFiles.ts` (recorded file → editor buffer seam) |
-| `features/editor/` | `CodeEditor` (Monaco, read-only while a trace is loaded), `ReplayLock` (the *Replay* lock and *Edit source*), `monacoSetup.ts`, `theme.ts`, `decorations.ts` (one builder per layer), `useDecorationLayer`, `useBreakpointGutter`, `codeBlocks.ts`, `coverage.ts` (heat, unreached blocks), `inlineValues.ts`, `hoverValues.ts`, `useValueHover` (runtime value, else static declaration), `useEditorOverlays`, `HeatModeToggle` (*Heat: Steps \| Allocations \| CPU*), `useHeatSources` (which heat the strip shows), `EditorCorner` (the toggle and `ReplayLock` in one top-right row), `editorOptions.ts`, `cProviders.ts` (completion and signature-help adapters), `useCIntellisense` |
+| `features/editor/` | `CodeEditor` (Monaco, read-only while a trace is loaded), `ReplayLock` (the *Replay* lock and *Edit source*), `monacoSetup.ts`, `theme.ts`, `decorations.ts` (one builder per layer), `useDecorationLayer`, `useBreakpointGutter`, `codeBlocks.ts`, `coverage.ts` (heat, unreached blocks), `inlineValues.ts`, `hoverValues.ts`, `useValueHover` (runtime value, else static declaration), `useEditorOverlays` (execution heat worked out only while it is drawn), `EditorPane` (the editor, its overlays, heat sources and markers, the corner and the memory warning banner: the only shell piece that follows the frames), `HeatModeToggle` (*Heat: Steps \| Allocations \| CPU*), `useHeatSources` (which heat the strip shows), `EditorCorner` (the toggle and `ReplayLock` in one top-right row), `editorOptions.ts`, `cProviders.ts` (completion and signature-help adapters), `useCIntellisense` |
 | `features/editor/intellisense/` | The Monaco-free C IntelliSense engine ([§5.9](#59-c-intellisense)): `types.ts`, `cLanguage.ts` (keywords), `tokenScan.ts`, `declarations.ts`, `symbolIndex.ts`, `scope.ts`, `memberAccess.ts`, `callContext.ts`, `libcCatalog.ts` (header list, symbol lookup, memoized signatures), `libcEntry.ts` (entry type and constructors), `libcDataIo.ts`, `libcDataString.ts`, `libcDataMath.ts`, `libcDataCore.ts`, `libcDataNumeric.ts` (the catalog entries by header group), `cSnippets.ts`, `completions.ts`, `signatureHelp.ts`, `staticHover.ts` |
-| `features/controls/` | `ExecutionBar` with the `HeapReadout` chip (`heapReadout.ts`), `runProgram.ts` (the one Run entry point), `Timeline` with a call-depth profile, the heap strip (`heapProfile.ts`), leak ticks and breakpoint hit ticks, `shortcuts.ts`, `breakpointActions.ts` (continue, reverse continue, run to cursor, toggle at caret), `timelineMarks.ts` |
+| `features/controls/` | `ExecutionBar` with the `HeapReadout` chip (`heapReadout.ts`), `runProgram.ts` (the one Run entry point), `Timeline` with a call-depth profile, the heap strip (`heapProfile.ts`), leak ticks and breakpoint hit ticks, `shortcuts.ts`, `breakpointActions.ts` (continue, reverse continue, run to cursor, toggle at caret; `useBreakpointHits` shares one hit pass per recording between the bar and the timeline), `timelineMarks.ts` |
 | `features/inspector/` | Call stack (clickable caller frames), Locals (diffs, hazard tags) and the bit inspector (`bitView.ts`, `BitInspector`) |
 | `features/recording/` | `recordingIo.ts` (export, read, import), `RecordingMenu` (export / import buttons) |
 | `features/report/` | Analysis report export ([§5.11](#511-analysis-report-export)): `model/` (section status, reproducibility metadata, trace / audit / profile analytics, `buildReport`, `collectInput`), `format/` (escapers, block model, SVG charts, HTML, Markdown, LaTeX, CSV + stored ZIP, JSON, SARIF, `renderReport`), `run/` (`autoRun.ts` orchestrator, `deliver.ts` download and print), `ui/` (`ExportReportButton`, the lazily loaded `ExportReportDialog`, `SectionRow`, `useReportExport`) |
@@ -1259,7 +1259,9 @@ flowchart LR
 - **`traceStore`**: one run at a time. The WebSocket connection lives in the store
   closure, never in React state, so starting or cancelling a run or unmounting a view
   cannot leak a socket. Incoming snapshots are buffered and appended every 40 ms, so a
-  2,000-step trace renders smoothly. State: `status` (`idle`, `connecting`, `streaming`,
+  2,000-step trace renders smoothly. Only views that draw the recording subscribe to
+  `frames` (the editor pane, the timeline, the execution bar, the I/O drawer); the `App`
+  shell does not, so a flush never re-renders the visualizers or the inspector. State: `status` (`idle`, `connecting`, `streaming`,
   `completed`, `failed`, `cancelled`), `frames`, `cursor`, `completion`, `terminal`
   (the event that ended the run, kept for export), `failure` (`compile`, `runtime`,
   `connection`, `schema` or `import`, mapped in `runFailure.ts`), retry notice,
@@ -1358,6 +1360,10 @@ stack, and "Reset view" clears the trace while keeping the code.
   still holds `dp`), and arrays of deeper frames are counted but hidden while a caller
   is selected. `ownerNode` links a struct-owned buffer (`s->data`) to its heap card, and
   `isPointerMatrix` identifies `int **` matrices from the holding local's value.
+- **Changed slots.** `findPrevious` diffs an array against the previous stop's array of
+  the same name *and* `frame_depth`, so a recursive call's copy is never compared with
+  its caller's; a new activation shows no changes. Snapshots without `frame_depth` (from
+  an older backend) match by name.
 
 ### 5.5 Graph model and Cytoscape layout engine
 
@@ -1615,7 +1621,8 @@ layer owns its own, and a pure builder in `decorations.ts` produces each one
   same scale (`cpuHeat()`), with a tooltip such as `Line 9 · 3,024 Ir (0.8% of all) in
   by_rows`. It is offered for a non-stale profile with per-line costs, partial ones
   included (the button then carries a *partial* badge), and never in the static demo.
-  `useHeatSources` (moved out of `App.tsx`) decides what the strip shows and publishes
+  `useHeatSources` decides what the strip shows (its `source` is the mode picked, or
+  *Steps* when that report is missing or stale) and publishes
   each source's availability to `editorStore`, so editing the source or clearing the
   profile falls back to *Steps*.
 - **Unreached blocks.** `codeBlocks.ts` finds function bodies and statement blocks from
