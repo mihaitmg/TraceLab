@@ -1789,3 +1789,39 @@ analysis, breakpoints, diagnostics and profiling data are still keyed by
   checkout too. 24-node AVL fixture (2,490 stops), interleaved: identical MI command
   counts per verb on the branch and on `main` (23,360), and 4.62–6.59 s against
   4.62–5.47 s wall time, within run-to-run noise.
+- Backend tcache heuristic (`fix/backend-tcache-heuristic`, backend only, wire schema v6
+  unchanged, allocator journal ABI v2 → v3). Audit finding TL-005, reproduced first by a
+  failing real gcc/gdb fixture (`tcache_lookalike.c`) and unit tests:
+  - **Live structs taken for tcache entries.** A live `struct { long count; double
+    total; }` holding `{page number, -1.5}` (or `{page, -1L}`) looks exactly like a chunk
+    freed into an empty tcache bin: a safe link of 0, then a word past the user address
+    space. The crawl marked it `freed_via: "tcache"`, the ledger went inexact and false
+    use-after-free warnings followed. Skipping the check for journal-tracked blocks, as
+    the audit first proposed, would break `hidden_free.c` (blocks freed through a
+    `dlsym`'d `free` the journal never sees).
+  - **The process's own key.** The shim's constructor now frees one 16-byte chunk through
+    glibc and stores the word glibc wrote into its second word, the per-process tcache
+    key, in the header (offset 56, formerly zero; 0 = unknown). `JournalBatch.tcache_key`
+    → `HeapLedger.tcache_key`. With the key known, `holds_free_list_entry(..., key=)`
+    requires that exact 64-bit word, and `shows_free_list_metadata` confirms every match
+    on the raw head. Without a key, a block the exact journal tracks is never judged by
+    its members.
+  - **Portability.** glibc 2.42 (host) sets the tcache up only at the first free, so the
+    probe chunk left in its bin sat in front of the tcache struct and `realloc` stopped
+    growing the first block in place (`test_realloc_edge_cases`). The shim now allocates
+    the chunk again and keeps it (32 bytes, never journaled). glibc 2.39 (the Ubuntu
+    24.04 image) left the random key in its allocator stack frames, so
+    `journal_uninitialised.c` differed on every container run. The shim clears 4 KiB of
+    stack below its frame after the probe.
+- Verified (backend tcache heuristic): `tcache_lookalike.c` was drawn as a tcache-freed
+  block on `main`; it now stays live with no warning and a `complete` verdict.
+  `hidden_free.c` still finds its 5 hidden frees. On both glibc versions a new shim test
+  learns a different key in each of two processes past the user address space, with no
+  journal record. `make ci` passed (ruff, `mypy --strict`, 2,070 backend tests at 96 %
+  coverage; ESLint, `tsc -b`, 1,127 Vitest tests in 119 files, both Vite builds, no
+  contract drift), and so did `make docker-smoke` and `make docker-test` (1,802 unit and
+  256 integration tests on Ubuntu 24.04 glibc 2.39; 1 skipped: an empty preset set).
+  `test_uninitialised_stack_bytes_are_the_same_every_run` passed 10 of 10 runs on the host
+  (2 of 10 failed on unmodified `main`) and 6 of 6 in the container. 24-node AVL fixture
+  (2,490 stops): identical MI command counts on the branch and on `main` (11,689 commands
+  in 11,671 batches), 4.49–4.92 s against 4.57 s wall time, within run-to-run noise.
