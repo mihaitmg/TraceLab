@@ -291,7 +291,8 @@ with a `selectors` loop over non-blocking pipes:
 - `send_many()` writes a whole batch in one pipe write; `wait_results()` collects all of
   their tokens. `ExpressionEvaluator.evaluate_many()` builds on this: each distinct
   expression gets its own token, and a `^error` on one yields `None` for that expression
-  only. Expressions that would dereference a `0x0` cast are never sent, and neither is a
+  only. Expressions that would dereference a pointer cast of `0x0` (`*(struct Node *) 0x0`,
+  `*(int[3]*)(0x0)`) are never sent, while a comparison such as `p != 0x0` is; neither is a
   source expression with a side effect (`tab[i++]`, `a[i <<= 1]`, any call;
   `c_lexicon.is_side_effect_free`): it has no value, and a value made through a pointer
   counts as computed, so its block is pinned.
@@ -656,6 +657,15 @@ source line into `LineEffects`:
 
 - the plain variables the line assigns (a later write clears a taint).
 
+A chained store writes every left-hand side and reads only the value on the right, into
+every plain target: `a = *p = 5;` is one write of `*p`, never a load of it, so `a` is not
+tainted. An assignment in the middle operand of a conditional (`ok ? x = a[99] : 0;`) is
+read under the condition in front of it. An access through a pointer an earlier
+statement of the same line assigns (`p = malloc(sizeof *p); p->id = 1;`,
+`q->buf = malloc(n); q->buf[3] = 0;`) is marked `rebound`: the stop before the line still
+sees the old value, so the monitor never judges it. A read before the write (`p = p->next`)
+is still judged, and so are the clauses of a `for` header, which run in their own order.
+
 `sizeof` operands are never evaluated and `&p->f` / `&a[i]` only compute addresses, so
 neither counts as an access. `n * p[i]` declares `p` only where a declaration may stand,
 never after `return` or in a condition, and `int (*ft[2])(int) = …` declares `ft`: the
@@ -754,7 +764,8 @@ reads. Before a line is stepped, `ExactnessGate.check` looks for two cases:
   `NEVER_RETAINS` (`putenv(s)`, `setvbuf(f, buf, …)`, `tsearch(key, …)`) may be kept in
   library memory, so every tracked block it points into is a root from then on and is
   never judged. A call through an expression (`(*fp)(s)`, `ops.put(s)`, `pick()(s)`)
-  may be such a call, so it pins too. A computed argument (`tsearch(strdup(k), …)`) has no name to read:
+  may be such a call, so it pins too. A parenthesised type made of C type words or
+  standard typedefs (`(uintptr_t)(p)`, `(bool)(p)`) is a cast, not a callee. A computed argument (`tsearch(strdup(k), …)`) has no name to read:
   every block allocated until the line's frame resumes is pinned (`settle`). Named
   values are read again when the frame resumes, so `s = strdup(t); putenv(s);` on one
   line pins the new block. Function-like macros that only wrap user code are looked
@@ -762,7 +773,9 @@ reads. Before a line is stepped, `ExactnessGate.check` looks for two cases:
   the live scan and globals in the exit report; the library's memory is never read.
 - *Hidden roots* (`HeapLedger.hide_roots`, sticky `inconclusive`): a line that starts a
   thread (`pthread_create`, `thrd_create`; GDB's `=thread-created` backs this up for
-  spawns no stepped line shows), since other threads' stacks are never inspected; a
+  spawns no stepped line shows, and a thread already running at the first stop, started
+  by a constructor, hides them before step 1 is built), since other threads' stacks are
+  never inspected; a
   one-line loop handing a library values the loop itself sets; user code that may reach
   a retaining library call while no stop sees it (a helper stepped over in `over` mode,
   a callback handed to a library, a call through an expression). In that unseen code a
