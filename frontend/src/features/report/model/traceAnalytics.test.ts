@@ -17,7 +17,7 @@ describe("heapSeries", () => {
       { step: 2, line: 3, liveBytes: 48, leakedBytes: 0 },
       { step: 3, line: 4, liveBytes: 32, leakedBytes: 32 },
     ]);
-    expect(series.peak).toEqual({ step: 2, bytes: 48 });
+    expect(series.peak).toEqual({ step: 2, bytes: 48, atStop: true });
     expect(series.exitLiveBytes).toBe(32);
     expect(series.exitLeakedBytes).toBe(32);
     expect(series.downsampled).toBe(false);
@@ -28,8 +28,13 @@ describe("heapSeries", () => {
     const series = heapSeries(long);
     expect(series.points.length).toBeLessThanOrEqual(600);
     expect(series.downsampled).toBe(true);
-    expect(series.peak).toEqual({ step: 3218, bytes: 9999 });
+    expect(series.peak).toEqual({ step: 3218, bytes: 9999, atStop: true });
     expect(series.points.some((p) => p.step === 3218 && p.liveBytes === 9999)).toBe(true);
+  });
+
+  it("marks a peak no recorded stop held (before the window, or stepped over) as off the curve", () => {
+    const windowed = [snapshot(40, 2, { heap: heapStats({ live_bytes: 16, peak_bytes: 4096 }) }), snapshot(41, 3, { heap: heapStats({ live_bytes: 32, peak_bytes: 4096 }) })];
+    expect(heapSeries(windowed).peak).toEqual({ step: 40, bytes: 4096, atStop: false });
   });
 
   it("has no peak when no frame carries heap stats", () => {
