@@ -211,6 +211,14 @@ describe("cards and keys", () => {
     expect(structureKey({ ...base, edges: base.edges.slice(1) })).not.toBe(structureKey(base));
     expect(structureKey(viewOf("dijkstra_active_edge", "physical"))).not.toBe(structureKey(base));
   });
+
+  it("changes the structure key when a lone tree child moves to the other slot", () => {
+    const base = viewOf("avl_lone_left");
+    const lone = base.edges.find((e) => e.label === "left");
+    expect(lone).toBeDefined();
+    const flipped = { ...base, edges: base.edges.map((e) => (e === lone ? { ...e, label: "right", slot: e.slot + 1 } : e)) };
+    expect(structureKey(flipped)).not.toBe(structureKey(base));
+  });
 });
 
 describe("strategy smoothing inputs", () => {

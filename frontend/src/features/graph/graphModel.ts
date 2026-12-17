@@ -293,7 +293,8 @@ export function buildViewGraph({ frame, history, requested }: GraphInput): ViewG
 /** Changes whenever the drawn structure changes (and only then): triggers a re-layout. */
 export function structureKey(graph: ViewGraph): string {
   const nodes = graph.nodes.map((n) => `${n.id}:${String(n.image.height)}`).sort();
-  const edges = graph.edges.map((e) => `${e.source}>${e.target}`).sort();
+  // The slot decides which side a lone binary child is drawn on, so it is structure.
+  const edges = graph.edges.map((e) => `${e.source}>${e.target}@${String(e.slot)}`).sort();
   return `${graph.view}|${nodes.join(",")}|${edges.join(",")}`;
 }
 
