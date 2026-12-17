@@ -54,6 +54,24 @@ describe("renderSarif", () => {
     expect(possibly?.locations).toBeUndefined();
   });
 
+  it("reports a whole audit as a successful execution with no notifications", () => {
+    const invocation = (run as unknown as { invocations: Record<string, unknown>[] }).invocations[0];
+    expect(invocation?.executionSuccessful).toBe(true);
+    expect(invocation?.toolExecutionNotifications).toBeUndefined();
+  });
+
+  it("reports an audit whose report was cut off as an unsuccessful execution and says why", () => {
+    const cut = reportInput();
+    if (cut.audit) cut.audit.result = auditResult({ detail: "The Memcheck report was cut off; only the diagnostics read are shown." });
+    const out = JSON.parse(renderSarif(buildReport(cut, { sections: new Set(["audit"]), appendices: new Set() }, META))) as {
+      runs: { invocations: { executionSuccessful: boolean; toolExecutionNotifications?: { level: string; message: { text: string } }[] }[]; properties: { partial: string | null } }[];
+    };
+    const invocation = out.runs[0]?.invocations[0];
+    expect(invocation?.executionSuccessful).toBe(false);
+    expect(invocation?.toolExecutionNotifications).toEqual([{ level: "warning", message: { text: "The Memcheck report was cut off; only the diagnostics read are shown." } }]);
+    expect(out.runs[0]?.properties.partial).toBe("The Memcheck report was cut off; only the diagnostics read are shown.");
+  });
+
   it("needs the memory audit", () => {
     expect(() => renderSarif(fullReport([], ["trace"]))).toThrow("SARIF needs the memory audit section");
   });

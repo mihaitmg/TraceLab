@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { auditResponse, diagnostic } from "../../test/auditFixtures";
 import {
   allocationHeat,
+  auditPartial,
   auditIssueCount,
   categorize,
   editorMarkers,
@@ -30,6 +31,18 @@ describe("formatting", () => {
     expect(kindLabel("Leak_DefinitelyLost")).toBe("Definitely lost");
     expect(kindLabel("SomeNewKind")).toBe("Some new kind");
     expect(kindLabel("Leak_FutureKind")).toBe("Future kind");
+  });
+});
+
+describe("auditPartial", () => {
+  it("says why a timed-out or cut-off audit covers only part of the run", () => {
+    expect(auditPartial({ ...auditResponse("clean"), status: "timeout", detail: "Valgrind exceeded 20s." })).toBe("Valgrind exceeded 20s.");
+    expect(auditPartial({ ...auditResponse("clean"), is_clean: false, detail: "The Memcheck report was cut off; only the diagnostics read are shown." })).toBe("The Memcheck report was cut off; only the diagnostics read are shown.");
+  });
+
+  it("is null for a whole audit, clean or not", () => {
+    expect(auditPartial(auditResponse("clean"))).toBeNull();
+    expect(auditPartial(auditResponse("categories"))).toBeNull();
   });
 });
 

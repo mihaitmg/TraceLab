@@ -93,6 +93,16 @@ function exitText(result: Pick<AuditResponse, "exit_code" | "signal">): string {
   return "";
 }
 
+/**
+ * Why a finished audit covers only part of the run, or `null` when it covers all of it:
+ * Memcheck timed out, or completed but its report was cut off (the backend then sets
+ * `detail` on a `completed` audit).
+ */
+export function auditPartial(result: AuditResponse): string | null {
+  if (result.status === "timeout") return verdictOf(result).detail;
+  return result.status === "completed" ? result.detail : null;
+}
+
 export function verdictOf(result: AuditResponse): Verdict {
   if (result.status === "compile_error") {
     return { tone: "failed", title: "Compilation failed", detail: "Valgrind did not run: fix the compiler errors below and audit again." };

@@ -13,7 +13,7 @@ import type { RunSource } from "../../../session/onDemandStore";
 import type { ProfileStore } from "../../../session/profileStore";
 import type { ProfileViewState } from "../../../session/profileViewStore";
 import type { TraceStore } from "../../../session/traceStore";
-import { verdictOf } from "../../audit/auditModel";
+import { auditPartial, verdictOf } from "../../audit/auditModel";
 import { isPartial } from "../../profile/profileModel";
 import type { ProfileRunOptions } from "../model/reportTypes";
 import { sameWindow, traceFacts, tracePartial } from "../model/sectionStatus";
@@ -156,7 +156,7 @@ export async function runMissing(plan: AutoRunPlan, stores: AutoRunStores, signa
         },
         (result) => {
           if (result.status === "compile_error" || result.status === "error") return { kind: "failed", title: verdictOf(result).title, detail: result.compile_error ?? verdictOf(result).detail };
-          return { kind: "ok", partial: result.status === "timeout" ? verdictOf(result).detail : null };
+          return { kind: "ok", partial: auditPartial(result) };
         },
         signal,
       );

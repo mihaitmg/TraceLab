@@ -28,6 +28,10 @@ describe("auditSection", () => {
     expect(section.findings[0]).toMatchObject({ line: 12, function: "count" });
   });
 
+  it("labels an audit whose report was cut off as partial", () => {
+    expect(auditSection(auditResult({ detail: "The Memcheck report was cut off; only the diagnostics read are shown." })).partial).toBe("The Memcheck report was cut off; only the diagnostics read are shown.");
+  });
+
   it("labels a timed-out audit as partial", () => {
     expect(auditSection(auditResult({ status: "timeout", exit_code: null, signal: "SIGKILL" })).partial).toBeTruthy();
     expect(auditSection(auditResult({ signal: "SIGSEGV", exit_code: null })).exit).toBe("killed by SIGSEGV");

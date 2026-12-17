@@ -1,6 +1,7 @@
 /** What a report says about a Memcheck audit, derived with the audit tab's own view model. */
 import type { AuditResponse, ValgrindFrame } from "../../../api/contracts";
 import {
+  auditPartial,
   errorCount,
   heapSiteRows,
   type HeapSiteRow,
@@ -95,6 +96,6 @@ export function auditSection(result: AuditResponse, toBuffer: FileMapper = (file
     byKind: [...byKind.values()],
     sites: heapSiteRows(result.heap_sites).map((site) => ({ ...site, file: toBuffer(site.file) })),
     findings,
-    partial: result.status === "timeout" ? `${verdict.title}: ${verdict.detail}` : null,
+    partial: result.status === "timeout" ? `${verdict.title}: ${verdict.detail}` : auditPartial(result),
   };
 }

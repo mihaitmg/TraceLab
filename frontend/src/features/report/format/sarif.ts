@@ -78,7 +78,13 @@ export function renderSarif(data: ReportData, toBuffer: FileMapper = singleSourc
         originalUriBaseIds: { [SRCROOT]: { description: { text: "The directory holding the audited source file." } } },
         artifacts: [{ location: { uri, uriBaseId: SRCROOT }, hashes: { "sha-256": data.meta.sourceSha256 } }],
         results: audit.findings.map((f) => result(f, index.get(f.kind) ?? 0, toUri)),
-        invocations: [{ executionSuccessful: audit.status === "completed", properties: { exit: audit.exit, compileFlags: data.meta.compileFlags } }],
+        invocations: [
+          {
+            executionSuccessful: audit.status === "completed" && audit.partial === null,
+            ...(audit.partial === null ? {} : { toolExecutionNotifications: [{ level: "warning", message: { text: audit.partial } }] }),
+            properties: { exit: audit.exit, compileFlags: data.meta.compileFlags },
+          },
+        ],
         properties: { generatedAt: data.meta.generatedAt, partial: audit.partial },
       },
     ],
