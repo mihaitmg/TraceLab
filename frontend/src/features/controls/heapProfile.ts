@@ -32,7 +32,9 @@ function area(values: readonly number[], peak: number, maxPoints: number): strin
 export function heapProfile(stats: readonly (HeapStats | null)[], maxPoints = MAX_POINTS): HeapProfile | null {
   const live = stats.map((s) => s?.live_bytes ?? 0);
   const leaked = stats.map((s) => s?.leaked_bytes ?? 0);
-  const peak = Math.max(0, ...live, ...stats.map((s) => s?.peak_bytes ?? 0));
+  // A loop, not a spread: a long recording exceeds the engine's argument limit.
+  let peak = 0;
+  for (const [i, s] of stats.entries()) peak = Math.max(peak, live[i] ?? 0, s?.peak_bytes ?? 0);
   if (peak === 0) return null;
   return { live: area(live, peak, maxPoints), leaked: area(leaked, peak, maxPoints), peakBytes: peak };
 }
