@@ -45,3 +45,38 @@ def test_the_holder_of_empty_structs_is_drawn(empty: HeapTrace) -> None:
     holders = [node for node in graph.nodes if node.type == "struct Holder"]
     assert len(holders) == 1
     assert holders[0].fields["x"] == 7
+
+
+# --------------------------------------------------------------------------- literal_sized_tables
+@pytest.fixture(scope="module")
+def tables(tmp_path_factory: pytest.TempPathFactory) -> HeapTrace:
+    return heap_trace("literal_sized_tables.c", _settings(tmp_path_factory, "tables"))
+
+
+def test_a_literal_sized_row_matrix_is_drawn_whole(tables: HeapTrace) -> None:
+    arrays = {a.name: a for a in stop_at(tables, 'printf("grid=').arrays}
+    assert "grid" in arrays, sorted(arrays)
+    grid = arrays["grid"]
+    assert grid.kind == "matrix"
+    assert grid.dimensions == [3, 4]
+    assert grid.rows == [[0, 1, 2, 3], [10, 11, 12, 13], [20, 21, 22, 23]]
+
+
+def test_a_literal_sized_table_of_value_structs_is_drawn(tables: HeapTrace) -> None:
+    arrays = {a.name: a for a in stop_at(tables, 'printf("grid=').arrays}
+    assert "items" in arrays, sorted(arrays)
+    assert arrays["items"].capacity == 2
+    fields = [getattr(e, "fields", None) for e in arrays["items"].elements]
+    assert fields == [{"id": 1, "qty": 5}, {"id": 2, "qty": 10}]
+
+
+def test_every_chain_of_a_macro_sized_bucket_table_is_drawn(tables: HeapTrace) -> None:
+    graph = stop_at(tables, 'printf("grid=').graph
+    assert graph is not None
+    keys = sorted(n.fields["key"] for n in graph.nodes if n.type == "struct Node")
+    assert keys == [1, 2, 3, 4, 5, 6]
+
+
+def test_literal_sized_tables_stay_clean(tables: HeapTrace) -> None:
+    assert tables.stdout == "grid=23 items=10\n"
+    assert tables.leaks == []
