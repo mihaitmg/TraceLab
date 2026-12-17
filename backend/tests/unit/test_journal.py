@@ -16,13 +16,14 @@ from tracelab.heap.journal import (
     create_journal,
 )
 
-_HEADER = struct.Struct("<8sIIQQIIIIII8x")
+_HEADER = struct.Struct("<8sIIQQIIIIIIQ")
 _RECORD = struct.Struct("<IBBHQQQQ")
 _RESERVED_OFFSET = 24
 _LOST_OFFSET = 32
 _ATTACHED_OFFSET = 36
 _INFLIGHT_OFFSET = 48
 _LAPS_OFFSET = 52
+_TCACHE_KEY_OFFSET = 56
 
 
 def _journal(tmp_path: Path, capacity: int = 8) -> Path:
@@ -67,12 +68,13 @@ def test_create_journal_writes_header_and_size(tmp_path: Path) -> None:
     path = _journal(tmp_path, capacity=10)
     data = path.read_bytes()
     assert len(data) == 64 + 40 * 10
-    magic, version, record_size, capacity, reserved, lost, attached, order, _, inflight, laps = (
+    magic, version, record_size, capacity, reserved, lost, attached, order, *rest = (
         _HEADER.unpack_from(data)
     )
+    _, inflight, laps, key = rest
     assert magic == MAGIC == b"TLJRNL1\0"
-    assert version == VERSION == 2
-    assert laps == 0
+    assert version == VERSION == 3
+    assert (laps, key) == (0, 0)
     assert record_size == RECORD_SIZE == 40
     assert capacity == 10
     assert (reserved, lost, attached, inflight) == (0, 0, 0, 0)
@@ -294,6 +296,22 @@ def test_spilled_laps_replay_every_event_exactly_once_in_order(tmp_path: Path) -
     assert second.laps == 2
     assert third.events == ()
     assert spill.calls == [0]
+
+
+def test_the_tcache_key_the_shim_learned_is_reported(tmp_path: Path) -> None:
+    path = _journal(tmp_path)
+    _reserve(path, 0)
+    with JournalReader(path) as reader:
+        assert reader.read_new().tcache_key is None  # not learned (yet): 0
+        _set(path, _TCACHE_KEY_OFFSET, "<Q", 0xD903FA0C9348E75F)
+        assert reader.read_new().tcache_key == 0xD903FA0C9348E75F
+
+
+def test_a_v2_journal_is_unsupported(tmp_path: Path) -> None:
+    path = _journal(tmp_path)
+    _set(path, 8, "<I", 2)
+    with JournalReader(path) as reader:
+        assert reader.read_new().corrupt == "unsupported journal version 2"
 
 
 def test_a_v1_journal_is_unsupported(tmp_path: Path) -> None:

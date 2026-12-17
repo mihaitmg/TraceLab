@@ -1,5 +1,5 @@
 /*
- * TraceLab allocator journal ABI v2, shared by the shim's two translation units
+ * TraceLab allocator journal ABI v3, shared by the shim's two translation units
  * (see tracelab/heap/journal.py for the reader's view of the same layout).
  */
 #ifndef TRACELAB_ALLOC_JOURNAL_H
@@ -11,7 +11,7 @@
 
 #define JOURNAL_ENV "TRACELAB_ALLOC_JOURNAL"
 #define JOURNAL_MAGIC "TLJRNL1\0" /* the format family; JOURNAL_VERSION tells the ABI */
-#define JOURNAL_VERSION 2u
+#define JOURNAL_VERSION 3u
 #define BYTE_ORDER_MARK 0x01020304u
 
 enum event_kind {
@@ -48,7 +48,7 @@ struct journal_header {
     uint32_t pointer_size;
     _Atomic uint32_t inflight;
     uint32_t laps;
-    uint8_t zero[8];
+    uint64_t tcache_key; /* glibc's tcache key, learned at attach (0: unknown) */
 };
 
 struct journal_record {
@@ -69,6 +69,7 @@ _Static_assert(offsetof(struct journal_header, attached) == 36, "attached at 36"
 _Static_assert(offsetof(struct journal_header, byte_order) == 40, "byte_order at 40");
 _Static_assert(offsetof(struct journal_header, inflight) == 48, "inflight at 48");
 _Static_assert(offsetof(struct journal_header, laps) == 52, "laps at 52");
+_Static_assert(offsetof(struct journal_header, tcache_key) == 56, "tcache_key at 56");
 _Static_assert(sizeof(struct journal_record) == 40, "journal record is 40 bytes");
 _Static_assert(offsetof(struct journal_record, result) == 8, "result at 8");
 _Static_assert(offsetof(struct journal_record, caller) == 32, "caller at 32");

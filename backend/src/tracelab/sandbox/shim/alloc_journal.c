@@ -1,5 +1,5 @@
 /*
- * TraceLab allocator journal shim (journal ABI v2, see tracelab/heap/journal.py).
+ * TraceLab allocator journal shim (journal ABI v3, see tracelab/heap/journal.py).
  *
  * Linked into trace binaries only, with -Wl,--wrap=<sym> for every symbol below. The
  * linker redirects only references made from the user's object file, so the user's
@@ -184,6 +184,40 @@ static void detach_in_child(void) {
     journal_set(NULL);
 }
 
+/*
+ * The allocator calls of learn_tcache_key leave the key in their stack frames (glibc 2.39
+ * does), where the program's uninitialised locals later read it: a random value would
+ * make them differ on every run. This frame lies where theirs did: clearing it clears them.
+ */
+__attribute__((noinline)) static void clear_allocator_frames(void) {
+    unsigned char frames[4096];
+    explicit_bzero(frames, sizeof frames);
+}
+
+/*
+ * glibc (>= 2.34) writes one random per-process word, its tcache key, into the second word
+ * of every chunk it puts on a tcache bin. One chunk freed here shows it, so the backend can
+ * tell a chunk freed out of sight from a live struct that only looks like one. The word is
+ * cleared first: a glibc without the key (or with the tcache turned off) leaves it 0,
+ * "unknown". The chunk is then taken back out of its bin and kept for the life of the
+ * process (glibc >= 2.42 sets the tcache up only at the first free, after the chunk): the
+ * program starts with the tcache set up and every bin empty, so its own blocks still sit
+ * against the top chunk and grow in place. Through __real_* the probe is never journaled;
+ * the address is kept as an integer so the compiler sees no read of freed memory.
+ */
+static void learn_tcache_key(struct journal_header *hdr) {
+    volatile uint64_t *probe = __real_malloc(2 * sizeof(uint64_t));
+    if (probe == NULL) {
+        return;
+    }
+    uintptr_t at = (uintptr_t)probe;
+    probe[1] = 0;
+    __real_free((void *)probe);
+    hdr->tcache_key = ((volatile uint64_t *)at)[1];
+    (void)__real_malloc(2 * sizeof(uint64_t));
+    clear_allocator_frames();
+}
+
 __attribute__((constructor(101))) static void journal_attach(void) {
     const char *path = getenv(JOURNAL_ENV);
     struct journal_header *hdr = NULL;
@@ -222,6 +256,7 @@ __attribute__((constructor(101))) static void journal_attach(void) {
         atomic_fetch_or_explicit(&hdr->lost, LOST_BEFORE_ATTACH, memory_order_relaxed);
     }
     pthread_atfork(NULL, NULL, detach_in_child);
+    learn_tcache_key(hdr); /* last: nothing allocates between the probe and the program */
     journal_set(hdr);
     atomic_store_explicit(&hdr->attached, 1, memory_order_release);
 done:
