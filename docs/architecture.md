@@ -1999,7 +1999,10 @@ example), a cancelled trace, a completed run whose window's start was never reac
 frames, still reported, with zero steps) and one that ended before the requested stop
 are *Partial* (the outcome names `stop_line` only once the stop is reached, so the missed
 stop is read from the request); a compile, connection or schema failure without frames
-is *Failed*. The audit is *Outdated* when `isStale`, *Partial* on `status: "timeout"`. The
+is *Failed*. The audit is *Outdated* when `isStale`, *Partial* on `status: "timeout"` or
+on a `completed` audit whose report was cut off (the backend then sets `detail`;
+`auditPartial` in `audit/auditModel.ts` is the one test the dialog, the auto-run, the
+report analytics and SARIF share). The
 profile is also *Outdated* when the dialog's *Simulate cache* differs from
 `result.cache !== null` or *Resolve symbols before `main`* from `result.bind_now`; its
 options start from a fresh profile's own options, else from `profileViewStore`. In the
@@ -2016,8 +2019,10 @@ program (the on-demand store exposes its `pending` source) is awaited, not resta
 is a trace whose request has the same program, trace mode and recording window.
 The profile step writes its two options to `profileViewStore` first, so the *CPU &
 cache* tab shows how it ran. A failed step does not stop the next one. *Cancel* aborts
-the signal: the running store's own `cancel()` reaps its request or socket, the rest are
-skipped, and the finished sections stay exportable through *Export remaining sections*.
+the signal: the running store's own `cancel()` reaps its request or socket, every planned
+step it never reached is marked `cancelled` (`skipped` stays only on steps outside the
+plan, whose sections were already ready), and the finished sections stay exportable
+through *Export remaining sections*.
 That button is offered only when something can still be exported: not after the export
 itself failed, not when every checked section failed, and not in SARIF once the audit
 failed; the dialog says why instead. One export runs at a time (a double click exports
@@ -2055,14 +2060,20 @@ from a hidden `<iframe srcdoc>` sandboxed with `allow-same-origin allow-modals` 
 without `allow-scripts`, then removes it on `afterprint` (or after 60 s); a frame that has
 not loaded within 30 s is removed and the print rejected; because the
 SHA-256 is computed asynchronously, the dialog always offers *Print / Save PDF* as a
-fresh click. LaTeX targets pdflatex (`booktabs`, `longtable`, `listings`, `xcolor`,
+fresh click; a re-print that fails is shown in the dialog (*Printing failed: …*) with
+the button kept for another try. LaTeX targets pdflatex (`booktabs`, `longtable`, `listings`, `xcolor`,
 `hyperref`, `\tl…` summary macros). CSV is a stored ZIP (CRC-32 writer in `format/zip.ts`)
-of tidy tables; simulated miss counts carry `_simulated` in their names. JSON is
+of tidy tables, `heap_sites.csv` among them (the audit's allocation sites with raw byte
+and block counts); simulated miss counts carry `_simulated` in their names. JSON is
 `{ format: "tracelab.report", report_version: 1, schema_version: 6, … , raw }` without
 trace frames (a recording is the format for those). SARIF 2.1.0 has one rule per Memcheck
 kind and one result per record (`error` for memory errors and definite leaks, `warning`
 for indirect and possible leaks, `note` for still reachable), located through the
-`FileMapper` seam under `uriBaseId: "SRCROOT"`, with the whole stack in `stacks`.
+`FileMapper` seam under `uriBaseId: "SRCROOT"`, with the whole stack in `stacks`. Its
+invocation is `executionSuccessful` only for a whole completed audit; a partial one adds
+its reason as a `warning` in `toolExecutionNotifications`. The heap chart marks the
+peak with a dot only when a recorded stop held it live (`HeapSeries.peak.atStop`);
+otherwise it draws the peak's level as a dashed line.
 Escaping per format is described in [security.md §8](security.md#8-api-surface).
 
 ## 6. Testing strategy

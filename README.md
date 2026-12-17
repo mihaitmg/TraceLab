@@ -353,7 +353,9 @@ date.
    tab. Every run uses the source and stdin you had when you pressed the button. A run
    that fails is listed, and *Export remaining sections* exports the rest with the gap
    named in the report (when nothing is left, for SARIF without its audit for example,
-   the dialog says so instead). A trace whose recording window never opened is kept as
+   the dialog says so instead). After *Cancel*, every run that had not started yet is
+   listed as cancelled too. A Memcheck audit that timed out or whose report was cut off
+   is *Partial*, and its SARIF run says so (`executionSuccessful: false`). A trace whose recording window never opened is kept as
    *Partial* with zero steps. Re-running an outdated trace replaces the loaded replay.
    Reports export over plain HTTP too, not only from `localhost` or HTTPS.
 
@@ -363,7 +365,7 @@ date.
    | HTML | `.html` | Standalone page with inline SVG charts; no scripts, nothing loaded from the network |
    | LaTeX | `.tex` | `article` for pdflatex: `booktabs`/`longtable` tables, `listings` code, `\tl…` macros for the headline figures (`\tlTotalIr`, `\tlLeakedBytes`, …) |
    | Markdown | `.md` | GitHub-flavoured Markdown; charts as data tables |
-   | CSV | `.csv.zip` | Tidy tables, one schema per file: `summary.csv`, `functions.csv`, `hot_lines.csv`, `heap_series.csv`, `audit_findings.csv`, `leaks.csv` |
+   | CSV | `.csv.zip` | Tidy tables, one schema per file: `summary.csv`, `functions.csv`, `hot_lines.csv`, `heap_series.csv`, `audit_findings.csv`, `leaks.csv`, `heap_sites.csv` |
    | JSON | `.json` | `tracelab.report` v1: every derived figure plus the raw audit and profile responses |
    | SARIF | `.sarif.json` | SARIF 2.1.0 of the Memcheck findings, one rule per kind (needs the audit section) |
 
@@ -597,6 +599,8 @@ Docker and `make` variables: `TRACELAB_PORT` (host port, default `8080`),
   browser's print engine. The LaTeX export targets pdflatex: characters outside ASCII
   in program text are written as `[U+XXXX]`. A trace's heap chart plots at most 600
   points (each keeps the highest stop of its run); `heap_series.csv` has every stop.
+  A heap peak that no recorded stop held (before the recording window, or inside a
+  stepped-over call) is drawn as a dashed level, not as a point on the curve.
 
 ## Further reading
 

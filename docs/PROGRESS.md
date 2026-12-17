@@ -1848,3 +1848,42 @@ analysis, breakpoints, diagnostics and profiling data are still keyed by
   overlapping cards. `make ci` passed (ruff, `mypy --strict`, 2,070 backend tests at 96 %
   coverage; ESLint, `tsc -b`, 1,130 Vitest tests in 119 files, both Vite builds, no
   contract drift).
+- Frontend report export (`fix/frontend-report-sarif`, frontend only, wire schema v6
+  unchanged). Audit findings TL-006, TL-007, TL-019 and TL-057, reproduced first by
+  failing Vitest tests:
+  - **A cancel left unreached steps `skipped` (TL-006).** `runMissing` broke out of its
+    loop on abort and left every planned step it had not reached at the initial
+    `skipped`, which also means "already ready, not planned". The dialog counted only
+    `failed` and `cancelled` steps as gaps, so after cancelling a run of audit + profile
+    it offered *Export remaining sections* for a report with no section in it (and a
+    Markdown export left the unrun sections out without naming them). Planned steps the
+    abort never reached are now `cancelled`; `skipped` stays on unplanned steps only.
+  - **A cut-off Memcheck report read as a whole audit (TL-007).** The backend returns
+    `status: "completed"` with a `detail` when Memcheck's XML was cut off. The section
+    status, the report analytics, the auto-run judge and SARIF tested only for
+    `timeout`. One helper, `auditPartial` in `audit/auditModel.ts`, now covers both
+    cases for all four. The section reads *Partial*, the documents carry the *Partial*
+    notice, and the SARIF invocation has `executionSuccessful: false` plus the reason as
+    a `warning` in `toolExecutionNotifications`.
+  - **A failed re-print was an unhandled rejection (TL-019).** *Print / Save PDF* ran
+    `void printHtml(...)`. Its rejection (frame load timeout, a throwing `print()`) now
+    shows as *Printing failed: …* in the dialog, and the button stays for another try.
+    A later print that succeeds clears the message.
+  - **Report edge cases (TL-057).** The heap chart drew its peak dot at the run's
+    `peak_bytes`, so on a windowed or `over` trace whose peak no recorded stop held, the
+    dot floated above the live curve. `HeapSeries.peak.atStop` now says whether a stop
+    held the peak live; when none did, the chart draws the peak as a dashed level.
+    The CSV export gains `heap_sites.csv` (the audit's allocation sites with raw byte and
+    block counts), which every other format already had. The other TL-057 sub-items
+    were confirmed as intended behaviour and left unchanged.
+- Verified (frontend report export): 16 new and 4 updated unit tests across `autoRun`,
+  `auditModel`, `sectionStatus`, `auditAnalytics`, `sarif`, `traceAnalytics`,
+  `svgCharts`, `csv` and the dialog (a new `ExportReportDialog.print.test.tsx`). On the
+  running `make dev` in headless Chromium: cancelling audit + profile with no other
+  section listed both as *Cancelled*, said *None of the selected sections finished* and
+  offered no remainder. With *Source & methodology* also checked, *Export remaining
+  sections* downloaded a Markdown report naming both cancelled sections. A full audit
+  exported as CSV contained `heap_sites.csv` (`main.c,35,main,1,4096,…`), and a PDF
+  export printed with no alert. The console had no errors. `make ci` passed (ruff,
+  `mypy --strict`, 2,070 backend tests at 96 % coverage; ESLint, `tsc -b`, 1,146 Vitest
+  tests in 120 files, both Vite builds, no contract drift).
