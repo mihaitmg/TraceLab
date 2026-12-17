@@ -115,6 +115,12 @@ describe("sectionStatus", () => {
     expect(sectionStatus("audit", input({ audit: { ...fresh, source: { code: "x", stdin: "" } } })).kind).toBe("outdated");
   });
 
+  it("keeps an audit whose report was cut off as partial", () => {
+    const cut = auditResult({ detail: "The Memcheck report was cut off; only the diagnostics read are shown." });
+    const status = sectionStatus("audit", input({ audit: { status: "done", result: cut, source: { code: CODE, stdin: "" }, failure: null } }));
+    expect(status).toEqual({ kind: "ready", partial: "The Memcheck report was cut off; only the diagnostics read are shown." });
+  });
+
   it("keeps a timed-out audit as partial", () => {
     const status = sectionStatus("audit", input({ audit: { status: "done", result: auditResult({ status: "timeout" }), source: { code: CODE, stdin: "" }, failure: null } }));
     expect(status.kind === "ready" && status.partial).toBeTruthy();

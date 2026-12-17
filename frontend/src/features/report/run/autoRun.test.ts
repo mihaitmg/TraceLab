@@ -127,6 +127,13 @@ describe("runMissing", () => {
     expect((await done).trace).toEqual({ kind: "failed", title: "Compilation failed", detail: "main.c:1: error: expected ';'" });
   });
 
+  it("keeps an audit whose report was cut off as a partial result", async () => {
+    const { stores, audits } = setup();
+    const done = runMissing(plan(["audit"]), stores, new AbortController().signal, () => undefined);
+    audits[0]?.resolve(auditResult({ detail: "The Memcheck report was cut off; only the diagnostics read are shown." }));
+    expect((await done).audit).toEqual({ kind: "ok", partial: "The Memcheck report was cut off; only the diagnostics read are shown." });
+  });
+
   it("reports an audit whose program did not compile as failed", async () => {
     const { stores, audits } = setup();
     const done = runMissing(plan(["audit"]), stores, new AbortController().signal, () => undefined);

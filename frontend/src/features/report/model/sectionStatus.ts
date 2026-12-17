@@ -4,7 +4,7 @@
  * profile options, so the dialog and the tests read the same rules.
  */
 import type { RecordingWindow, TraceStartRequest } from "../../../api/contracts";
-import { verdictOf } from "../../audit/auditModel";
+import { auditPartial, verdictOf } from "../../audit/auditModel";
 import { isPartial } from "../../profile/profileModel";
 import { type AuditState } from "../../../session/auditStore";
 import { isStale } from "../../../session/onDemandStore";
@@ -113,7 +113,8 @@ function auditStatus(input: StatusInput): SectionStatus {
     const verdict = verdictOf(result);
     return { kind: "failed", title: verdict.title, detail: result.compile_error ?? verdict.detail };
   }
-  return result.status === "timeout" ? { kind: "ready", partial: verdictOf(result).detail } : READY;
+  const partial = auditPartial(result);
+  return partial === null ? READY : { kind: "ready", partial };
 }
 
 function profileStatus(input: StatusInput): SectionStatus {
