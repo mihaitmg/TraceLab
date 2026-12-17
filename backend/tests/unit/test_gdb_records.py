@@ -256,3 +256,33 @@ def test_session_rejects_environment_values_with_newlines(tmp_path: Path) -> Non
 
     with pytest.raises(ValueError, match="environment entry"):
         GdbSession(tmp_path / "t", Settings(workspace_root=tmp_path), environment={"K": "a\nb"})
+
+
+# --------------------------------------------------------------------------- evaluation
+def _evaluate(expr: str, value: str) -> tuple[str, MiResult]:
+    return f"-data-evaluate-expression {mi_quote(expr)}", MiResult(0, "done", {"value": value})
+
+
+@pytest.mark.parametrize("expr", ["(p != 0x0) != 0", "((q == 0x0)) != 0", "p->next != 0x0"])
+def test_a_comparison_with_a_null_literal_is_evaluated(expr: str) -> None:
+    evaluator, session = _reader(_evaluate(expr, "1"))
+    assert evaluator.evaluate(expr) == "1"
+    assert len(session.batches) == 1
+
+
+@pytest.mark.parametrize(
+    "expr",
+    [
+        "*(struct Node *) 0x0",
+        "((struct Node *)0x0)->next",
+        "*(int **) 0x0",
+        "(*(char *)(0x0))",
+        "( unsigned long * ) 0x0",
+        "*(void *[4]*)(0x0)",
+        "*(int[3]*)(0x0)",
+    ],
+)
+def test_a_dereference_of_a_null_cast_is_never_sent(expr: str) -> None:
+    evaluator, session = _reader()
+    assert evaluator.evaluate_many([expr]) == {expr: None}
+    assert session.batches == []
