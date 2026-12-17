@@ -1666,3 +1666,58 @@ analysis, breakpoints, diagnostics and profiling data are still keyed by
   1,978 backend tests at 96 % coverage; ESLint, `tsc -b`, 1,110 Vitest tests in 116
   files, both Vite builds, no contract drift). Best of three traces of the 24-node AVL
   fixture (2,491 events): 4.48 s, against 5.11 s on `main`.
+- Final polish sweep (`fix/final-polish-sweep`, frontend and container only, wire schema
+  v6 unchanged). Ten findings were checked against the code. Two were dropped:
+  - *Hot-line row keys.* The backend writes one `LineCost` per line, so the keys were
+    already unique.
+  - *Re-exports in `profileMetrics.ts` and `libcCatalog.ts`.* `Metric` and
+    `LibcSymbol` are imported through them.
+
+  Fixed:
+  - **Timeline sparklines.** `depthProfile` and `heapProfile` took their peak with
+    `Math.max(...values)`, which threw `RangeError` once a recording outgrew the
+    engine's argument limit (one argument per step, two for the heap strip). They use
+    a loop now.
+  - **Splitter.** A drag ended only on `pointerup`. A cancelled gesture or a lost
+    capture left the `pointermove` listener attached and the `col-resize` cursor
+    stuck. It now also ends on `pointercancel`, `lostpointercapture` and unmount, and
+    is ignored while the parent has no width.
+  - **Streaming re-renders.** The shell's editor overlays subscribed to `frames`, so
+    every 40 ms flush re-rendered the whole app and redrew the editor decorations. The
+    editor wiring moved into the leaf `EditorPane`. Execution heat is worked out only
+    while it is the heat drawn: `useHeatSources` reports the effective source, which
+    falls back to *Steps* when its report is stale. The execution bar and the timeline
+    share one breakpoint-hit pass. Incremental caches in `navigation.ts` were left
+    out: a flush already copies the frame array.
+  - **Recursive arrays.** `findPrevious` matched by name, so a recursive call's array
+    was diffed against its caller's copy. It now also matches `frame_depth`, falling
+    back to the name for snapshots without it.
+  - **Editor reveal.** The reveal effect checked only the upper bound and relied on
+    `editorStore.revealLine()` for the lower one. It now uses the same `inRange()` as
+    the decoration layers.
+  - **Popovers.** The *Trace granularity* dropdown and the *Window* popover reopened
+    when a run finished. They now reset while rendering disabled.
+  - **Container start.** The entrypoint's workspace wipe failed on `chmod 000`
+    directories left on a persistent mount by a killed run, so the container refused
+    to start. Each directory is now unlocked before it is deleted.
+  - **Image build.** `apt-get update` and `install` are retried up to three times, 5 s
+    apart, with a fresh index, against security mirrors that are mid-sync.
+  - **Cleanup.** `isIncluded()` was removed: only its tests called it, and its cases
+    now run through completion. `themeForegroundFor()` moved into the theme test, and
+    18 internal-only symbols are no longer exported.
+- Verified (final polish sweep): each frontend fix started from a failing test.
+  `make ci` passed (ruff, `mypy --strict`, 1,978 backend tests at 96 % coverage;
+  ESLint, `tsc -b`, 1,127 Vitest tests in 119 files, both Vite builds, no contract
+  drift). `make docker-smoke` passed on a rebuilt image. A bind mount holding nested
+  `chmod 000` directories and a read-only directory with a symlink was tested twice:
+  `main`'s entrypoint refused to start (`find: cannot delete`), and the new one wiped
+  the mount and started. The retry loop, run under `dash` with a fake `apt-get`,
+  continued after one failure and exited 1 after three.
+- Browser check (final polish sweep): in Chromium against `make dev`, 16 checks
+  passed. The baseline on `main` failed the cancel, popover and re-render checks.
+  - *Splitter:* a drag resized the pane. Releasing capture mid-drag or a
+    `pointercancel` reset the cursor, and later moves were ignored.
+  - *Popovers:* both stayed closed after a run.
+  - *Streaming:* a 732-frame `avl-rotations` run took 38 React commits. `VisualizerPanel`
+    received new props 2 times, against 28 of 29 commits on `main`.
+  - Heat and the active line followed scrubbing, with no console errors.
