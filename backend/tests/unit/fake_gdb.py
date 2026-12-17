@@ -295,6 +295,8 @@ class FakeGdb:
         return FakeValue(target.pointer(), f"{address:#x}", address, gdb=self)
 
     def read(self, address: int, length: int) -> bytes:
+        if length <= 0:  # what GDB's ``Inferior.read_memory`` raises, before any read
+            raise ValueError("Argument 'count' should be greater than zero")
         self.reads.append(address)
         start = address - self.memory_base
         if start < 0 or start + length > len(self.memory) or address in self.unreadable:

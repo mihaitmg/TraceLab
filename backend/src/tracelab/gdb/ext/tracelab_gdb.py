@@ -364,10 +364,11 @@ def _read_texts(
     ``None`` when the block cannot be read. Plain integers and address-only pointers are
     decoded from one ``read_memory``; any other member is formatted by GDB from the
     block as an lvalue, so address-dependent output (a flexible array member) matches a
-    whole-struct print.
+    whole-struct print. A GNU empty struct (``struct Empty {};``, or one holding only a
+    zero-length array) has no bytes to read: ``read_memory`` refuses a zero count.
     """
     try:
-        raw = inferior.read_memory(address, layout.size)
+        raw = inferior.read_memory(address, layout.size) if layout.size else b""
     except gdb.error:  # gdb.MemoryError included: this block only
         return None
     texts: list[str] = []

@@ -157,3 +157,34 @@ def test_a_link_through_a_const_pointer_is_followed(fake_gdb: FakeGdb) -> None:
         [0x2000, "struct Node", ["1", "0x3000"]],
         [0x3000, "struct Node", ["2", "0x0"]],
     ]
+
+
+def test_an_empty_gnu_struct_is_a_block_with_no_members(fake_gdb: FakeGdb) -> None:
+    """``struct Empty {};`` has ``sizeof == 0``: nothing to read, and no crawl error."""
+    empty = struct_type("Empty")
+    empty.sizeof = 0
+    fake_gdb.types["struct Empty"] = empty
+    holder = struct_type("Holder", [("e", empty.pointer()), ("x", INT)])
+    holder.fields_list[1].bitpos = 64
+    holder.sizeof = 16
+    fake_gdb.types["struct Holder"] = holder
+    fake_gdb.write(0x2000, struct.pack("=Qi4x", 0x3000, 7))
+    reply = _crawl(fake_gdb, [[0x2000, "struct Holder"]])
+    assert reply["layouts"] == {"struct Holder": ["e", "x"], "struct Empty": []}
+    assert reply["blocks"] == [
+        [0x2000, "struct Holder", ["0x3000", "7"]],
+        [0x3000, "struct Empty", []],
+    ]
+    assert 0x3000 not in fake_gdb.reads  # zero bytes are never asked for
+
+
+def test_a_struct_of_only_a_zero_length_array_keeps_its_member(fake_gdb: FakeGdb) -> None:
+    """``struct Tail { int items[0]; };`` is empty too, but its member is still printed."""
+    items = FakeType(None, TYPE_CODE_ARRAY, 0, target_type=INT)
+    tail = struct_type("Tail", [("items", items)])
+    tail.sizeof = 0
+    fake_gdb.types["struct Tail"] = tail
+    fake_gdb.heap[0x3000] = FakeValue(tail, members={"items": FakeValue(items, "{}")}, gdb=fake_gdb)
+    reply = _crawl(fake_gdb, [[0x3000, "struct Tail"]])
+    assert reply["blocks"] == [[0x3000, "struct Tail", ["{}"]]]
+    assert 0x3000 not in fake_gdb.reads
