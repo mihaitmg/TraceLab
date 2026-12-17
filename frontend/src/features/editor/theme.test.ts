@@ -1,7 +1,21 @@
 import * as monaco from "monaco-editor/editor/editor.api";
 import { language } from "monaco-editor/languages/definitions/cpp/cpp.js";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { EDITOR_THEME_COLORS, EDITOR_THEME_RULES, themeForegroundFor } from "./theme";
+import { EDITOR_THEME_COLORS, EDITOR_THEME_RULES } from "./theme";
+
+/**
+ * The foreground the theme gives a token type, resolved the way Monaco resolves it: the
+ * longest rule whose token equals the type or is a whole-segment prefix of it wins.
+ */
+function themeForegroundFor(tokenType: string): string | null {
+  let best: monaco.editor.ITokenThemeRule | null = null;
+  for (const rule of EDITOR_THEME_RULES) {
+    if (rule.foreground === undefined) continue;
+    const matches = tokenType === rule.token || tokenType.startsWith(`${rule.token}.`);
+    if (matches && (best === null || rule.token.length > best.token.length)) best = rule;
+  }
+  return best?.foreground ?? null;
+}
 
 const SAMPLE = `#include <stdio.h>
 #define CAP 8

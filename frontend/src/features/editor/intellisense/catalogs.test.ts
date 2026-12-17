@@ -1,10 +1,9 @@
 import { describe, expect, it } from "vitest";
-import type { IncludeDirective } from "../../../lib/cDirectives";
 import { withCursor } from "../../../test/cursor";
 import { completionsAt } from "./completions";
 import { C_DIRECTIVES, C_SNIPPETS } from "./cSnippets";
 import { formatDeclaration, formatSignature } from "./declarations";
-import { isIncluded, LIBC_HEADERS, LIBC_SYMBOLS, libcSignature, libcSymbol } from "./libcCatalog";
+import { LIBC_HEADERS, LIBC_SYMBOLS, libcSignature, libcSymbol } from "./libcCatalog";
 
 /** The spec's required families, header by header. */
 const REQUIRED: Record<string, readonly string[]> = {
@@ -54,8 +53,14 @@ const symbol = (name: string) => {
   return found;
 };
 const label = (name: string) => formatSignature(libcSignature(symbol(name))!).label;
-const include = (header: string, system = true): IncludeDirective => ({ header, system, line: 1 });
 const complete = (source: string) => completionsAt({ file: "t.c", ...withCursor(source), readOnly: false, triggerCharacter: null });
+
+/** Whether completion offers libc `name` as declared by the `include` line (tier 3), not as missing (tier 5). */
+function included(include: string, name: string): boolean {
+  const candidate = complete(`${include}\nint main(void) {\n    ‸\n}`)?.candidates.find((c) => c.label === name);
+  if (!candidate) throw new Error(`${name} is not offered`);
+  return candidate.sortText.startsWith("3-");
+}
 
 describe("libc catalog", () => {
   it("covers the spec's required families under their headers", () => {
@@ -131,18 +136,18 @@ describe("libc catalog", () => {
   });
 
   it("knows which headers are included", () => {
-    expect(isIncluded(symbol("NULL"), [include("stdlib.h")])).toBe(true);
-    expect(isIncluded(symbol("memcpy"), [include("stdio.h")])).toBe(false);
-    expect(isIncluded(symbol("memcpy"), [include("string.h", false)])).toBe(false);
-    expect(isIncluded(symbol("memcpy"), [include("string.h")])).toBe(true);
-    expect(isIncluded(symbol("strcasecmp"), [include("string.h")])).toBe(false);
-    expect(isIncluded(symbol("strcasecmp"), [include("strings.h")])).toBe(true);
+    expect(included("#include <stdlib.h>", "NULL")).toBe(true);
+    expect(included("#include <stdio.h>", "memcpy")).toBe(false);
+    expect(included('#include "string.h"', "memcpy")).toBe(false);
+    expect(included("#include <string.h>", "memcpy")).toBe(true);
+    expect(included("#include <string.h>", "strcasecmp")).toBe(false);
+    expect(included("#include <strings.h>", "strcasecmp")).toBe(true);
   });
 
   it("lets #include <inttypes.h> satisfy the <stdint.h> names", () => {
-    expect(isIncluded(symbol("uint32_t"), [include("inttypes.h")])).toBe(true);
-    expect(isIncluded(symbol("SIZE_MAX"), [include("inttypes.h")])).toBe(true);
-    expect(isIncluded(symbol("PRId32"), [include("stdint.h")])).toBe(false);
+    expect(included("#include <inttypes.h>", "uint32_t")).toBe(true);
+    expect(included("#include <inttypes.h>", "SIZE_MAX")).toBe(true);
+    expect(included("#include <stdint.h>", "PRId32")).toBe(false);
     const candidates = complete("#include <inttypes.h>\nint main(void) {\n    ‸\n}")?.candidates ?? [];
     const uint32 = candidates.find((c) => c.label === "uint32_t");
     expect(uint32).toMatchObject({ kind: "libcType", detail: "<inttypes.h> type" });
