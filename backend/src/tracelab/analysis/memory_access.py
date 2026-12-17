@@ -179,23 +179,33 @@ def _statement(stmt: str, out: _Collector, guards: _Guards, may_declare: bool) -
             if name is None:
                 continue
             out.assigned.add(name)
-            _expression(item[eq[1] :], out, guards, target=name)
+            _assignment(item[eq[1] :], out, guards, (name,))
         return
+    _assignment(text, out, guards, ())
 
-    eq = _assignment_at(text)
-    if eq is None:
-        _expression(text, out, guards, target=None)
-        return
-    lhs, rhs = text[: eq[0]].strip(), text[eq[1] :]
-    target: str | None = None
-    if _PLAIN_IDENT_RE.match(lhs) and lhs not in _NON_ROOT_WORDS:
-        target = lhs
-        out.assigned.add(lhs)
-    else:
-        _expression(lhs, out, guards, target=None, write_outer=True)
-    if _assignment_at(rhs) is not None:
-        _statement(rhs, out, guards, may_declare=False)  # chained ``a = b = c``
-    _expression(rhs, out, guards, target=target)
+
+def _assignment(text: str, out: _Collector, guards: _Guards, targets: tuple[str, ...]) -> None:
+    """``text`` read as ``lhs = lhs = … = value``: every ``lhs`` is written, and only the
+    value is read, into ``targets`` and every plain ``lhs``. The value of ``*p = 5`` is the
+    value stored, so ``a = *p = 5`` never loads ``*p`` back."""
+    value = text
+    while (eq := _assignment_at(value)) is not None:
+        lhs, value = value[: eq[0]].strip(), value[eq[1] :]
+        if _PLAIN_IDENT_RE.match(lhs) and lhs not in _NON_ROOT_WORDS:
+            targets = (*targets, lhs)
+            out.assigned.add(lhs)
+        else:
+            _expression(lhs, out, guards, target=None, write_outer=True)
+    for start, end in _ternary_middles(value):
+        middle = value[start:end]
+        if not _assigns(middle):
+            continue
+        # The middle runs only if the condition before it holds: read it in that light.
+        lead = f"{guards.lead} {value[:start]}" if guards.lead else value[:start]
+        _assignment(middle, out, _Guards(lead, guards.conditions, guards.clause), targets)
+        value = value[:start] + " " * (end - start) + value[end:]
+    for target in targets or (None,):
+        _expression(value, out, guards, target=target)
 
 
 def _declared_name(declarator: str) -> str | None:
@@ -208,21 +218,56 @@ def _declared_name(declarator: str) -> str | None:
 
 
 def _assignment_at(text: str) -> tuple[int, int] | None:
-    """``(lhs end, rhs start)`` of the first top-level (compound) assignment, if any."""
+    """``(lhs end, rhs start)`` of the first top-level (compound) assignment, if any.
+
+    An ``=`` between a ``?`` and its ``:`` belongs to the middle operand of a conditional
+    (``ok ? x = a[i] : 0``), not to the expression around it."""
     depth = 0
-    idx = 0
-    while idx < len(text):
-        ch = text[idx]
+    open_ternaries = 0
+    for idx, ch in enumerate(text):
         if ch in "([{":
             depth += 1
         elif ch in ")]}":
             depth = max(0, depth - 1)
-        elif ch == "=" and depth == 0:
+        elif depth:
+            continue
+        elif ch == "?":
+            open_ternaries += 1
+        elif ch == ":" and open_ternaries:
+            open_ternaries -= 1
+        elif ch == "=" and not open_ternaries:
             operator = assignment_operator(text, idx)
             if operator is not None:
                 return operator
-        idx += 1
     return None
+
+
+def _ternary_middles(text: str) -> list[tuple[int, int]]:
+    """``(start, end)`` of the middle operand of every outermost top-level ``?:``."""
+    spans: list[tuple[int, int]] = []
+    depth = 0
+    opened: list[int] = []
+    for idx, ch in enumerate(text):
+        if ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            depth = max(0, depth - 1)
+        elif depth:
+            continue
+        elif ch == "?":
+            opened.append(idx + 1)
+        elif ch == ":" and opened:
+            start = opened.pop()
+            if not opened:
+                spans.append((start, idx))
+    return spans
+
+
+def _assigns(expr: str) -> bool:
+    """``expr`` holds an assignment outside parentheses, nested ternaries included."""
+    return _assignment_at(expr) is not None or any(
+        _assigns(expr[start:end]) for start, end in _ternary_middles(expr)
+    )
 
 
 # --------------------------------------------------------------------- expressions

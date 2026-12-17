@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from tracelab.analysis.evaluation_guards import strip_sizeof
+from tracelab.analysis.evaluation_guards import Condition, strip_sizeof
 from tracelab.analysis.memory_access import analyze_line
 
 Shape = tuple[str, str, str, str, str | None]
@@ -222,3 +222,47 @@ def test_calls_and_products_are_no_parenthesised_declarators(
     line: str, expected: list[str]
 ) -> None:
     assert [a.expression for a in analyze_line(line).accesses] == expected
+
+
+# --------------------------------------------------------------------------- ternary middles
+def test_an_assignment_in_the_middle_of_a_ternary_keeps_its_guard() -> None:
+    effects = analyze_line("ok ? x = a[99] : 0;")
+    assert shapes("ok ? x = a[99] : 0;") == [("subscript", "read", "a[99]", "a", "x")]
+    (access,) = effects.accesses
+    assert Condition("ok", holds=True) in access.conditions
+    assert effects.assigned == {"x"}
+
+
+def test_a_store_in_the_middle_of_a_ternary_is_a_guarded_write() -> None:
+    (access,) = analyze_line("ok ? gone->id = 1 : 0;").accesses
+    assert (access.expression, access.mode) == ("gone->id", "write")
+    assert Condition("ok", holds=True) in access.conditions
+
+
+def test_the_value_of_a_ternary_middle_assignment_reaches_the_outer_target() -> None:
+    effects = analyze_line("y = ok ? x = gone->id : 0;")
+    assert {(a.expression, a.target) for a in effects.accesses} == {
+        ("gone->id", "y"),
+        ("gone->id", "x"),
+    }
+    assert all(Condition("ok", holds=True) in a.conditions for a in effects.accesses)
+    assert effects.assigned == {"x", "y"}
+
+
+# --------------------------------------------------------------------------- chained stores
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        ("a = *p = 5;", [("deref", "write", "*p", "p", None)]),
+        ("int a = *p = 5;", [("deref", "write", "*p", "p", None)]),
+        ("p->v = q->w = 0;", [("member", "write", "p->v", "p", None),
+                              ("member", "write", "q->w", "q", None)]),
+        ("a = b = c[i];", [("subscript", "read", "c[i]", "c", "a"),
+                           ("subscript", "read", "c[i]", "c", "b")]),
+    ],
+)  # fmt: skip
+def test_a_chained_store_is_written_once_and_never_read_back(
+    line: str, expected: list[Shape]
+) -> None:
+    """The value of ``*p = 5`` is the value stored: GCC does not load ``*p`` again."""
+    assert shapes(line) == expected
