@@ -54,7 +54,8 @@ export function Dropdown<T extends string>({
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
   const [expanded, setOpen] = useState(false);
-  // A control disabled while open (a run started) simply renders closed.
+  // A control disabled while open (a run started) closes, and stays closed once enabled again.
+  if (disabled && expanded) setOpen(false);
   const open = expanded && !disabled;
   const [active, setActive] = useState(0);
   const selectedIndex = options.findIndex((o) => o.value === value);

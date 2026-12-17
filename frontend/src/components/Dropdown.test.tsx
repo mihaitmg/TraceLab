@@ -106,6 +106,16 @@ describe("Dropdown", () => {
     expect(onChange).not.toHaveBeenCalled();
   });
 
+  it("stays closed when it is enabled again after being disabled while open", () => {
+    const view = render(<Harness />);
+    fireEvent.click(trigger());
+    expect(screen.getByRole("listbox")).toBeInTheDocument();
+    view.rerender(<Harness disabled />);
+    expect(screen.queryByRole("listbox")).toBeNull();
+    view.rerender(<Harness />);
+    expect(screen.queryByRole("listbox")).toBeNull();
+  });
+
   it("cannot be opened while disabled", () => {
     render(<Harness disabled />);
     expect(trigger()).toBeDisabled();
