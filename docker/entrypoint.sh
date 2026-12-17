@@ -41,7 +41,10 @@ setarch "$(uname -m)" --addr-no-randomize true 2>/dev/null \
 rm -rf "${probe}"
 trap - EXIT
 
-# Remove anything a previous container run left behind on a persistent mount.
+# Remove anything a previous container run left behind on a persistent mount. A run killed
+# before its own cleanup may leave directories it locked (chmod 000): unlock each one before
+# find reads it (-execdir ... \; runs before find descends, and keeps paths short), then delete.
+find "${WORKSPACE}" -mindepth 1 -type d -execdir chmod u+rwx {} \; 2>/dev/null || true
 find "${WORKSPACE}" -mindepth 1 -delete
 
 log "sandbox ready (uid $(id -u), workspace ${WORKSPACE}); starting: $*"

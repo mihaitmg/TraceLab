@@ -40,10 +40,17 @@ ENV DEBIAN_FRONTEND=noninteractive \
     LC_ALL=C.UTF-8
 # util-linux provides prlimit, which applies the inferior's rlimits via GDB's exec-wrapper
 # and wraps every valgrind run. libc6-dbg lets the stepper recognise glibc frames.
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends \
-        gcc libc6-dev gdb valgrind libc6-dbg \
-        python3 tini util-linux ca-certificates \
+# A mirror mid-sync can serve an index whose packages 404: retry with a fresh index.
+RUN for attempt in 1 2 3; do \
+        apt-get update \
+        && apt-get install -y --no-install-recommends \
+            gcc libc6-dev gdb valgrind libc6-dbg \
+            python3 tini util-linux ca-certificates \
+        && break; \
+        [ "${attempt}" -lt 3 ] || exit 1; \
+        echo "apt-get failed (attempt ${attempt}/3); retrying in 5 s" >&2; \
+        sleep 5; \
+    done \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd --gid 10001 tracelab \
     && useradd --uid 10001 --gid 10001 --no-create-home --home-dir /nonexistent \
