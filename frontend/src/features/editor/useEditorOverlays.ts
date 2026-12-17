@@ -19,7 +19,10 @@ export interface EditorOverlays {
   resolveHover: HoverResolver | null;
 }
 
-export function useEditorOverlays(code: string, file: string): EditorOverlays {
+const NO_HEAT: LineHeat[] = [];
+
+/** `withHeat`: whether execution heat is drawn; it is worked out only then. */
+export function useEditorOverlays(code: string, file: string, withHeat: boolean): EditorOverlays {
   const frames = useTrace((s) => s.frames);
   const cursor = useTrace((s) => s.cursor);
   const live = useTrace(selectIsLive);
@@ -29,7 +32,7 @@ export function useEditorOverlays(code: string, file: string): EditorOverlays {
   const tokens = useMemo(() => lexC(code), [code]);
   const blocks = useMemo(() => codeBlocks(tokens), [tokens]);
   const toBuffer = useMemo(() => singleSourceMapper(file), [file]);
-  const heat = useMemo(() => lineHeat(frames, cursor, file, toBuffer), [frames, cursor, file, toBuffer]);
+  const heat = useMemo(() => (withHeat ? lineHeat(frames, cursor, file, toBuffer) : NO_HEAT), [withHeat, frames, cursor, file, toBuffer]);
   const unreached = useMemo(
     () => unreachedFor({ live, frames, recordedCode, code, file, toBuffer, blocks }),
     [live, frames, recordedCode, code, file, toBuffer, blocks],

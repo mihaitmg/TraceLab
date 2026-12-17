@@ -16,8 +16,15 @@ function profile(result = profileOf({ totals: costs({ ir: 100 }), lines: [lineCo
   profileStore.setState({ status: "done", result, source: { code, stdin: "", simulateCache: false, bindNow: true }, failure: null, durationMs: 1 });
 }
 
+/** The hook as the editor pane uses it: the recording supplies execution heat. */
 function render(code = CODE) {
-  return renderHook(({ source }) => useHeatSources(source, "", "target.c", EXECUTION), { initialProps: { source: code } });
+  return renderHook(
+    ({ source }) => {
+      const sources = useHeatSources(source, "", "target.c");
+      return { ...sources, heat: sources.source === "execution" ? EXECUTION : sources.cells };
+    },
+    { initialProps: { source: code } },
+  );
 }
 
 afterEach(() => {
@@ -34,7 +41,8 @@ afterEach(() => {
 describe("useHeatSources", () => {
   it("offers nothing but execution heat without reports", () => {
     const { result } = render();
-    expect(result.current.heat).toBe(EXECUTION);
+    expect(result.current.source).toBe("execution");
+    expect(result.current.cells).toEqual([]);
     expect(result.current.toggle.available).toEqual({ allocations: false, cpu: false });
     expect(result.current.toggle.unavailableReason.cpu).toBe(CPU_HEAT_HINT);
   });
@@ -46,6 +54,7 @@ describe("useHeatSources", () => {
     act(() => {
       editorStore.getState().setHeatMode("cpu");
     });
+    expect(result.current.source).toBe("cpu");
     expect(result.current.heat).toEqual([{ line: 2, level: 5, tooltip: "Line 2 · 80 Ir (80% of all) in main" }]);
     expect(result.current.toggle.cpuPartial).toBe(false);
   });
@@ -115,7 +124,7 @@ describe("useHeatSources", () => {
     act(() => {
       editorStore.getState().setHeatMode("allocations");
     });
-    expect(result.current.heat).not.toBe(EXECUTION);
+    expect(result.current.source).toBe("allocations");
     expect(result.current.heat.length).toBeGreaterThan(0);
   });
 });

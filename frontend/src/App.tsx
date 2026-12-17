@@ -2,23 +2,16 @@
  * TraceLab shell: editor and program I/O on the left, visualizers and the frame
  * inspector on the right, debugger controls across the top.
  */
-import { useCallback, useMemo, useState } from "react";
-import { editorMarkers } from "./features/audit/auditModel";
+import { useCallback, useState } from "react";
 import { continueToNextBreakpoint, reverseContinueToBreakpoint, runToCursor, toggleBreakpointAtCursor } from "./features/controls/breakpointActions";
 import { ExecutionBar } from "./features/controls/ExecutionBar";
 import { runCurrentProgram } from "./features/controls/runProgram";
-import { DEMO_READ_ONLY_MESSAGE } from "./features/demo/demoCopy";
 import { DemoBadge } from "./features/demo/DemoBadge";
 import { loadDemoPreset } from "./features/demo/demoLoader";
 import { type ShortcutAction, useGlobalShortcuts } from "./features/controls/shortcuts";
-import { CodeEditor } from "./features/editor/CodeEditor";
-import { EditorCorner } from "./features/editor/EditorCorner";
-import { useEditorOverlays } from "./features/editor/useEditorOverlays";
-import { useHeatSources } from "./features/editor/useHeatSources";
+import { EditorPane } from "./features/editor/EditorPane";
 import { Inspector } from "./features/inspector/Inspector";
 import { IoDrawer } from "./features/io/IoDrawer";
-import { memoryWarnings, safetyMarkers } from "./features/safety/memorySafety";
-import { MemoryWarningBanner } from "./features/safety/MemoryWarningBanner";
 import { FailureBanner } from "./features/shell/FailureBanner";
 import { WindowNotice } from "./features/controls/WindowNotice";
 import { PresetPicker } from "./features/shell/PresetPicker";
@@ -26,13 +19,8 @@ import { Splitter } from "./features/shell/Splitter";
 import { StatusPill } from "./features/shell/StatusPill";
 import { VisualizerPanel } from "./features/visualizer/VisualizerPanel";
 import { IS_DEMO_MODE } from "./lib/demoMode";
-import { isStale, useAudit } from "./session/auditStore";
-import { linesInFile } from "./session/breakpoints";
-import { editorStore } from "./session/editorStore";
-import { selectCurrentFrame, selectIsLive, selectPreviousFrame, traceStore, useTrace } from "./session/traceStore";
+import { selectIsLive, traceStore, useTrace } from "./session/traceStore";
 import { useWorkspace, workspaceStore } from "./session/workspaceStore";
-
-const LOCKED_MESSAGE = "A trace is loaded for this source. Click “Edit source” to change the code (this clears the trace).";
 
 function dispatchShortcut(action: ShortcutAction) {
   const trace = traceStore.getState();
@@ -71,48 +59,12 @@ function dispatchShortcut(action: ShortcutAction) {
 }
 
 export function App() {
-  const code = useWorkspace((s) => s.code);
+  // The shell subscribes to nothing that changes per frame: each pane follows the recording itself.
   const presetId = useWorkspace((s) => s.presetId);
-  const stdin = useWorkspace((s) => s.stdin);
-  const sourceName = useWorkspace((s) => s.sourceName);
-  const breakpoints = useWorkspace((s) => s.breakpoints);
-  const auditResult = useAudit((s) => s.result);
-  const auditSource = useAudit((s) => s.source);
-  const frame = useTrace(selectCurrentFrame);
-  const previous = useTrace(selectPreviousFrame);
   const live = useTrace(selectIsLive);
-  const hasTrace = useTrace((s) => s.frames.length > 0 || s.status === "connecting" || s.status === "streaming");
   const [split, setSplit] = useState(0.42);
 
   useGlobalShortcuts(dispatchShortcut);
-
-  // Diagnostics are drawn only while the editor still holds the audited source.
-  const auditMarkers = useMemo(
-    () => (auditResult && !isStale({ source: auditSource }, code, stdin) ? editorMarkers(auditResult.errors) : []),
-    [auditResult, auditSource, code, stdin],
-  );
-
-  // Live memory-safety warnings belong to the step shown: the line that just executed.
-  const warnings = memoryWarnings(frame);
-  const liveMarkers = useMemo(() => safetyMarkers(warnings), [warnings]);
-
-  const overlays = useEditorOverlays(code, sourceName);
-
-  // Steps, allocation or CPU heat: on-demand sources only for a report of the code on screen.
-  const { heat, toggle: heatToggle } = useHeatSources(code, stdin, sourceName, overlays.heat);
-  const bufferBreakpoints = useMemo(() => linesInFile(breakpoints, sourceName), [breakpoints, sourceName]);
-  const onBreakpointsChange = useCallback(
-    (lines: number[]) => {
-      workspaceStore.getState().setBreakpointLines(sourceName, lines);
-    },
-    [sourceName],
-  );
-  const onCursorLine = useCallback(
-    (line: number) => {
-      editorStore.getState().setCursor({ file: sourceName, line });
-    },
-    [sourceName],
-  );
 
   const onResize = useCallback((fraction: number) => {
     setSplit(Math.min(0.7, Math.max(0.25, fraction)));
@@ -151,32 +103,7 @@ export function App() {
 
       <main className="flex min-h-0 flex-1">
         <section className="relative flex min-w-0 flex-col" style={{ width: `${String(split * 100)}%` }}>
-          <div className="relative min-h-0 flex-1">
-            <CodeEditor
-              code={code}
-              sourceName={sourceName}
-              onChange={(next) => { workspaceStore.getState().setCode(next); }}
-              activeLine={frame?.line ?? null}
-              previousLine={previous?.line ?? null}
-              readOnly={hasTrace || IS_DEMO_MODE}
-              readOnlyMessage={IS_DEMO_MODE ? DEMO_READ_ONLY_MESSAGE : LOCKED_MESSAGE}
-              onShortcut={dispatchShortcut}
-              breakpoints={bufferBreakpoints}
-              onBreakpointsChange={onBreakpointsChange}
-              onCursorLine={onCursorLine}
-              heat={heat}
-              unreached={overlays.unreached}
-              inlineValue={overlays.inlineValue}
-              resolveHover={overlays.resolveHover}
-              auditMarkers={auditMarkers}
-              safetyMarkers={liveMarkers}
-            />
-            <EditorCorner
-              heat={heatToggle}
-              replay={hasTrace ? { live, onEdit: () => { traceStore.getState().reset(); } } : null}
-            />
-            <MemoryWarningBanner />
-          </div>
+          <EditorPane onShortcut={dispatchShortcut} />
           <IoDrawer />
         </section>
 
