@@ -15,7 +15,9 @@ address, so neither counts as an access. Shapes the analysis cannot follow (cast
 of expressions, calls returning pointers) are skipped rather than guessed.
 
 The line is also scanned for plain variables it assigns (a later write clears a
-tainted value).
+tainted value). An access whose pointer an earlier statement of the same line rebinds
+(``p = malloc(n); p->id = 1;``) is marked :attr:`MemoryAccess.rebound`: the value seen
+before the line runs is not the one it goes through.
 """
 
 from __future__ import annotations
@@ -87,6 +89,18 @@ class MemoryAccess:
     """What has to hold, beyond the line being reached, for the access to run."""
     clause: LoopClause | None = None
     """The clause of a ``for`` header the access sits in, but for its start."""
+    rebound: bool = False
+    """An earlier statement of the line may assign :attr:`root` or a prefix of
+    :attr:`base`: the access goes through a value the stop before the line never saw."""
+
+    def prefixes(self) -> tuple[str, ...]:
+        """:attr:`root` and every longer prefix of :attr:`base`, spelled as accesses are."""
+        prefix = self.root
+        out = [prefix]
+        for step in self.path:
+            prefix = f"{prefix}[{step.arg}]" if step.op == "[]" else f"{prefix}{step.op}{step.arg}"
+            out.append(prefix)
+        return tuple(out)
 
 
 @dataclass(frozen=True, slots=True)
@@ -124,9 +138,13 @@ class _Guards:
 class _Collector:
     accesses: list[MemoryAccess] = field(default_factory=list)
     assigned: set[str] = field(default_factory=set)
+    rebinds: frozenset[str] = frozenset()
+    """Plain variables and lvalue paths earlier statements of the line write."""
 
     def add(self, access: MemoryAccess) -> None:
         """Keep ``access`` unless the line has it already under no further condition."""
+        if access.clause is None and self.rebinds.intersection(access.prefixes()):
+            access = replace(access, rebound=True)
         if not any(
             replace(access, conditions=known.conditions) == known
             and set(known.conditions) <= set(access.conditions)
@@ -147,6 +165,8 @@ def analyze_line(line: str, before: str = "") -> LineEffects:
         _statement(
             piece.text, out, _Guards(piece.lead, piece.conditions, piece.clause), piece.may_declare
         )
+        if piece.clause is None:  # a ``for`` clause runs in its own order (test, body, step)
+            out.rebinds = _written(out)
     return LineEffects(
         accesses=tuple(out.accesses),
         assigned=frozenset(out.assigned),
@@ -206,6 +226,12 @@ def _assignment(text: str, out: _Collector, guards: _Guards, targets: tuple[str,
         value = value[:start] + " " * (end - start) + value[end:]
     for target in targets or (None,):
         _expression(value, out, guards, target=target)
+
+
+def _written(out: _Collector) -> frozenset[str]:
+    """What the statements collected so far may assign: plain variables and lvalues."""
+    stores = (a.expression for a in out.accesses if a.mode == "write" and a.clause is None)
+    return frozenset((*out.assigned, *stores))
 
 
 def _declared_name(declarator: str) -> str | None:
