@@ -8,6 +8,9 @@
 * ``T **`` row-pointer matrices read their row pointers, then every row, each
   in one batch. (The legacy engine silently dropped these: it reused a column
   count left over from the fixed-matrix loop.)
+* Table slots, matrix rows and matrix columns are counted from the heap ledger
+  like heap buffers (``malloc(3 * sizeof(int *))``, ``calloc(SIZE, ...)``), and
+  inferred syntactically only where the ledger proves nothing.
 
 Every snapshot records the frame that owns it (``frame_depth``). A caller's array
 resolves its cursors and matrix access in that caller's context: its suspended
@@ -155,12 +158,15 @@ class StructArrayReader:
         sister_scalars: Mapping[str, int],
         leaf_scalars: Mapping[str, int],
         all_scalars: Mapping[str, int],
+        length: int | None = None,
     ) -> ArraySnapshot | None:
+        """``length`` is a slot count proven by the caller; ``None`` infers one."""
         ins = self.ins
         if not is_valid_heap_or_data_address(base_addr) or ins.heap.is_released(base_addr):
             return None  # a freed buffer is allocator memory: its card replays the ledger
         lookup = field or owner
-        length = ins.bounds.infer(step.ctx, lookup, sister_scalars, all_scalars, base_addr)
+        if length is None:
+            length = ins.bounds.infer(step.ctx, lookup, sister_scalars, all_scalars, base_addr)
         if not length or not 1 <= length <= ins.settings.max_struct_buffer_elements:
             return None
 
@@ -240,7 +246,9 @@ class ArrayInspector:
         out: list[ArraySnapshot] = []
         linked: list[tuple[PointerVar, int]] = []
         for table in frame.struct_tables:
-            length = ins.bounds.infer(step.ctx, table.name, {}, frame.scalars, table.address)
+            length = ins.buffer_sizes.length(table.address, f"{table.target} *", table.name)
+            if length is None:
+                length = ins.bounds.infer(step.ctx, table.name, {}, frame.scalars, table.address)
             if not length or not 1 <= length <= ins.settings.max_struct_buffer_elements:
                 continue
             if ins.types.has_struct_links(table.target):
@@ -256,6 +264,7 @@ class ArrayInspector:
                 sister_scalars={},
                 leaf_scalars=frame.leaf_scalars,
                 all_scalars=frame.scalars,
+                length=length,
             )
             if snap is not None:
                 snap.frame_depth = max(0, step.ctx.depth - table.frame_level)
@@ -410,6 +419,9 @@ class ArrayInspector:
         self, frame: ClassifiedFrame, step: StepFrame, mat: PointerVar, rows: int, row0: str
     ) -> int:
         ins = self.ins
+        proven = ins.buffer_sizes.length(row0, mat.target, mat.name)
+        if proven:  # the row block's own size: a long row shows its head
+            return min(proven, ins.settings.max_matrix_dim)
         known = ins.bounds.known_length(row0)
         if known:
             return min(known, ins.settings.max_matrix_dim)
@@ -429,7 +441,9 @@ class ArrayInspector:
         ins = self.ins
         out: list[ArraySnapshot] = []
         for mat in frame.pointer_matrices:
-            rows_len = ins.bounds.infer(step.ctx, mat.name, {}, frame.scalars, mat.address)
+            rows_len = ins.buffer_sizes.length(mat.address, f"{mat.target} *", mat.name)
+            if rows_len is None:
+                rows_len = ins.bounds.infer(step.ctx, mat.name, {}, frame.scalars, mat.address)
             if not rows_len or not 1 <= rows_len <= ins.settings.max_matrix_dim:
                 continue
             row_ptrs = parse_address_slots(
