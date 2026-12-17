@@ -308,8 +308,13 @@ class PointerCrawler:
         if not decl or any(mark in decl for mark in "([{"):
             return  # rows, code, an untagged struct: no type name to read the target by
 
-        if shape.kind is TypeKind.STRUCT_PTR_ARRAY or "**" in decl:
-            self._table_field(node, name, decl, shape, target, wave=wave)
+        table_of = (
+            shape.target
+            if shape.kind is TypeKind.STRUCT_PTR_ARRAY
+            else ins.types.pointee_aggregate(decl, 2)
+        )
+        if table_of is not None:
+            self._table_field(node, name, table_of, target, wave=wave)
             return
 
         if shape.kind is TypeKind.PRIMITIVE_PTR:
@@ -334,8 +339,11 @@ class PointerCrawler:
         target_type = (
             shape.target
             if shape.kind is TypeKind.STRUCT_PTR
-            else ins.types.struct_target(decl, node.struct_type)
+            else ins.types.pointee_aggregate(decl, 1)
         )
+        if target_type is None:
+            return  # ``void *``, ``enum E *``, ``int **``, ``S ***``: no struct is there to read
+
         if not ins.types.has_struct_links(target_type) and node.sisters:
             snap = self.struct_arrays.read(
                 wave.step,
@@ -448,15 +456,11 @@ class PointerCrawler:
         return items
 
     def _table_field(
-        self, node: Node, name: str, decl: str, shape: FieldShape, target: str, *, wave: Wave
+        self, node: Node, name: str, elem_struct: str, target: str, *, wave: Wave
     ) -> None:
-        """A ``S **`` member: a vertex table / bucket array, or a pointer array of values."""
+        """A ``S **`` member (``S`` a struct or union): a vertex table / bucket array, or a
+        pointer array of values."""
         ins = self.ins
-        elem_struct = (
-            shape.target
-            if shape.kind is TypeKind.STRUCT_PTR_ARRAY
-            else ins.types.struct_target(decl.replace("*", ""), shape.target)
-        )
         if ins.types.has_struct_links(elem_struct):
             length = ins.bounds.infer(wave.step.ctx, name, node.sisters, wave.frame.scalars, target)
             if not length or not 1 <= length <= ins.settings.max_struct_buffer_elements:

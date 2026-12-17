@@ -80,3 +80,33 @@ def test_every_chain_of_a_macro_sized_bucket_table_is_drawn(tables: HeapTrace) -
 def test_literal_sized_tables_stay_clean(tables: HeapTrace) -> None:
     assert tables.stdout == "grid=23 items=10\n"
     assert tables.leaks == []
+
+
+# --------------------------------------------------------------------------- crawl_field_routing
+@pytest.fixture(scope="module")
+def routing(tmp_path_factory: pytest.TempPathFactory) -> HeapTrace:
+    return heap_trace("crawl_field_routing.c", _settings(tmp_path_factory, "routing"))
+
+
+def test_a_buffer_held_through_a_void_member_keeps_its_ledger_length(routing: HeapTrace) -> None:
+    arrays = {a.name: a for a in stop_at(routing, 'printf("view=').arrays}
+    assert "view" in arrays, sorted(arrays)
+    assert arrays["view"].capacity == 4
+    assert arrays["view"].elements == [0, 1, 4, 9]
+
+
+def test_unions_are_crawled_and_a_triple_pointer_is_never_read_as_a_node(
+    routing: HeapTrace,
+) -> None:
+    """Reading ``far``'s slots as ``struct Node *`` drew ``table`` as a second node."""
+    graph = stop_at(routing, 'printf("view=').graph
+    assert graph is not None
+    types = sorted(node.type for node in graph.nodes)
+    assert types == ["struct Holder", "struct Node", "union Cell"]
+    node = next(n for n in graph.nodes if n.type == "struct Node")
+    assert node.fields["key"] == 42
+
+
+def test_routed_fields_stay_clean(routing: HeapTrace) -> None:
+    assert routing.stdout == "view=9 key=42\n"
+    assert routing.leaks == []
