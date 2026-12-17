@@ -54,7 +54,7 @@ describe("zip", () => {
 describe("csv", () => {
   it("emits tidy tables whose rows match their header", () => {
     const tables = csvTables(fullReport());
-    expect(tables.map((t) => t.name)).toEqual(["summary.csv", "functions.csv", "hot_lines.csv", "heap_series.csv", "audit_findings.csv", "leaks.csv"]);
+    expect(tables.map((t) => t.name)).toEqual(["summary.csv", "functions.csv", "hot_lines.csv", "heap_series.csv", "audit_findings.csv", "leaks.csv", "heap_sites.csv"]);
     for (const t of tables) for (const row of t.rows) expect(row).toHaveLength(t.header.length);
     const functions = tables.find((t) => t.name === "functions.csv");
     expect(functions?.header.slice(0, 3)).toEqual(["function", "file", "is_user"]);
@@ -86,6 +86,12 @@ describe("csv", () => {
     expect(text).toContain('"</script>');
     const functions = tables.find((t) => t.name === "functions.csv");
     expect(tableCsv(functions ?? { name: "", header: [], rows: [] })).toContain("'=cmd|' /C calc'!A0");
+  });
+
+  it("lists the allocation sites with raw byte and block counts", () => {
+    const sites = csvTables(fullReport()).find((t) => t.name === "heap_sites.csv");
+    expect(sites?.header).toEqual(["file", "line", "function", "allocs", "allocated_bytes", "freed_bytes", "freed_blocks", "in_use_at_exit_bytes", "in_use_at_exit_blocks", "callees"]);
+    expect(sites?.rows).toEqual([["main.c", 4, "main", 2, 80, 40, 1, 40, 1, "malloc"]]);
   });
 
   it("packs every table into one archive", () => {

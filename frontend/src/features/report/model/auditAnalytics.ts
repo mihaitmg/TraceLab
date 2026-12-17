@@ -1,5 +1,5 @@
 /** What a report says about a Memcheck audit, derived with the audit tab's own view model. */
-import type { AuditResponse, ValgrindFrame } from "../../../api/contracts";
+import type { AuditResponse, HeapSiteCost, ValgrindFrame } from "../../../api/contracts";
 import {
   auditPartial,
   errorCount,
@@ -49,6 +49,8 @@ export interface AuditSection {
   leaks: LeakCategory[];
   byKind: KindCount[];
   sites: HeapSiteRow[];
+  /** The same sites with their raw byte and block counts, for tables that want numbers. */
+  siteCosts: HeapSiteCost[];
   findings: Finding[];
   partial: string | null;
 }
@@ -95,6 +97,7 @@ export function auditSection(result: AuditResponse, toBuffer: FileMapper = (file
     leaks: leakCategories(result.leak_summary),
     byKind: [...byKind.values()],
     sites: heapSiteRows(result.heap_sites).map((site) => ({ ...site, file: toBuffer(site.file) })),
+    siteCosts: result.heap_sites.map((site) => ({ ...site, file: toBuffer(site.file) })),
     findings,
     partial: result.status === "timeout" ? `${verdict.title}: ${verdict.detail}` : auditPartial(result),
   };

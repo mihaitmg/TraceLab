@@ -116,6 +116,11 @@ export function csvTables(data: ReportData): CsvTable[] {
       rows: data.audit.findings.map((f) => [f.kind, f.label, f.file, f.line > 0 ? f.line : null, f.function, f.occurrences, f.bytesLeaked, f.what]),
     });
     tables.push({ name: "leaks.csv", header: ["category", "bytes", "blocks"], rows: data.audit.leaks.map((l) => [l.key, l.bytes, l.blocks]) });
+    tables.push({
+      name: "heap_sites.csv",
+      header: ["file", "line", "function", "allocs", "allocated_bytes", "freed_bytes", "freed_blocks", "in_use_at_exit_bytes", "in_use_at_exit_blocks", "callees"],
+      rows: data.audit.siteCosts.map((s) => [s.file, s.line, s.function, s.total_blocks, s.total_bytes, s.freed_bytes, s.freed_blocks, s.cur_bytes, s.cur_blocks, s.callees.join(" ")]),
+    });
   }
   return tables.filter((t) => t.rows.length > 0);
 }
