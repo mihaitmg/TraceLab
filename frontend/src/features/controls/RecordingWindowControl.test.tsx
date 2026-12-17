@@ -62,6 +62,17 @@ describe("RecordingWindowControl", () => {
     );
   });
 
+  it("stays closed when it is enabled again after being disabled while open", () => {
+    twentyLines(1);
+    const view = render(<RecordingWindowControl />);
+    fireEvent.click(screen.getByRole("button", { name: "Window" }));
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    view.rerender(<RecordingWindowControl disabled />);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    view.rerender(<RecordingWindowControl />);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
   it("refuses a line past the source and clears the window", () => {
     act(() => {
       workspaceStore.getState().setCode("int main(void) {\n  return 0;\n}");

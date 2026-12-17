@@ -48,6 +48,8 @@ export function RecordingWindowControl({
   const rootRef = useRef<HTMLDivElement | null>(null);
   const id = useId();
   const off = disabled || IS_DEMO_MODE;
+  // Disabled while open (a run started): close, and stay closed once enabled again.
+  if (off && open) setOpen(false);
   const shown = open && !off;
   useDismiss(rootRef, shown, () => {
     setOpen(false);
