@@ -14,6 +14,7 @@ from pathlib import Path
 import pytest
 
 from tracelab.config import Settings
+from tracelab.heap.address_space import is_beyond_user_space
 from tracelab.heap.journal import (
     EventKind,
     JournalBatch,
@@ -235,6 +236,18 @@ def test_missing_env_runs_unjournaled(settings: Settings) -> None:
         journaled = _execute(compiled.binary_path, workdir, settings)
     assert plain.returncode == 0
     assert plain.stdout == journaled.stdout
+
+
+def test_the_shim_learns_the_process_tcache_key_without_journaling_it(
+    settings: Settings,
+) -> None:
+    """glibc >= 2.34 (host and the Ubuntu 24.04 image) keys tcache entries with a random
+    word, which nearly always lies past the user address space."""
+    runs = [_run("journal_shim_stdio.c", settings) for _ in range(2)]
+    keys = [run.batch.tcache_key for run in runs]
+    assert all(key is not None and is_beyond_user_space(key) for key in keys)
+    assert keys[0] != keys[1]  # random per process
+    assert all(run.events == () for run in runs)
 
 
 def test_constructor_allocation_is_never_silently_missed(settings: Settings) -> None:

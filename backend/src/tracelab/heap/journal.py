@@ -1,4 +1,4 @@
-"""Allocator journal ABI (v2), shared with ``sandbox/shim/alloc_journal.h``.
+"""Allocator journal ABI (v3), shared with ``sandbox/shim/alloc_journal.h``.
 
 The trace binary is linked with a shim that appends one fixed-size record per
 allocator call made from the user's code into a ``MAP_SHARED`` file the backend
@@ -16,7 +16,8 @@ Header (64 bytes, little-endian)::
     24 reserved:u64 (next slot, shim)  32 lost:u32 (shim)  36 attached:u32 (shim)
     40 byte_order:u32  44 pointer_size:u32 (shim)
     48 inflight:u32 (shim: wrapper calls between entry and return)
-    52 laps:u32 (GDB extension: full laps spilled out of the file)  56..63 zero
+    52 laps:u32 (GDB extension: full laps spilled out of the file)
+    56 tcache_key:u64 (shim: glibc's tcache key, learned at attach; 0 = unknown)
 
 Record (40 bytes)::
 
@@ -31,6 +32,10 @@ fetches the spilled laps from the extension (:data:`SpillSource`), skips the rec
 the first one it already read, and validates every record exactly as a live one.
 Nothing is overwritten unread: without a debugger, or past the extension's spill cap,
 the journal fills up and the shim sets ``LOST_OVERFLOW`` as in v1.
+
+Tcache key (v3): at attach the shim frees one chunk of its own and stores the word glibc
+wrote into its second word, the random key every tcache entry of the process carries
+(see :mod:`tracelab.heap.tcache`).
 """
 
 from __future__ import annotations
@@ -45,12 +50,12 @@ from pathlib import Path
 from types import TracebackType
 
 MAGIC = b"TLJRNL1\0"
-VERSION = 2
+VERSION = 3
 HEADER_SIZE = 64
 RECORD_SIZE = 40
 BYTE_ORDER_MARK = 0x01020304
 
-_HEADER = struct.Struct("<8sIIQQIIIIII8x")
+_HEADER = struct.Struct("<8sIIQQIIIIIIQ")
 _RECORD = struct.Struct("<IBBHQQQQ")
 _FLAG_FAILED = 0x1
 LAPS_OFFSET = 52
@@ -125,6 +130,8 @@ class JournalBatch:
     """A reserved record is not committed yet (its thread halted mid-write)."""
     laps: int = 0
     """Full laps the debugger spilled out of the file so far."""
+    tcache_key: int | None = None
+    """The key glibc writes into every chunk on a tcache bin, ``None`` when unknown."""
 
 
 def create_journal(path: Path, capacity: int) -> None:
@@ -134,7 +141,9 @@ def create_journal(path: Path, capacity: int) -> None:
     """
     if capacity <= 0:
         raise ValueError(f"journal capacity must be positive, got {capacity}")
-    header = _HEADER.pack(MAGIC, VERSION, RECORD_SIZE, capacity, 0, 0, 0, BYTE_ORDER_MARK, 0, 0, 0)
+    header = _HEADER.pack(
+        MAGIC, VERSION, RECORD_SIZE, capacity, 0, 0, 0, BYTE_ORDER_MARK, 0, 0, 0, 0
+    )
     fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_TRUNC, 0o600)
     try:
         os.ftruncate(fd, HEADER_SIZE + RECORD_SIZE * capacity)
@@ -162,6 +171,7 @@ class JournalReader:
         self._last_reserved = 0
         self._corrupt: str | None = None
         self._in_flight = False
+        self._tcache_key: int | None = None
 
     def __enter__(self) -> JournalReader:
         self._open()
@@ -187,8 +197,11 @@ class JournalReader:
         header = self._read(0, HEADER_SIZE)
         if header is None:
             return self._batch((), False, LostFlag(0))
-        _, _, _, _, reserved, lost_bits, attached, _, _, inflight, laps = _HEADER.unpack(header)
+        _, _, _, _, reserved, lost_bits, attached, _, _, inflight, laps, key = _HEADER.unpack(
+            header
+        )
         self._in_flight = inflight != 0
+        self._tcache_key = key or None
         lost = LostFlag(lost_bits & 0xF)
         events: list[JournalEvent] = []
         if laps != self._laps:
@@ -287,6 +300,7 @@ class JournalReader:
             in_flight=self._in_flight,
             stalled=stalled,
             laps=self._laps,
+            tcache_key=self._tcache_key,
         )
 
     def _read(self, offset: int, length: int) -> bytes | None:
@@ -327,7 +341,7 @@ class JournalReader:
         header = self._read(0, HEADER_SIZE)
         if header is None:
             return
-        magic, version, record_size, capacity, _, _, _, order, _, _, _ = _HEADER.unpack(header)
+        magic, version, record_size, capacity, _, _, _, order, *_ = _HEADER.unpack(header)
         if magic != MAGIC or order != BYTE_ORDER_MARK:
             self._corrupt = "journal header has a bad magic or byte order"
         elif version != VERSION:
