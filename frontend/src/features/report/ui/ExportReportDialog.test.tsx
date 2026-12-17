@@ -200,6 +200,20 @@ describe("ExportReportDialog", () => {
     expect(within(dialog).getByText(/None of the selected sections finished/)).toBeInTheDocument();
   });
 
+  it("offers no remaining export when a cancel leaves every selected section unfinished", async () => {
+    const dialog = await openDialog();
+    fireEvent.click(within(dialog).getByRole("checkbox", { name: "Source & methodology" }));
+    fireEvent.click(within(dialog).getByRole("checkbox", { name: "Memory audit (Memcheck)" }));
+    fireEvent.click(within(dialog).getByRole("checkbox", { name: "CPU & cache (Callgrind)" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Run missing & Export" }));
+    await within(dialog).findByText("1/2 Running memory audit…");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(await within(dialog).findByText(/None of the selected sections finished/)).toBeInTheDocument();
+    expect(within(dialog).getAllByText("Cancelled")).toHaveLength(2);
+    expect(within(dialog).queryByRole("button", { name: "Export remaining sections" })).toBeNull();
+    expect(profiles).toHaveLength(0);
+  });
+
   it("offers no remaining export after the export itself failed", async () => {
     vi.mocked(downloadBlob).mockImplementationOnce(() => {
       throw new Error("Disk full");

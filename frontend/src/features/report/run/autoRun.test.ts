@@ -81,7 +81,7 @@ describe("runMissing", () => {
     expect(outcomes.trace).toEqual({ kind: "skipped" });
   });
 
-  it("cancels the running step and skips the rest", async () => {
+  it("cancels the running step and every planned step it never reached", async () => {
     const { stores, audits, profiles } = setup();
     const controller = new AbortController();
     const cancel = vi.spyOn(stores.audit.getState(), "cancel");
@@ -90,8 +90,25 @@ describe("runMissing", () => {
     const outcomes = await done;
     expect(cancel).toHaveBeenCalledOnce();
     expect(audits[0]?.signal.aborted).toBe(true);
-    expect(outcomes).toMatchObject({ audit: { kind: "cancelled" }, profile: { kind: "skipped" } });
+    expect(outcomes).toMatchObject({ audit: { kind: "cancelled" }, profile: { kind: "cancelled" } });
     expect(profiles).toHaveLength(0);
+  });
+
+  it("keeps steps outside the plan skipped when a run is cancelled", async () => {
+    const { stores } = setup();
+    const controller = new AbortController();
+    const done = runMissing(plan(["audit"]), stores, controller.signal, () => undefined);
+    controller.abort();
+    expect(await done).toEqual({ trace: { kind: "skipped" }, audit: { kind: "cancelled" }, profile: { kind: "skipped" } });
+  });
+
+  it("cancels every planned step when the signal is already aborted", async () => {
+    const { stores, audits } = setup();
+    const controller = new AbortController();
+    controller.abort();
+    const outcomes = await runMissing(plan(["audit", "profile"]), stores, controller.signal, () => undefined);
+    expect(outcomes).toEqual({ trace: { kind: "skipped" }, audit: { kind: "cancelled" }, profile: { kind: "cancelled" } });
+    expect(audits).toHaveLength(0);
   });
 
   it("keeps a trace that hit the step limit as a partial result", async () => {
