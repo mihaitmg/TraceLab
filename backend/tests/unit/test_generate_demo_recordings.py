@@ -229,6 +229,39 @@ def test_generate_keeps_previous_file_when_a_preset_fails(tmp_path: Path) -> Non
     assert next(s for s in summaries if s.preset == "quicksort").error is None
 
 
+@pytest.mark.parametrize("missing", [False, True], ids=["empty", "missing"])
+def test_generate_refuses_a_presets_dir_without_sources_and_deletes_nothing(
+    tmp_path: Path, missing: bool
+) -> None:
+    presets = tmp_path / "presets"
+    if not missing:
+        presets.mkdir()
+    out = tmp_path / "recordings"
+    out.mkdir()
+    (out / "quicksort.tracelab.json").write_text("{}")
+    tracer = FakeTracer()
+
+    with pytest.raises(gen.NoPresetSources, match=str(presets)):
+        gen.generate(presets, out, tracer, CREATED_AT)
+
+    assert [p.name for p in out.iterdir()] == ["quicksort.tracelab.json"]
+    assert tracer.calls == []
+
+
+def test_main_exits_non_zero_on_a_presets_dir_without_sources(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    out = tmp_path / "recordings"
+    out.mkdir()
+    (out / "quicksort.tracelab.json").write_text("{}")
+
+    status = gen.main([str(tmp_path / "typo"), str(out)])
+
+    assert status == 2
+    assert "no preset sources" in capsys.readouterr().err
+    assert (out / "quicksort.tracelab.json").read_text() == "{}"
+
+
 LATER = "2026-12-07T08:30:00.000Z"
 
 
