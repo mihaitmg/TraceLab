@@ -2195,3 +2195,28 @@ analysis, breakpoints, diagnostics and profiling data are still keyed by
   no console errors. `make ci` passed (ruff, `mypy --strict`, 2,483 backend tests;
   ESLint, `tsc -b`, 1,187 Vitest tests in 123 files, both Vite builds, no contract
   drift).
+- Orphan reaping in the Docker integration run (`fix/docker-test-pid1-reaping`, wire
+  schema v6 unchanged):
+  - **Cause.** `make docker-test-int` ran pytest as PID 1. When a step timed out and GDB
+    had to be SIGKILLed before it reaped the program (a slow runner), the dead program,
+    which GDB starts in a session of its own, was reparented to PID 1: pytest, which
+    never waits for a process it did not start. The zombie stayed for the rest of the
+    run, and every later `no_leftovers` teardown failed on it (`tracked=[]`, since
+    `_process_exists` skips zombies; `children=[pid]`, since `_children_of` does not).
+    No process was alive: the production teardown already kills the program's group, and
+    the runtime image's `tini` reaps such zombies.
+  - **Fix.** `docker-test-int` runs `tini -g -- pytest`, like the runtime. For the leak
+    checks to keep seeing live orphans that would now go to `tini`, the integration
+    package makes pytest a child subreaper (`PR_SET_CHILD_SUBREAPER`), on the host as in
+    Docker. `live_children()` reaps dead children and returns the live ones;
+    `no_leftovers`, `assert_no_leftover_processes` and the Valgrind tests use it.
+    `run_trace` records the inferior's pid right after `-exec-run`, so a trace that
+    fails on its first step is still checked.
+- Verified (orphan reaping): a new test that SIGKILLs GDB mid-step failed first in the
+  container with pytest as PID 1 (`assert not [22]`, the zombie inferior), then passed
+  with pytest as PID 1 and under `tini`. New tests check that a live orphan is reported
+  and a dead one reaped. 20 container runs of the timeout, cancellation and orphan tests
+  passed, leaving only `tini` and the shell. `make ci` passed (ruff, `mypy --strict`,
+  2,487 backend tests; ESLint, `tsc -b`, 1,187 Vitest tests in 123 files, both Vite
+  builds, no contract drift), as did `make docker-test` (2,216 unit tests in the build;
+  259 integration tests passed, 1 skipped) and `make docker-smoke`.

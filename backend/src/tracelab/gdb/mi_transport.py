@@ -226,7 +226,8 @@ class MiTransport:
                 proc.wait(timeout=_EXIT_GRACE_SEC)
         terminate_process(proc)
         if self.inferior_pid:
-            # A ptrace'd inferior survives its tracer's SIGKILL: kill its group too.
+            # GDB starts the inferior in its own session (the pty is its controlling
+            # terminal), outside GDB's group: the sweep above never reaches it.
             kill_process_group(self.inferior_pid, signal.SIGKILL)
             with contextlib.suppress(ProcessLookupError, PermissionError):
                 os.kill(self.inferior_pid, signal.SIGKILL)
