@@ -198,11 +198,15 @@ class GdbSession:
             if result.ok:
                 continue
             if command == self._load_extension_command():
-                raise GdbProcessError(f"GDB Python extension unavailable: {result.error_message}")
-            required = next((name for name in REQUIRED_SETUP if command.startswith(name)), None)
-            if required is not None:
-                # The setting only: its value may be a workspace path or the pty.
-                raise GdbProcessError(f"{required} failed: {result.error_message}")
+                reported = "GDB Python extension unavailable"
+            elif required := next((n for n in REQUIRED_SETUP if command.startswith(n)), None):
+                reported = f"{required} failed"
+            else:
+                continue
+            # The setting only: its value and GDB's reply may name a workspace path or the
+            # pty, so the reply stays in the server log.
+            logger.error("%s: %s", reported, result.error_message)
+            raise GdbProcessError(reported)
         self._handshake()
         if self.spill_journal:
             self.journal_armed = self.extension.journal_arm(

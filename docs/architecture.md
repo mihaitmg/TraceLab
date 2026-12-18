@@ -178,7 +178,8 @@ makes an in-flight `next()` return promptly, then the generator is closed under 
 `close()` never races `next()`. Closing the generator unwinds the engine's `with` blocks,
 which kill GDB and the inferior and delete the workspace. Once the pool is shut down (or
 the shutdown dropped the queued close), the close runs on a `trace-teardown` thread of
-its own; it runs inline on the event loop only when no thread can be started.
+its own; it runs inline on the event loop only when no thread can be started. A close
+that outlives its cancelled caller logs a late failure instead of leaving it unretrieved.
 
 **Session registry** (`trace/registry.py`). A capacity-bounded dictionary of
 `SessionHandle`s (`kind`, `id`, `cancel_event`) plus a `ThreadPoolExecutor`
@@ -237,8 +238,11 @@ event and its processes; nothing ever reaches into another session.
 
    An `^error` to `exec-wrapper`, `-exec-arguments`, `disable-randomization`, the pty,
    the environment, `may-call-functions` or the breakpoint aborts the session with a
-   `DebuggerError` that names the setting, never its value (a workspace path or the
-   pty). The display settings only tune GDB's output and are not checked.
+   `DebuggerError` that names only the setting (`-gdb-set exec-wrapper failed`, or
+   `GDB Python extension unavailable` for the extension load). Neither the command's value
+   nor GDB's reply reaches the client, as either may name a workspace path or the pty;
+   the reply is logged on the server. The display settings only tune GDB's output and
+   are not checked.
 
    **Recording window** (`trace/window.py`, optional). With a `window.start`, the
    program stopped at `main` is armed with a temporary breakpoint on the start line

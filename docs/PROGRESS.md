@@ -2017,10 +2017,21 @@ analysis, breakpoints, diagnostics and profiling data are still keyed by
     waiting on the loop for GDB's teardown and the workspace removal. It now closes it on
     a `trace-teardown` thread of its own (not the loop's default executor, which may be
     shut down too) and runs inline only when no thread can start.
+  - **Post-implementation hardening (B2-01 to B2-04).** A failed setup command no longer
+    puts GDB's reply in the `DebuggerError` either: the message is only the setting (or
+    *GDB Python extension unavailable*) and the reply is logged, since GDB may echo the
+    extension's path, a workspace path or the pty. A close that outlives its cancelled
+    caller has a done-callback that logs its failure, instead of asyncio's *Future
+    exception was never retrieved*. `compile_c` checks the cancel event again just before
+    spawning gcc, so a cancel during a cold dev shim build starts no compiler. The
+    cancelled-compile tests record every `Popen` and cancel their timer.
 - Verified (trace error handling): 19 new test cases. Every case failed before its fix,
   for the expected reason: the exception escaped the generator, start() went on to the
   handshake, `compile_c` had no `cancel_event`, the close ran on the loop thread. One
   pre-existing fake `compile_c` gained the new keyword, and two teardown tests now also
-  assert the closing thread. `make ci` passed (ruff, `mypy --strict`, 2,158 backend
-  tests; ESLint, `tsc -b`, 1,156 Vitest tests in 121 files, both Vite builds, no
-  contract drift), and so did `make docker-smoke`.
+  assert the closing thread. The B2 hardening added 4 cases (a cancel during the shim
+  build, a late teardown failure with the pool live and shut down, the extension load)
+  and tightened the launch-setting case to a reply naming paths; each failed first.
+  `make ci` passed (ruff, `mypy --strict`, 2,162 backend tests; ESLint, `tsc -b`, 1,156
+  Vitest tests in 121 files, both Vite builds, no contract drift), and so did
+  `make docker-smoke`.

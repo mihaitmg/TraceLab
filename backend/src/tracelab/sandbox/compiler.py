@@ -109,6 +109,8 @@ def compile_c(
         shim = instrumentation_object(index, settings, instrument=True)
         if shim is not None:
             unwrapped = user_defined_wrappers(index)
+    if cancel_event is not None and cancel_event.is_set():  # set during a cold shim build
+        return CompileResult(False, source_path, binary_path, CANCELLED_MESSAGE, False, True)
 
     command = gcc_command(source_path, binary_path, settings, shim=shim, unwrapped=unwrapped)
     limits = ProcessLimits(
