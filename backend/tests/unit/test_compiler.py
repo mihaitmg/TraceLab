@@ -1,6 +1,8 @@
 import gc
 import os
 import subprocess
+import threading
+import time
 from pathlib import Path
 from typing import Any
 
@@ -23,6 +25,7 @@ from tracelab.sandbox.compiler import (
     instrumentation_object,
 )
 from tracelab.sandbox.output import TRUNCATION_MARKER
+from tracelab.valgrind import profile_runner
 from tracelab.valgrind import runner as valgrind_runner
 
 
@@ -225,7 +228,12 @@ def test_valgrind_compile_is_never_instrumented(
     seen: list[bool] = []
 
     def fake_compile(
-        code: str, workdir: Path, settings: Settings, *, instrument: bool = False
+        code: str,
+        workdir: Path,
+        settings: Settings,
+        *,
+        instrument: bool = False,
+        cancel_event: threading.Event | None = None,
     ) -> CompileResult:
         seen.append(instrument)
         return CompileResult(False, workdir / "target.c", workdir / "target", "stop", False)
@@ -411,3 +419,84 @@ def test_undecodable_diagnostics_are_replaced(
 ) -> None:
     _fake_gcc(monkeypatch, "printf 'bad \\377 byte' >&2; exit 1")
     assert compile_c("", tmp_path, Settings()).diagnostics == "bad \ufffd byte"
+
+
+def _reaped(started: list[subprocess.Popen[Any]]) -> bool:
+    return [proc.returncode is not None for proc in started] == [True]
+
+
+def _recording_popen(monkeypatch: pytest.MonkeyPatch) -> list[subprocess.Popen[Any]]:
+    started: list[subprocess.Popen[Any]] = []
+
+    class RecordingPopen(subprocess.Popen[Any]):
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            super().__init__(*args, **kwargs)
+            started.append(self)
+
+    monkeypatch.setattr(subprocess, "Popen", RecordingPopen)
+    return started
+
+
+@pytest.mark.parametrize("script", ["sleep 30", "exec 2>&-; sleep 30", "yes warning >&2"])
+def test_a_cancelled_compile_stops_and_reaps_the_compiler(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, script: str
+) -> None:
+    _fake_gcc(monkeypatch, script)
+    started = _recording_popen(monkeypatch)
+    cancel = threading.Event()
+    threading.Timer(0.1, cancel.set).start()
+    began = time.monotonic()
+    result = compile_c("", tmp_path, Settings(compile_timeout_sec=30), cancel_event=cancel)
+    assert time.monotonic() - began < 5  # well before the 30 s compile limit
+    assert result.cancelled
+    assert not result.ok
+    assert _reaped(started)
+
+
+def test_a_compile_cancelled_before_it_starts_runs_no_compiler(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _fake_gcc(monkeypatch, "sleep 30")
+    cancel = threading.Event()
+    cancel.set()
+    result = compile_c("", tmp_path, Settings(compile_timeout_sec=30), cancel_event=cancel)
+    assert result.cancelled
+    assert not result.ok
+
+
+def test_an_unset_cancel_event_lets_the_compile_finish(tmp_path: Path) -> None:
+    result = compile_c(
+        "int main(void) { return 0; }\n", tmp_path, Settings(), cancel_event=threading.Event()
+    )
+    assert result.ok
+    assert not result.cancelled
+
+
+@pytest.mark.parametrize(
+    ("module", "call"),
+    [
+        (valgrind_runner, lambda c, s, e: valgrind_runner.run_memcheck(c, None, s, cancel_event=e)),
+        (
+            profile_runner,
+            lambda c, s, e: profile_runner.run_callgrind(c, None, False, s, cancel_event=e),
+        ),
+    ],
+    ids=["memcheck", "callgrind"],
+)
+def test_valgrind_runs_hand_their_cancel_event_to_the_compiler(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, module: Any, call: Any
+) -> None:
+    seen: list[threading.Event | None] = []
+
+    def fake_compile(code: str, workdir: Path, settings: Settings, **kwargs: Any) -> CompileResult:
+        seen.append(kwargs.get("cancel_event"))
+        return CompileResult(
+            False, workdir / "target.c", workdir / "target", "", False, cancelled=True
+        )
+
+    monkeypatch.setattr(module, "compile_c", fake_compile)
+    cancel = threading.Event()
+    response = call("int main(void) { return 0; }\n", Settings(workspace_root=tmp_path), cancel)
+    assert seen == [cancel]
+    assert response.status == "error"
+    assert response.detail == module.CANCELLED

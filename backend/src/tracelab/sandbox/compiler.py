@@ -6,9 +6,11 @@ Trace binaries are *instrumented*: linked with the allocator journal shim (see
 
 from __future__ import annotations
 
+import contextlib
 import os
 import selectors
 import subprocess
+import threading
 import time
 from collections.abc import Collection
 from dataclasses import dataclass
@@ -29,6 +31,9 @@ SOURCE_NAME = "target.c"
 BINARY_NAME = "target"
 COMPILER_ADDRESS_SPACE_BYTES = 1024 * 1024 * 1024
 PIPE_READ_BYTES = 64 * 1024
+CANCEL_POLL_SEC = 0.05
+"""How often a running compile checks for cancellation."""
+CANCELLED_MESSAGE = "Compilation was cancelled."
 
 
 @dataclass(frozen=True, slots=True)
@@ -41,6 +46,12 @@ class CompileResult:
     ``max_captured_output_bytes``."""
     instrumented: bool
     """Linked with the allocator journal shim."""
+    cancelled: bool = False
+    """Stopped because the caller's cancel event was set: nobody reads the result."""
+
+
+class _CompileCancelled(Exception):
+    pass
 
 
 def gcc_command(
@@ -81,11 +92,14 @@ def compile_c(
     *,
     instrument: bool = False,
     source: CSourceIndex | None = None,
+    cancel_event: threading.Event | None = None,
 ) -> CompileResult:
     """Compile ``source_code``; ``source`` is its index when the caller already built one
-    (only an instrumented build reads it)."""
+    (only an instrumented build reads it). Setting ``cancel_event`` stops gcc."""
     source_path = workdir / SOURCE_NAME
     binary_path = workdir / BINARY_NAME
+    if cancel_event is not None and cancel_event.is_set():
+        return CompileResult(False, source_path, binary_path, CANCELLED_MESSAGE, False, True)
     binary_path.unlink(missing_ok=True)
     source_path.write_text(source_code, encoding="utf-8")
     shim: Path | None = None
@@ -113,7 +127,9 @@ def compile_c(
     )
     try:
         apply_limits(proc.pid, limits)
-        _wait_draining(proc, diagnostics, settings.compile_timeout_sec)
+        _wait_draining(proc, diagnostics, settings.compile_timeout_sec, cancel_event)
+    except _CompileCancelled:
+        return CompileResult(False, source_path, binary_path, CANCELLED_MESSAGE, False, True)
     except subprocess.TimeoutExpired:
         return CompileResult(
             False,
@@ -132,8 +148,14 @@ def compile_c(
     return CompileResult(ok, source_path, binary_path, text, shim is not None)
 
 
-def _wait_draining(proc: subprocess.Popen[bytes], sink: HeadTail, timeout: float) -> None:
-    """Wait for ``proc`` while feeding its stderr to ``sink``; ``TimeoutExpired`` when late.
+def _wait_draining(
+    proc: subprocess.Popen[bytes],
+    sink: HeadTail,
+    timeout: float,
+    cancel_event: threading.Event | None = None,
+) -> None:
+    """Wait for ``proc`` while feeding its stderr to ``sink``; ``TimeoutExpired`` when late,
+    ``_CompileCancelled`` once ``cancel_event`` is set.
 
     ``communicate`` would buffer everything, and a few hundred bytes of C can make gcc
     write tens of megabytes of warnings.
@@ -141,12 +163,22 @@ def _wait_draining(proc: subprocess.Popen[bytes], sink: HeadTail, timeout: float
     if proc.stderr is None:
         raise ValueError("the process must be started with its stderr piped")
     deadline = time.monotonic() + timeout
+    draining = True
     with selectors.DefaultSelector() as selector:
         selector.register(proc.stderr, selectors.EVENT_READ)
         while (remaining := deadline - time.monotonic()) > 0:
-            if selector.select(remaining):
+            if cancel_event is not None:
+                if cancel_event.is_set():
+                    raise _CompileCancelled
+                remaining = min(remaining, CANCEL_POLL_SEC)
+            if not draining:
+                with contextlib.suppress(subprocess.TimeoutExpired):
+                    proc.wait(timeout=remaining)
+                    return
+            elif selector.select(remaining):
                 data = os.read(proc.stderr.fileno(), PIPE_READ_BYTES)
-                if not data:
-                    break
-                sink.feed(data)
-    proc.wait(timeout=max(0.0, deadline - time.monotonic()))
+                if data:
+                    sink.feed(data)
+                else:
+                    draining = False  # gcc closed its stderr: wait for it to exit
+    proc.wait(timeout=0)  # ``TimeoutExpired`` while it still runs past the deadline

@@ -190,7 +190,11 @@ def run_memcheck(
     try:
         with session_workspace(settings.workspace_root, prefix="audit-") as workdir:
             # Memcheck must see the program as written: never link the journal shim.
-            compiled = compile_c(code, workdir, settings, instrument=False)
+            compiled = compile_c(
+                code, workdir, settings, instrument=False, cancel_event=cancel_event
+            )
+            if compiled.cancelled:
+                return AuditResponse(status="error", detail=CANCELLED)
             if not compiled.ok:
                 return AuditResponse(status="compile_error", compile_error=compiled.diagnostics)
             return _execute(
