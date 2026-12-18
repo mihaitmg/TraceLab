@@ -162,7 +162,8 @@ function Locals({ frame, previous, scope }: { frame: ExecutionSnapshot | null; p
                       </td>
                     </tr>
                     {open && (
-                      <tr key="bits" className="border-b border-line/40">
+                      // Not a C identifier, so no local's row key can collide with it.
+                      <tr key=":bits" className="border-b border-line/40">
                         <td colSpan={2} className="px-2 py-1.5">
                           <BitInspector
                             name={name}
