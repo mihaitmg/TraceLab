@@ -68,6 +68,25 @@ describe("ExportReportDialog", () => {
     expect(within(dialog).getByRole("button", { name: "Export" })).toBeEnabled();
   });
 
+  it("stacks every help note above the dialog's body-level layer", async () => {
+    const dialog = await openDialog();
+    // Both are portalled to <body>, so their own z-index decides which one paints on top.
+    const overlay = dialog.parentElement!;
+    expect(overlay.parentElement).toBe(document.body);
+    const overlayZ = Number(getComputedStyle(overlay).zIndex);
+    expect(Number.isInteger(overlayZ)).toBe(true);
+    const triggers = within(dialog).getAllByRole("button", { name: /^About / });
+    expect(triggers.length).toBeGreaterThan(5);
+    for (const trigger of triggers) {
+      fireEvent.mouseEnter(trigger);
+      const note = document.getElementById(trigger.getAttribute("aria-describedby")!)!;
+      expect(note).toBeVisible();
+      expect(note.parentElement).toBe(document.body);
+      expect(Number(getComputedStyle(note).zIndex)).toBeGreaterThan(overlayZ);
+      fireEvent.mouseLeave(trigger);
+    }
+  });
+
   it("marks a stale audit outdated", async () => {
     auditStore.setState({ status: "done", result: auditResult(), source: { code: "older", stdin: "" } });
     const dialog = await openDialog();
