@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import contextlib
+import ctypes
 import os
 import shutil
 import threading
@@ -96,8 +98,8 @@ def run_trace(
             with session:
                 first_stop = session.start()
                 run.gdb_pid = session.transport.pid
-                alive = stepper.begin(first_stop)
                 run.inferior_pid = session.inferior_pid
+                alive = stepper.begin(first_stop)
                 while alive and stepper.location is not None:
                     loc = stepper.location
                     run.steps.append((loc.func, loc.line))
@@ -122,27 +124,83 @@ def run_trace(
     return run
 
 
-def _children_of(pid: int) -> list[int]:
+PR_SET_CHILD_SUBREAPER = 36
+PR_GET_CHILD_SUBREAPER = 37
+
+
+def _prctl(option: int, arg: int | ctypes.c_int) -> None:
+    libc = ctypes.CDLL(None, use_errno=True)
+    if libc.prctl(option, arg, 0, 0, 0) != 0:
+        errno = ctypes.get_errno()
+        raise OSError(errno, f"prctl({option}) failed: {os.strerror(errno)}")
+
+
+def is_child_subreaper() -> bool:
+    flag = ctypes.c_int(0)
+    _prctl(PR_GET_CHILD_SUBREAPER, ctypes.byref(flag))  # type: ignore[arg-type]
+    return bool(flag.value)
+
+
+@pytest.fixture(scope="package", autouse=True)
+def child_subreaper() -> Iterator[None]:
+    """Adopt every orphaned descendant while the integration tests run.
+
+    A process whose parent dies (a program GDB was tracing when GDB was killed, a
+    valgrind child) is reparented to the nearest subreaper, else to PID 1. Without this
+    an orphan escapes the leak checks when PID 1 is an init (tini) and turns into an
+    unreaped zombie when PID 1 is pytest itself. As the subreaper, this process sees every
+    leftover, live or dead, as a direct child, whatever its own PID is.
+    """
+    _prctl(PR_SET_CHILD_SUBREAPER, 1)
+    try:
+        yield
+    finally:
+        reap_orphan_zombies()
+        _prctl(PR_SET_CHILD_SUBREAPER, 0)
+
+
+def _stat(pid: int) -> tuple[str, int] | None:
+    """``(state, ppid)`` of ``pid``, or ``None`` once it is gone."""
+    try:
+        stat = Path(f"/proc/{pid}/stat").read_text()
+    except OSError:
+        return None
+    fields = stat.rsplit(")", 1)[1].split()
+    return fields[0], int(fields[1])
+
+
+def _children_of(pid: int) -> list[tuple[int, str]]:
     children = []
     for entry in Path("/proc").iterdir():
         if not entry.name.isdigit():
             continue
-        try:
-            stat = (entry / "stat").read_text()
-        except OSError:
-            continue
-        fields = stat.rsplit(")", 1)[1].split()
-        if int(fields[1]) == pid:
-            children.append(int(entry.name))
+        stat = _stat(int(entry.name))
+        if stat is not None and stat[1] == pid:
+            children.append((int(entry.name), stat[0]))
     return children
 
 
+def reap_orphan_zombies() -> None:
+    """Reap the dead children of this process.
+
+    Only called once a test's subprocesses are all waited for, so every zombie left is an
+    orphan adopted from a dead parent: nothing else would ever reap it.
+    """
+    for pid, state in _children_of(os.getpid()):
+        if state == "Z":
+            with contextlib.suppress(ChildProcessError):
+                os.waitpid(pid, os.WNOHANG)
+
+
+def live_children() -> list[int]:
+    """Children of this process that are still running, after reaping the dead ones."""
+    reap_orphan_zombies()
+    return [pid for pid, state in _children_of(os.getpid()) if state != "Z"]
+
+
 def _process_exists(pid: int) -> bool:
-    try:
-        state = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0]
-    except OSError:
-        return False
-    return state != "Z"
+    stat = _stat(pid)
+    return stat is not None and stat[0] != "Z"
 
 
 def assert_no_leftover_processes(run: TraceRun, timeout: float = 3.0) -> None:
@@ -150,16 +208,16 @@ def assert_no_leftover_processes(run: TraceRun, timeout: float = 3.0) -> None:
     pids = [p for p in (run.gdb_pid, run.inferior_pid) if p]
     while time.monotonic() < deadline:
         alive = [p for p in pids if _process_exists(p)]
-        if not alive and not _children_of(os.getpid()):
+        if not alive and not live_children():
             return
         time.sleep(0.05)
     raise AssertionError(
         f"leftover processes: tracked={[p for p in pids if _process_exists(p)]} "
-        f"children={_children_of(os.getpid())}"
+        f"children={live_children()}"
     )
 
 
 @pytest.fixture
 def no_leftovers() -> Iterator[None]:
     yield
-    assert not _children_of(os.getpid()), "test left child processes behind"
+    assert not live_children(), "test left child processes behind"

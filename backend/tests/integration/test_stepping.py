@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import math
+import os
+import signal
 import threading
 import time
 from pathlib import Path
@@ -11,6 +13,7 @@ from tracelab.config import Settings
 from tracelab.dwarf.symbols import DwarfSymbolLines
 from tracelab.gdb.errors import StepBudgetExceeded, TraceCancelled, TraceTimeout
 from tracelab.gdb.evaluator import ExpressionEvaluator
+from tracelab.gdb.mi_transport import MiTransport
 from tracelab.gdb.session import GdbSession
 from tracelab.sandbox.compiler import compile_c
 from tracelab.sandbox.workspace import session_workspace
@@ -137,6 +140,27 @@ def test_single_line_infinite_loop_hits_inactivity_timeout(tmp_path: Path) -> No
     run = run_trace(code, settings)
     assert isinstance(run.error, TraceTimeout)
     assert_no_leftover_processes(run)
+
+
+def test_inferior_orphaned_by_a_killed_gdb_is_reaped(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """GDB dying abruptly mid-step (a slow CI runner escalating to SIGKILL) orphans the
+    killed inferior: it must be reaped, not left as a zombie under the test process."""
+    close = MiTransport.close
+
+    def close_after_gdb_dies(transport: MiTransport) -> None:
+        assert transport.pid is not None
+        os.kill(transport.pid, signal.SIGKILL)
+        close(transport)
+
+    monkeypatch.setattr(MiTransport, "close", close_after_gdb_dies)
+    code = "int main(void) {\n    unsigned long n = 0;\n    for (;;) n++;\n}\n"
+    run = run_trace(code, Settings(workspace_root=tmp_path, step_inactivity_timeout_sec=0.5))
+    assert isinstance(run.error, TraceTimeout)
+    assert run.inferior_pid is not None
+    assert_no_leftover_processes(run)
+    assert not Path(f"/proc/{run.inferior_pid}").exists(), "the inferior was never reaped"
 
 
 def test_step_over_infinite_call_hits_inactivity_timeout(tmp_path: Path) -> None:
