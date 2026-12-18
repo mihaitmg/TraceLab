@@ -2035,3 +2035,52 @@ analysis, breakpoints, diagnostics and profiling data are still keyed by
   `make ci` passed (ruff, `mypy --strict`, 2,162 backend tests; ESLint, `tsc -b`, 1,156
   Vitest tests in 121 files, both Vite builds, no contract drift), and so did
   `make docker-smoke`.
+- Frontend races and keys (`fix/frontend-race-and-keys`, wire schema v6 unchanged):
+  - **Leaf-only value origins (TL-028).** `ArrayCard` applied the leaf frame's
+    `value_origins` to any card with the same array name, so a caller-scope `arr` showed
+    the leaf's `pivot ← [high]` badge and chip. Cards outside the leaf frame
+    (`arrayDepth !== leafDepth`) now show none, like the Inspector's locals. The backend
+    had the same conflation: `_value_origins` keyed every frame's arrays by name, so a
+    caller's array could stand in for the leaf's when checking a load; it now reads only
+    arrays at the leaf's depth. The `quicksort.c` pivot integration test still passes,
+    and a probe with `main` also naming its array `arr` resolves the same origin as before.
+  - **Badge column height (TL-020).** The stacked-badge height counted one origin per
+    slot; it now counts every origin on the slot. The `Math.max(...arr)` spreads stay:
+    their inputs are bounded far below engine argument limits.
+  - **0-frame stdout (TL-023).** `stdoutUpTo` returned `""` for a run that recorded no
+    frame (a window that never opened); it now returns the exit's `stdout_delta`, so
+    the I/O drawer shows the program's output.
+  - **Import claim (TL-010).** A file pick and a demo download take one shared claim
+    (`recordingIo.beginImport`): a newer import aborts the older one, and each re-checks
+    its claim after its read or download, so a slow first file or a slow demo fetch no
+    longer overwrites a newer import. `importRecording` asks before it ends a trace that
+    started while the file was read. Unexpected errors are still rethrown.
+  - **Demo loader state (TL-011).** An unexpected error left the demo `loading` (status
+    pill and Run slot stuck). A `finally` now settles a load that still owns the store:
+    `failed` after an error, `idle` when an imported file took over.
+  - **`isObject` and `heap_sites` (TL-024, sub-item 4 only).** `isObject` accepted
+    arrays and `isAuditResponse` did not check `heap_sites`. The other sub-items were
+    dropped in verification (by design or unreachable).
+  - **`WindowBound.hit` cap (TL-055, the reachable sub-item only).** Recording import and
+    the persisted workspace window accepted `hit > 1,000,000`, which a rerun then sent to
+    a backend that refuses it. Both now enforce `MAX_WINDOW_HIT` (`api/contracts.ts`), which
+    the window form uses too.
+  - **Duplicate key (TL-009).** The bit-inspector row was keyed `bits`, the same key as
+    the row of an unchanged local named `bits`; it is now `:bits`, which is not a C
+    identifier.
+- Verified (frontend races and keys): 12 new test cases (1 backend, 11 Vitest) and 2
+  extended ones. Each failed first for the expected reason: React's duplicate-key error,
+  leaked chips and a 48 px instead of 72 px badge column, `""` for the 0-frame stdout,
+  accepted array summaries, missing `heap_sites` and `hit: 1_000_001`, the demo stuck in
+  `loading` with its fetch never aborted, the older file pick winning, no confirm before
+  replacing a live run, and the caller's `arr` resolving `pivot` to index 0. The one
+  passing control checks that the leaf's own card keeps its origin. `make ci` passed
+  (ruff, `mypy --strict`, 2,163 backend tests; ESLint, `tsc -b`, 1,167 Vitest tests in
+  122 files, both Vite builds, no contract drift). Live (playwright-core on `make dev`):
+  a traced local `bits` opens `BitInspector` (0x00000005) with 0 console errors; an
+  imported recording with a caller-scope `arr` and a leaf `v ← arr[1]` shows no chip on
+  the caller card while the Inspector keeps `← arr[1]`. With both component fixes stashed,
+  the duplicate-key error and the leaked `v = 7` / `v ← [1]` came back. Static demo
+  (`vite preview` of `dist-demo`): a file imported during a demo download delayed by 3 s
+  stays loaded and the pill reads *Replay · 1 steps*, not *Loading recording…*; a later
+  pick still replaces it; 0 console errors.

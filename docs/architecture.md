@@ -522,6 +522,8 @@ a line and are indexed as `\n`, while a form feed or a Unicode separator ends no
   (`p[p[x]]`, `p[i] = i`, `x != p[x]`).
 - `value_origins.py`: `x = arr[expr]` is confirmed by re-evaluating the subscript, or by
   the slot being the *unique* element equal to the value (it may have moved in a swap).
+  The loads come from the leaf function's body, so the snapshot builder checks them only
+  against the leaf frame's arrays: a caller's array of the same name never stands in.
 
 **Logical graph** (`inspect/logical_graph.py`). Three shapes, recognised by structure:
 
@@ -1431,7 +1433,9 @@ stack, and "Reset view" clears the trace while keeping the code.
 - **Cursors** come only from `active_indices`. A cursor outside `[0, length)` is still
   listed but marked out of bounds rather than placed on a slot.
 - **Value origins** (`originSlots`) mark the slot a local was loaded from
-  (`int pivot = arr[high];`) with the local's current value.
+  (`int pivot = arr[high];`) with the local's current value, on the leaf frame's arrays
+  only (a caller-scope card of the same name shows none). The badge column above each
+  slot is sized for every cursor and every origin stacked on one slot.
 - **Step diffs.** `changedSlots` and `changedCells` compare with the same array in the
   previous stop, matched by name and shape.
 - **Matrices.** `matrixGeometry` uses `dimensions` (an `int **` matrix keeps its full row
@@ -1797,12 +1801,16 @@ later without a backend:
 
 Unknown envelope keys are dropped, so additive fields need no version bump. Importing
 (`features/recording/recordingIo.ts`) opens single-source recordings only, asks before it
+ends a trace that started while the file was read, asks before it
 replaces code the user wrote (not an untouched preset, not the same source), restores
 the preset only when the recorded source is still that preset's code, clears the
 breakpoints and calls `traceStore.load`. A refused file is reported in the failure
 banner (amber, not retryable) and the loaded trace stays as it was. The static demo
 ([§5.10](#510-static-demo-mode)) reuses `parseRecording`, `importRecording` and
 `traceStore.load` unchanged, fetching a bundled `.tracelab.json` instead of reading a file.
+Both paths take the same claim (`beginImport`), so the last import started wins: a file
+pick or a demo pick aborts the claim of the one still in flight, and each re-checks its
+own after the read or the download before it touches the editor or the trace.
 
 ### 5.9 C IntelliSense
 
@@ -1990,7 +1998,7 @@ or a `Content-Length` above 64 MiB becomes a `RecordingError`, an abort passes t
 and the body goes through `parseRecording`. `features/demo/demoLoader.ts` owns a small
 store (`idle | loading | ready | failed`, plus the preset id) and one sequence per pick:
 
-1. abort the previous download;
+1. take the import claim (`beginImport`), which aborts the previous download or file read;
 2. `traceStore.reset()` and `workspaceStore.loadPreset(id)`, so the source shows at once;
 3. `loading`;
 4. on success, unless a newer pick superseded this one, `importRecording(recording, () =>
@@ -1998,7 +2006,10 @@ store (`idle | loading | ready | failed`, plus the preset id) and one sequence p
    `ready`;
 5. a `RecordingError` that is still current goes to `traceStore.reportImportFailure`
    (the amber banner) and `failed`. An abort, or a refusal that arrives after a newer
-   pick, is dropped; any other error is rethrown.
+   pick, is dropped; any other error is rethrown;
+6. finally, unless a newer pick owns the store, a load still `loading` becomes `idle`
+   (an imported file took over) or `failed` (an unexpected error escaped), so the status
+   pill and the Run slot never stay stuck.
 
 `main.tsx` starts the showcase (`defaultPresetId()` is `showcase-demo` in the demo and
 `quicksort` otherwise) before React mounts, outside StrictMode's doubled effects and
