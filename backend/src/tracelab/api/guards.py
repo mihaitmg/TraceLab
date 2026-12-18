@@ -46,7 +46,10 @@ class BodySizeLimit:
             await JSONResponse({"detail": "Content-Length is required"}, 411)(scope, receive, send)
             return
         length = headers.get(b"content-length")
-        if length is not None and (not length.isdigit() or int(length) > self.max_bytes):
+        if length is not None and not length.isdigit():
+            await JSONResponse({"detail": "Content-Length is no number"}, 400)(scope, receive, send)
+            return
+        if length is not None and int(length) > self.max_bytes:
             await JSONResponse({"detail": self._too_large}, 413)(scope, receive, send)
             return
         await self.app(scope, self._counted(receive), send)

@@ -93,3 +93,9 @@ def test_a_body_of_exactly_the_limit_is_served(api_settings: Settings) -> None:
     body = BODY + b" " * (LIMIT - len(BODY))
     length = (b"content-length", str(LIMIT).encode())
     assert post_audit(api_settings, [length], [body])[0] == 200
+
+
+@pytest.mark.parametrize("length", [b"abc", b"-1", b"", b"5x", b"0x10"])
+def test_a_non_numeric_length_is_refused_unread(api_settings: Settings, length: bytes) -> None:
+    """A malformed request, not a large one: uvicorn answers it itself, other servers may not."""
+    assert post_audit(api_settings, [(b"content-length", length)], [BODY]) == (400, 0)
