@@ -31,6 +31,17 @@ MAX_PROGRAM_OUTPUT_BYTES = 1 << 20
 _NOT_RUNNING_MARKERS = ("not being run", "No registers", "No stack", "has no process")
 EXIT_REASONS = frozenset({"exited-normally", "exited", "exited-signalled"})
 BENIGN_SIGNALS = frozenset({"SIGTRAP", "0", ""})
+REQUIRED_SETUP = (
+    "-break-insert",
+    "-inferior-tty-set",
+    "-gdb-set environment",
+    "-gdb-set may-call-functions",
+    "-gdb-set disable-randomization",
+    "-gdb-set exec-wrapper",  # the program's prlimit caps
+    "-exec-arguments",  # the stdin redirection
+)
+"""Setup commands whose ``^error`` aborts the session: running without them is unsafe
+or wrong. The rest only tune GDB's output."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -184,17 +195,14 @@ class GdbSession:
         setup = self.setup_commands(stdin)
         results = self.commands(setup)
         for command, result in zip(setup, results, strict=True):
-            if not result.ok and command.startswith(
-                (
-                    "-break-insert",
-                    "-inferior-tty-set",
-                    "-gdb-set environment",
-                    "-gdb-set may-call-functions",
-                )
-            ):
-                raise GdbProcessError(f"{command} failed: {result.error_message}")
-            if not result.ok and command == self._load_extension_command():
+            if result.ok:
+                continue
+            if command == self._load_extension_command():
                 raise GdbProcessError(f"GDB Python extension unavailable: {result.error_message}")
+            required = next((name for name in REQUIRED_SETUP if command.startswith(name)), None)
+            if required is not None:
+                # The setting only: its value may be a workspace path or the pty.
+                raise GdbProcessError(f"{required} failed: {result.error_message}")
         self._handshake()
         if self.spill_journal:
             self.journal_armed = self.extension.journal_arm(
