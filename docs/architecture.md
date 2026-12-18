@@ -176,7 +176,9 @@ debugger never runs ahead of a slow client (natural backpressure) and the event 
 never blocks on GDB. Teardown also runs on a worker: the cancel event is set first, which
 makes an in-flight `next()` return promptly, then the generator is closed under a lock so
 `close()` never races `next()`. Closing the generator unwinds the engine's `with` blocks,
-which kill GDB and the inferior and delete the workspace.
+which kill GDB and the inferior and delete the workspace. Once the pool is shut down (or
+the shutdown dropped the queued close), the close runs on a `trace-teardown` thread of
+its own; it runs inline on the event loop only when no thread can be started.
 
 **Session registry** (`trace/registry.py`). A capacity-bounded dictionary of
 `SessionHandle`s (`kind`, `id`, `cancel_event`) plus a `ThreadPoolExecutor`
@@ -207,7 +209,9 @@ event and its processes; nothing ever reaches into another session.
    linker resolves them left to right; that is what lets `<math.h>` calls on runtime
    values (`sqrt`, `pow`, `atan2`) link. Failure yields a `CompileErrorEvent` whose
    diagnostics are capped at 64 KiB (the start and the end are kept) and have the
-   workspace path stripped.
+   workspace path stripped. The compile polls the session's cancel event every 50 ms: a
+   cancelled one stops and reaps gcc and ends the stream silently. Audits and profiles
+   pass their cancel event the same way and answer "cancelled".
 3. **Session.** `GdbSession` starts
    `gdb --nx --quiet -iex "set auto-load off" --interpreter=mi3 target` through
    `MiTransport`, `source`s the in-GDB extension by absolute path and checks its
@@ -230,6 +234,11 @@ event and its processes; nothing ever reaches into another session.
    -break-insert -t main
    -exec-run
    ```
+
+   An `^error` to `exec-wrapper`, `-exec-arguments`, `disable-randomization`, the pty,
+   the environment, `may-call-functions` or the breakpoint aborts the session with a
+   `DebuggerError` that names the setting, never its value (a workspace path or the
+   pty). The display settings only tune GDB's output and are not checked.
 
    **Recording window** (`trace/window.py`, optional). With a `window.start`, the
    program stopped at `main` is armed with a temporary breakpoint on the start line
@@ -266,7 +275,11 @@ event and its processes; nothing ever reaches into another session.
    builds the exit heap report ([§3.10](#310-live-leak-detection)) *before*
    `run_to_exit()`; after a tail it reads every live block afresh.
    `TraceAbort` subclasses become `ErrorEvent`s (`TimeoutError`, `StepLimitExceeded`,
-   `DebuggerError`); cancellation ends the stream silently.
+   `DebuggerError`); cancellation ends the stream silently. The boundary is the whole
+   `run()` generator, workspace creation, compile, stdin and journal included, and the
+   event is sent after the session and the workspace are gone. Any other exception is
+   logged with its traceback and sent as `InternalTracerError` with only its class name
+   (`Internal tracer error (OSError).`): its text may name sandbox paths.
 
 **Budgets** (all `TRACELAB_*` overridable):
 

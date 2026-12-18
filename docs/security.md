@@ -226,7 +226,9 @@ depending on whether the code is trusted:
   `preexec_fn` is avoided because it is unsafe in a multi-threaded server.
 - **Untrusted code only ever starts under `prlimit(1)`.** GDB's `exec-wrapper` is
   `prlimit --core=0 --as=… --cpu=… --fsize=… --nproc=… --`, so the limits are in place
-  before the submitted program's first instruction. Valgrind (Memcheck for audits,
+  before the submitted program's first instruction. If GDB answers that setting (or the
+  stdin redirection) with `^error`, the session fails closed with a `DebuggerError`
+  before `-exec-run`; the program never starts without its limits. Valgrind (Memcheck for audits,
   Callgrind for profiles) is exec'd through the same wrapper: `run_valgrind` in
   `valgrind/process.py` owns the limits (`valgrind_limits`, shared by both tools), so
   its guest program inherits them from the start. If `prlimit` is missing (never in the
