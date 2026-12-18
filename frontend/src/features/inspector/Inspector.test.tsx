@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ExecutionSnapshot } from "../../api/contracts";
 import { traceStore } from "../../session/traceStore";
 import { arrayFrame } from "../../test/arrayFixtures";
@@ -207,6 +207,19 @@ describe("Inspector call stack", () => {
       const panel = screen.getByRole("region", { name: "Bits of big" });
       fireEvent.click(within(panel).getByRole("button", { name: "Close bits of big" }));
       expect(screen.queryByRole("region", { name: "Bits of big" })).not.toBeInTheDocument();
+    });
+
+    it("keeps a local named bits apart from its own bit inspector row", () => {
+      const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+      act(() => {
+        load(snapshot(0, { stack_frames: { locals: { bits: 5 }, hazards: {}, callers: [] } }));
+      });
+      render(<Inspector />);
+      fireEvent.click(screen.getByRole("button", { name: "Inspect bits of bits" }));
+      expect(localRow("bits")).toBeInTheDocument();
+      expect(screen.getByRole("region", { name: "Bits of bits" })).toHaveTextContent("0x00000005");
+      expect(errors).not.toHaveBeenCalled();
+      errors.mockRestore();
     });
 
     it("toggles closed when the same value is clicked again, and stays open across steps", () => {
