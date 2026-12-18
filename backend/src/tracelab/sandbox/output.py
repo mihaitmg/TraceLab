@@ -44,13 +44,37 @@ class HeadTail:
 
     def text(self) -> str:
         """The stream as text; past the limit, :data:`TRUNCATION_MARKER` stands for the
-        middle, cut at whole lines so that no path or character is left in part."""
+        middle, cut at whole lines (whole words in a line longer than the limit) so that
+        no path or character is left in part."""
         if self._total <= self._head_limit + self._tail_limit:
             return (self._head + self._tail).decode("utf-8", errors="replace")
-        head = self._head.rpartition(b"\n")[0]
-        tail = self._tail[-self._tail_limit :].partition(b"\n")[2]
+        head = _whole_head(bytes(self._head))
+        tail = _whole_tail(bytes(self._tail[-self._tail_limit :]))
         kept = [part.decode("utf-8", errors="replace") for part in (head, tail)]
         return f"{kept[0]}{TRUNCATION_MARKER}\n{kept[1]}"
+
+
+_CUTS = (b"\n", b" \t\n\r\v\f")
+"""Where a cut may fall: at a line break, else at any whitespace (never inside a path or
+a multi-byte character)."""
+
+
+def _whole_head(data: bytes) -> bytes:
+    """``data`` before its last cut, or nothing when it has none."""
+    for cuts in _CUTS:
+        end = max(data.rfind(byte) for byte in cuts)
+        if end >= 0:
+            return data[:end]
+    return b""
+
+
+def _whole_tail(data: bytes) -> bytes:
+    """``data`` after its first cut, or nothing when it has none."""
+    for cuts in _CUTS:
+        starts = [i for i in (data.find(byte) for byte in cuts) if i >= 0]
+        if starts:
+            return data[min(starts) + 1 :]
+    return b""
 
 
 def strip_workdir(text: str, workdir: Path) -> str:
