@@ -5,7 +5,6 @@ export type AppendixId = "fullTables" | "stackTraces" | "rawLogs";
 export type ExportFormat = "pdf" | "html" | "latex" | "markdown" | "csv" | "json" | "sarif";
 
 export const SECTION_IDS: readonly SectionId[] = ["source", "trace", "audit", "profile"];
-export const APPENDIX_IDS: readonly AppendixId[] = ["fullTables", "stackTraces", "rawLogs"];
 
 /** Where a section stands before an export: ready to use, or what an export would do. */
 export type SectionStatus =

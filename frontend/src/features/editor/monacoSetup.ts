@@ -44,5 +44,4 @@ export function setupMonaco(): typeof monaco {
   return monaco;
 }
 
-export type MonacoApi = typeof monaco;
 export type MonacoEditor = monaco.editor.IStandaloneCodeEditor;
