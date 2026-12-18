@@ -195,7 +195,7 @@ describe("recording format v1", () => {
     expect(parseRecording(JSON.stringify(missing)).window).toBeNull();
   });
 
-  it.each([{}, { start: { line: 0 } }, { stop: { line: 3, hit: 0 } }, "L42", { start: null, stop: null }])("refuses a malformed recording window %#", (window) => {
+  it.each([{}, { start: { line: 0 } }, { stop: { line: 3, hit: 0 } }, { start: { line: 3, hit: 1_000_001 } }, "L42", { start: null, stop: null }])("refuses a malformed recording window %#", (window) => {
     expect(() => parseRecording(JSON.stringify({ ...rec, window }))).toThrow("This recording is malformed (window).");
   });
 

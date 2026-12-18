@@ -3,12 +3,13 @@
  * GDB breakpoint hit on a line since the program started (a `for` or `while` header is
  * hit once, on entering the loop); the backend reports the line it resolved a bound to.
  */
-import type {
-  CompletedEvent,
-  ExecutionSnapshot,
-  RecordingWindow,
-  TerminalEvent,
-  WindowBound,
+import {
+  type CompletedEvent,
+  type ExecutionSnapshot,
+  MAX_WINDOW_HIT,
+  type RecordingWindow,
+  type TerminalEvent,
+  type WindowBound,
 } from "../../api/contracts";
 
 export function ordinal(n: number): string {
@@ -97,7 +98,7 @@ export function parseWindowFields(
     const hit = hitText.trim() === "" ? 1 : Number(hitText);
     if (!Number.isInteger(line) || line < 1 || line > lineCount)
       return `The ${name} line must be between 1 and ${String(lineCount)}.`;
-    if (!Number.isInteger(hit) || hit < 1 || hit > 1_000_000)
+    if (!Number.isInteger(hit) || hit < 1 || hit > MAX_WINDOW_HIT)
       return `The ${name} hit must be between 1 and 1,000,000.`;
     return { line, hit };
   };

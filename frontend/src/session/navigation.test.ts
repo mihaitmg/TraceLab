@@ -60,6 +60,11 @@ describe("stdoutUpTo", () => {
     expect(stdoutUpTo(frames, 3, null)).toBe("a=1\nb=2\n");
   });
 
+  it("shows the exit flush of a run that recorded no frame", () => {
+    expect(stdoutUpTo([], 0, { stdout_delta: "hello\n" })).toBe("hello\n");
+    expect(stdoutUpTo([], 0, null)).toBe("");
+  });
+
   it("appends the exit flush only at the last frame", () => {
     const done = { stdout_delta: "bye\n" };
     expect(stdoutUpTo(frames, 2, done)).toBe("a=1\n");

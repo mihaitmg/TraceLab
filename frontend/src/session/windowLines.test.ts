@@ -54,5 +54,10 @@ describe("recording window lines", () => {
     });
     expect(normalizeWindow({ start: { line: 0 }, stop: "x" })).toBeNull();
     expect(normalizeWindow(undefined)).toBeNull();
+    // Past the backend's cap a rerun would be refused: fall back to the first hit.
+    expect(normalizeWindow({ start: { line: 4, hit: 1_000_001 } })).toEqual({
+      start: { line: 4, hit: 1 },
+      stop: null,
+    });
   });
 });
