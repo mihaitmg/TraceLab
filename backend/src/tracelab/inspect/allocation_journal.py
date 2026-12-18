@@ -39,7 +39,6 @@ def _lost_names(lost: LostFlag) -> str:
         LostFlag.OVERFLOW: "overflow",
         LostFlag.REENTRANT: "reentrant call",
         LostFlag.BEFORE_ATTACH: "allocation before attach",
-        LostFlag.CHILD: "forked child",
     }
     return ", ".join(name for flag, name in names.items() if flag in lost)
 

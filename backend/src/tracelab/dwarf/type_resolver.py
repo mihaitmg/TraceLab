@@ -490,10 +490,8 @@ class TypeResolver:
 
 
 __all__ = [
-    "POINTER_KINDS",
     "UNKNOWN_NESTING",
     "FieldShape",
-    "StructLayout",
     "TypeInfo",
     "TypeKind",
     "TypeResolver",

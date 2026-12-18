@@ -163,7 +163,6 @@ class MiTransport:
         self._guard = guard
         self._proc: subprocess.Popen[bytes] | None = None
         self._selector = selectors.DefaultSelector()
-        self._aux_readers: dict[int, Callable[[], None]] = {}
         self._buffer = bytearray()
         """The incomplete last line read so far."""
         self._token = 0
@@ -208,7 +207,6 @@ class MiTransport:
 
     def add_reader(self, fd: int, callback: Callable[[], None]) -> None:
         """Drain an extra fd (the inferior's pty) whenever it becomes readable."""
-        self._aux_readers[fd] = callback
         self._selector.register(fd, selectors.EVENT_READ, callback)
 
     def close(self) -> None:

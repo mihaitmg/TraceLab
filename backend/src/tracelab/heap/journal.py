@@ -84,17 +84,6 @@ class EventKind(IntEnum):
 
 
 REALLOCATING_KINDS = frozenset({EventKind.REALLOC, EventKind.REALLOCARRAY, EventKind.GETDELIM})
-ALLOCATING_KINDS = frozenset(
-    {
-        EventKind.MALLOC,
-        EventKind.CALLOC,
-        EventKind.STRDUP,
-        EventKind.STRNDUP,
-        EventKind.ASPRINTF,
-        EventKind.REALPATH,
-        EventKind.ALIGNED,
-    }
-)
 _KNOWN_KINDS = frozenset(int(kind) for kind in EventKind)
 
 
@@ -104,7 +93,10 @@ class LostFlag(IntFlag):
     OVERFLOW = 1
     REENTRANT = 2
     BEFORE_ATTACH = 4
-    CHILD = 8
+
+
+_LOST_MASK = int(LostFlag.OVERFLOW | LostFlag.REENTRANT | LostFlag.BEFORE_ATTACH)
+"""The bits the shim defines (``enum lost_flag``); any other bit is ignored."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -201,7 +193,7 @@ class JournalReader:
             header
         )
         self._in_flight = inflight != 0
-        lost = LostFlag(lost_bits & 0xF)
+        lost = LostFlag(lost_bits & _LOST_MASK)
         if self._tcache_key is None:
             if attached and key:  # the shim writes it once, while attaching
                 self._tcache_key = key

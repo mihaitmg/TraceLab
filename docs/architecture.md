@@ -589,8 +589,8 @@ ALLOCATED ──free() observed──▶ FREED ──no longer referenced, later
   its widest member only when the offsets and size in `ptype /o` agree, so one that
   packing moved never looks misaligned. A freed block whose encoded link happens to be aligned is missed
   instead.
-- When an allocator hands a released address out again, the old entry is dropped
-  (`forget`) or restarted (`reallocate`), so the new owner is not reported as dangling.
+- When an allocator hands a released address out again, `record_allocation` replaces the
+  old entry with a fresh lifecycle, so the new owner is not reported as dangling.
 - Allocated blocks no longer reached from any root are kept on the canvas for
   `orphan_retention_steps` (3) stops, because function epilogues briefly drop the only
   reference; whether such a block is lost is decided by the leak pass, not by the

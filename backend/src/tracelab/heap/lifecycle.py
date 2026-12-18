@@ -160,9 +160,6 @@ class HeapLedger:
     def get(self, address: str) -> HeapBlock | None:
         return self._blocks.get(address)
 
-    def __contains__(self, address: object) -> bool:
-        return address in self._blocks
-
     def blocks(self) -> list[HeapBlock]:
         return list(self._blocks.values())
 
@@ -331,18 +328,6 @@ class HeapLedger:
             self._blocks[address] = block
         elif not block.type or block.type == UNKNOWN_BLOCK_TYPE:
             block.type = type_name
-        return block
-
-    def reallocate(self, address: str, type_name: str, step: int) -> HeapBlock:
-        """Start a new lifecycle for a released address handed out again."""
-        block = HeapBlock(
-            address=address,
-            type=type_name,
-            label=type_name.removeprefix("struct "),
-            allocated_at_step=step,
-            last_seen_step=step,
-        )
-        self._blocks[address] = block
         return block
 
     def record_allocation(self, address: str, size: int, site: AllocationSite) -> HeapBlock:
