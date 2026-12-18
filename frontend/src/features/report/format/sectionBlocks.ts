@@ -15,7 +15,8 @@ function heapTable(series: HeapSeries, max = FIGURE_TABLE_ROWS): TableBlock {
   const points = series.points;
   const stride = Math.max(1, Math.ceil(points.length / max));
   const picked = points.filter((_, i) => i % stride === 0);
-  const peak = series.peak ? points.find((p) => p.step === series.peak?.step) : undefined;
+  // An off-curve peak's step holds fewer bytes: only a peak a stop held is a row to keep.
+  const peak = series.peak?.atStop ? points.find((p) => p.step === series.peak?.step) : undefined;
   if (peak && !picked.includes(peak)) picked.push(peak);
   picked.sort((a, b) => a.step - b.step);
   const caption = points.length > picked.length ? `Heap data, ${String(picked.length)} of ${String(points.length)} plotted stops (the CSV export has every one)` : "Heap data";
@@ -24,6 +25,12 @@ function heapTable(series: HeapSeries, max = FIGURE_TABLE_ROWS): TableBlock {
     [["Step", "right"], ["Line", "right"], ["Live bytes", "right"], ["Leaked bytes", "right"]],
     picked.map((p) => [formatCount(p.step), String(p.line), formatCount(p.liveBytes), formatCount(p.leakedBytes)]),
   );
+}
+
+/** The peak as the heap chart labels it: at its stop, or between recorded stops. */
+function peakText(peak: HeapSeries["peak"]): string {
+  if (!peak) return DASH;
+  return `${formatBytes(peak.bytes)} ${peak.atStop ? `at step ${formatCount(peak.step)}` : "(between recorded stops)"}`;
 }
 
 function ranges(list: { startLine: number; endLine: number }[]): string {
@@ -62,7 +69,7 @@ export function traceBlocks(t: TraceSection): Block[] {
         ["Bytes allocated", formatBytes(a.totalBytes)],
         ["Average block", a.avgBlockBytes === null ? DASH : `${a.avgBlockBytes.toFixed(1)} B`],
         ["Largest tracked block", bytes(a.maxBlockBytes)],
-        ["Peak tracked heap", t.heap.peak ? `${formatBytes(t.heap.peak.bytes)} at step ${formatCount(t.heap.peak.step)}` : DASH],
+        ["Peak tracked heap", peakText(t.heap.peak)],
         ["Live blocks at the last stop", formatCount(a.liveBlocksAtExit)],
         ["Leaked blocks at the last stop", formatCount(a.leakedBlocksAtExit)],
         ["Leak check", a.leakCheck ?? DASH],

@@ -60,7 +60,9 @@ export function heapSeries(frames: readonly HeapFrame[], maxPoints = HEAP_CHART_
   let peak: HeapSeries["peak"] = null;
   for (const { frame, heap } of withHeap) {
     const bytes = Math.max(heap.peak_bytes, heap.live_bytes);
-    if (peak === null || bytes > peak.bytes) peak = { step: frame.step, bytes, atStop: heap.live_bytes === bytes };
+    const atStop = heap.live_bytes === bytes;
+    // A later stop that holds an off-curve peak's bytes puts the peak back on the curve.
+    if (peak === null || bytes > peak.bytes || (!peak.atStop && atStop && bytes === peak.bytes)) peak = { step: frame.step, bytes, atStop };
   }
   return {
     points,

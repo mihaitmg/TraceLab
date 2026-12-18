@@ -175,20 +175,26 @@ export function useReportExport() {
 
   /** A fresh click for the print dialog, when the browser refused one after an await. */
   const printAgain = useCallback(() => {
-    if (phase.kind !== "done" || !phase.file || typeof phase.file.body !== "string") return;
+    if (busy.current || phase.kind !== "done" || !phase.file || typeof phase.file.body !== "string") return;
+    busy.current = true; // one print dialog at a time, like one export
     const report = phase.file;
     const html = phase.file.body;
     const settle = (printError: string | null) => {
       if (alive.current) setPhase((current) => (current.kind === "done" && current.file === report ? { ...current, printError } : current));
     };
-    printHtml(html).then(
-      () => {
-        settle(null);
-      },
-      (error: unknown) => {
-        settle(messageOf(error));
-      },
-    );
+    settle(null); // the last failure no longer describes this attempt
+    printHtml(html)
+      .then(
+        () => {
+          settle(null);
+        },
+        (error: unknown) => {
+          settle(messageOf(error));
+        },
+      )
+      .finally(() => {
+        busy.current = false;
+      });
   }, [phase]);
 
   return {
