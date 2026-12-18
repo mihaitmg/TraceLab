@@ -41,6 +41,9 @@ DEBUG_PROCESSES = ("gdb", "valgrind", "memcheck", "callgrind", "target")
 CONTAINER_WORKSPACE = "/sandbox/workspace"
 SIMULATED_LEVELS = [("I1", 32768, 8), ("D1", 32768, 8), ("LL", 8388608, 16)]
 ASSET_RE = re.compile(r'(?:src|href)="(/assets/[^"]+)"')
+# The mount flag, not a failed write: /app is root-owned, so the service user's write
+# there fails with EACCES even on a writable root filesystem.
+READ_ONLY_ROOT_PROBE = "import os; print(int(bool(os.statvfs('/').f_flag & os.ST_RDONLY)))"
 
 
 class SmokeFailure(AssertionError):
@@ -50,6 +53,30 @@ class SmokeFailure(AssertionError):
 def check(condition: bool, message: str) -> None:
     if not condition:
         raise SmokeFailure(message)
+
+
+def last_field(result: subprocess.CompletedProcess[str], what: str) -> str:
+    """The last word of a command's output, e.g. the value of a ``/proc`` status line."""
+    words = result.stdout.split()
+    check(
+        result.returncode == 0 and bool(words),
+        f"{what}: no value (exit {result.returncode}): {result.stderr.strip()}",
+    )
+    return words[-1]
+
+
+def check_read_only_rootfs(probe: subprocess.CompletedProcess[str]) -> None:
+    check(last_field(probe, "rootfs mount flags") == "1", "root filesystem is writable")
+
+
+def leftover_processes(ps: subprocess.CompletedProcess[str]) -> list[str]:
+    return [name for name in ps.stdout.split() if name.startswith(DEBUG_PROCESSES)]
+
+
+def leftovers_failure(ps: subprocess.CompletedProcess[str], leftovers: list[str]) -> str:
+    if leftovers or ps.returncode == 0:
+        return f"leftover processes: {leftovers}"
+    return f"could not list processes (exit {ps.returncode}): {ps.stderr.strip()}"
 
 
 def http_json(url: str, payload: dict[str, Any] | None = None) -> Any:
@@ -361,14 +388,14 @@ def step_gdb_extension(compose_file: str) -> None:
 def step_hardening(compose_file: str) -> None:
     uid = compose(compose_file, "exec", "-T", SERVICE, "id", "-u")
     check(uid.stdout.strip() == "10001", f"container runs as uid {uid.stdout.strip()!r}")
-    write = compose(compose_file, "exec", "-T", SERVICE, "sh", "-c", "touch /app/probe")
-    check(write.returncode != 0, "root filesystem is writable")
+    rootfs = compose(compose_file, "exec", "-T", SERVICE, "python", "-c", READ_ONLY_ROOT_PROBE)
+    check_read_only_rootfs(rootfs)
     caps = compose(compose_file, "exec", "-T", SERVICE, "grep", "^CapEff", "/proc/self/status")
-    check(caps.stdout.split()[-1].strip("0") == "", f"effective capabilities: {caps.stdout}")
+    check(last_field(caps, "CapEff").strip("0") == "", f"effective capabilities: {caps.stdout}")
     nnp = compose(compose_file, "exec", "-T", SERVICE, "grep", "^NoNewPrivs", "/proc/self/status")
-    check(nnp.stdout.split()[-1] == "1", "no-new-privileges is not set")
+    check(last_field(nnp, "NoNewPrivs") == "1", "no-new-privileges is not set")
     seccomp = compose(compose_file, "exec", "-T", SERVICE, "grep", "^Seccomp:", "/proc/self/status")
-    check(seccomp.stdout.split()[-1] == "2", f"no seccomp filter: {seccomp.stdout.strip()}")
+    check(last_field(seccomp, "Seccomp") == "2", f"no seccomp filter: {seccomp.stdout.strip()}")
     # Docker's default profile refuses this personality; only the TraceLab profile allows it.
     aslr = compose(compose_file, "exec", "-T", SERVICE, "sh", "-c", 'setarch "$(uname -m)" -R true')
     check(aslr.returncode == 0, f"TraceLab seccomp profile not applied: {aslr.stderr.strip()}")
@@ -384,16 +411,17 @@ def step_hardening(compose_file: str) -> None:
 
 def step_no_leftovers(compose_file: str) -> None:
     deadline = time.monotonic() + 10
-    leftovers: list[str] = []
-    while time.monotonic() < deadline:
-        # The image ships no procps; read process names straight from /proc.
+    while True:
+        # The image ships no procps; read process names straight from /proc. A process
+        # that exits mid-listing fails `cat` for its own file, so a failed run is retried.
         ps = compose(compose_file, "exec", "-T", SERVICE, "sh", "-c", "cat /proc/[0-9]*/comm")
-        leftovers = [p for p in ps.stdout.split() if p.startswith(DEBUG_PROCESSES)]
+        leftovers = leftover_processes(ps)
         if ps.returncode == 0 and not leftovers:
             print("ok  no gdb/valgrind processes left")
             return
+        if time.monotonic() >= deadline:
+            raise SmokeFailure(leftovers_failure(ps, leftovers))
         time.sleep(0.5)
-    raise SmokeFailure(f"leftover processes: {leftovers}")
 
 
 def main() -> int:
