@@ -95,6 +95,9 @@ export type TerminalEvent = CompletedEvent | ErrorEvent | CompileErrorEvent;
 
 /** The wire schema version this frontend was built against (backend `SCHEMA_VERSION`). */
 export const SCHEMA_VERSION = 6;
+
+/** Largest `WindowBound.hit` the backend accepts (`contracts/protocol.py`). */
+export const MAX_WINDOW_HIT = 1_000_000;
 /** `error_type` of the error event synthesized when a snapshot has another schema version. */
 export const SCHEMA_MISMATCH = "SchemaMismatch";
 

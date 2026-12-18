@@ -1,5 +1,5 @@
 /** Recording-window bounds follow the editor's edits like breakpoints do. */
-import type { RecordingWindow, WindowBound } from "../api/contracts";
+import { MAX_WINDOW_HIT, type RecordingWindow, type WindowBound } from "../api/contracts";
 import { type LineEdit, remapLines } from "./breakpoints";
 
 /** The window after an edit: bounds follow their lines; a bound whose line is deleted goes. */
@@ -28,7 +28,7 @@ export function normalizeWindow(value: unknown): RecordingWindow | null {
     if (typeof line !== "number" || !Number.isInteger(line) || line < 1)
       return null;
     const count =
-      typeof hit === "number" && Number.isInteger(hit) && hit >= 1 ? hit : 1;
+      typeof hit === "number" && Number.isInteger(hit) && hit >= 1 && hit <= MAX_WINDOW_HIT ? hit : 1;
     return { line, hit: count };
   };
   const { start, stop } = value as { start?: unknown; stop?: unknown };

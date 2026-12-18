@@ -10,7 +10,7 @@
  * half-replaces the workspace). Unknown envelope keys are dropped, so additive fields
  * need no version bump; a truncated file is invalid JSON, never a shorter trace.
  */
-import { type ExecutionSnapshot, type RecordingWindow, SCHEMA_VERSION, type TerminalEvent, type TraceMode } from "./contracts";
+import { type ExecutionSnapshot, MAX_WINDOW_HIT, type RecordingWindow, SCHEMA_VERSION, type TerminalEvent, type TraceMode } from "./contracts";
 
 export const RECORDING_FORMAT = "tracelab.recording";
 export const RECORDING_VERSION = 1;
@@ -268,7 +268,7 @@ function stackFramesFault(stack: unknown): string | null {
 }
 
 function isWindowBound(value: unknown): boolean {
-  return value === null || value === undefined || (isRecord(value) && isInteger(value.line) && value.line >= 1 && (value.hit === undefined || (isInteger(value.hit) && value.hit >= 1)));
+  return value === null || value === undefined || (isRecord(value) && isInteger(value.line) && value.line >= 1 && (value.hit === undefined || (isInteger(value.hit) && value.hit >= 1 && value.hit <= MAX_WINDOW_HIT)));
 }
 
 function isWindow(value: unknown): value is RecordingWindow {

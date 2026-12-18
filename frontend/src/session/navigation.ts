@@ -141,7 +141,8 @@ function stdoutOf(frames: StdoutFrames): { text: string; ends: Uint32Array } {
 
 /** Program output produced up to and including `index` (plus the exit flush at the end). */
 export function stdoutUpTo(frames: StdoutFrames, index: number, completion: Pick<CompletedEvent, "stdout_delta"> | null): string {
-  if (frames.length === 0) return "";
+  // A window that never opened records no frame, but the program's output still arrives at exit.
+  if (frames.length === 0) return completion?.stdout_delta ?? "";
   const last = clampIndex(index, frames.length);
   const { text, ends } = stdoutOf(frames);
   const out = text.slice(0, ends[last]);
