@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 import shutil
 import tempfile
 import time
@@ -22,7 +21,7 @@ from tracelab.valgrind.profile_runner import (
     run_callgrind,
 )
 
-from .conftest import _children_of, fixture_source
+from .conftest import fixture_source, live_children
 
 if shutil.which("valgrind") is None:
     pytest.skip("valgrind is required", allow_module_level=True)
@@ -138,7 +137,7 @@ def test_timeout_returns_partial_profile(tmp_path: Path) -> None:
     assert spin.self_cost.ir > 0
     assert fn(result, "main").inclusive_cost.ir <= result.totals.ir
     assert elapsed < 5
-    assert not _children_of(os.getpid())
+    assert not live_children()
 
 
 def test_endless_unconditional_loop(tmp_path: Path) -> None:
@@ -158,7 +157,7 @@ def test_endless_unconditional_loop(tmp_path: Path) -> None:
         assert result.exit_code is None
     assert str(tmp_path) not in result.stderr + result.log
     assert "aspacem" not in result.stderr
-    assert not _children_of(os.getpid())
+    assert not live_children()
 
 
 def test_timeout_without_a_dump_says_so(tmp_path: Path) -> None:
@@ -170,7 +169,7 @@ def test_timeout_without_a_dump_says_so(tmp_path: Path) -> None:
     assert "costs up to the cut-off" not in result.detail
     assert result.totals.ir == 0
     assert result.complete is False
-    assert not _children_of(os.getpid())
+    assert not live_children()
 
 
 def test_crash_still_returns_the_profile(settings: Settings) -> None:

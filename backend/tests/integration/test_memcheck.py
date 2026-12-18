@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 import shutil
 import time
 from pathlib import Path
@@ -13,7 +12,7 @@ from tracelab.config import Settings
 from tracelab.contracts.audit import AuditResponse
 from tracelab.valgrind.runner import EMPTY_SOURCE_MESSAGE, run_memcheck
 
-from .conftest import _children_of, fixture_source
+from .conftest import fixture_source, live_children
 
 if shutil.which("valgrind") is None:
     pytest.skip("valgrind is required", allow_module_level=True)
@@ -181,7 +180,7 @@ def test_timeout_stops_valgrind_and_leaves_no_processes(tmp_path: Path) -> None:
     assert not result.is_clean
     assert result.exit_code is None
     assert elapsed < 8
-    assert not _children_of(os.getpid())
+    assert not live_children()
 
 
 def test_compile_error(settings: Settings) -> None:
