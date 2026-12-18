@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 from pathlib import Path
 
@@ -63,15 +64,17 @@ def test_a_trace_failing_before_gdb_starts_closes_its_session(
 
 # --------------------------------------------------------------------------- setup batch
 class _SetupProbe:
-    """Answers the setup batch, failing the commands that start with ``failing``."""
+    """Answers the setup batch, failing the commands that start with ``failing`` with
+    ``message``."""
 
-    def __init__(self, failing: str) -> None:
+    def __init__(self, failing: str, message: str) -> None:
         self.failing = failing
+        self.message = message
         self.executed: list[str] = []
 
     def commands(self, commands: list[str]) -> list[MiResult]:
         return [
-            MiResult(0, "error", {"msg": "refused"})
+            MiResult(0, "error", {"msg": self.message})
             if command.startswith(self.failing)
             else MiResult(0, "done")
             for command in commands
@@ -82,38 +85,47 @@ class _SetupProbe:
 
 
 @pytest.mark.parametrize(
-    "failing",
+    ("failing", "reported"),
     [
-        "-gdb-set exec-wrapper",
-        "-exec-arguments",
-        "-gdb-set disable-randomization",
-        "-gdb-set environment",
-        "-inferior-tty-set",
+        ("-gdb-set exec-wrapper", "-gdb-set exec-wrapper failed"),
+        ("-exec-arguments", "-exec-arguments failed"),
+        ("-gdb-set disable-randomization", "-gdb-set disable-randomization failed"),
+        ("-gdb-set environment", "-gdb-set environment failed"),
+        ("-inferior-tty-set", "-inferior-tty-set failed"),
+        ("-interpreter-exec console", "GDB Python extension unavailable"),
     ],
 )
 def test_a_rejected_launch_setting_fails_closed(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failing: str
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    failing: str,
+    reported: str,
 ) -> None:
     """Without its wrapper the program would run without ``prlimit`` caps; without its
-    arguments it would read the pty instead of its stdin file. The error names the setting,
-    never its value: a workspace path or the pty."""
+    arguments it would read the pty instead of its stdin file. The error names the setting
+    only: the command's value and GDB's own reply may name a workspace path or the pty,
+    so GDB's reply goes to the server log."""
     monkeypatch.setattr(session_module, "prlimit_available", lambda: True)
     journal = {"TRACELAB_ALLOC_JOURNAL": str(tmp_path / "alloc.journal")}
     session = GdbSession(
         tmp_path / "target", Settings(workspace_root=tmp_path), environment=journal
     )
-    probe = _SetupProbe(failing)
+    reply = f"{tmp_path}/alloc.journal: No such file or directory (/dev/pts/9)"
+    probe = _SetupProbe(failing, reply)
     try:
         monkeypatch.setattr(session.transport, "start", lambda: None)
         monkeypatch.setattr(session.transport, "add_reader", lambda *_: None)
         monkeypatch.setattr(session, "commands", probe.commands)
         monkeypatch.setattr(session, "execute", probe.execute)
-        stdin = tmp_path / "stdin.txt"
-        monkeypatch.setattr(session, "stdin_path", stdin)
-        with pytest.raises(GdbProcessError, match=f"^{failing} failed: refused$") as raised:
+        monkeypatch.setattr(session, "stdin_path", tmp_path / "stdin.txt")
+        with (
+            caplog.at_level(logging.ERROR, logger=session_module.__name__),
+            pytest.raises(GdbProcessError) as raised,
+        ):
             session.start()
     finally:
         session.close()
+    assert str(raised.value) == reported
     assert probe.executed == []
-    assert str(tmp_path) not in str(raised.value)
-    assert "/dev/" not in str(raised.value)
+    assert [record.getMessage() for record in caplog.records] == [f"{reported}: {reply}"]

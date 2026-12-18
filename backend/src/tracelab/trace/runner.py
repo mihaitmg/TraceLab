@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import concurrent.futures
+import logging
 import threading
 from collections.abc import AsyncGenerator, Callable, Generator
 from typing import Protocol
@@ -28,6 +29,8 @@ from tracelab.trace.registry import (
     SessionRegistry,
     dropped_by_shutdown,
 )
+
+logger = logging.getLogger(__name__)
 
 
 class TraceSource(Protocol):
@@ -118,6 +121,7 @@ async def _close(registry: SessionRegistry, pump: _GeneratorPump) -> None:
         await asyncio.shield(closing)
     except asyncio.CancelledError:
         if not closing.cancelled():
+            closing.add_done_callback(_log_late_failure)  # it runs on, unawaited
             raise
         dropped = dropped_by_shutdown(closing)
         await _close_elsewhere(pump)  # the shutdown dropped it from the queue
@@ -143,4 +147,15 @@ async def _close_elsewhere(pump: _GeneratorPump) -> None:
     except RuntimeError:  # no thread could be started
         pump.close()
         return
-    await asyncio.shield(asyncio.wrap_future(closed))  # a cancelled caller leaves it running
+    wrapped = asyncio.wrap_future(closed)
+    try:
+        await asyncio.shield(wrapped)
+    except asyncio.CancelledError:
+        wrapped.add_done_callback(_log_late_failure)  # it runs on, unawaited
+        raise
+
+
+def _log_late_failure(closing: asyncio.Future[None]) -> None:
+    """Retrieve the outcome of a close its cancelled caller no longer awaits."""
+    if not closing.cancelled() and (failure := closing.exception()) is not None:
+        logger.error("trace teardown failed after cancellation", exc_info=failure)

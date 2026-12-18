@@ -444,9 +444,13 @@ def test_a_cancelled_compile_stops_and_reaps_the_compiler(
     _fake_gcc(monkeypatch, script)
     started = _recording_popen(monkeypatch)
     cancel = threading.Event()
-    threading.Timer(0.1, cancel.set).start()
+    timer = threading.Timer(0.1, cancel.set)
+    timer.start()
     began = time.monotonic()
-    result = compile_c("", tmp_path, Settings(compile_timeout_sec=30), cancel_event=cancel)
+    try:
+        result = compile_c("", tmp_path, Settings(compile_timeout_sec=30), cancel_event=cancel)
+    finally:
+        timer.cancel()
     assert time.monotonic() - began < 5  # well before the 30 s compile limit
     assert result.cancelled
     assert not result.ok
@@ -457,11 +461,39 @@ def test_a_compile_cancelled_before_it_starts_runs_no_compiler(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _fake_gcc(monkeypatch, "sleep 30")
+    started = _recording_popen(monkeypatch)
     cancel = threading.Event()
     cancel.set()
     result = compile_c("", tmp_path, Settings(compile_timeout_sec=30), cancel_event=cancel)
     assert result.cancelled
     assert not result.ok
+    assert started == []
+
+
+def test_a_cancel_during_the_shim_build_runs_no_compiler(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A cold dev shim build can take a while: a cancel landing meanwhile spawns no gcc."""
+    cancel = threading.Event()
+    shim = tmp_path / "shim.o"
+    shim.write_bytes(b"")
+
+    def slow_shim(*_: object, **__: object) -> Path:
+        cancel.set()
+        return shim
+
+    _fake_gcc(monkeypatch, "sleep 30")
+    monkeypatch.setattr(compiler, "instrumentation_object", slow_shim)
+    started = _recording_popen(monkeypatch)
+    result = compile_c(
+        "int main(void) { return 0; }\n",
+        tmp_path,
+        Settings(workspace_root=tmp_path, compile_timeout_sec=30),
+        instrument=True,
+        cancel_event=cancel,
+    )
+    assert result.cancelled
+    assert started == []
 
 
 def test_an_unset_cancel_event_lets_the_compile_finish(tmp_path: Path) -> None:

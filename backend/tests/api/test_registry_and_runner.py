@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import gc
 import threading
 from collections.abc import Callable, Generator
 from pathlib import Path
@@ -13,6 +14,7 @@ import pytest
 from tracelab.config import Settings
 from tracelab.contracts.protocol import TraceStartRequest
 from tracelab.contracts.snapshot import CompletedEvent, TraceEvent
+from tracelab.trace import runner as runner_module
 from tracelab.trace.registry import ServerBusy, SessionRegistry
 from tracelab.trace.runner import stream_trace
 
@@ -287,3 +289,60 @@ async def test_a_teardown_no_thread_can_take_still_closes_the_engine(
         monkeypatch.undo()
         registry.shutdown()
     assert probe.closed_on is threading.current_thread()
+
+
+class _FailingTeardown:
+    """One snapshot, then a teardown that waits for ``release`` and raises."""
+
+    def __init__(self, release: threading.Event) -> None:
+        self.release = release
+        self.closing = threading.Event()
+
+    def run(self, *_: object) -> Generator[TraceEvent]:
+        try:
+            yield CompletedEvent(total_steps=0, exit_code=0)
+            yield CompletedEvent(total_steps=0, exit_code=0)
+        finally:
+            self.closing.set()
+            self.release.wait(5)
+            raise RuntimeError("teardown failed")
+
+
+@pytest.mark.parametrize("pool", ["live", "shut down"])
+async def test_a_teardown_failing_after_its_caller_was_cancelled_is_logged(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, pool: str
+) -> None:
+    """The close outlives a cancelled caller: its late failure is logged, never left as
+    'Future exception was never retrieved'."""
+    loop = asyncio.get_running_loop()
+    unhandled: list[dict[str, object]] = []
+    loop.set_exception_handler(lambda _loop, context: unhandled.append(context))
+    release = threading.Event()
+    engine = _FailingTeardown(release)
+    registry = SessionRegistry(1)
+    request = TraceStartRequest(code="int main(){}")
+    try:
+        with registry.claim("trace") as handle:
+            stream = stream_trace(request, _settings(tmp_path), handle, registry, lambda *_: engine)
+            await anext(stream)
+            if pool == "shut down":
+                await asyncio.to_thread(registry.executor.shutdown, True)
+            teardown = asyncio.create_task(stream.aclose())
+            assert await asyncio.to_thread(engine.closing.wait, 5)
+            teardown.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await teardown
+            del teardown, stream
+            release.set()
+            await asyncio.to_thread(registry.shutdown)  # the close has run by then
+            for _ in range(10):  # its result reaches the loop a few turns later
+                await asyncio.sleep(0.01)
+            gc.collect()
+            await asyncio.sleep(0)
+    finally:
+        release.set()
+        registry.shutdown()
+        loop.set_exception_handler(None)
+    assert unhandled == []
+    failures = [r.exc_info for r in caplog.records if r.name == runner_module.__name__]
+    assert [str(info[1]) for info in failures if info] == ["teardown failed"]
