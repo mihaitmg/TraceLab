@@ -365,10 +365,12 @@ class SnapshotBuilder:
         candidates = find_origin_candidates(body) if body else {}
         if not candidates:
             return {}
+        # The loads are the leaf body's, so only the leaf's arrays can be their source: a
+        # caller's array of the same name must not shadow the leaf's.
         linear: dict[str, list[Scalar]] = {
             a.name: [e for e in a.elements if not isinstance(e, CompoundElement)]
             for a in arrays
-            if a.kind == "array" and not a.is_compound
+            if a.kind == "array" and not a.is_compound and a.frame_depth == ctx.depth
         }
         scalars: dict[str, Scalar] = {
             k: v for k, v in frame.locals.items() if isinstance(v, int | float)
