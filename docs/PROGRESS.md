@@ -1887,3 +1887,46 @@ analysis, breakpoints, diagnostics and profiling data are still keyed by
   export printed with no alert. The console had no errors. `make ci` passed (ruff,
   `mypy --strict`, 2,070 backend tests at 96 % coverage; ESLint, `tsc -b`, 1,146 Vitest
   tests in 120 files, both Vite builds, no contract drift).
+- Infra, CI and Docker (`fix/infra-ci-docker`, scripts, compose and workflows only, wire
+  schema v6 unchanged). Audit findings TL-012, TL-042, TL-041, TL-043 and the confirmed
+  TL-062 sub-items, reproduced first by failing unit tests where testable:
+  - **The read-only rootfs check could not fail (TL-012).** `step_hardening` passed when
+    `touch /app/probe` failed, but `/app` is root-owned, so uid 10001 gets `EACCES` on a
+    writable root filesystem too. The smoke test now reads the `ST_RDONLY` mount flag of
+    `/` (`os.statvfs`) inside the container. Against the same image with `read_only:
+    false`, the old check passed and the new one fails with *root filesystem is
+    writable*.
+  - **`TRACELAB_MAX_CONCURRENT_SESSIONS` overrides were ignored (TL-042).**
+    `compose.yaml` hardcoded `"4"`; it now reads `${TRACELAB_MAX_CONCURRENT_SESSIONS:-4}`
+    like `TRACELAB_CPUS` and `TRACELAB_MEMORY`. The `pids_limit: 512` comment ("above
+    what two sessions may fork") stays: four simultaneous fork bombs exceed it, so the
+    new comment says that raising the session count also needs a higher `pids_limit`.
+  - **Floating action tags (TL-041).** Every `uses:` in `ci.yml` and `pages.yml` is
+    pinned to a full commit SHA with its version as a comment (resolved with `git
+    ls-remote` and checked with `gh api`). `ci.yml` moves to the `checkout@v7` and
+    `setup-node@v7` that `pages.yml` already used, and `setup-uv` stays on v6 (v6.8.0).
+    A new `.github/dependabot.yml` proposes weekly grouped `github-actions` bumps. CI
+    no longer cancels an in-flight run on `main`, only superseded pull request runs.
+  - **An empty presets directory wiped the recordings (TL-043).** `generate` treated
+    every recording as an orphan when it found no `*.c` file (a mistyped path). It now
+    raises `NoPresetSources` before touching the output directory, and `main` exits 2.
+  - **Script nits (TL-062).** `bench_trace.py` exits non-zero on a `CompileErrorEvent`
+    instead of reporting `"stops": 0`. `dev.py` brackets an IPv6 host in the Vite proxy
+    URL (`http://[::1]:8080`). The smoke test reports a failed or empty `/proc` probe by
+    name instead of an `IndexError`, and *could not list processes* instead of
+    `leftover processes: []`. `save-portable.sh` writes `TRACELAB_CPUS`,
+    `TRACELAB_MEMORY` and `TRACELAB_MAX_CONCURRENT_SESSIONS` into the bundle's `.env`,
+    and its `README.txt` names the archive actually written. CI's `apt-get` retries a
+    mirror caught mid-sync, like the Dockerfile. The `Makefile` sub-items and the
+    digest pinning of the base images and the seccomp download were not bugs
+    and are unchanged.
+- Verified (infra, CI and Docker): 18 new unit tests across `test_smoke_checks.py` (new),
+  `test_dev_supervisor.py`, `test_bench_trace.py` and `test_generate_demo_recordings.py`,
+  all failing before the fix. `docker compose config` renders
+  `TRACELAB_MAX_CONCURRENT_SESSIONS: "2"` with the variable set to 2 and `"4"` without
+  it (the old file rendered `"4"` both times). A dry run of `save-portable.sh` with a
+  stub `docker` wrote the five `.env` settings and `tar -xzf custom-name.tar.gz` into
+  `README.txt`. The workflow files and `dependabot.yml` parse as YAML. `make ci` passed
+  (ruff, `mypy --strict`, 2,088 backend tests; ESLint, `tsc -b`, 1,146 Vitest tests in
+  120 files, both Vite builds, no contract drift), and so did `make docker-smoke`, which
+  now asserts the mount flag (*hardening: uid 10001, read-only rootfs, …*).
