@@ -154,6 +154,57 @@ describe("treeLayout", () => {
     expect(at(positions, "60").x).toBeLessThan(at(positions, "70").x);
   });
 
+  /** Binary search tree from an insertion order: left on slot 0, right on slot 1. */
+  const bst = (keys: readonly number[]) => {
+    const edges: LayoutEdge[] = [];
+    const left = new Map<number, number>();
+    const right = new Map<number, number>();
+    const [root, ...rest] = keys;
+    for (const key of rest) {
+      let at = root!;
+      for (;;) {
+        const side = key < at ? left : right;
+        const next = side.get(at);
+        if (next === undefined) {
+          side.set(at, key);
+          edges.push(side === left ? edge(String(at), String(key), "left", 0) : edge(String(at), String(key), "right", 1));
+          break;
+        }
+        at = next;
+      }
+    }
+    return { nodes: keys.map((k) => box(String(k), 120)), edges };
+  };
+  const expectOrderedBst = (positions: Positions, nodes: readonly LayoutNode[], edges: readonly LayoutEdge[]) => {
+    expect(overlapping(positions, nodes)).toEqual([]);
+    for (const e of edges) {
+      if (e.label === "left") expect(at(positions, e.target).x).toBeLessThan(at(positions, e.source).x);
+      if (e.label === "right") expect(at(positions, e.target).x).toBeGreaterThan(at(positions, e.source).x);
+    }
+    // In-order keys read left to right.
+    const xs = [...nodes].sort((a, b) => Number(a.id) - Number(b.id)).map((n) => at(positions, n.id).x);
+    expect(xs).toEqual([...xs].sort((a, b) => a - b));
+  };
+
+  it.each([
+    ["LL-heavy", [50, 40, 60, 30, 20]],
+    ["RR-heavy", [50, 40, 60, 70, 80]],
+    ["inner grandchildren", [50, 30, 70, 40, 60]],
+  ])("keeps a %s BST's children on their own side of the parent", (_name, keys) => {
+    const { nodes, edges } = bst(keys);
+    const positions = computePositions("tree", nodes, edges, binaryTree);
+    expectOrderedBst(positions, nodes, edges);
+  });
+
+  it("centres a lone child under its parent in a reversed (parent-pointer) forest", () => {
+    // A slot in a reversed forest is an edge index, not a left/right field: no side to lean to.
+    const nodes = ["root", "kid", "a", "b"].map((id) => box(id, 120));
+    const edges = [edge("a", "root", "up", 0), edge("kid", "a", "up", 0), edge("b", "root", "up", 0)];
+    const positions = computePositions("tree", nodes, edges, topo("forest", { reversed: true, binary: true }));
+    expect(at(positions, "kid").x).toBe(at(positions, "a").x);
+    expect(overlapping(positions, nodes)).toEqual([]);
+  });
+
   it("keeps wide single-child chains inside their own subtree", () => {
     const left = ["a", "a1", "a2", "a3"];
     const right = ["b", "b1", "b2", "b3"];
