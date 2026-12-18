@@ -1994,3 +1994,33 @@ analysis, breakpoints, diagnostics and profiling data are still keyed by
   files, both Vite builds, no contract drift). So did `make docker-test` (1,869 unit and
   258 integration tests in the image, 1 pre-existing empty-parameter skip) and
   `make docker-smoke`.
+- Trace error handling (`fix/backend-trace-errors`, wire schema v6 unchanged):
+  - **Failures outside the session's `try` (TL-015).** Creating the workspace, the
+    compile, the stdin write, the journal and wiring the inspectors ran outside the
+    engine's error boundary: an `OSError` there escaped the generator and the socket
+    closed with 1011. The boundary is now the whole `TraceEngine.run()` generator. An
+    unexpected exception is logged with its traceback and sent as `InternalTracerError`
+    with only its class name, like the Valgrind runners; `str(exc)` could carry
+    `/sandbox/workspace/...` paths.
+  - **Unchecked launch settings (TL-044).** `GdbSession.start` ignored an `^error` to
+    `-gdb-set exec-wrapper` (the program's `prlimit` caps), `-exec-arguments` (its stdin
+    redirection) and `disable-randomization`. They now fail closed before `-exec-run`.
+    Every setup failure names the setting, no longer the full command, whose value could
+    be the journal's workspace path or the pty.
+  - **Uncancellable compiles (TL-051).** `compile_c` takes the session's
+    `cancel_event`, polls it every 50 ms while draining gcc's stderr (and after gcc
+    closes it), then stops and reaps gcc. `CompileResult.cancelled` ends a trace
+    silently and an audit or profile with its "cancelled" detail. A compile hung on a
+    cancelled session held its worker for up to the 5 s compile limit.
+  - **Teardown on the event loop (TL-052).** When the worker pool was shut down, or the
+    shutdown dropped the queued close, `trace/runner._close` closed the generator inline,
+    waiting on the loop for GDB's teardown and the workspace removal. It now closes it on
+    a `trace-teardown` thread of its own (not the loop's default executor, which may be
+    shut down too) and runs inline only when no thread can start.
+- Verified (trace error handling): 19 new test cases. Every case failed before its fix,
+  for the expected reason: the exception escaped the generator, start() went on to the
+  handshake, `compile_c` had no `cancel_event`, the close ran on the loop thread. One
+  pre-existing fake `compile_c` gained the new keyword, and two teardown tests now also
+  assert the closing thread. `make ci` passed (ruff, `mypy --strict`, 2,158 backend
+  tests; ESLint, `tsc -b`, 1,156 Vitest tests in 121 files, both Vite builds, no
+  contract drift), and so did `make docker-smoke`.
