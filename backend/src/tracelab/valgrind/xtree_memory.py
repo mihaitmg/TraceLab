@@ -6,7 +6,8 @@ A **site** is a user-source line whose heap cost was charged there:
   its stream buffer, ``strdup``, ...), or
 * a user line's own cost: Valgrind hides the allocator it replaces (``malloc``,
   ``free``, ...), so ``p = malloc(n)`` shows as a cost of the line itself. Its callee
-  names are the allocator calls written on that line when the source is given.
+  names are the allocator calls the code on that line makes (comments and literals
+  aside) when the source is given.
 
 Calls between user functions are not sites: their cost is charged where the callee
 reaches the allocator.
@@ -17,7 +18,8 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-from tracelab.analysis.c_source import source_lines
+from tracelab.analysis.c_lexicon import strip_comments_and_literals
+from tracelab.analysis.c_source import source_lines, unix_newlines
 from tracelab.contracts.audit import HeapSiteCost, HeapSummary
 from tracelab.valgrind.callgrind import parse_callgrind
 from tracelab.valgrind.xml_parser import is_user_file
@@ -87,7 +89,7 @@ def parse_xtree_memory(text: str, source_name: str, *, source: str = "") -> Xtre
     is their own.
     """
     profile = parse_callgrind(text)
-    lines = source_lines(source)
+    lines = source_lines(strip_comments_and_literals(unix_newlines(source)))
     fields = [SITE_FIELDS.get(event) for event in profile.events]
     sites: dict[int, _Site] = {}
 

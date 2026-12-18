@@ -1037,7 +1037,9 @@ on a registry worker under the same concurrency bound as traces.
      per `(file, line)`. A *site* is a call from a user line into non-user code
      (`printf` allocating its stream buffer, `strdup`) or a user line's own cost: Valgrind
      hides the allocators it replaces, so `p = malloc(n)` shows as a cost of the line
-     itself, and its callee names are the allocator calls written on that line. Calls
+     itself, and its callee names are the allocator calls the code on that line makes
+     (comments and string or character literals are blanked first, so
+     `p = malloc(n); /* was calloc(n, 1) */` names only `malloc`). Calls
      between user functions are not sites; their cost is charged where the callee reaches
      the allocator.
 5. **Report.** Valgrind's text log is empty in XML mode, so `report.py` renders the
