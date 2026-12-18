@@ -5,6 +5,7 @@ import { findPreset, type Preset } from "../../presets";
 import { traceStore } from "../../session/traceStore";
 import { workspaceStore } from "../../session/workspaceStore";
 import { completed, snapshot } from "../../test/builders";
+import { beginImport } from "../recording/recordingIo";
 import { createDemoLoader } from "./demoLoader";
 
 interface Pending {
@@ -123,7 +124,7 @@ describe("demo recording loader", () => {
     expect(loader.store.getState()).toEqual({ status: "failed", presetId: "avl-rotations" });
   });
 
-  it("rethrows unexpected errors", async () => {
+  it("rethrows unexpected errors without leaving the demo loading", async () => {
     const { loader, request } = setup();
     const done = loader.load("avl-rotations");
     const bug = new Error("unexpected");
@@ -131,5 +132,19 @@ describe("demo recording loader", () => {
     request(0).reject(bug);
 
     await expect(done).rejects.toBe(bug);
+    expect(loader.store.getState()).toEqual({ status: "failed", presetId: "avl-rotations" });
+  });
+
+  it("gives way to a file import started while it downloads", async () => {
+    const { loader, request } = setup();
+    const done = loader.load("avl-rotations");
+
+    beginImport();
+    expect(request(0).signal.aborted).toBe(true);
+    request(0).resolve(recordingOf("avl-rotations", 3));
+    await act(() => done);
+
+    expect(traceStore.getState().frames).toHaveLength(0);
+    expect(loader.store.getState()).toEqual({ status: "idle", presetId: "avl-rotations" });
   });
 });
