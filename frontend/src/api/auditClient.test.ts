@@ -63,4 +63,16 @@ describe("requestAudit", () => {
     const wrongShape: FetchLike = () => Promise.resolve(reply(200, { status: "finished", errors: [] }));
     expect((await failure(requestAudit({ code: "x" }, { fetch: wrongShape }))).kind).toBe("protocol");
   });
+
+  it("rejects an audit report whose summary is an array", async () => {
+    const send: FetchLike = () => Promise.resolve(reply(200, { ...auditResponse("clean"), heap_summary: [] }));
+    expect((await failure(requestAudit({ code: "x" }, { fetch: send }))).kind).toBe("protocol");
+  });
+
+  it("rejects an audit report without heap sites", async () => {
+    const noSites: Partial<ReturnType<typeof auditResponse>> = auditResponse("clean");
+    delete noSites.heap_sites;
+    const send: FetchLike = () => Promise.resolve(reply(200, noSites));
+    expect((await failure(requestAudit({ code: "x" }, { fetch: send }))).kind).toBe("protocol");
+  });
 });
