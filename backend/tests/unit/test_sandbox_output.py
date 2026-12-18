@@ -56,3 +56,24 @@ def test_head_tail_holds_no_more_than_a_small_multiple_of_its_limit() -> None:
 
 def test_head_tail_replaces_undecodable_bytes() -> None:
     assert _head_tail(100, b"bad \xff byte") == "bad \ufffd byte"
+
+
+def test_head_tail_cuts_a_line_longer_than_the_limit_between_words() -> None:
+    data = " ".join(f"w{i}" for i in range(1000)).encode()
+    assert _head_tail(40, data) == f"w0 w1 w2 w3 w4 w5{TRUNCATION_MARKER}\nw996 w997 w998 w999"
+
+
+@pytest.mark.parametrize("limit", range(600, 900))
+def test_head_tail_never_leaves_part_of_a_sandbox_path(tmp_path: Path, limit: int) -> None:
+    """Every cut offset within one repeated diagnostic: no path survives in part."""
+    workdir = tmp_path / "trace-1"
+    data = f"{workdir}/target.c:1:1: error: €€ ".encode() * 300
+    head, tail = strip_workdir(_head_tail(limit, data), workdir).split(TRUNCATION_MARKER)
+    assert "/" not in head + tail
+    assert "\ufffd" not in head + tail
+    assert head.startswith("target.c:1:1: error: €€ target.c")
+    assert tail.endswith("target.c:1:1: error: €€ ")
+
+
+def test_head_tail_drops_a_single_word_longer_than_the_limit() -> None:
+    assert _head_tail(40, b"x" * 1000) == f"{TRUNCATION_MARKER}\n"
