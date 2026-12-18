@@ -15,6 +15,7 @@ import argparse
 import hashlib
 import logging
 import os
+import platform
 import subprocess
 import sys
 import tempfile
@@ -158,8 +159,12 @@ def shim_object(settings: Settings) -> Path | None:
         return None
     try:
         sources = shim_sources()
+        # The object depends on how and for what it is built, not only on its sources.
+        build = "\0".join((*SHIM_CFLAGS, *HOOK_CFLAGS, platform.machine())).encode()
         digest = hashlib.sha256(
             b"".join(name.encode() + b"\0" + data for name, data in sorted(sources.items()))
+            + b"\0"
+            + build
         ).hexdigest()[:12]
     except OSError:
         logger.exception("allocator shim source unreadable; tracing uninstrumented")

@@ -86,6 +86,7 @@ def batch(
     corrupt: str | None = None,
     in_flight: bool = False,
     stalled: bool = False,
+    tcache_key: int | None = None,
 ) -> JournalBatch:
     return JournalBatch(
         events=events,
@@ -94,6 +95,7 @@ def batch(
         corrupt=corrupt,
         in_flight=in_flight,
         stalled=stalled,
+        tcache_key=tcache_key,
     )
 
 
@@ -347,3 +349,18 @@ def test_allocation_on_a_plain_line_is_not_in_flight() -> None:
     journal.apply(frame(), step=1, prev_line=None)
     journal.apply(frame(), step=2, prev_line=MALLOC_LINE)
     assert not journal.returning
+
+
+KEY = 0xD903FA0C9348E75F
+
+
+def test_the_heap_takes_the_first_tcache_key_of_a_sound_batch_only() -> None:
+    for spoiled in (batch(attached=False, tcache_key=KEY), batch(corrupt="bad", tcache_key=KEY)):
+        ins, journal = make(spoiled)
+        journal.apply(frame(), step=1, prev_line=None)
+        assert ins.heap.tcache_key is None
+
+    ins, journal = make(batch(tcache_key=KEY), batch(tcache_key=0x1234))
+    journal.apply(frame(), step=1, prev_line=None)
+    journal.apply(frame(), step=2, prev_line=None)
+    assert ins.heap.tcache_key == KEY

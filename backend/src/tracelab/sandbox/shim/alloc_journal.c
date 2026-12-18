@@ -188,8 +188,10 @@ static void detach_in_child(void) {
  * The allocator calls of learn_tcache_key leave the key in their stack frames (glibc 2.39
  * does), where the program's uninitialised locals later read it: a random value would
  * make them differ on every run. This frame lies where theirs did: clearing it clears them.
+ * It keeps no stack canary (-fstack-protector-strong is the distro default), which would
+ * leave the process's random guard word in the cleared frame, and stays a real call.
  */
-__attribute__((noinline)) static void clear_allocator_frames(void) {
+__attribute__((noinline, noipa, no_stack_protector)) static void clear_allocator_frames(void) {
     unsigned char frames[4096];
     explicit_bzero(frames, sizeof frames);
 }
