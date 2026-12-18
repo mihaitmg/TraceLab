@@ -117,9 +117,11 @@ docker-test: ## Lint + unit tests in the image build, then integration tests in 
 	$(MAKE) docker-test-int
 
 # -e CI forwards the runner's CI flag (when set) so wall-clock budgets allow for a VM.
+# tini is PID 1, as in the runtime image: pytest as PID 1 would inherit every orphan in the
+# container and never reap it. The tests still see each leftover: pytest is a subreaper.
 docker-test-int: ## Integration tests inside an already built tracelab:test-env image
 	docker run --rm $(DOCKER_SANDBOX) -e CI tracelab:test-env \
-		pytest -p no:cacheprovider -q -m integration
+		tini -g -- pytest -p no:cacheprovider -q -m integration
 
 docker-build: ## Build the self-contained runtime image (tracelab:latest; DOCKER_PLATFORM=linux/arm64 to cross-build)
 	docker build -f docker/Dockerfile --target runtime \
