@@ -126,3 +126,16 @@ def test_the_backend_socket_limit_follows_the_request_limit() -> None:
     commands = dev._commands("127.0.0.1", 8080, max_message_bytes=4321)
     backend = next(argv for name, argv, _ in commands if name == "backend")
     assert backend[backend.index("--ws-max-size") + 1] == "4321"
+
+
+@pytest.mark.parametrize(
+    ("host", "url"),
+    [
+        ("127.0.0.1", "http://127.0.0.1:8080"),
+        ("localhost", "http://localhost:8080"),
+        ("::1", "http://[::1]:8080"),
+        ("[::1]", "http://[::1]:8080"),
+    ],
+)
+def test_the_vite_proxy_url_brackets_ipv6_hosts(host: str, url: str) -> None:
+    assert dev.backend_url(host, 8080) == url

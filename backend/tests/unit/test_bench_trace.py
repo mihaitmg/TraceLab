@@ -4,8 +4,14 @@ from __future__ import annotations
 
 import importlib.util
 import sys
+from collections.abc import Iterator
 from pathlib import Path
 from types import ModuleType
+
+import pytest
+
+from tracelab.config import Settings
+from tracelab.contracts.snapshot import CompileErrorEvent, TraceEvent
 
 SCRIPT = Path(__file__).parents[2] / "scripts" / "bench_trace.py"
 
@@ -37,3 +43,22 @@ def test_count_mi_ignores_blank_commands() -> None:
 def test_median_of_odd_and_even_samples() -> None:
     assert bench.median([3.0, 1.0, 2.0]) == 2.0
     assert bench.median([4.0, 1.0, 2.0, 3.0]) == 2.5
+
+
+class _CompileFailingEngine:
+    def __init__(self, _settings: Settings) -> None:
+        pass
+
+    def run(self, _code: str, mode: str) -> Iterator[TraceEvent]:
+        yield CompileErrorEvent(stderr="main.c:1:1: error: expected ';'")
+
+
+def test_a_compile_error_fails_the_benchmark(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(bench, "TraceEngine", _CompileFailingEngine)
+
+    with pytest.raises(SystemExit, match="expected ';'") as failure:
+        bench.trace_once("int main(void) { return 0 }", Settings(workspace_root=tmp_path), "into")
+
+    assert failure.value.code != 0

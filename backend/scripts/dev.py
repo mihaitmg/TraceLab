@@ -113,6 +113,12 @@ def _commands(host: str, port: int, *, max_message_bytes: int) -> list[tuple[str
     return [("backend", backend, BACKEND_DIR), ("frontend", ["npm", "run", "dev"], FRONTEND_DIR)]
 
 
+def backend_url(host: str, port: int) -> str:
+    """The backend's URL for the Vite proxy; an IPv6 literal needs brackets."""
+    bracketed = f"[{host}]" if ":" in host and not host.startswith("[") else host
+    return f"http://{bracketed}:{port}"
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Run the TraceLab dev servers.")
     parser.add_argument("--host", default="127.0.0.1", help="backend bind address")
@@ -122,7 +128,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     env = dict(os.environ)
     workspace = Path(env.setdefault("TRACELAB_WORKSPACE_ROOT", DEFAULT_WORKSPACE_ROOT))
     workspace.mkdir(parents=True, exist_ok=True)
-    env.setdefault("TRACELAB_BACKEND_URL", f"http://{args.host}:{args.port}")  # Vite proxy
+    env.setdefault("TRACELAB_BACKEND_URL", backend_url(args.host, args.port))  # Vite proxy
 
     commands = _commands(args.host, args.port, max_message_bytes=get_settings().max_request_bytes)
 
