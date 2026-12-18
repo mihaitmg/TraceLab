@@ -101,6 +101,7 @@ export function hasStatus(payload: unknown, statuses: ReadonlySet<string>): payl
   return typeof status === "string" && statuses.has(status);
 }
 
+/** A JSON object: not `null`, not an array. */
 export function isObject(value: unknown): value is object {
-  return typeof value === "object" && value !== null;
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }

@@ -6,7 +6,7 @@ import { auditUrl } from "./endpoints";
 const STATUSES = new Set<string>(["completed", "compile_error", "timeout", "error"]);
 
 function isAuditResponse(payload: unknown): payload is AuditResponse {
-  return hasStatus(payload, STATUSES) && Array.isArray(payload.errors) && isObject(payload.heap_summary) && isObject(payload.leak_summary);
+  return hasStatus(payload, STATUSES) && Array.isArray(payload.errors) && isObject(payload.heap_summary) && isObject(payload.leak_summary) && Array.isArray(payload.heap_sites);
 }
 
 export function requestAudit(request: AuditRequest, options: RequestOptions = {}): Promise<AuditResponse> {
