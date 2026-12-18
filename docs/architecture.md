@@ -1297,7 +1297,7 @@ Testing Library. Monaco and Cytoscape are split into their own chunks.
 | `features/profile/` | `profileModel.ts` (rows, sorting, summary, CPU heat in the active metric), `profileMetrics.ts` (metrics, start-up frames, scope counts, min-share filter, cost breakdown, simulated access mix), `ProfilePanel` (run options), `ProfileControls` (scope, min share, active metric), `ProfileSummary`, `CostDistribution` (breakdown and access bars, CSS only), `FunctionsTable`, `HotLinesTable`, `costCells` (sortable headers, share bars, dashes, hidden-row count), `profileHelp` (ⓘ copy), `useSort.ts`, `CacheGeometryNote` |
 | `features/visualizer/`, `features/shell/`, `features/io/` | Tabbed `VisualizerPanel` (`suggestTab`; the *Memory audit* badge is `auditIssueCount`, counted for every audit but a compile error, timed-out and failed ones included), `Splitter`, `PresetPicker`, `StatusPill`, `FailureBanner`, and the stdin and program output drawer (`IoDrawer`) |
 | `lib/download.ts` | `downloadBlob`: one file download through a temporary anchor (recordings, reports) |
-| `components/` | `Dropdown` (dark listbox), `ErrorBoundary`, `IconButton`, `OutputDrawer` (collapsible raw text), `useDismiss` / `useEscapeKey` |
+| `components/` | `Dropdown` (dark listbox), `ErrorBoundary`, `IconButton`, `InfoTip` (help note portalled to `<body>`), `layers` (the z-index scale of body-level layers: `modal` 50 < `tooltip` 60, so a note opened inside a dialog paints above it), `OutputDrawer` (collapsible raw text), `useDismiss` / `useEscapeKey` |
 | `presets/` | Bundled C programs, each traced to completion by the backend before shipping, led by the showcase; `defaultPresetId()`; `recordings.test.ts` checks the static demo's recording of each |
 
 ### 5.2 Trace client
@@ -2142,7 +2142,13 @@ its reason as a `warning` in `toolExecutionNotifications`. The heap chart marks 
 peak with a dot only when a recorded stop held it live (`HeapSeries.peak.atStop`);
 otherwise it draws the peak's level as a dashed line, and the *Allocator statistics*
 table says *(between recorded stops)* instead of a step. A later stop holding the same
-bytes puts the peak back on the curve at that stop.
+bytes puts the peak back on the curve at that stop. The scale's top is the peak, so the
+dot or dashed level always lies on the plot's top edge; the chart's header therefore
+stacks two bands above that edge, the legend and then the *Peak* label, so neither can
+meet the curve whatever its shape. The label grows rightwards from a peak in the left
+half and leftwards from one in the right half, inside the plot's width. The end step
+ticks align to the plot's edges and the left margin grows with the widest byte tick, so
+everything stays inside the `viewBox` that the printed page scales.
 Escaping per format is described in [security.md §8](security.md#8-api-surface).
 
 ## 6. Testing strategy
