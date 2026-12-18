@@ -165,9 +165,11 @@ a local run shows:
   `F5`, `Shift+F5`, `Ctrl+F10`), the call stack and caller frames, *Arrays & matrices*,
   *Pointers & graph* (both views, layout overrides, the node inspector), locals and the
   bit inspector, live memory-safety warnings, the heatmap and dimmed unreached blocks,
-  inline and hover values, and *Export* / *Import recording*.
+  inline and hover values, *Export* / *Import recording*, and *Export report* (trace
+  sections only).
 - **Needs the backend:** editing and running your own C, changing stdin, the trace
-  granularity or the recording window, and the Valgrind *Memory audit*. In the demo these controls are disabled
+  granularity or the recording window, the Valgrind *Memory audit* and the Callgrind
+  *CPU & cache* profile. In the demo these controls are disabled
   and explain why; the *Static demo* badge links to the [Quickstart](#quickstart).
 
 The page is a static bundle: it makes no request beyond its own files, and a recording
@@ -423,10 +425,10 @@ leaked, since the library may still hold it.
 | `F9` | Toggle a breakpoint on the cursor's line (in the editor) |
 | `Ctrl+Space` | Show suggestions (in the editor, while editing) |
 | `Ctrl+Shift+Space` (`Cmd+Shift+Space` on macOS) | Show the signature of the call at the cursor (in the editor, while editing) |
-| `Escape` | Close the suggestions, the signature or the hover |
+| `Escape` | Close the suggestions, the signature or the hover (in the editor), or the open dialog, menu or popover |
 
 The shortcuts work everywhere, including inside the editor and the stdin field, except
-the last four, which need the editor's cursor. `Ctrl+Space` and `Ctrl+Shift+Space` do
+`F9`, `Ctrl+Space` and `Ctrl+Shift+Space`, which need the editor's cursor. `Ctrl+Space` and `Ctrl+Shift+Space` do
 nothing while a trace is loaded, because the editor is read-only. None of them types text.
 
 ## Security model
@@ -476,7 +478,7 @@ make ci             # every gate below, as CI runs it
 | `make be-type` | `mypy --strict` |
 | `make be-test` | `pytest` with coverage: unit tests plus integration tests against real gcc, gdb and valgrind |
 | `make be-test-unit` / `be-test-int` | Only the unit tests (no toolchain needed), or only the integration tests |
-| `make fe-type` / `fe-lint` / `fe-test` / `fe-build` | `tsc --noEmit`, `eslint --max-warnings=0`, Vitest, and the Vite production bundle |
+| `make fe-type` / `fe-lint` / `fe-test` / `fe-build` | `tsc -b --noEmit`, `eslint --max-warnings=0`, Vitest, and the Vite production bundle |
 | `make contracts` / `contracts-check` | Regenerate `frontend/src/api/contracts.gen.ts` from the Pydantic models, or fail on drift |
 | `make docker-test` | Lint and unit tests inside the image build, then integration tests in the hardened sandbox |
 | `make docker-smoke` | Build, boot the stack, and smoke-test the UI assets, a full AVL trace, deterministic addresses, an audit, the container hardening and process cleanup |
@@ -508,8 +510,8 @@ differ on another glibc or kernel.
 | --- | --- |
 | [backend/src/tracelab/](backend/src/tracelab/) | `sandbox/`, `gdb/`, `dwarf/`, `analysis/`, `heap/`, `inspect/`, `valgrind/`, `trace/`, `contracts/`, `api/` |
 | [backend/tests/](backend/tests/) | `unit/`, `integration/` (real toolchain), `api/`, and the C fixtures |
-| [backend/scripts/](backend/scripts/) | `dev.py` (the `make dev` supervisor), `export_schema.py`, `smoke.py`, `generate_demo_recordings.py` (`make demo-recordings`) |
-| [frontend/src/](frontend/src/) | `api/` (wire client, generated contracts, recording format, demo recordings), `session/` (stores), `features/` (editor, controls, inspector, arrays, graph, safety, audit, recording, demo), `presets/`, `lib/demoMode.ts` |
+| [backend/scripts/](backend/scripts/) | `dev.py` (the `make dev` supervisor), `export_schema.py`, `smoke.py`, `generate_demo_recordings.py` (`make demo-recordings`), `record_audit_fixtures.py` / `record_profile_fixtures.py` (`make audit-fixtures` / `profile-fixtures`), `bench_trace.py` (trace timing and MI command counts) |
+| [frontend/src/](frontend/src/) | `api/` (wire client, generated contracts, recording format, demo recordings), `session/` (stores), `features/` (editor, controls, inspector, arrays, graph, visualizer, safety, audit, profile, report, recording, io, shell, demo), `presets/`, `lib/demoMode.ts` |
 | [frontend/public/recordings/](frontend/public/recordings/) | One generated `<preset id>.tracelab.json` per preset, replayed by the static demo only |
 | [docker/](docker/) | Multi-stage `Dockerfile`, `compose.yaml`, `entrypoint.sh`, `save-portable.sh`, `seccomp/` |
 | [docs/](docs/) | Architecture, security and the milestone log |
