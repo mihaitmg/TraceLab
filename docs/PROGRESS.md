@@ -1930,3 +1930,67 @@ analysis, breakpoints, diagnostics and profiling data are still keyed by
   (ruff, `mypy --strict`, 2,088 backend tests; ESLint, `tsc -b`, 1,146 Vitest tests in
   120 files, both Vite builds, no contract drift), and so did `make docker-smoke`, which
   now asserts the mount flag (*hardening: uid 10001, read-only rootfs, …*).
+- Batch 1 follow-ups (`fix/batch1-followups`, wire schema v6 unchanged). The post-merge
+  audit of the fix waves above found regressions and edge cases. Each was confirmed
+  against `main` and reproduced by a failing test first:
+  - **Lopsided binary subtrees came out inverted (B1-01).** A parent with several
+    children sat over the middle of their row, so in the LL-heavy BST 50 / 40 / 60 / 30 /
+    20 the left child 40 landed right of 50 (and 60 left of 50 in the RR-heavy mirror).
+    A parent now sits over the midpoint of its first and last child's centres and
+    reserves its reach from that point. In a reversed (parent-pointer) forest a lone child
+    stays centred, because its slot there is an edge index, not a side.
+  - **An unreadable empty struct aborted the whole crawl (B1-02).** The extension built
+    the zero-size block's lvalue outside its `try`; it is now one unreadable block.
+  - **Released tables and jagged rows (B1-03, B1-10).** A freed `S **` table or `T **`
+    matrix that the ledger never sized fell back to a length remembered while it was
+    live and was read again; both are now skipped first. Rows proven shorter than one
+    element (`malloc(2)` for `int *`) no longer fall through to a frame-scalar guess.
+    Each row of a jagged matrix is read to its own length, so a short row is never read
+    into the next block, and a triangular matrix is as wide as its last row. A table over
+    its cap is still skipped rather than clamped, because a linked table registers a
+    container whose capacity would then be wrong.
+  - **Comma expressions and written member paths (B1-04, B1-07).** `a = 1, b = c[9];`
+    read `c[9]` into `a`, and `p = malloc(sizeof *p), p->id = 1;` judged `p->id` through
+    the old `p`. Each top-level comma operand is now its own assignment, run in order.
+    Written member paths (`s.p = q; s.p->id = 1;`, `s.p++`, `init(&q->buf)`) and earlier
+    declarators (`int *p = malloc(n), v = p[5];`) now count as rebinding.
+  - **The frame wipe kept a stack canary (B1-05).** Under GCC's default
+    `-fstack-protector-strong`, `clear_allocator_frames` stored the process's random
+    canary in the very frame it cleared (`gcc -S` on host GCC 16.2 and the image's GCC
+    13.3). It is now `noinline, noipa, no_stack_protector`, which may also explain the
+    uninitialised-locals flake that [security.md](security.md) records.
+  - **The tcache key could change under the ledger (B1-06).** The reader re-read the
+    header word at every stop. It now latches the key on the first attached read and
+    marks the journal corrupt if the key changes; the heap takes it once, from a batch
+    that is attached and not corrupt.
+  - **NULL-cast comparisons (B1-08).** `(p != (void *)0x0) != 0` was never sent, while
+    `*(int *) 0x0UL`, `*(int * const) 0x0` and `*(int (*)[3]) 0x0` were.
+    `dereferences_null_cast` allows a cast of the NULL address only as an operand of
+    `==` / `!=` that nothing dereferences.
+  - **Runtime unions as cards (B1-09).** `pthread_mutex_t *` and `union pthread_attr *`
+    members reached the union fallback of `pointee_aggregate`; they are now refused, and
+    a qualified union typedef still counts as a union.
+  - **Report (B1-11 to B1-13).** The *Allocator statistics* table said *at step N* for a
+    peak no stop held; it now says *(between recorded stops)* like the chart. A later
+    stop with the same bytes puts the peak back on the curve. *Print / Save PDF* opens
+    one dialog while a print is pending and clears the last error when retried.
+  - **Nits (B1-14 to B1-16).** Casts with qualifiers after `*` are casts, and the
+    standard typedef names are no identifiers. A first member wider than 32 bits must
+    equal the page exactly to be an empty tcache bin. The shim cache key includes its
+    flags and the machine. `dev.py` binds uvicorn to the bare IPv6 literal, the smoke
+    test reads whole process names, and the recording generator skips directories named
+    `*.c`.
+- Verified (Batch 1 follow-ups): 62 new test cases and one updated assertion. Every case
+  for a bug failed before its fix. The controls passed already, as they should: a
+  parenthesised comma, call arguments, a bare `::1` host, the 50 / 30 / 70 / 40 / 60 BST
+  and `tcache_count=0`. A `gcc -S` / `objdump`
+  of the shim on the host (GCC 16.2) and in the image (GCC 13.3, `-Werror`) shows
+  `clear_allocator_frames` with no `%fs:40` load and no `__stack_chk_fail`. On the
+  running `make dev`, headless Chromium traced the BSTs 50 / 40 / 60 / 30 / 20,
+  50 / 40 / 60 / 70 / 80 and 50 / 30 / 70 / 40 / 60. Every left child was left of its
+  parent and every right child right of it, the keys read in order from left to right,
+  no cards overlapped and the console had no errors. `make ci` passed (ruff,
+  `mypy --strict`, 2,139 backend tests; ESLint, `tsc -b`, 1,156 Vitest tests in 121
+  files, both Vite builds, no contract drift). So did `make docker-test` (1,869 unit and
+  258 integration tests in the image, 1 pre-existing empty-parameter skip) and
+  `make docker-smoke`.

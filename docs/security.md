@@ -487,7 +487,10 @@ not identified yet. The tcache key probe leaves glibc's random key in the stack 
 its allocator calls (glibc 2.39 in the image does), so the constructor clears 4 KiB of
 stack where those frames were; without that, every container run differed. With it, 10
 runs on the host and 6 in the container all matched, against 2 failures in 10 on `main`
-on the host, but the old flake is not proven gone.
+on the host, but the old flake is not proven gone. That clearing function is built
+without a stack protector: under GCC's default `-fstack-protector-strong` it stored the
+process's random canary in the very frame it cleared, one random word left where the
+program's locals later lie, which may explain the remaining flake.
 One per-run value is visible to the program: `TRACELAB_ALLOC_JOURNAL` in its environment
 holds the session workspace path, so a program that prints its environment (or reads
 that variable) gets different output on every run.
