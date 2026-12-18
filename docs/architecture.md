@@ -291,8 +291,10 @@ with a `selectors` loop over non-blocking pipes:
 - `send_many()` writes a whole batch in one pipe write; `wait_results()` collects all of
   their tokens. `ExpressionEvaluator.evaluate_many()` builds on this: each distinct
   expression gets its own token, and a `^error` on one yields `None` for that expression
-  only. Expressions that would dereference a pointer cast of `0x0` (`*(struct Node *) 0x0`,
-  `*(int[3]*)(0x0)`) are never sent, while a comparison such as `p != 0x0` is; neither is a
+  only. Expressions that would dereference a pointer cast of the NULL address
+  (`*(struct Node *) 0x0`, `*(int[3]*)(0x0)`, `((T * const)0x0UL)->next`,
+  `*(int (*)[3]) 0X0`) are never sent, and neither is a bare one. A comparison is:
+  `p != 0x0`, and `(p != (void *)0x0) != 0` too (`dereferences_null_cast`). Neither is a
   source expression with a side effect (`tab[i++]`, `a[i <<= 1]`, any call;
   `c_lexicon.is_side_effect_free`): it has no value, and a value made through a pointer
   counts as computed, so its block is pinned.
@@ -428,7 +430,10 @@ The crawl follows a pointer member only to a struct or union
 (`TypeResolver.pointee_aggregate`, which strips exactly one `*`, or two for a table):
 `void *`, `enum E *`, `int **` and `struct Node ***` members stay words of their owner,
 so the crawl never types their blocks (a `struct Node ***` used to draw its
-`struct Node **` table as a node).
+`struct Node **` table as a node). glibc's runtime unions (`pthread_mutex_t *`,
+`union pthread_attr *`) are no user card either, and a qualified union typedef
+(`typedef const union U ConstU;`) is still a union. In the extension, a zero-size block
+that cannot be read is one unreadable block: the rest of the crawl goes on.
 `ptype` prints the struct body for every typedef built on a struct, so only the text after
 the body says what the typedef is: nothing, `*` or `**`. An array
 (`typedef struct Node Pair[2]`), a function pointer (`typedef struct Node *(*Maker)(int)`)
@@ -486,7 +491,14 @@ a line and are indexed as `\n`, while a form feed or a Unicode separator ends no
   buffers (struct nodes stay in the pointer graph). The arrays pass uses the sizer for
   heap buffers and for the slots of `S **` tables and the rows and columns of `T **`
   matrices (`malloc(3 * sizeof(int *))`, `calloc(SIZE, sizeof(struct Node *))`), and so
-  do the crawler's `int *` struct fields. Struct buffers and tables reached through a
+  do the crawler's `int *` struct fields. Each row of a jagged `T **` matrix is read to
+  its own proven length (the first row's only where the ledger proves nothing), so a short
+  row is never over-read into the next block, and the matrix is as wide as its widest
+  row. Rows proven shorter than one element draw no matrix, and a released table or
+  matrix is never read, even with a length remembered while it was live. A table or
+  matrix over its cap (`max_struct_buffer_elements`, `max_matrix_dim`) is still skipped,
+  not clamped: a linked table's slots register a container, whose capacity would be
+  wrong, and the crawler marks such a member incomplete the same way. Struct buffers and tables reached through a
   struct member (`StructArrayReader`, `s->table`) keep the syntactic inference.
   Out-of-bounds verdicts still read only `proven_size` at block starts.
 - `index_forest.py`: an `int` buffer encodes a forest when syntax proves self-indexing
@@ -538,7 +550,8 @@ ALLOCATED ──free() observed──▶ FREED ──no longer referenced, later
   previously observed clean. That marks a block released out of the journal's sight
   (`freed_via: "tcache"`), a backstop that turns the ledger inexact.
   A number in the first member is only a suspect, since a counter passes through the page
-  number the link of an empty bin holds (1029 for page `0x405`). `inspect/freed_chunks.py`
+  number the link of an empty bin holds (1029 for page `0x405`); a member whose value
+  needs more than 32 bits must equal the page exactly. `inspect/freed_chunks.py`
   then reads the first 16 bytes: they must be a whole 64-bit link followed by a word past
   the user address space (the key), and the members stored in that second word must have
   changed since the block was last crawled live.
@@ -629,9 +642,15 @@ whatever glibc wrote there in the header's `tcache_key` word (offset 56, formerl
 tcache up only at the first free, so a chunk left in its bin would sit in front of the
 tcache struct and the program's first blocks could no longer grow in place against the
 top chunk. Last, it clears 4 KiB of stack below its frame, where the allocator calls left
-the key, so uninitialised locals in the program stay the same from run to run. The probe
-goes through `__real_*` and is never journaled. `JournalBatch.tcache_key` carries the key
-to `AllocationJournal`, which sets `HeapLedger.tcache_key`.
+the key, so uninitialised locals in the program stay the same from run to run. That
+function is built `noinline, noipa, no_stack_protector`: under the distro default
+`-fstack-protector-strong` it would store the process's random canary in the very frame
+it clears. The probe goes through `__real_*` and is never journaled. The reader latches
+the key on the first attached read that holds one; a later change is a stray store into
+the header and marks the journal corrupt. `JournalBatch.tcache_key` carries the key to
+`AllocationJournal`, which sets `HeapLedger.tcache_key` once, from an attached batch that
+is not corrupt. The lazily built shim object is cached under a digest of its sources,
+its compiler flags and the machine.
 
 Out-of-bounds checks read proven sizes from the ledger (`proven_size`, `None` while the
 ledger is inexact), so there is one store of sizes. A block the crawler reaches that no
@@ -693,6 +712,12 @@ statement of the same line assigns (`p = malloc(sizeof *p); p->id = 1;`,
 `q->buf = malloc(n); q->buf[3] = 0;`) is marked `rebound`: the stop before the line still
 sees the old value, so the monitor never judges it. A read before the write (`p = p->next`)
 is still judged, and so are the clauses of a `for` header, which run in their own order.
+A written member path counts too (`s.p = q; s.p->id = 1;`, `s.p++`, `init(&q->buf)`),
+and so does each earlier declarator of one declaration (`int *p = malloc(n), v = p[5];`).
+A top-level comma expression is one assignment per operand, run in order:
+`a = 1, b = c[9];` reads `c[9]` into `b` only, and `p = malloc(sizeof *p), p->id = 1;`
+marks `p->id` rebound. A comma inside brackets or in a conditional's middle operand is not
+one of them.
 
 `sizeof` operands are never evaluated and `&p->f` / `&a[i]` only compute addresses, so
 neither counts as an access. `n * p[i]` declares `p` only where a declaration may stand,
@@ -1476,7 +1501,11 @@ topology chip uses the same vote, so the drawing changes only on real structural
   `self_ref_order`. Every subtree reserves its left and right reach from its root
   separately: the lone child's offset makes a subtree lopsided, and siblings are packed
   by those reaches, so sibling subtrees never overlap (the BST 50 / 30 / 70 / 40 / 60
-  keeps 40 and 60 a full node apart).
+  keeps 40 and 60 a full node apart). A parent with several children sits over the
+  midpoint of its first and last child's centres, not over the middle of their row, so a
+  lopsided child never ends up past its parent (the LL-heavy BST 50 / 40 / 60 / 30 / 20
+  keeps 40 left of 50). In a reversed (parent-pointer) forest a slot is an edge index,
+  not a side, so a lone child stays centred under its parent.
 - `layeredLayout`: Sugiyama-style. Back edges found by a depth-first search are ignored
   for ranking, nodes are ranked by longest path over the remaining edges and spread with
   `NODE_SEP = 48` / `RANK_SEP = 90`, plus `LABEL_RANK_PAD = 40` between ranks when edges
@@ -2061,7 +2090,8 @@ without `allow-scripts`, then removes it on `afterprint` (or after 60 s); a fram
 not loaded within 30 s is removed and the print rejected; because the
 SHA-256 is computed asynchronously, the dialog always offers *Print / Save PDF* as a
 fresh click; a re-print that fails is shown in the dialog (*Printing failed: …*) with
-the button kept for another try. LaTeX targets pdflatex (`booktabs`, `longtable`, `listings`, `xcolor`,
+the button kept for another try. A retry clears the last error at once, and clicks while
+a print is pending open no second dialog. LaTeX targets pdflatex (`booktabs`, `longtable`, `listings`, `xcolor`,
 `hyperref`, `\tl…` summary macros). CSV is a stored ZIP (CRC-32 writer in `format/zip.ts`)
 of tidy tables, `heap_sites.csv` among them (the audit's allocation sites with raw byte
 and block counts); simulated miss counts carry `_simulated` in their names. JSON is
@@ -2073,7 +2103,9 @@ for indirect and possible leaks, `note` for still reachable), located through th
 invocation is `executionSuccessful` only for a whole completed audit; a partial one adds
 its reason as a `warning` in `toolExecutionNotifications`. The heap chart marks the
 peak with a dot only when a recorded stop held it live (`HeapSeries.peak.atStop`);
-otherwise it draws the peak's level as a dashed line.
+otherwise it draws the peak's level as a dashed line, and the *Allocator statistics*
+table says *(between recorded stops)* instead of a step. A later stop holding the same
+bytes puts the peak back on the curve at that stop.
 Escaping per format is described in [security.md §8](security.md#8-api-surface).
 
 ## 6. Testing strategy
