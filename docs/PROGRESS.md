@@ -2088,3 +2088,37 @@ analysis, breakpoints, diagnostics and profiling data are still keyed by
   (`vite preview` of `dist-demo`): a file imported during a demo download delayed by 3 s
   stays loaded and the pill reads *Replay · 1 steps*, not *Loading recording…*; a later
   pick still replaces it; 0 console errors.
+- Valgrind output and request edges (`fix/backend-valgrind-output`, wire schema v6
+  unchanged):
+  - **Allocator names from code only (TL-049).** A line's own heap cost (a hidden
+    `malloc`) named its callees from the raw source line, so
+    `p = malloc(n); /* was calloc(n, 1) */` listed `calloc` too. `parse_xtree_memory`
+    now blanks comments and string/char literals over the whole source (after newline
+    normalisation, so a lone `\r` inside a comment still ends a line) before numbering it.
+  - **Long compiler lines (TL-067).** `HeadTail.text` cut only at line breaks, so
+    diagnostics longer than the cap with no newline came back as the bare
+    `[output truncated]` marker. It now falls back to whitespace, which keeps every
+    character and every workspace path whole for `strip_workdir`; a single token longer
+    than half the cap is still dropped.
+  - **Non-numeric `Content-Length` (TL-067).** `BodySizeLimit` answered it with 413; it
+    is a malformed request, so it now gets 400. uvicorn already refuses it before the
+    middleware runs; the guard matters for other servers and the ASGI-level tests.
+  - **Stale docstring (TL-067).** `contracts/__init__.py` no longer says "v2".
+  - **Inline file across `fn=` (TL-013), no change.** The audit asked the Callgrind
+    reader to reset a `fi=` / `fe=` file on `fn=`. The format reference
+    (`cl-format.html`) defines `fi=` / `fe=` as the file of the next cost lines and gives
+    `fn=` no say over it, `callgrind_annotate` (3.25.1) keeps it across `fn=`, and
+    neither writer produces the case: in Callgrind dumps of a `-O2` program with an
+    inlined header function and of `ls`, no `fn=` (239 and 366) follows an open foreign
+    `fi=` (Callgrind closes with `fe=` or writes `fl=`), and xtree memory reports write
+    `fl=` before every `fn=`. The reset would only disagree with Valgrind's own reader,
+    so `test_function_after_an_inlined_block_keeps_the_inline_file` stays as pinned.
+- Verified (Valgrind output and request edges): 312 new test cases (4 xtree, 1 xtree
+  numbering control, 5 guard, 302 `HeadTail` including a 300-limit sweep of cut offsets
+  through a repeated workspace path). Each failed first for the expected reason
+  (`['free', 'malloc']` for `['malloc']`, 413 for 400, the bare marker for long lines);
+  the `\r` numbering control and the single-long-token case passed before the fix and
+  pin it. `make ci` passed (ruff, `mypy --strict`, 2,475 backend tests; ESLint, `tsc -b`,
+  1,169 Vitest tests in 123 files, both Vite builds, no contract drift), and so did
+  `make docker-smoke` (Memcheck audit with 4 allocation sites, Callgrind profile,
+  hardening checks, no `gdb`/`valgrind` processes left).
