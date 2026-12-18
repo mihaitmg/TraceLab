@@ -282,9 +282,9 @@ docker compose down                # stop it
 ```
 
 Settings live in the bundled `.env` (`TRACELAB_PORT`, `TRACELAB_CPUS`,
-`TRACELAB_MEMORY`), and the shell environment overrides them. Keep the `seccomp/` folder
-next to `compose.yaml`. The bundled `README.txt` records the image's platform and build
-date.
+`TRACELAB_MEMORY`, `TRACELAB_MAX_CONCURRENT_SESSIONS`), and the shell environment
+overrides them. Keep the `seccomp/` folder next to `compose.yaml`. The bundled
+`README.txt` records the image's platform and build date.
 
 ## Using TraceLab
 
