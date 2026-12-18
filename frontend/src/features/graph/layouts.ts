@@ -229,6 +229,23 @@ export function treeLayout(nodes: readonly LayoutNode[], edges: readonly LayoutE
   const reach = new Map<string, Reach>();
   const reachOf = (id: string): Reach => reach.get(id) ?? { left: unit / 2, right: unit / 2 };
   const span = (r: Reach) => r.left + r.right;
+  /**
+   * Only a binary tree's child slots name a side; a reversed forest's slot is an edge
+   * index, so its lone children stay centred under their parent.
+   */
+  const leans = topology.binary && !topology.reversed;
+  const childTotal = (kids: readonly Child[]) => kids.reduce((sum, c) => sum + span(reachOf(c.id)), 0);
+  /**
+   * Offset from the children's left edge to the midpoint of the first and last child
+   * centres. A parent sits over that midpoint rather than over the middle of the row,
+   * so a lopsided subtree never pushes its root past the parent's centre.
+   */
+  const childMid = (kids: readonly Child[]) => {
+    const first = kids[0];
+    const last = kids[kids.length - 1];
+    if (!first || !last) return 0;
+    return (reachOf(first.id).left + childTotal(kids) - reachOf(last.id).right) / 2;
+  };
   /** Signed centre offset of a binary node's lone child: toward its own side. */
   const loneShift = (only: Child) => {
     const shift = Math.max(unit * 0.65, span(reachOf(only.id)) * 0.35);
@@ -241,13 +258,13 @@ export function treeLayout(nodes: readonly LayoutNode[], edges: readonly LayoutE
     for (const c of kids) measure(c.id, depth + 1);
     const only = kids[0];
     let r: Reach;
-    if (topology.binary && kids.length === 1 && only) {
+    if (leans && kids.length === 1 && only) {
       const shift = loneShift(only);
       const child = reachOf(only.id);
       r = { left: Math.max(unit / 2, child.left - shift), right: Math.max(unit / 2, child.right + shift) };
     } else {
-      const half = Math.max(unit, kids.reduce((sum, c) => sum + span(reachOf(c.id)), 0)) / 2;
-      r = { left: half, right: half };
+      const mid = childMid(kids);
+      r = { left: Math.max(unit / 2, mid), right: Math.max(unit / 2, childTotal(kids) - mid) };
     }
     reach.set(id, r);
     return r;
@@ -265,11 +282,11 @@ export function treeLayout(nodes: readonly LayoutNode[], edges: readonly LayoutE
     positions.set(id, round({ x: centerX, y: rowY[depthOf.get(id) ?? 0] ?? ORIGIN.y }));
     const kids = children.get(id) ?? [];
     const only = kids[0];
-    if (topology.binary && kids.length === 1 && only) {
+    if (leans && kids.length === 1 && only) {
       place(only.id, centerX + loneShift(only));
       return;
     }
-    let left = centerX - kids.reduce((sum, c) => sum + span(reachOf(c.id)), 0) / 2;
+    let left = centerX - childMid(kids);
     for (const child of kids) {
       const r = reachOf(child.id);
       place(child.id, left + r.left);
