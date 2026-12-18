@@ -55,7 +55,8 @@ REPLACED_ALLOCATORS = (
     "pvalloc",
 )
 """The libc heap functions Memcheck replaces, hence hides from xtree stacks."""
-_ALLOCATOR_CALL_RE = re.compile(rf"\b({'|'.join(REPLACED_ALLOCATORS)})\s*\(")
+_ALLOCATOR_CALL_RE = re.compile(rf"(?<!\.)(?<!->)\b({'|'.join(REPLACED_ALLOCATORS)})\s*\(")
+"""A call to a libc allocator by name; ``ops->free(q)`` and ``pool.free(q)`` call members."""
 _NULL_TOTALS_RE = re.compile(r"^totals:\s*\(null\)\s*$", re.MULTILINE)
 """Valgrind's whole ``totals:`` line for a program that never allocated."""
 

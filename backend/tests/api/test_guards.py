@@ -99,3 +99,13 @@ def test_a_body_of_exactly_the_limit_is_served(api_settings: Settings) -> None:
 def test_a_non_numeric_length_is_refused_unread(api_settings: Settings, length: bytes) -> None:
     """A malformed request, not a large one: uvicorn answers it itself, other servers may not."""
     assert post_audit(api_settings, [(b"content-length", length)], [BODY]) == (400, 0)
+
+
+def test_a_length_of_thousands_of_digits_is_too_large_unread(api_settings: Settings) -> None:
+    """Python's ``int()`` refuses strings over 4,300 digits: the length is compared first."""
+    assert post_audit(api_settings, [(b"content-length", b"9" * 5000)], [BODY]) == (413, 0)
+
+
+def test_leading_zeros_do_not_make_a_length_too_large(api_settings: Settings) -> None:
+    length = (b"content-length", b"0" * 5000 + str(len(BODY)).encode())
+    assert post_audit(api_settings, [length], [BODY])[0] == 200

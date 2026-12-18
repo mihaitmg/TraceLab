@@ -60,20 +60,22 @@ a multi-byte character)."""
 
 
 def _whole_head(data: bytes) -> bytes:
-    """``data`` before its last cut, or nothing when it has none."""
+    """``data`` before its last cut, or nothing when it has none. A line break that keeps
+    nothing (at the very start) is no cut: whitespace is tried instead."""
     for cuts in _CUTS:
         end = max(data.rfind(byte) for byte in cuts)
-        if end >= 0:
+        if end > 0:
             return data[:end]
     return b""
 
 
 def _whole_tail(data: bytes) -> bytes:
-    """``data`` after its first cut, or nothing when it has none."""
+    """``data`` after its first cut, or nothing when it has none. A line break that keeps
+    nothing (at the very end) is no cut: whitespace is tried instead."""
     for cuts in _CUTS:
         starts = [i for i in (data.find(byte) for byte in cuts) if i >= 0]
-        if starts:
-            return data[min(starts) + 1 :]
+        if starts and (start := min(starts)) + 1 < len(data):
+            return data[start + 1 :]
     return b""
 
 

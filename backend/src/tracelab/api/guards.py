@@ -49,10 +49,18 @@ class BodySizeLimit:
         if length is not None and not length.isdigit():
             await JSONResponse({"detail": "Content-Length is no number"}, 400)(scope, receive, send)
             return
-        if length is not None and int(length) > self.max_bytes:
+        if length is not None and self._over_limit(length):
             await JSONResponse({"detail": self._too_large}, 413)(scope, receive, send)
             return
         await self.app(scope, self._counted(receive), send)
+
+    def _over_limit(self, length: bytes) -> bool:
+        """``length`` (decimal digits) is above the limit; compared by digit count first,
+        since ``int()`` refuses strings of more than 4,300 digits."""
+        digits = length.lstrip(b"0")
+        if len(digits) > len(str(self.max_bytes)):
+            return True
+        return int(digits or b"0") > self.max_bytes
 
     @property
     def _too_large(self) -> str:

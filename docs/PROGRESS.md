@@ -2122,3 +2122,19 @@ analysis, breakpoints, diagnostics and profiling data are still keyed by
   1,169 Vitest tests in 123 files, both Vite builds, no contract drift), and so did
   `make docker-smoke` (Memcheck audit with 4 allocation sites, Callgrind profile,
   hardening checks, no `gdb`/`valgrind` processes left).
+- Post-audit hardening (`fix/backend-valgrind-output`, review of the fixes above):
+  - **Line break at the edge (V1-01).** A single over-long `gcc` line that ended in `\n`
+    (or began with one) gave `HeadTail` a "line cut" that kept nothing, so the tail (or
+    head) came back empty. A break at the very end of the tail or the very start of the
+    head is no longer a cut; the whitespace pass runs instead.
+  - **Thousands of digits (V1-02).** `BodySizeLimit` called `int()` on the length, which
+    Python refuses past 4,300 digits (`ValueError`, a 500). Leading zeros are stripped
+    and the digit count is compared with the limit's first, so such a length gets 413
+    unread and `000…0123` still counts as 123.
+  - **Member calls (V1-03).** `_ALLOCATOR_CALL_RE` matched `ops->free(q)` and
+    `pool.free(q)`; it now skips names after `.` or `->`.
+- Verified (post-audit hardening): 7 new test cases (2 `HeadTail`, 2 guard, 3 xtree),
+  each failing first for the expected reason (an empty tail / head, `ValueError: Exceeds
+  the limit (4300 digits)`, callees `free` / `calloc` / `realloc`). `make ci` passed
+  (ruff, `mypy --strict`, 2,482 backend tests; ESLint, `tsc -b`, 1,169 Vitest tests in 123
+  files, both Vite builds, no contract drift), and so did `make docker-smoke`.

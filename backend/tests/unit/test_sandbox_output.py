@@ -77,3 +77,19 @@ def test_head_tail_never_leaves_part_of_a_sandbox_path(tmp_path: Path, limit: in
 
 def test_head_tail_drops_a_single_word_longer_than_the_limit() -> None:
     assert _head_tail(40, b"x" * 1000) == f"{TRUNCATION_MARKER}\n"
+
+
+WORDS = " ".join(f"w{i}" for i in range(1000))
+
+
+@pytest.mark.parametrize(
+    ("data", "expected"),
+    [
+        (WORDS + "\n", f"w0 w1 w2 w3 w4 w5{TRUNCATION_MARKER}\nw997 w998 w999\n"),
+        ("\n" + WORDS, f"\nw0 w1 w2 w3 w4 w5{TRUNCATION_MARKER}\nw996 w997 w998 w999"),
+    ],
+)
+def test_head_tail_cuts_between_words_beside_a_lone_line_break(data: str, expected: str) -> None:
+    """A line break at the very edge of a kept part leaves nothing whole there: the cut
+    falls back to whitespace, as on a line with no break at all."""
+    assert _head_tail(40, data.encode()) == expected
