@@ -55,6 +55,10 @@ class RecordingRefused(Exception):
     """The trace did not complete with at least one step, so it is not worth replaying."""
 
 
+class NoPresetSources(Exception):
+    """The presets directory holds no ``*.c`` file: most likely a mistyped path."""
+
+
 @dataclass(frozen=True)
 class Summary:
     preset: str
@@ -143,8 +147,11 @@ def fixed_environment(environment: Mapping[str, str]) -> Iterator[None]:
 
 
 def generate(presets_dir: Path, out_dir: Path, trace: Tracer, created_at: str) -> list[Summary]:
-    out_dir.mkdir(parents=True, exist_ok=True)
     sources = sorted(presets_dir.glob("*.c"))
+    if not sources:
+        # Every recording would count as an orphan and be deleted.
+        raise NoPresetSources(f"no preset sources (*.c) in {presets_dir}")
+    out_dir.mkdir(parents=True, exist_ok=True)
     summaries = [_generate_one(source, out_dir, trace, created_at) for source in sources]
     wanted = {f"{preset_id(source)}{RECORDING_SUFFIX}" for source in sources}
     for stale in out_dir.glob(f"*{RECORDING_SUFFIX}"):
@@ -237,12 +244,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         fixed_environment(tracing_environment(os.environ)),
     ):
         engine = TraceEngine(Settings(workspace_root=Path(workspace)))
-        summaries = generate(
-            presets_dir,
-            out_dir,
-            lambda code, stdin: engine.run(code, stdin, TRACE_MODE),
-            created_at,
-        )
+        try:
+            summaries = generate(
+                presets_dir,
+                out_dir,
+                lambda code, stdin: engine.run(code, stdin, TRACE_MODE),
+                created_at,
+            )
+        except NoPresetSources as missing:
+            sys.stderr.write(f"{missing}\n")
+            return 2
     print(render_table(summaries))
     return 1 if any(s.error is not None for s in summaries) else 0
 
