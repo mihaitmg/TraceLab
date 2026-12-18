@@ -131,6 +131,13 @@ def test_lost_bits_written_by_the_shim_are_reported(tmp_path: Path) -> None:
         assert LostFlag.BEFORE_ATTACH in lost
 
 
+def test_lost_bits_the_shim_never_defines_are_ignored(tmp_path: Path) -> None:
+    path = _journal(tmp_path)
+    _set(path, _LOST_OFFSET, "<I", 0xFFFF_FFF8 | LostFlag.REENTRANT)
+    with JournalReader(path) as reader:
+        assert reader.read_new().lost == LostFlag.REENTRANT
+
+
 def test_unattached_journal_reports_not_attached(tmp_path: Path) -> None:
     path = _journal(tmp_path)
     with JournalReader(path) as reader:

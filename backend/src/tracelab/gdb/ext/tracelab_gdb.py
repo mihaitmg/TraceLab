@@ -405,7 +405,7 @@ class _Crawl(gdb.MICommand):
     Breadth-first from ``roots`` (``[address, type name]``), following only pointer
     members whose target is a struct or union. An address in ``skip`` (released memory)
     or below ``low_guard`` is never read; each address is read once; at most
-    ``max_nodes`` blocks are read (``truncated`` says more were queued).
+    ``max_nodes`` blocks are read (the caller tells a cut walk from the blocks it lacks).
 
     The reply is compact: ``layouts`` maps each type read to its member names, and each
     block is ``[address, type, texts]`` with one text per name, exactly as a
@@ -448,7 +448,7 @@ class _Crawl(gdb.MICommand):
                 if target >= low_guard and target not in skip and target not in queued:
                     queued.add(target)
                     queue.append((target, target_type))
-        return _reply({"layouts": layouts, "blocks": blocks, "truncated": head < len(queue)})
+        return _reply({"layouts": layouts, "blocks": blocks})
 
 
 # ----------------------------------------------------------------- journal spill
@@ -551,7 +551,6 @@ class _Journal:
         reply = {
             "laps": self.count,
             "records": [base64.b64encode(lap).decode("ascii") for lap in chunk],
-            "capped": self.capped,
             "error": self.error,
         }
         self.held -= sum(len(lap) for lap in self.laps[:upto]) // self.record_size

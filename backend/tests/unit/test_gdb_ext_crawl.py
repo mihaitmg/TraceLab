@@ -60,7 +60,6 @@ def test_crawl_is_breadth_first_compact_and_visits_a_cycle_once(fake_gdb: FakeGd
             [0x3000, "struct Node", ["-2", "0x4000"]],
             [0x4000, "struct Node", ["3", "0x2000"]],
         ],
-        "truncated": False,
     }
     assert fake_gdb.reads.count(0x2000) == 1
     assert fake_gdb.derefs == []  # plain members decode from the block's bytes
@@ -76,8 +75,8 @@ def test_skipped_address_is_never_read(fake_gdb: FakeGdb) -> None:
 def test_node_budget_truncates(fake_gdb: FakeGdb) -> None:
     _ring(fake_gdb)
     reply = _crawl(fake_gdb, [[0x2000, "struct Node"]], max_nodes=2)
-    assert reply["truncated"] is True
-    assert len(reply["blocks"]) == 2
+    assert [address for address, _, _ in reply["blocks"]] == [0x2000, 0x3000]
+    assert 0x4000 not in fake_gdb.reads
 
 
 def test_unreadable_block_does_not_stop_the_others(fake_gdb: FakeGdb) -> None:
@@ -103,7 +102,6 @@ def test_unknown_type_is_an_unreadable_block(fake_gdb: FakeGdb) -> None:
     assert reply == {
         "layouts": {},
         "blocks": [[0x2000, "struct Missing", None]],
-        "truncated": False,
     }
 
 

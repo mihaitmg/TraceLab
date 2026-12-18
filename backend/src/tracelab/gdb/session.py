@@ -75,7 +75,6 @@ class StopEvent:
     reason: str
     location: StopLocation | None = None
     signal_name: str = ""
-    signal_meaning: str = ""
     exit_code: int | None = None
     error: str = ""
     return_value: str = ""
@@ -114,7 +113,6 @@ class StopEvent:
             reason=str(payload.get("reason", "")),
             location=location,
             signal_name=str(payload.get("signal-name", "")),
-            signal_meaning=str(payload.get("signal-meaning", "")),
             exit_code=exit_code,
             return_value=str(payload.get("return-value", "")),
         )
