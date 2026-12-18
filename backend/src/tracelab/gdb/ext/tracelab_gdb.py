@@ -385,10 +385,11 @@ def _read_texts(
             else:
                 texts.append(str(number))
             continue
-        if value is None:
-            value = gdb.Value(address).cast(layout.pointer).dereference()
         item = member.field
         try:
+            # A zero-size block read no bytes: its lvalue is the first access to fail.
+            if value is None:
+                value = gdb.Value(address).cast(layout.pointer).dereference()
             part = value[item.name] if item.name else value[item]
             texts.append(part.format_string(pretty_structs=False, pretty_arrays=False))
             if member.target_type is not None and (target := int(part)):

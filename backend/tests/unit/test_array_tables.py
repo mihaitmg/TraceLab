@@ -144,3 +144,70 @@ def test_ledger_columns_win_over_a_frame_scalar_guess() -> None:
     frame = ClassifiedFrame(pointer_matrices=[_var("grid", "int", GRID)], scalars={"k": 2})
     [snap] = ArrayInspector(ins).inspect(frame, _step())
     assert snap.dimensions == [3, 4]
+
+
+def _released_unsized(ins: Inspectors, address: str) -> None:
+    """A block allocated before the ledger saw it, then freed: no extent proves it empty."""
+    ins.heap.ensure(address, "struct Link *", 1)
+    ins.heap.mark_freed(address, 2, freed_by="table")
+    assert ins.buffer_sizes.length(address, "struct Link *", "table") is None
+
+
+def test_a_released_unsized_table_is_never_read() -> None:
+    ins = _inspectors({pointer_slice_expr(TABLE, 4): f"{{0x0, {L0}, 0x0, 0x0}}"})
+    _released_unsized(ins, TABLE)
+    frame = ClassifiedFrame(
+        struct_tables=[_var("table", "struct Link", TABLE)], scalars={"SIZE": 4}
+    )
+    assert ArrayInspector(ins).inspect(frame, _step()) == []
+    assert frame.struct_roots == {}
+
+
+def test_a_released_unsized_row_matrix_is_never_read() -> None:
+    answers = {pointer_slice_expr(GRID, 3): "{" + ", ".join(ROWS) + "}"}
+    answers |= {typed_slice_expr("int", row, 3): "{1, 2, 3}" for row in ROWS}
+    ins = _inspectors(answers)
+    _released_unsized(ins, GRID)
+    ins.bounds.remember(GRID, 3)  # a length learned while the block was live
+    frame = ClassifiedFrame(pointer_matrices=[_var("grid", "int", GRID)])
+    assert ArrayInspector(ins).inspect(frame, _step()) == []
+
+
+def test_rows_proven_shorter_than_one_element_draw_no_matrix() -> None:
+    """``grid[r] = malloc(2)`` for ``int *`` rows: zero columns, not a frame-scalar guess."""
+    answers = {pointer_slice_expr(GRID, 3): "{" + ", ".join(ROWS) + "}"}
+    answers |= {typed_slice_expr("int", row, 2): "{1, 2}" for row in ROWS}
+    ins = _inspectors(answers)
+    _allocate(ins, GRID, 24)
+    for row in ROWS:
+        _allocate(ins, row, 2)
+    frame = ClassifiedFrame(pointer_matrices=[_var("grid", "int", GRID)], scalars={"k": 2})
+    assert ArrayInspector(ins).inspect(frame, _step()) == []
+
+
+def _jagged(lengths: tuple[int, ...]) -> tuple[Inspectors, ClassifiedFrame]:
+    answers = {pointer_slice_expr(GRID, 3): "{" + ", ".join(ROWS) + "}"}
+    answers |= {
+        typed_slice_expr("int", row, n): "{" + ", ".join(str(r * 10 + c) for c in range(n)) + "}"
+        for r, (row, n) in enumerate(zip(ROWS, lengths, strict=True))
+    }
+    ins = _inspectors(answers)
+    _allocate(ins, GRID, 24)
+    for row, n in zip(ROWS, lengths, strict=True):
+        _allocate(ins, row, 4 * n)
+    return ins, ClassifiedFrame(pointer_matrices=[_var("grid", "int", GRID)])
+
+
+def test_each_jagged_row_is_read_to_its_own_length() -> None:
+    """A shorter row is never over-read past its block into the next allocation."""
+    ins, frame = _jagged((4, 2, 3))
+    [snap] = ArrayInspector(ins).inspect(frame, _step())
+    assert snap.rows == [[0, 1, 2, 3], [10, 11], [20, 21, 22]]
+    assert snap.dimensions == [3, 4]
+
+
+def test_a_triangular_matrix_is_as_wide_as_its_longest_row() -> None:
+    ins, frame = _jagged((1, 2, 3))
+    [snap] = ArrayInspector(ins).inspect(frame, _step())
+    assert snap.rows == [[0], [10, 11], [20, 21, 22]]
+    assert snap.dimensions == [3, 3]
