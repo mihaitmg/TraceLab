@@ -23,7 +23,9 @@ services:
       # Loopback only: the service compiles and runs whatever C code it receives.
       - "127.0.0.1:${TRACELAB_PORT:-8080}:8080"
     environment:
-      TRACELAB_MAX_CONCURRENT_SESSIONS: "4"
+      # Lower it on a small host. The pids limit and the per-session task reserve are
+      # tuned for the default 4: raise them with it (docs/security.md, section 5).
+      TRACELAB_MAX_CONCURRENT_SESSIONS: ${TRACELAB_MAX_CONCURRENT_SESSIONS:-4}
     read_only: true
     tmpfs:
       # Per-session compile dirs: binaries must be executable, but never setuid or devices.

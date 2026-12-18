@@ -118,7 +118,7 @@ together form the sandbox. The same settings ship in the portable archive
 | `cpus` | `${TRACELAB_CPUS:-2}` | CPU ceiling |
 | `ulimits` | `core: 0`, `nofile: 4096` | No core files; bounded descriptors |
 | `pull_policy` | `never` | The image is built locally or loaded from the archive, never pulled |
-| `environment` | `TRACELAB_MAX_CONCURRENT_SESSIONS: "4"` | Admission bound (see section 7) |
+| `environment` | `TRACELAB_MAX_CONCURRENT_SESSIONS: ${TRACELAB_MAX_CONCURRENT_SESSIONS:-4}` | Admission bound (see section 7); `pids_limit` and the task reserve are tuned for 4 |
 
 GDB needs no extra capability: it only traces its own children, which an unprivileged
 process may do, and the seccomp profile already permits `ptrace` (section 4). The one
@@ -423,9 +423,10 @@ exit path.
 
 `trace/registry.py` bounds how many debuggers, audits and profiles can run at once:
 
-- **Capacity** is `TRACELAB_MAX_CONCURRENT_SESSIONS` (default 4, set explicitly in
-  `compose.yaml`). Traces, audits and profiles share the bound, since each runs gcc plus a
-  heavy tool.
+- **Capacity** is `TRACELAB_MAX_CONCURRENT_SESSIONS` (default 4; `compose.yaml` passes
+  the shell or `.env` value through). Lowering it is always safe; raising it also needs a
+  higher `pids_limit` and possibly `TRACELAB_SESSION_TASK_RESERVE` (section 5). Traces,
+  audits and profiles share the bound, since each runs gcc plus a heavy tool.
 - **`claim(kind)`** is a context manager that reserves a slot under a lock or raises
   `ServerBusy`. The slot is released however the block exits.
 - **Rejection is explicit.** A trace socket receives `ErrorEvent(error_type="ServerBusy")`
