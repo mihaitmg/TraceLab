@@ -179,3 +179,17 @@ def test_old_mac_line_ends_inside_a_comment_keep_the_numbering() -> None:
     source = "/* a\rb */\r" + "\r" * 7 + "char *p = malloc(16);\r"
     memory = parse_xtree_memory(XTREE, SOURCE, source=source)
     assert [(site.line, site.callees) for site in memory.sites] == [(10, ["malloc"])]
+
+
+@pytest.mark.parametrize(
+    "line_10",
+    [
+        "char *p = malloc(16); ops->free(q);",
+        "char *p = malloc(16); pool.free(q);",
+        "char *p = malloc(16); ops->calloc(1, 2); pool.realloc(q, 4);",
+    ],
+)
+def test_member_functions_named_like_allocators_are_no_callees(line_10: str) -> None:
+    """``ops->free(q)`` calls through a struct member, not the libc ``free`` Valgrind hides."""
+    memory = parse_xtree_memory(XTREE, SOURCE, source="\n" * 9 + line_10 + "\n")
+    assert [(site.line, site.callees) for site in memory.sites] == [(10, ["malloc"])]
