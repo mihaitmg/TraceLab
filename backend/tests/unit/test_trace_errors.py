@@ -97,3 +97,20 @@ def test_a_trace_abort_keeps_its_own_message(
     _compiled(monkeypatch)
     monkeypatch.setattr(engine_module, "build_inspectors", _raise(TraceTimeout("too slow")))
     assert _run(tmp_path) == [ErrorEvent(error_type="TimeoutError", detail="too slow")]
+
+
+def test_a_cancelled_compile_ends_the_trace_quietly(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: list[object] = []
+
+    def compile_c(_code: str, workdir: Path, *_: object, **kwargs: object) -> CompileResult:
+        seen.append(kwargs.get("cancel_event"))
+        return CompileResult(
+            False, workdir / "target.c", workdir / "target", "", False, cancelled=True
+        )
+
+    monkeypatch.setattr(engine_module, "compile_c", compile_c)
+    engine = TraceEngine(Settings(workspace_root=tmp_path))
+    assert list(engine.run(CODE)) == []
+    assert seen == [engine.cancel_event]

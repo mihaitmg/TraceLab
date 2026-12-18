@@ -222,7 +222,11 @@ def run_callgrind(
     try:
         with session_workspace(settings.workspace_root, prefix="profile-") as workdir:
             # Profile the program as written: never link the journal shim.
-            compiled = compile_c(code, workdir, settings, instrument=False)
+            compiled = compile_c(
+                code, workdir, settings, instrument=False, cancel_event=cancel_event
+            )
+            if compiled.cancelled:
+                return ProfileResponse(status="error", detail=CANCELLED, bind_now=bind_now)
             if not compiled.ok:
                 return ProfileResponse(
                     status="compile_error", compile_error=compiled.diagnostics, bind_now=bind_now

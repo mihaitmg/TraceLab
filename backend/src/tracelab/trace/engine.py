@@ -153,7 +153,16 @@ class TraceEngine:
     ) -> Generator[TraceEvent]:
         with session_workspace(self.settings.workspace_root) as workdir:
             source = CSourceIndex(code)
-            compiled = compile_c(code, workdir, self.settings, instrument=True, source=source)
+            compiled = compile_c(
+                code,
+                workdir,
+                self.settings,
+                instrument=True,
+                source=source,
+                cancel_event=self.cancel_event,
+            )
+            if compiled.cancelled:
+                return
             if not compiled.ok:
                 yield CompileErrorEvent(stderr=compiled.diagnostics)
                 return
