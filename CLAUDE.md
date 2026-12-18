@@ -24,7 +24,7 @@ Enforce unidirectional dependencies (top layers depend only on layers below; zer
   3. `inspect/` — Snapshot builder, pointer crawler, arrays, classifier, logical graph, real-time memory safety.
   4. `analysis/` | `dwarf/` | `heap/` | `gdb/` | `sandbox/` | `valgrind/` — Focused domain engines (`analysis/` MUST stay **pure**: no `gdb/`, `sandbox/`, or subprocess imports).
   5. `contracts/` + `config.py` — Pydantic wire models, schema export (`backend/build/contracts.schema.json`), and runtime settings. `contracts/` has **zero** internal imports.
-- **Backend Scripts (`backend/scripts/`):** `dev.py` (supervisor), `export_schema.py`, `smoke.py`.
+- **Backend Scripts (`backend/scripts/`):** `dev.py` (supervisor), `export_schema.py`, `smoke.py`, `generate_demo_recordings.py`, `record_audit_fixtures.py`, `record_profile_fixtures.py`, `bench_trace.py`.
 - **Frontend (`frontend/src/`):** `features/*` → `session/` & `components/` → `api/` & `lib/`. No raw `fetch`/`WebSocket` calls inside leaf UI components.
 - **Decomposition & Code Hygiene:** Split files exceeding ~400–500 lines. Whenever touching a module, remove unused imports, dead code paths, and stale comments.
 
@@ -49,7 +49,7 @@ Enforce unidirectional dependencies (top layers depend only on layers below; zer
 
 ## 5. Verification Gates (Definition of Done)
 A task is complete only after fresh verification evidence passes:
-1. **Local CI Gate:** `make ci` (backend `ruff`, `mypy`, `pytest --cov`; frontend `tsc --noEmit`, `eslint`, `vitest`, `vite build`; `contracts-check`).
+1. **Local CI Gate:** `make ci` (backend `ruff`, `mypy`, `pytest --cov`; frontend `tsc -b --noEmit`, `eslint`, `vitest`, `vite build`, `fe-build-demo`; `contracts-check`).
 2. **Container & Hardening Gate** (required for `docker/`, `sandbox/`, `gdb/`, `valgrind/`, or `Makefile` changes):
    ```bash
    DOCKER_CONTEXT=default make docker-smoke TRACELAB_PORT=18080

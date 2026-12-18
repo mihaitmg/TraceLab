@@ -67,7 +67,7 @@ to loopback by default.
 | API | Body, message, source and stdin size caps; strict request models; start timeout | Oversized payloads, malformed requests, idle sockets |
 | Admission | Bounded session registry (default 4) | Unbounded parallel debuggers |
 | Process limits | `prlimit` on gcc, gdb, the program and Valgrind | Memory, CPU, file-size, fork and core-dump exhaustion |
-| Time budgets | Compile 5 s, trace 60 s (a recording window's native runs included), single step 3 s, audit 8 s | Infinite loops, hangs, slow compiles |
+| Time budgets | Compile 5 s, trace 60 s (a recording window's native runs included), single step 3 s, audit 8 s, profile 15 s | Infinite loops, hangs, slow compiles |
 | Teardown | Process groups, SIGTERM then SIGKILL sweeps, `tini` as PID 1, workspace removal | Zombie or orphaned GDB, Valgrind and program processes; leftover files |
 | Filesystem | Read-only root; workspace tmpfs `nosuid,nodev` with a size cap; `/tmp` `noexec` | Tampering with the image, setuid binaries, device nodes, disk exhaustion |
 | Privileges | Non-root uid 10001, `cap_drop: ALL`, `no-new-privileges` | Privilege escalation inside the container |
@@ -345,11 +345,12 @@ filesystem.
 which TraceLab's in-GDB extension keeps a breakpoint that never stops the program. The
 extension copies a fully committed lap out with `Inferior.read_memory`, keeps the raw
 bytes in GDB's memory and zeroes the lap's whole records and the header's `reserved`
-word, then increments the header's `laps` word: those are the only bytes of the program
-it ever writes. It never parses a record; the backend fetches the bytes and validates
-them with the same checks as file records. GDB holds at most
-`TRACELAB_ALLOC_JOURNAL_SPILL_MAX_RECORDS` (4 Mi records, 160 MiB, inside GDB's 2 GiB
-address-space limit) unfetched; past that the journal is marked lost. No syscall,
+word, then increments the header's `laps` word. It never parses a record; the backend
+fetches the bytes and validates them with the same checks as file records. GDB holds at
+most `TRACELAB_ALLOC_JOURNAL_SPILL_MAX_RECORDS` (4 Mi records, 160 MiB, inside GDB's 2 GiB
+address-space limit) unfetched; past that it ORs the overflow bit into the header's
+`lost` word, which marks the journal lost. Those records and the `reserved`, `laps` and
+`lost` words are the only bytes of the program it ever writes. No syscall,
 descriptor or process is added. A program that forges the header or its records still
 falsifies only its own trace.
 
@@ -379,9 +380,9 @@ window), the program's `RLIMIT_CPU` and cancellation, which the transport checks
 GDB and the program within one tick. Window lines past the source are refused before a
 session slot is claimed.
 
-**Workspaces.** Each session compiles in its own `trace-XXXX` or `audit-XXXX` directory,
-created by `mkdtemp` with mode 0700 on the workspace tmpfs and removed in a `finally`
-block, however the session ends. The removal unlocks directories the program left without
+**Workspaces.** Each session compiles in its own `trace-XXXX`, `audit-XXXX` or
+`profile-XXXX` directory, created by `mkdtemp` with mode 0700 on the workspace tmpfs and
+removed in a `finally` block, however the session ends. The removal unlocks directories the program left without
 permissions and copes with any nesting depth (each level is moved up before it is read),
 creates nothing (the program may have used the last inode), never follows a symlink, and
 logs a workspace it still could not delete. Diagnostics shown to the user have the
@@ -440,10 +441,11 @@ exit path.
   only before the first snapshot.
 - **One worker per slot.** The registry owns a `ThreadPoolExecutor` with exactly
   `capacity` workers. Blocking GDB and Valgrind work runs there, never on the event loop,
-  so one slow session cannot stall the server's I/O. An audit or profile whose HTTP
-  client disconnects releases its slot when the request coroutine ends, while its worker
-  finishes the Valgrind run within its own wall clock; the pool still caps how many run,
-  so a disconnect can at most queue a new request behind it, never run one more.
+  so one slow session cannot stall the server's I/O. An audit or profile whose request
+  task is cancelled (its HTTP client disconnected) sets the slot's cancel event and keeps
+  the slot until its worker has stopped Valgrind (at most one 50 ms poll plus the 0.5 s
+  grace, section 6), so the registry never counts fewer sessions than running workers;
+  only a second cancellation (a forced shutdown) stops that wait early.
 - **Per-session isolation of control.** Each `SessionHandle` has its own cancel event and
   its own processes. Starting, cancelling or finishing one session never touches another.
   The prototype this project replaced killed every tracer when a new one started.
@@ -467,7 +469,7 @@ exit path.
 | XML parsing | `valgrind/xml_parser.py` | Any document declaring a DTD or entity is rejected outright (no entity-expansion attacks); incremental parsing tolerates truncation |
 | Path hygiene | `compiler.py`, `valgrind/process.py`, `valgrind/profile.py` | Workspace and sandbox paths are stripped from compiler diagnostics and Valgrind logs (with `==pid==` and `--pid--` prefixes); Valgrind's `--pid:tid:` debug lines (its out-of-memory address-space dump, which names sandbox paths) are dropped from the program's stderr; Callgrind's `cmd:` line and `fl=` paths never reach the wire (library rows report `file: ""`); internal audit and profile errors report only the exception type, the exception itself goes to the server log |
 | Host details | `valgrind/profile_runner.py` | Callgrind's cache auto-detection lines, which describe the host CPU before the fixed simulated geometry overrides them, are dropped from the log |
-| Profile request | `contracts/protocol.py` `ProfileRequest` | `simulate_cache` is a strict boolean; the cache geometry is a code constant, never taken from a request or a setting |
+| Profile request | `contracts/protocol.py` `ProfileRequest` | `simulate_cache` and `bind_now` are strict booleans; the cache geometry is a code constant, never taken from a request or a setting |
 | Server header | uvicorn `--no-server-header` | No version banner |
 | Exported reports | `frontend/src/features/report/format/` | Reports are built in the browser from program text that is untrusted (source, stdin, stdout and stderr, symbol and file names, Valgrind messages), and every format escapes it: HTML through `escapeHtml` everywhere, SVG text included, with no `<script>` and a `Content-Security-Policy` of `default-src 'none'` (inline styles only); LaTeX through `escapeLatex` (backslash and `{ } $ & # ^ _ % ~ [ ]`, newlines collapsed in cells, headings and macros, characters outside ASCII written as `[U+XXXX]`), listing bodies with an `escapeinside` pair absent from every listing and any `\end{lstlisting}` broken; Markdown with HTML entities, punctuation escapes, line-start block markers and autolinks neutralised, and code fences longer than any backtick run; CSV quoted per RFC 4180 with a `'` prefix on text cells that start with `=`, `+`, `-`, `@`, tab or CR (numeric cells untouched) |
 | Report printing | `features/report/run/deliver.ts` | PDF printing loads the HTML report into a hidden `<iframe srcdoc>` with `sandbox="allow-same-origin allow-modals"`: no `allow-scripts`, so nothing in the document can run, and the frame is removed after printing |
@@ -575,13 +577,13 @@ The controls are tested, not only configured:
     line with `leak_check: "complete"`, and the exit report counts 16 lost bytes;
   - a recording window on `leak_and_uaf.c`: the opening on the start line, the leak on
     its exact line, the tail run natively and the same 16 lost bytes at exit;
-  - a window after 200,000 allocator events: the journal's laps spilled into GDB keep the
+  - a window after 400,000 allocator events (200,000 allocations and 200,000 frees): the journal's laps spilled into GDB keep the
     ledger exact;
   - the GDB extension through the service's own GDB start: the handshake, the extension
     file not writable by uid 10001, and an embedded `.debug_gdb_scripts` script that
     never runs;
   - a Memcheck audit with an auxiliary stack and a non-empty allocation-sites table;
-  - two Callgrind profiles: exact recursion costs (exact call counts where
+  - four Callgrind profiles: exact recursion costs (exact call counts where
     `call_graph_reliable` holds; on arm64 the flag must be false), then a simulated cache with the fixed
     geometry telling row-major from column-major traversal (more than 10× the D1 and LL
     read misses), with no sandbox path in either response and no host cache detection

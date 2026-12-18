@@ -116,11 +116,11 @@ replies bypass it ([§3.4](#34-gdbmi-transport)). Tooling: `uv`, `ruff`,
 | Package | Responsibility | Key modules |
 | --- | --- | --- |
 | `sandbox/` | Workspaces, compilation, rlimits, process-group teardown, the allocator journal shim (C source and build) | `workspace.py`, `compiler.py`, `output.py`, `limits.py`, `alloc_shim.py`, `shim/alloc_journal.c` |
-| `gdb/` | MI transport, value parsing, session budgets, stepping, frames, the in-GDB extension and its typed client | `mi_transport.py`, `mi_values.py`, `session.py`, `stepper.py`, `frames.py`, `evaluator.py`, `inferior_tty.py`, `line_table.py`, `extension.py`, `ext/tracelab_gdb.py` |
+| `gdb/` | MI transport, value parsing, session budgets, stepping, frames, the in-GDB extension and its typed client | `mi_transport.py`, `mi_values.py`, `errors.py`, `session.py`, `stepper.py`, `frames.py`, `evaluator.py`, `inferior_tty.py`, `line_table.py`, `extension.py`, `ext/tracelab_gdb.py` |
 | `dwarf/` | Type and symbol queries through GDB | `type_resolver.py`, `alignment.py`, `ptype_parser.py`, `array_types.py`, `symbols.py` |
-| `analysis/` | Pure syntactic analysis of the C source (no GDB) | `c_source.py`, `declarations.py`, `scope_filter.py`, `index_cursors.py`, `matrix_access.py`, `buffer_bounds.py`, `evaluation_guards.py`, `value_origins.py`, `index_forest.py`, `memory_access.py`, `memory_writes.py`, `pointer_usage.py`, `heap_effects.py`, `retention_lines.py` |
+| `analysis/` | Pure syntactic analysis of the C source (no GDB) | `c_source.py`, `c_lexicon.py`, `context.py`, `declarations.py`, `scope_filter.py`, `index_cursors.py`, `matrix_access.py`, `buffer_bounds.py`, `evaluation_guards.py`, `value_origins.py`, `index_forest.py`, `memory_access.py`, `memory_writes.py`, `pointer_usage.py`, `heap_effects.py`, `retention_lines.py` |
 | `heap/` | Null guards, address windows, heap ledger and counters, the allocator journal ABI and reader, tcache detection, pure reachability | `address_space.py`, `lifecycle.py`, `accounting.py`, `journal.py`, `tcache.py`, `reachability.py` |
-| `inspect/` | Snapshot passes over one stop | `classifier.py`, `arrays.py`, `pointer_crawler.py` (`crawl_state.py`, `crawl_reads.py`), `heap_buffers.py`, `logical_graph.py`, `graph_semantics.py`, `memory_safety.py`, `allocation_journal.py`, `exactness_gate.py`, `frame_values.py`, `inferior_layout.py`, `leak_evidence.py`, `leak_detector.py`, `leak_exit.py`, `snapshot_builder.py` |
+| `inspect/` | Snapshot passes over one stop | `context.py`, `classifier.py`, `arrays.py`, `pointer_crawler.py` (`crawl_state.py`, `crawl_reads.py`, `struct_reads.py`), `freed_chunks.py`, `heap_buffers.py`, `logical_graph.py`, `graph_semantics.py`, `memory_safety.py`, `allocation_journal.py`, `exactness_gate.py`, `frame_values.py`, `inferior_layout.py`, `leak_evidence.py`, `leak_detector.py`, `leak_exit.py`, `snapshot_builder.py` |
 | `valgrind/` | Memcheck and Callgrind runners, shared process handling, parsers and reductions | `process.py`, `runner.py`, `xml_parser.py`, `text_summary.py`, `callgrind.py`, `xtree_memory.py`, `report.py`, `profile.py`, `profile_runner.py` |
 | `trace/` | Engine, recording windows, async bridge, session registry | `engine.py`, `window.py`, `runner.py`, `registry.py` |
 | `contracts/` | Wire models and JSON Schema export | `snapshot.py`, `protocol.py`, `audit.py`, `profile.py`, `schema.py` |
@@ -184,11 +184,12 @@ that outlives its cancelled caller logs a late failure instead of leaving it unr
 **Session registry** (`trace/registry.py`). A capacity-bounded dictionary of
 `SessionHandle`s (`kind`, `id`, `cancel_event`) plus a `ThreadPoolExecutor`
 with one worker per slot. Traces, audits and profiles share the bound. An HTTP request
-releases its slot when its coroutine ends: if the client disconnects mid-audit or
-mid-profile, the slot is freed while the worker thread finishes the Valgrind run (at most
-its timeout plus the dump grace), so the pool, one worker per slot, still bounds how many
-run at once. Each session owns its cancel
-event and its processes; nothing ever reaches into another session.
+releases its slot when its coroutine ends. If its task is cancelled mid-audit or
+mid-profile (the client disconnected), `api/offload.run_in_slot` sets the slot's cancel
+event and keeps the slot until the worker has stopped Valgrind (one 50 ms poll plus the
+0.5 s grace); only a second cancellation, a forced shutdown, stops that wait early. Each
+session owns its cancel event and its processes; nothing ever reaches into another
+session.
 
 ### 3.3 Execution pipeline
 
@@ -648,9 +649,9 @@ records and `reserved` with `write_memory` and increments the header's `laps` wo
 reply stays well inside the per-command timeout at any capacity; at the default capacity
 a page is one 2.5 MiB lap), then validates them exactly like file records; the extension never parses a record. GDB holds at most
 `alloc_journal_spill_max_records` (4 Mi records, 160 MiB) unfetched (laps already
-fetched no longer count); past that it sets
-`LOST_OVERFLOW` and the ledger is inexact for the rest of the run. A window's
-fast-forward over 200,000 allocator events therefore keeps the ledger exact, and normal
+fetched no longer count); past that it ORs `LOST_OVERFLOW` into the header's `lost`
+word (offset 32) and the ledger is inexact for the rest of the run. A window's
+fast-forward over 400,000 allocator events (200,000 allocations and as many frees) therefore keeps the ledger exact, and normal
 stepping no longer overflows either.
 
 **Tcache key (journal ABI v3).** glibc (>= 2.34) writes one random per-process word into
@@ -1080,8 +1081,8 @@ object of integers and DWARF type names (`gdb.lookup_type`); nothing passes thro
 `parse_and_eval` or `exec`, no command selects a frame or resumes the inferior, and
 every command is bounded so program data cannot make it loop. Stepping stays in the
 backend (`-exec-*` from inside an MI command changes how stops are reported). The only
-memory the extension writes is the journal header's `reserved` and `laps` words and the
-records of a lap it just copied out.
+memory the extension writes is the journal header's `reserved`, `laps` and `lost` words
+(the last only to OR in the overflow bit) and the records of a lap it just copied out.
 
 **Cost.** On the 24-node AVL trace (2,490 stops, median of 5 local runs without
 coverage) the extension cut `-data-evaluate-expression` commands from 40,627 to 2,841 and
@@ -1242,10 +1243,11 @@ capped `stdout` / `stderr`, the rendered `log`, `heap_summary`, `leak_summary`,
 `auxwhat: string[]`) and `heap_sites: HeapSiteCost[]` (`file`, `line`, `function`,
 `callees`, current, total and freed bytes and blocks).
 
-`ProfileRequest` is `code`, `stdin` and a strict boolean `simulate_cache`.
-`ProfileResponse` carries the same `status` values, `compile_error`, `detail`,
-`exit_code`, `signal`, capped `stdout` / `stderr` and the cleaned `log`, plus `complete`,
-`call_graph_reliable` (false on arm64, [§3.13](#313-valgrind-callgrind-profiler)),
+`ProfileRequest` is `code`, `stdin` and two strict booleans, `simulate_cache` (default
+`false`) and `bind_now` (default `true`). `ProfileResponse` carries the same `status`
+values, `compile_error`, `detail`, `exit_code`, `signal`, capped `stdout` / `stderr` and
+the cleaned `log`, plus `complete`, `call_graph_reliable` (false on arm64,
+[§3.13](#313-valgrind-callgrind-profiler)), `bind_now` (echoes the request),
 `cache: CacheGeometry | null` (`simulated: true` and the `I1` / `D1` / `LL` levels),
 `totals` and `user_self` as `ProfileCosts` (`ir`, `dr`, `dw`, `i1mr`, `d1mr`, `d1mw`,
 `ilmr`, `dlmr`, `dlmw`), `functions: FunctionCost[]` (`name`, `file`, `is_user`,
@@ -1280,10 +1282,10 @@ Testing Library. Monaco and Cytoscape are split into their own chunks.
 | --- | --- |
 | `api/` | `contracts.gen.ts` (generated), `contracts.ts` (friendly names, runtime guards), `traceClient.ts`, `backendRequest.ts` (one JSON `POST` with typed `BackendRequestError` kinds: `busy` for 503, `unreachable` for a network failure or a proxy's 502/504, `rejected`, `protocol`, and `cancelled` whenever the signal aborts, during a body read too), `auditClient.ts`, `profileClient.ts`, `endpoints.ts`, `recording.ts` (recording format v1: build, serialize, strict parse), `demoRecordings.ts` (static demo: recording URL and fetch) |
 | `lib/` | `cn.ts`, `demoMode.ts` (`IS_DEMO_MODE`, `REPOSITORY_URL`), `format.ts` (value classification), `cLexer.ts` (comment-, literal- and directive-aware C tokens with positions), `cCursor.ts` (lexical and directive context at a caret), `cDirectives.ts` (`#include` and `#define` scan) |
-| `session/` | `traceStore.ts`, `runFailure.ts` (terminal event or refused import → banner model), `navigation.ts`, `frames.ts`, `onDemandStore.ts` (one on-demand request at a time, `isStale`), `auditStore.ts`, `profileStore.ts`, `workspaceStore.ts`, `editorStore.ts`, `breakpoints.ts` (`(file, line)` lists, edit remapping), `sourceFiles.ts` (recorded file → editor buffer seam) |
+| `session/` | `traceStore.ts`, `runFailure.ts` (terminal event or refused import → banner model), `navigation.ts`, `frames.ts`, `onDemandStore.ts` (one on-demand request at a time, `isStale`), `auditStore.ts`, `profileStore.ts`, `profileViewStore.ts` (profile run options, scope and active metric), `workspaceStore.ts`, `editorStore.ts`, `breakpoints.ts` (`(file, line)` lists, edit remapping), `windowLines.ts` (window bounds follow edits), `sourceFiles.ts` (recorded file → editor buffer seam) |
 | `features/editor/` | `CodeEditor` (Monaco, read-only while a trace is loaded), `ReplayLock` (the *Replay* lock and *Edit source*), `monacoSetup.ts`, `theme.ts`, `decorations.ts` (one builder per layer), `useDecorationLayer`, `useBreakpointGutter`, `codeBlocks.ts`, `coverage.ts` (heat, unreached blocks), `inlineValues.ts`, `hoverValues.ts`, `useValueHover` (runtime value, else static declaration), `useEditorOverlays` (execution heat worked out only while it is drawn), `EditorPane` (the editor, its overlays, heat sources and markers, the corner and the memory warning banner: the only shell piece that follows the frames), `HeatModeToggle` (*Heat: Steps \| Allocations \| CPU*), `useHeatSources` (which heat the strip shows), `EditorCorner` (the toggle and `ReplayLock` in one top-right row), `editorOptions.ts`, `cProviders.ts` (completion and signature-help adapters), `useCIntellisense` |
 | `features/editor/intellisense/` | The Monaco-free C IntelliSense engine ([§5.9](#59-c-intellisense)): `types.ts`, `cLanguage.ts` (keywords), `tokenScan.ts`, `declarations.ts`, `symbolIndex.ts`, `scope.ts`, `memberAccess.ts`, `callContext.ts`, `libcCatalog.ts` (header list, symbol lookup, memoized signatures), `libcEntry.ts` (entry type and constructors), `libcDataIo.ts`, `libcDataString.ts`, `libcDataMath.ts`, `libcDataCore.ts`, `libcDataNumeric.ts` (the catalog entries by header group), `cSnippets.ts`, `completions.ts`, `signatureHelp.ts`, `staticHover.ts` |
-| `features/controls/` | `ExecutionBar` with the `HeapReadout` chip (`heapReadout.ts`), `runProgram.ts` (the one Run entry point), `Timeline` with a call-depth profile, the heap strip (`heapProfile.ts`), leak ticks and breakpoint hit ticks, `shortcuts.ts`, `breakpointActions.ts` (continue, reverse continue, run to cursor, toggle at caret; `useBreakpointHits` shares one hit pass per recording between the bar and the timeline), `timelineMarks.ts` |
+| `features/controls/` | `ExecutionBar` with the `HeapReadout` chip (`heapReadout.ts`), `runProgram.ts` (the one Run entry point), `Timeline` with a call-depth profile (`depthProfile.ts`), the heap strip (`heapProfile.ts`), leak ticks and breakpoint hit ticks, `shortcuts.ts`, `breakpointActions.ts` (continue, reverse continue, run to cursor, toggle at caret; `useBreakpointHits` shares one hit pass per recording between the bar and the timeline), `timelineMarks.ts`, `RecordingWindowControl` (the *Window* popover), `windowModel.ts` and `WindowNotice` (a start never reached) |
 | `features/inspector/` | Call stack (clickable caller frames), Locals (diffs, hazard tags) and the bit inspector (`bitView.ts`, `BitInspector`) |
 | `features/recording/` | `recordingIo.ts` (export, read, import), `RecordingMenu` (export / import buttons) |
 | `features/report/` | Analysis report export ([§5.11](#511-analysis-report-export)): `model/` (section status, reproducibility metadata, trace / audit / profile analytics, `buildReport`, `collectInput`), `format/` (escapers, block model, SVG charts, HTML, Markdown, LaTeX, CSV + stored ZIP, JSON, SARIF, `renderReport`), `run/` (`autoRun.ts` orchestrator, `deliver.ts` download and print), `ui/` (`ExportReportButton`, the lazily loaded `ExportReportDialog`, `SectionRow`, `useReportExport`) |
@@ -1293,7 +1295,7 @@ Testing Library. Monaco and Cytoscape are split into their own chunks.
 | `features/safety/` | `memorySafety.ts`, `MemoryWarningBanner` |
 | `features/audit/` | `auditModel.ts`, `AuditPanel`, `DiagnosticCard`, `StackTrace` (main and auxiliary stacks), `HeapSitesTable`, `tones.ts` |
 | `features/profile/` | `profileModel.ts` (rows, sorting, summary, CPU heat in the active metric), `profileMetrics.ts` (metrics, start-up frames, scope counts, min-share filter, cost breakdown, simulated access mix), `ProfilePanel` (run options), `ProfileControls` (scope, min share, active metric), `ProfileSummary`, `CostDistribution` (breakdown and access bars, CSS only), `FunctionsTable`, `HotLinesTable`, `costCells` (sortable headers, share bars, dashes, hidden-row count), `profileHelp` (ⓘ copy), `useSort.ts`, `CacheGeometryNote` |
-| `features/visualizer/`, `features/shell/`, `features/io/` | Tabbed visualizer panel (`suggestTab`; the *Memory audit* badge is `auditIssueCount`, counted for every audit but a compile error, timed-out and failed ones included), splitter, preset picker, status pill, failure banner, stdin and program output drawer |
+| `features/visualizer/`, `features/shell/`, `features/io/` | Tabbed `VisualizerPanel` (`suggestTab`; the *Memory audit* badge is `auditIssueCount`, counted for every audit but a compile error, timed-out and failed ones included), `Splitter`, `PresetPicker`, `StatusPill`, `FailureBanner`, and the stdin and program output drawer (`IoDrawer`) |
 | `lib/download.ts` | `downloadBlob`: one file download through a temporary anchor (recordings, reports) |
 | `components/` | `Dropdown` (dark listbox), `ErrorBoundary`, `IconButton`, `OutputDrawer` (collapsible raw text), `useDismiss` / `useEscapeKey` |
 | `presets/` | Bundled C programs, each traced to completion by the backend before shipping, led by the showcase; `defaultPresetId()`; `recordings.test.ts` checks the static demo's recording of each |
@@ -1709,15 +1711,15 @@ layer owns its own, and a pure builder in `decorations.ts` produces each one
   on a logarithmic scale against the hottest line of the whole recording, so scrubbing
   the timeline grows the heat and the scale never shifts. The tooltip reads
   `Line 13 · 19 stops so far · 19 in the recording`.
-- **Allocation heat.** The *Heat: Steps | Allocations* toggle swaps what the same strip
+- **Allocation heat.** The *Heat: Steps | Allocations | CPU* toggle swaps what the same strip
   shows: `allocationHeat()` levels each `heap_sites` row's total bytes on the same 1–5
   scale, mapping the audit's source name onto the buffer through the `FileMapper`. It is
   offered only for a non-stale audit of the code on screen that found sites, and never in
   the static demo; otherwise the *Allocations* button is disabled with its reason as a
   tooltip.
-- **CPU heat.** *CPU* levels each user line's self `Ir` from a Callgrind profile on the
-  same scale (`cpuHeat()`), with a tooltip such as `Line 9 · 3,024 Ir (0.8% of all) in
-  by_rows`. It is offered for a non-stale profile with per-line costs, partial ones
+- **CPU heat.** *CPU* levels each user line's self cost in the profile's active metric
+  (`Ir`, or a simulated miss counter) from a Callgrind profile on the same scale
+  (`cpuHeat()`), with a tooltip such as `Line 9 · 3,024 Ir (0.8% of all) in by_rows`. It is offered for a non-stale profile with per-line costs, partial ones
   included (the button then carries a *partial* badge), and never in the static demo.
   `useHeatSources` decides what the strip shows (its `source` is the mode picked, or
   *Steps* when that report is missing or stale) and publishes
@@ -1765,7 +1767,8 @@ later without a backend:
   "window": null,                      // the RecordingWindow that produced it (Rerun repeats it)
   "status": "completed",               // completed | failed | cancelled
   "frames": [ /* ExecutionSnapshot, verbatim as received */ ],
-  "terminal": { "event": "completed", "total_steps": 312, "exit_code": 0, "signal": null, "stdout_delta": null }
+  "terminal": { "event": "completed", "total_steps": 312, "exit_code": 0, "signal": null, "stdout_delta": null,
+                "heap_exit": null, "window": null }
 }
 ```
 
@@ -2151,7 +2154,7 @@ Escaping per format is described in [security.md §8](security.md#8-api-surface)
 | API | FastAPI `TestClient`, fake engines and auditors, plus real-toolchain API tests | Protocol, close codes, origin policy, body limits, registry, schema export, window validation before a slot is claimed and cancellation during a fast-forward |
 | Frontend | Vitest, jsdom, Testing Library | Every pure model, including the C IntelliSense engine over inline C sources; Monaco adapters against a real jsdom editor; stores with fake sockets and timers; components, with demo-mode variants in `*.demo.test.tsx` files that mock `lib/demoMode`; fixtures recorded from real preset traces, Memcheck audits and Callgrind profiles (`src/test/fixtures/*.json`, `make audit-fixtures`, `make profile-fixtures`); the committed demo recordings (strict parse, freshness against each preset, size budget) |
 | Contracts | `make contracts-check` | Generated TypeScript matches the Pydantic models |
-| Container | `make docker-test`, `make docker-smoke` | Integration tests under the runtime sandbox flags; a booted stack checked for UI assets, a full AVL trace, deterministic addresses, a live leak with its exit report, a `strdup` block tracked through the prebuilt journal shim, a recording window with its leak and tail exit report, a fast-forward over 200,000 journaled events, the GDB extension (handshake, read-only to the service user, embedded auto-load scripts never run), an audit with aux stacks and heap sites, Callgrind profiles (recursion costs, the simulated geometry, row-major against column-major misses, no lazy-binding rows with `bind_now`, no sandbox path), hardening and leftover processes |
+| Container | `make docker-test`, `make docker-smoke` | Integration tests under the runtime sandbox flags; a booted stack checked for UI assets, a full AVL trace, deterministic addresses, a live leak with its exit report, a `strdup` block tracked through the prebuilt journal shim, a recording window with its leak and tail exit report, a fast-forward over 400,000 journaled events, the GDB extension (handshake, read-only to the service user, embedded auto-load scripts never run), an audit with aux stacks and heap sites, Callgrind profiles (recursion costs, the simulated geometry, row-major against column-major misses, no lazy-binding rows with `bind_now`, no sandbox path), hardening and leftover processes |
 
 CI ([`.github/workflows/ci.yml`](../.github/workflows/ci.yml)) runs on every push to
 `main` and on pull requests. The backend, frontend and Docker jobs start in parallel; the

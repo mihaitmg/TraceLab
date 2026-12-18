@@ -211,12 +211,8 @@ analysis, breakpoints, diagnostics and profiling data are still keyed by
 
 - Compile a full `.tex` export with pdflatex and check its layout, in particular the
   8-column function table against the right margin.
-- Fall back gracefully when `crypto.subtle` is missing: a plain-HTTP page served from a
-  host other than localhost (LAN or Tailscale self-hosting) cannot compute the SHA-256.
 - In the JSON export, omit or `null` the cache-miss fields when no cache was simulated,
   and `calls` / `inclusive` when `call_graph_reliable` is false.
-- Disable SARIF cleanly when the Memcheck audit failed, and guard the export button
-  against a double-click when no auto-run is needed.
 
 ## Engineering notes
 
