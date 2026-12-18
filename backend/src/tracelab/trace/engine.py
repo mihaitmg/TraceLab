@@ -128,6 +128,29 @@ class TraceEngine:
         mode: TraceMode = "into",
         window: RecordingWindow | None = None,
     ) -> Generator[TraceEvent]:
+        """The run's wire events. Every failure ends it with one :class:`ErrorEvent`, sent
+        after the session and its workspace are gone; a cancelled run just stops."""
+        try:
+            yield from self._run(code, stdin, mode, window)
+        except TraceCancelled:
+            return
+        except TraceAbort as exc:
+            yield ErrorEvent(error_type=exc.error_type, detail=str(exc))
+        except Exception as exc:
+            # The exception text may name sandbox paths: it stays in the server log.
+            logger.exception("trace failed")
+            yield ErrorEvent(
+                error_type="InternalTracerError",
+                detail=f"Internal tracer error ({type(exc).__name__}).",
+            )
+
+    def _run(
+        self,
+        code: str,
+        stdin: str | None,
+        mode: TraceMode,
+        window: RecordingWindow | None,
+    ) -> Generator[TraceEvent]:
         with session_workspace(self.settings.workspace_root) as workdir:
             source = CSourceIndex(code)
             compiled = compile_c(code, workdir, self.settings, instrument=True, source=source)
@@ -209,93 +232,83 @@ class TraceEngine:
             # the program may replace the file at its path later.
             if reader is not None:
                 stack.enter_context(reader)
-            try:
-                alive = stepper.begin(session.start())
-                runner = WindowRunner(session, source, SOURCE_NAME) if window else None
-                opening: WindowOpening | None = None
-                ran_before: frozenset[int] = frozenset()
-                if runner is not None and window is not None and alive:
-                    if window.stop is not None:
-                        runner.arm_stop(window.stop, stepper.location)
-                    if window.start is not None:
-                        opening, ran_before, alive = self._fast_forward(
-                            runner, window.start, stepper
-                        )
-                # Where the window's stop bound was reached: the rest runs natively.
-                tail_from: StopLocation | None = None
-                prev_line: int | None = None
-                while alive and stepper.location is not None:
-                    location = stepper.location
-                    frame = frames.collect(location, opening=opening is not None and not steps)
-                    if opening is not None and not steps:
-                        builder.open_window(frame, ran_before, threads=session.threads_spawned)
-                    elif not steps and session.threads_spawned:
-                        # A constructor started it: what it holds no scan reads.
-                        builder.hide_roots("a thread started before main")
-                    steps += 1
-                    snapshot = builder.build(
-                        frame,
-                        location,
-                        step=steps,
-                        source_file=SOURCE_NAME,
-                        prev_line=prev_line,
-                        stdout_delta=session.take_program_output(),
-                        transit=stepper.transit,
-                        returned=stepper.returned,
+            alive = stepper.begin(session.start())
+            runner = WindowRunner(session, source, SOURCE_NAME) if window else None
+            opening: WindowOpening | None = None
+            ran_before: frozenset[int] = frozenset()
+            if runner is not None and window is not None and alive:
+                if window.stop is not None:
+                    runner.arm_stop(window.stop, stepper.location)
+                if window.start is not None:
+                    opening, ran_before, alive = self._fast_forward(runner, window.start, stepper)
+            # Where the window's stop bound was reached: the rest runs natively.
+            tail_from: StopLocation | None = None
+            prev_line: int | None = None
+            while alive and stepper.location is not None:
+                location = stepper.location
+                frame = frames.collect(location, opening=opening is not None and not steps)
+                if opening is not None and not steps:
+                    builder.open_window(frame, ran_before, threads=session.threads_spawned)
+                elif not steps and session.threads_spawned:
+                    # A constructor started it: what it holds no scan reads.
+                    builder.hide_roots("a thread started before main")
+                steps += 1
+                snapshot = builder.build(
+                    frame,
+                    location,
+                    step=steps,
+                    source_file=SOURCE_NAME,
+                    prev_line=prev_line,
+                    stdout_delta=session.take_program_output(),
+                    transit=stepper.transit,
+                    returned=stepper.returned,
+                )
+                if steps == 1:
+                    snapshot.window = opening
+                yield snapshot
+                if runner is not None and runner.stop_reached(location):
+                    tail_from = location
+                    break
+                builder.record_pending_accesses()
+                prev_line = location.line
+                alive = stepper.step(frame.depth)
+                if session.threads_spawned:
+                    # Backstop for spawns no stepped line shows (``over`` mode, a library).
+                    builder.hide_roots(f"a thread started while stepping line {prev_line}")
+            heap_exit: HeapExitReport | None = None
+            if runner is not None and tail_from is not None:
+                # Every line suspended on the stack finishes natively: count it as run.
+                suspended = runner.retention_among(
+                    [tail_from.line, *(caller.line for caller in frame.callers)]
+                )
+                runner.watch_retention()
+                tail = runner.finish_to_main_return(tail_from)
+                final: StopEvent | None = tail.stop
+                if not tail.stop.terminal:
+                    builder.close_window(
+                        suspended | runner.sentinel_hits(opening=False),
+                        threads=session.threads_spawned,
                     )
-                    if steps == 1:
-                        snapshot.window = opening
-                    yield snapshot
-                    if runner is not None and runner.stop_reached(location):
-                        tail_from = location
-                        break
-                    builder.record_pending_accesses()
-                    prev_line = location.line
-                    alive = stepper.step(frame.depth)
-                    if session.threads_spawned:
-                        # Backstop for spawns no stepped line shows (``over`` mode, a library).
-                        builder.hide_roots(f"a thread started while stepping line {prev_line}")
-                heap_exit: HeapExitReport | None = None
-                if runner is not None and tail_from is not None:
-                    # Every line suspended on the stack finishes natively: count it as run.
-                    suspended = runner.retention_among(
-                        [tail_from.line, *(caller.line for caller in frame.callers)]
-                    )
-                    runner.watch_retention()
-                    tail = runner.finish_to_main_return(tail_from)
-                    final: StopEvent | None = tail.stop
-                    if not tail.stop.terminal:
-                        builder.close_window(
-                            suspended | runner.sentinel_hits(opening=False),
-                            threads=session.threads_spawned,
-                        )
-                    # Only while main has returned and the process is still alive.
-                    if tail.main_returned:
-                        heap_exit = _exit_report(builder, steps + 1, after_tail=True)
-                else:
-                    final = stepper.termination
-                    if stepper.returned_from_main:
-                        heap_exit = _exit_report(builder, steps + 1)
-                if final is None or not final.terminal:
-                    final = session.run_to_exit()
-                output = session.take_program_output(final=True)
-                outcome = None
-                if window is not None:
-                    reached = tail_from is not None
-                    outcome = WindowOutcome(
-                        start_reached=steps > 0,
-                        stop_reached=reached,
-                        stop_line=runner.stop_line if runner is not None and reached else None,
-                        tail_fast_forwarded=reached,
-                    )
-                yield _completion(steps, final, output, heap_exit=heap_exit, window=outcome)
-            except TraceCancelled:
-                return
-            except TraceAbort as exc:
-                yield ErrorEvent(error_type=exc.error_type, detail=str(exc))
-            except Exception as exc:
-                logger.exception("trace failed")
-                yield ErrorEvent(error_type="InternalTracerError", detail=str(exc))
+                # Only while main has returned and the process is still alive.
+                if tail.main_returned:
+                    heap_exit = _exit_report(builder, steps + 1, after_tail=True)
+            else:
+                final = stepper.termination
+                if stepper.returned_from_main:
+                    heap_exit = _exit_report(builder, steps + 1)
+            if final is None or not final.terminal:
+                final = session.run_to_exit()
+            output = session.take_program_output(final=True)
+            outcome = None
+            if window is not None:
+                reached = tail_from is not None
+                outcome = WindowOutcome(
+                    start_reached=steps > 0,
+                    stop_reached=reached,
+                    stop_line=runner.stop_line if runner is not None and reached else None,
+                    tail_fast_forwarded=reached,
+                )
+            yield _completion(steps, final, output, heap_exit=heap_exit, window=outcome)
 
     @staticmethod
     def _fast_forward(
