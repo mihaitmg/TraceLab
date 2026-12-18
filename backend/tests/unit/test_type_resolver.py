@@ -84,6 +84,14 @@ def _offsets(name: str, size: int, *lines: str) -> str:
 
 
 PTYPES |= {
+    # glibc's runtime unions: a typedef of an untagged union, and a tagged one.
+    "pthread_mutex_t": "type = union {\n    struct __pthread_mutex_s __data;\n"
+    "    char __size[40];\n    long __align;\n}",
+    "union pthread_attr": "type = union pthread_attr {\n    char __size[56];\n    long __align;\n}",
+    # ``typedef const union U ConstU;``: GDB prints the qualifier first.
+    "ConstU": "type = const union U {\n    long l;\n    char *s;\n}",
+}
+PTYPES |= {
     "/o struct Item": _offsets(
         "struct Item",
         16,
@@ -342,6 +350,10 @@ def test_field_shape_is_memoised_per_declared_type_but_not_per_value(
         ("Mystery *", 1, None),  # nothing ptype can resolve
         ("struct { int x; } *", 1, None),
         ("void (*)(int)", 1, None),
+        ("pthread_mutex_t *", 1, None),  # runtime state, never a user card
+        ("union pthread_attr *", 1, None),
+        ("ConstU *", 1, "ConstU"),
+        ("const ConstU **", 2, "ConstU"),
     ],
 )
 def test_pointee_aggregate_strips_exactly_the_given_stars(

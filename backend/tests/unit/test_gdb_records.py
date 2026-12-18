@@ -263,7 +263,17 @@ def _evaluate(expr: str, value: str) -> tuple[str, MiResult]:
     return f"-data-evaluate-expression {mi_quote(expr)}", MiResult(0, "done", {"value": value})
 
 
-@pytest.mark.parametrize("expr", ["(p != 0x0) != 0", "((q == 0x0)) != 0", "p->next != 0x0"])
+@pytest.mark.parametrize(
+    "expr",
+    [
+        "(p != 0x0) != 0",
+        "((q == 0x0)) != 0",
+        "p->next != 0x0",
+        "(p != (void *)0x0) != 0",
+        "((struct Node *) 0x0 == p->next) != 0",
+        "(p == ((char * const)0x0UL)) != 0",
+    ],
+)
 def test_a_comparison_with_a_null_literal_is_evaluated(expr: str) -> None:
     evaluator, session = _reader(_evaluate(expr, "1"))
     assert evaluator.evaluate(expr) == "1"
@@ -280,6 +290,16 @@ def test_a_comparison_with_a_null_literal_is_evaluated(expr: str) -> None:
         "( unsigned long * ) 0x0",
         "*(void *[4]*)(0x0)",
         "*(int[3]*)(0x0)",
+        "*(int *) 0x0UL",
+        "*(int *)0x00",
+        "*(int *)0X0",
+        "*(int * const) 0x0",
+        "*(char *restrict)0x0",
+        "((struct Node * volatile)((0x0)))->next",
+        "*(int (*)[3]) 0x0",
+        "(*(int (*)[3])0x0)[1]",
+        "*(int *)0x0 != 0",
+        "p != ((struct Node *)0x0)->next",
     ],
 )
 def test_a_dereference_of_a_null_cast_is_never_sent(expr: str) -> None:

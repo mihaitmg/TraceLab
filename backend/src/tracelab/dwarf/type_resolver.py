@@ -271,10 +271,11 @@ class TypeResolver:
         info = self.resolve(clean)
         if info.kind is TypeKind.STRUCT_VAL:
             return info.target
-        if info.kind is not TypeKind.OTHER:
-            return None
+        if info.kind is not TypeKind.OTHER or is_system_or_runtime_symbol(clean, clean):
+            return None  # glibc's unions (``pthread_mutex_t``) are runtime state, not cards
         dump = self._query(clean)
-        if dump.startswith("type = union") and "{" in dump and not ptype_tail(dump):
+        body = strip_qualifiers(dump.removeprefix("type =").strip())
+        if body.startswith("union") and "{" in dump and not ptype_tail(dump):
             return clean
         return None
 
