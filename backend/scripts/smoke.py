@@ -70,7 +70,8 @@ def check_read_only_rootfs(probe: subprocess.CompletedProcess[str]) -> None:
 
 
 def leftover_processes(ps: subprocess.CompletedProcess[str]) -> list[str]:
-    return [name for name in ps.stdout.split() if name.startswith(DEBUG_PROCESSES)]
+    # One ``comm`` per line, and a name may hold a space (``rsync target``).
+    return [name for name in ps.stdout.splitlines() if name.startswith(DEBUG_PROCESSES)]
 
 
 def leftovers_failure(ps: subprocess.CompletedProcess[str], leftovers: list[str]) -> str:

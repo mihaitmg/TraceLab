@@ -90,3 +90,9 @@ def test_a_failed_process_listing_is_reported_as_such() -> None:
 
 def test_leftover_debuggers_are_reported_by_name() -> None:
     assert smoke.leftovers_failure(_result(0, "gdb\n"), ["gdb"]) == "leftover processes: ['gdb']"
+
+
+def test_leftovers_are_whole_process_names() -> None:
+    """``/proc/*/comm`` holds one name per line, and a name may hold a space."""
+    ps = _result(0, "uvicorn\nrsync target\ngdb worker\n")
+    assert smoke.leftover_processes(ps) == ["gdb worker"]

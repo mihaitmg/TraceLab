@@ -94,6 +94,8 @@ def watch(servers: Sequence[Server], stop_requested: Callable[[], bool]) -> Serv
 
 
 def _commands(host: str, port: int, *, max_message_bytes: int) -> list[tuple[str, list[str], Path]]:
+    # ``[::1]`` is how a URL spells an IPv6 host; uvicorn binds the bare literal.
+    bind = host[1:-1] if host.startswith("[") and host.endswith("]") else host
     backend = [
         sys.executable,
         "-m",
@@ -104,7 +106,7 @@ def _commands(host: str, port: int, *, max_message_bytes: int) -> list[tuple[str
         "--reload-dir",
         str(BACKEND_DIR / "src"),
         "--host",
-        host,
+        bind,
         "--port",
         str(port),
         "--ws-max-size",

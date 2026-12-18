@@ -139,3 +139,11 @@ def test_the_backend_socket_limit_follows_the_request_limit() -> None:
 )
 def test_the_vite_proxy_url_brackets_ipv6_hosts(host: str, url: str) -> None:
     assert dev.backend_url(host, 8080) == url
+
+
+@pytest.mark.parametrize("host", ["::1", "[::1]"])
+def test_uvicorn_binds_an_ipv6_host_without_brackets(host: str) -> None:
+    """``--host [::1]`` is how a URL spells the address; uvicorn needs the bare literal."""
+    [(_, backend, _), _] = dev._commands(host, 8080, max_message_bytes=4321)
+    assert backend[backend.index("--host") + 1] == "::1"
+    assert dev.backend_url(host, 8080) == "http://[::1]:8080"
