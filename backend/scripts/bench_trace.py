@@ -21,7 +21,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from tracelab.config import Settings
-from tracelab.contracts.snapshot import ErrorEvent, ExecutionSnapshot
+from tracelab.contracts.snapshot import CompileErrorEvent, ErrorEvent, ExecutionSnapshot
 from tracelab.gdb.mi_transport import MiTransport
 from tracelab.trace.engine import TraceEngine
 
@@ -74,6 +74,8 @@ def trace_once(code: str, settings: Settings, mode: str) -> tuple[float, int, di
                 stops += 1
             elif isinstance(event, ErrorEvent):  # a failed trace has no meaningful timing
                 raise SystemExit(f"trace failed: {event.error_type}: {event.detail}")
+            elif isinstance(event, CompileErrorEvent):
+                raise SystemExit(f"compile failed:\n{event.stderr}")
         elapsed = time.perf_counter() - started
     counts = count_mi(command for batch in batches for command in batch)
     counts[BATCHES] = len(batches)
