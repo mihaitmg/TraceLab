@@ -188,3 +188,17 @@ def test_a_struct_of_only_a_zero_length_array_keeps_its_member(fake_gdb: FakeGdb
     reply = _crawl(fake_gdb, [[0x3000, "struct Tail"]])
     assert reply["blocks"] == [[0x3000, "struct Tail", ["{}"]]]
     assert 0x3000 not in fake_gdb.reads
+
+
+def test_an_unreadable_empty_struct_is_one_unreadable_block(fake_gdb: FakeGdb) -> None:
+    """A zero-size block reads no bytes, so its lvalue is the first access that can fail."""
+    items = FakeType(None, TYPE_CODE_ARRAY, 0, target_type=INT)
+    tail = struct_type("Tail", [("items", items)])
+    tail.sizeof = 0
+    fake_gdb.types["struct Tail"] = tail
+    _ring(fake_gdb)
+    fake_gdb.unreadable.add(0x5000)
+    reply = _crawl(fake_gdb, [[0x5000, "struct Tail"], [0x4000, "struct Node"]])
+    by_addr = {address: texts for address, _, texts in reply["blocks"]}
+    assert by_addr[0x5000] is None
+    assert by_addr[0x4000] == ["3", "0x2000"]

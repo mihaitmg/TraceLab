@@ -246,6 +246,8 @@ class ArrayInspector:
         out: list[ArraySnapshot] = []
         linked: list[tuple[PointerVar, int]] = []
         for table in frame.struct_tables:
+            if ins.heap.is_released(table.address):
+                continue  # allocator memory: a length remembered while live is stale
             length = ins.buffer_sizes.length(table.address, f"{table.target} *", table.name)
             if length is None:
                 length = ins.bounds.infer(step.ctx, table.name, {}, frame.scalars, table.address)
@@ -420,7 +422,7 @@ class ArrayInspector:
     ) -> int:
         ins = self.ins
         proven = ins.buffer_sizes.length(row0, mat.target, mat.name)
-        if proven:  # the row block's own size: a long row shows its head
+        if proven is not None:  # the row block's own size, even a proven 0
             return min(proven, ins.settings.max_matrix_dim)
         known = ins.bounds.known_length(row0)
         if known:
@@ -437,10 +439,24 @@ class ArrayInspector:
         ]
         return non_cursor[-1] if non_cursor else rows
 
+    def _row_widths(
+        self, mat: PointerVar, live: list[tuple[int, str]], cols: int
+    ) -> dict[int, int]:
+        """Each live row's own proven length (a jagged row is never over-read into the
+        next block); the shared ``cols`` only where the ledger proves nothing."""
+        ins = self.ins
+        widths: dict[int, int] = {}
+        for idx, addr in live:
+            own = ins.buffer_sizes.length(addr, mat.target, mat.name)
+            widths[idx] = cols if own is None else min(own, ins.settings.max_matrix_dim)
+        return widths
+
     def _pointer_matrices(self, frame: ClassifiedFrame, step: StepFrame) -> list[ArraySnapshot]:
         ins = self.ins
         out: list[ArraySnapshot] = []
         for mat in frame.pointer_matrices:
+            if ins.heap.is_released(mat.address):
+                continue  # allocator memory: a length remembered while live is stale
             rows_len = ins.buffer_sizes.length(mat.address, f"{mat.target} *", mat.name)
             if rows_len is None:
                 rows_len = ins.bounds.infer(step.ctx, mat.name, {}, frame.scalars, mat.address)
@@ -458,14 +474,20 @@ class ArrayInspector:
                 continue
             cols = self._column_count(frame, step, mat, rows_len, live[0][1])
             ins.bounds.remember(live[0][1], cols)
-            row_exprs = {i: typed_slice_expr(mat.target, a, cols) for i, a in live}
+            widths = self._row_widths(mat, live, cols)
+            row_exprs = {
+                i: typed_slice_expr(mat.target, a, widths[i]) for i, a in live if widths[i]
+            }
             values = ins.evaluator.evaluate_many(row_exprs.values())
             readable: dict[int, list[Scalar]] = {}
             for idx, expr in row_exprs.items():
                 raw = values.get(expr)
                 if raw:
-                    readable[idx] = [format_scalar_val(x) for x in parse_gdb_array(raw, cols)]
+                    readable[idx] = [
+                        format_scalar_val(x) for x in parse_gdb_array(raw, widths[idx])
+                    ]
             if readable:
+                cols = max(widths[i] for i in readable)  # a triangle is as wide as its last row
                 rows = align_matrix_rows(rows_len, readable)
                 out.append(
                     self._matrix_snapshot(
