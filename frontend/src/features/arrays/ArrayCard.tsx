@@ -8,6 +8,7 @@ import type { ArraySnapshot, ExecutionSnapshot, GraphNode } from "../../api/cont
 import { badgeClasses } from "../../components/badgePalette";
 import { cn } from "../../lib/cn";
 import { shortAddress } from "../../lib/format";
+import { arrayDepth, leafDepth } from "../../session/frames";
 import {
   type ArrayLayout,
   barHeight,
@@ -36,11 +37,12 @@ export function ArrayCard({ array, frame, previous, nodes }: ArrayCardProps) {
   const [layout, setLayout] = useState<ArrayLayout>(() => defaultLayout(array, cells));
   const { cursors, bySlot } = cursorLayout(array, cells.length);
   const colors = badgeClasses(cursors.map((c) => c.name));
-  const origins = originSlots(array.name, cells.length, frame);
+  // Value origins are proven in the leaf function's body, so only the leaf's arrays hold their sources.
+  const origins = arrayDepth(array, frame) === leafDepth(frame) ? originSlots(array.name, cells.length, frame) : new Map<number, OriginMark[]>();
   const changed = changedSlots(array, findPrevious(array, previous));
   const owner = ownerNode(array.name, nodes);
   const max = maxMagnitude(cells);
-  const stackDepth = Math.max(1, ...cells.map((_, i) => (bySlot.get(i)?.length ?? 0) + (origins.has(i) ? 1 : 0)));
+  const stackDepth = Math.max(1, ...cells.map((_, i) => (bySlot.get(i)?.length ?? 0) + (origins.get(i)?.length ?? 0)));
 
   return (
     <article className="rounded-xl border border-line bg-panel/95 shadow-lg" aria-label={`Array ${array.name}`}>
