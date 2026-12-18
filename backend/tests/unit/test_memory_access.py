@@ -288,3 +288,54 @@ def test_a_chained_store_is_written_once_and_never_read_back(
 ) -> None:
     """The value of ``*p = 5`` is the value stored: GCC does not load ``*p`` again."""
     assert shapes(line) == expected
+
+
+# --------------------------------------------------------------------------- comma operators
+@pytest.mark.parametrize(
+    ("line", "expected", "assigned"),
+    [
+        ("a = 1, b = c[9];", [("subscript", "read", "c[9]", "c", "b")], {"a", "b"}),
+        ("x = a[9], y = b[9];", [("subscript", "read", "a[9]", "a", "x"),
+                                 ("subscript", "read", "b[9]", "b", "y")], {"x", "y"}),
+        ("t = (a, b[9]);", [("subscript", "read", "b[9]", "b", "t")], {"t"}),
+        ("f(a[1], b[2]);", [("subscript", "read", "a[1]", "a", None),
+                            ("subscript", "read", "b[2]", "b", None)], set()),
+    ],
+)  # fmt: skip
+def test_each_comma_operand_is_its_own_assignment(
+    line: str, expected: list[Shape], assigned: set[str]
+) -> None:
+    """``a = 1, b = c[9]`` is ``(a = 1), (b = c[9])``: ``c[9]`` reaches ``b``, never ``a``."""
+    assert shapes(line) == expected
+    assert analyze_line(line).assigned == assigned
+
+
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        ("p = malloc(sizeof *p), p->id = 1;", {"p->id": True}),
+        ("p->id = 1, p = q;", {"p->id": False}),
+        ("ok ? p = q, p->id : 0;", {"p->id": True}),
+    ],
+)
+def test_a_comma_operand_rebinds_the_pointers_of_the_next(
+    line: str, expected: dict[str, bool]
+) -> None:
+    """The comma is a sequence point: its left operand has run before the right one."""
+    assert {a.expression: a.rebound for a in analyze_line(line).accesses} == expected
+
+
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        ("s.p = q; s.p->id = 1;", {"s.p->id": True}),
+        ("s.p++; s.p->id = 1;", {"s.p->id": True}),
+        ("init(&q->buf); q->buf[3] = 0;", {"q->buf": False, "q->buf[3]": True}),
+        ("int *p = malloc(n), v = p[5];", {"p[5]": True}),
+        ("int v = p[5], *p = q;", {"p[5]": False}),
+    ],
+)
+def test_written_member_paths_and_earlier_declarators_rebind(
+    line: str, expected: dict[str, bool]
+) -> None:
+    assert {a.expression: a.rebound for a in analyze_line(line).accesses} == expected

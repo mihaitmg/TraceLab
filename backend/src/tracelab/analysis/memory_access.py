@@ -140,6 +140,8 @@ class _Collector:
     assigned: set[str] = field(default_factory=set)
     rebinds: frozenset[str] = frozenset()
     """Plain variables and lvalue paths earlier statements of the line write."""
+    lvalues: set[str] = field(default_factory=set)
+    """Written paths no dereference spells (``s.p = q``, ``s.p++``, ``&q->buf``)."""
 
     def add(self, access: MemoryAccess) -> None:
         """Keep ``access`` unless the line has it already under no further condition."""
@@ -165,8 +167,7 @@ def analyze_line(line: str, before: str = "") -> LineEffects:
         _statement(
             piece.text, out, _Guards(piece.lead, piece.conditions, piece.clause), piece.may_declare
         )
-        if piece.clause is None:  # a ``for`` clause runs in its own order (test, body, step)
-            out.rebinds = _written(out)
+        _sequence(out, _Guards(clause=piece.clause))
     return LineEffects(
         accesses=tuple(out.accesses),
         assigned=frozenset(out.assigned),
@@ -200,14 +201,27 @@ def _statement(stmt: str, out: _Collector, guards: _Guards, may_declare: bool) -
                 continue
             out.assigned.add(name)
             _assignment(item[eq[1] :], out, guards, (name,))
+            _sequence(out, guards)  # each init-declarator is a full expression
         return
     _assignment(text, out, guards, ())
+
+
+def _sequence(out: _Collector, guards: _Guards) -> None:
+    """A sequence point: what ran so far rebinds the pointers of what follows."""
+    if guards.clause is None:  # a ``for`` clause runs in its own order (test, body, step)
+        out.rebinds = _written(out)
 
 
 def _assignment(text: str, out: _Collector, guards: _Guards, targets: tuple[str, ...]) -> None:
     """``text`` read as ``lhs = lhs = … = value``: every ``lhs`` is written, and only the
     value is read, into ``targets`` and every plain ``lhs``. The value of ``*p = 5`` is the
-    value stored, so ``a = *p = 5`` never loads ``*p`` back."""
+    value stored, so ``a = *p = 5`` never loads ``*p`` back. A comma expression
+    (``a = 1, b = c[9]``) is one such assignment per operand, run left to right; only the
+    last operand is the value ``targets`` receive."""
+    *heads, text = _comma_operands(text)
+    for head in heads:
+        _assignment(head, out, guards, ())
+        _sequence(out, guards)
     value = text
     while (eq := _assignment_at(value)) is not None:
         lhs, value = value[: eq[0]].strip(), value[eq[1] :]
@@ -231,7 +245,33 @@ def _assignment(text: str, out: _Collector, guards: _Guards, targets: tuple[str,
 def _written(out: _Collector) -> frozenset[str]:
     """What the statements collected so far may assign: plain variables and lvalues."""
     stores = (a.expression for a in out.accesses if a.mode == "write" and a.clause is None)
-    return frozenset((*out.assigned, *stores))
+    return frozenset((*out.assigned, *out.lvalues, *stores))
+
+
+def _comma_operands(text: str) -> list[str]:
+    """``text`` split at its top-level comma operators. A comma inside brackets is an
+    argument separator, and one between a ``?`` and its ``:`` belongs to the middle
+    operand (``ok ? a = 1, b : 0``), which is read on its own."""
+    operands: list[str] = []
+    depth = 0
+    open_ternaries = 0
+    start = 0
+    for idx, ch in enumerate(text):
+        if ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            depth = max(0, depth - 1)
+        elif depth:
+            continue
+        elif ch == "?":
+            open_ternaries += 1
+        elif ch == ":" and open_ternaries:
+            open_ternaries -= 1
+        elif ch == "," and not open_ternaries:
+            operands.append(text[start:idx])
+            start = idx + 1
+    operands.append(text[start:])
+    return operands
 
 
 def _declared_name(declarator: str) -> str | None:
@@ -310,8 +350,12 @@ def _expression(
         is_lvalue = write_outer and pos == len(chains) - 1
         accesses = _chain_accesses(chain)
         conditions = guards.at(expr, chain.start)
-        if not chain.steps and not chain.star and (chain.mutated or chain.address_of):
-            out.assigned.add(chain.root)
+        if not chain.star and (chain.mutated or chain.address_of or is_lvalue):
+            if not chain.steps:
+                if chain.mutated or chain.address_of:
+                    out.assigned.add(chain.root)
+            elif guards.clause is None:
+                out.lvalues.add(_spelled(chain))
         for k, access in enumerate(accesses):
             outer = k == len(accesses) - 1
             writes = outer and (is_lvalue or chain.mutated)
@@ -332,6 +376,14 @@ def _expression(
             )
     for start, index in indices:
         _expression(index, out, _Guards("", guards.at(expr, start), guards.clause), target=None)
+
+
+def _spelled(chain: _Chain) -> str:
+    """The whole path of ``chain`` without its leading ``*`` / ``&``, as accesses spell it."""
+    text = chain.root
+    for step in chain.steps:
+        text = f"{text}[{step.arg}]" if step.op == "[]" else f"{text}{step.op}{step.arg}"
+    return text
 
 
 def _chain_accesses(chain: _Chain) -> list[MemoryAccess]:

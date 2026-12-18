@@ -8,6 +8,11 @@ from __future__ import annotations
 
 import re
 
+STANDARD_TYPEDEFS = frozenset(
+    {"intptr_t", "uintptr_t", "intmax_t", "uintmax_t", "wchar_t", "max_align_t"}
+)
+"""``<stdint.h>`` / ``<stddef.h>`` type names :data:`PRIMITIVE_TYPES` leaves out."""
+
 C_SYNTAX_KEYWORDS = frozenset(
     {
         "auto", "break", "case", "char", "const", "continue", "default", "do",
@@ -17,6 +22,7 @@ C_SYNTAX_KEYWORDS = frozenset(
         "unsigned", "void", "volatile", "while", "_Bool", "bool", "size_t",
         "ssize_t", "int8_t", "int16_t", "int32_t", "int64_t",
         "uint8_t", "uint16_t", "uint32_t", "uint64_t", "NULL", "true", "false",
+        "ptrdiff_t", *STANDARD_TYPEDEFS,
     }
 )  # fmt: skip
 
@@ -71,11 +77,6 @@ PRIMITIVE_TYPES = frozenset(
         "size_t", "ssize_t", "ptrdiff_t", "bool", "_Bool",
     }
 )  # fmt: skip
-
-STANDARD_TYPEDEFS = frozenset(
-    {"intptr_t", "uintptr_t", "intmax_t", "uintmax_t", "wchar_t", "max_align_t"}
-)
-"""``<stdint.h>`` / ``<stddef.h>`` type names :data:`PRIMITIVE_TYPES` leaves out."""
 
 CHARACTER_TYPES = frozenset({"char", "signed char", "unsigned char"})
 """Element types of C strings: a ``char *`` is text unless the program indexes it."""
