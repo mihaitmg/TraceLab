@@ -1810,7 +1810,10 @@ banner (amber, not retryable) and the loaded trace stays as it was. The static d
 `traceStore.load` unchanged, fetching a bundled `.tracelab.json` instead of reading a file.
 Both paths take the same claim (`beginImport`), so the last import started wins: a file
 pick or a demo pick aborts the claim of the one still in flight, and each re-checks its
-own after the read or the download before it touches the editor or the trace.
+own after the read or the download before it touches the editor or the trace. A live
+trace start (any entry into `connecting`: Run, Retry, the report's auto-run) drops the
+claim too (`cancelImport`), so a slow read cannot replace that trace even after it
+completes.
 
 ### 5.9 C IntelliSense
 

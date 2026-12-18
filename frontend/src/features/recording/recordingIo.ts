@@ -3,7 +3,8 @@
  * the strict parser), swap its source into the editor, and load its frames. Importing
  * asks before it overwrites code the user wrote or ends a running trace; any refusal is a
  * `RecordingError` whose message the failure banner shows as is. The last import started
- * wins: a file being read or a demo recording being downloaded gives way to a newer one.
+ * wins: a file being read or a demo recording being downloaded gives way to a newer one,
+ * and to a live trace started after it.
  */
 import {
   buildRecording,
@@ -33,6 +34,19 @@ export function beginImport(): AbortSignal {
   pendingImport = new AbortController();
   return pendingImport.signal;
 }
+
+/** Drops the import still in flight, if any: its result will not be loaded. */
+export function cancelImport(): void {
+  pendingImport?.abort();
+  pendingImport = null;
+}
+
+// Every live start (Run, Retry, the report's auto-run) enters `connecting`; the trace
+// store cannot reach this feature, so the import listens. An import still being read
+// would otherwise replace that trace, even after it completed.
+traceStore.subscribe((state, previous) => {
+  if (state.status === "connecting" && previous.status !== "connecting") cancelImport();
+});
 
 /** A finished, failed or stopped trace with a known request can be exported. */
 export function canExport(trace: TraceState): boolean {

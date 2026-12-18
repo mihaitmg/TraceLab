@@ -22,7 +22,8 @@ export function IoDrawer() {
   const status = useTrace((s) => s.status);
   const stdin = useWorkspace((s) => s.stdin);
   const output = useMemo(() => stdoutUpTo(frames, cursor, completion), [frames, cursor, completion]);
-  const atEnd = frames.length > 0 && cursor >= frames.length - 1;
+  // A run that recorded no frame (its window never opened) is at its end from the start.
+  const atEnd = frames.length === 0 || cursor >= frames.length - 1;
   const outRef = useRef<HTMLPreElement | null>(null);
 
   useEffect(() => {
