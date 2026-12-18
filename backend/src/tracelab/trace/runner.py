@@ -5,12 +5,14 @@ the debugger never runs ahead of a slow client (natural backpressure) and the
 event loop never blocks on GDB. Teardown always happens on a worker thread too:
 the session's cancel event is set first, which makes an in-flight ``next()``
 return promptly, then the generator is closed under a lock so ``close()`` can
-never race a running ``next()``.
+never race a running ``next()``. Once the registry's pool is shut down the close
+runs on a thread of its own, and inline only when no thread can start.
 """
 
 from __future__ import annotations
 
 import asyncio
+import concurrent.futures
 import threading
 from collections.abc import AsyncGenerator, Callable, Generator
 from typing import Protocol
@@ -106,17 +108,39 @@ async def _next_event(registry: SessionRegistry, pump: _GeneratorPump) -> TraceE
 
 
 async def _close(registry: SessionRegistry, pump: _GeneratorPump) -> None:
-    """Close the generator on a worker, or inline when none can take it."""
+    """Close the generator on a worker, or on another thread when none can take it."""
     try:
         closing = registry.submit(pump.close)
     except (ServerBusy, RuntimeError):  # shut down, or no thread could be started
-        pump.close()
+        await _close_elsewhere(pump)
         return
     try:
         await asyncio.shield(closing)
     except asyncio.CancelledError:
         if not closing.cancelled():
             raise
-        pump.close()  # the shutdown dropped it from the queue
-        if not dropped_by_shutdown(closing):  # the task was cancelled as well
+        dropped = dropped_by_shutdown(closing)
+        await _close_elsewhere(pump)  # the shutdown dropped it from the queue
+        if not dropped:  # the task was cancelled as well
             raise
+
+
+async def _close_elsewhere(pump: _GeneratorPump) -> None:
+    """Close the generator on a thread of its own: the teardown waits for GDB and removes
+    the workspace. Inline only when no thread can start."""
+    closed: concurrent.futures.Future[None] = concurrent.futures.Future()
+
+    def close() -> None:
+        try:
+            pump.close()
+        except BaseException as exc:
+            closed.set_exception(exc)
+        else:
+            closed.set_result(None)
+
+    try:
+        threading.Thread(target=close, name="trace-teardown").start()
+    except RuntimeError:  # no thread could be started
+        pump.close()
+        return
+    await asyncio.shield(asyncio.wrap_future(closed))  # a cancelled caller leaves it running

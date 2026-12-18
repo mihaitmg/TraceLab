@@ -32,6 +32,8 @@ class EngineProbe:
     started: threading.Event = field(default_factory=threading.Event)
     cancelled: threading.Event = field(default_factory=threading.Event)
     closed: threading.Event = field(default_factory=threading.Event)
+    closed_on: threading.Thread | None = None
+    """The thread that ran the engine's teardown."""
     cancel_events: list[threading.Event] = field(default_factory=list)
     """The cancel event handed to each session's engine, in creation order."""
     windows: list[RecordingWindow | None] = field(default_factory=list)
@@ -71,6 +73,7 @@ class FakeEngine:
                 return
             yield CompletedEvent(total_steps=self.steps, exit_code=0)
         finally:
+            self.probe.closed_on = threading.current_thread()
             self.probe.closed.set()
 
 

@@ -104,7 +104,8 @@ async def test_closing_the_stream_early_cancels_and_closes_the_engine(tmp_path: 
     assert probe.closed.is_set()
 
 
-async def test_stream_tears_down_inline_after_pool_shutdown(tmp_path: Path) -> None:
+async def test_a_teardown_after_the_pool_shutdown_runs_off_the_loop(tmp_path: Path) -> None:
+    """Closing the engine waits for GDB and removes the workspace: never on the loop."""
     probe = EngineProbe()
     registry = SessionRegistry(1)
     request = TraceStartRequest(code="int main(){}")
@@ -116,6 +117,7 @@ async def test_stream_tears_down_inline_after_pool_shutdown(tmp_path: Path) -> N
         await asyncio.to_thread(registry.executor.shutdown, True)
         await stream.aclose()
     assert probe.closed.is_set()
+    assert probe.closed_on not in {None, threading.current_thread()}
 
 
 async def test_a_trace_refused_at_its_first_step_reports_a_busy_server(tmp_path: Path) -> None:
@@ -185,6 +187,7 @@ async def test_a_queued_teardown_dropped_by_the_shutdown_still_closes_the_engine
         try:
             await asyncio.wait_for(teardown, 5)
             assert probe.closed.is_set()
+            assert probe.closed_on not in {None, threading.current_thread()}
         finally:
             release.set()
             await closing
@@ -262,3 +265,25 @@ async def test_a_cancellation_during_a_dropped_teardown_is_not_swallowed(
     finally:
         release.set()
         registry.shutdown()
+
+
+async def test_a_teardown_no_thread_can_take_still_closes_the_engine(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The last resort: with no thread left to start, the loop closes the engine itself."""
+    probe = EngineProbe()
+    registry = SessionRegistry(1)
+    request = TraceStartRequest(code="int main(){}")
+    try:
+        with registry.claim("trace") as handle:
+            stream = stream_trace(
+                request, _settings(tmp_path), handle, registry, fake_engine_factory(probe)
+            )
+            assert (await anext(stream)).event == "snapshot"
+            await asyncio.to_thread(registry.executor.shutdown, True)
+            cannot_start_threads(monkeypatch)
+            await stream.aclose()
+    finally:
+        monkeypatch.undo()
+        registry.shutdown()
+    assert probe.closed_on is threading.current_thread()
