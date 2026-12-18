@@ -2134,3 +2134,39 @@ analysis, breakpoints, diagnostics and profiling data are still keyed by
   the limit (4300 digits)`, callees `free` / `calloc` / `realloc`). `make ci` passed
   (ruff, `mypy --strict`, 2,482 backend tests; ESLint, `tsc -b`, 1,169 Vitest tests in 123
   files, both Vite builds, no contract drift), and so did `make docker-smoke`.
+- Dead code and doc drift (`chore/dead-code-and-docs`, wire schema v6 unchanged):
+  - **Two security-doc errors (TL-066).** `security.md` §7 and `architecture.md` §3.2
+    said an audit or profile whose client disconnects frees its slot while Valgrind runs
+    on; `run_in_slot` sets the cancel event and keeps the slot until the worker has
+    stopped. The in-GDB extension's write list now names the overflow bit it ORs into the
+    journal header's `lost` word.
+  - **Other drift (TL-066).** `tsc -b --noEmit` (plain `tsc --noEmit` checks no file) and
+    `fe-build-demo` in the CI gate; `bind_now` in `ProfileRequest` / `ProfileResponse`;
+    a v6 recording example that `parseRecording` accepts (`heap_exit` and `window` on
+    the terminal); CPU heat in the active metric and the `| CPU` toggle label; four
+    Callgrind smoke profiles, 400,000 journaled events, the 15 s profile budget and
+    `profile-XXXX` workspaces; the demo's *Export report* and *CPU & cache* status;
+    `Escape` outside the editor; the scripts, feature folders and modules missing from
+    the maps; ledger address reuse through `record_allocation`; two shipped M17
+    follow-ups removed from the open list.
+  - **Backend dead code (TL-064).** `MiTransport._aux_readers`, `ALLOCATING_KINDS`,
+    `LostFlag.CHILD` (the shim defines no such bit; the reader now masks the `lost` word
+    with the bits the shim does define instead of `0xF`), `HeapLedger.__contains__` and
+    `reallocate`, `StopEvent.signal_meaning`, the `truncated` key of the
+    `-tracelab-crawl` reply and the `capped` key of the `-tracelab-journal-spill` reply
+    (the client computes the first and never read the second), and the `POINTER_KINDS` /
+    `StructLayout` entries of `type_resolver.__all__`. `MiTransport.alive`,
+    `probe_layout`, `LAPS_OFFSET` (imported by the spill tests) and the test-only
+    inspection hooks stay.
+  - **Frontend dead code (TL-065).** `APPENDIX_IDS`, `MonacoApi`, the `LibcKind` and
+    `Scope` re-exports, and twelve generated contract types re-exported by
+    `api/contracts.ts` with no importer. The test seams `failureOf`, `profileFailureOf`
+    and `intersects` stay.
+- Verified (dead code and doc drift): every removed symbol and key was grepped across
+  `backend/`, `frontend/`, `docker/` and `docs/` first. The corrected recording example
+  was parsed by `parseRecording` with a real v6 frame (the old one is refused). One new
+  test pins unknown `lost` bits as ignored (the old mask read them as `CHILD`); the
+  extension tests now pin the spill reply's keys. `make ci` passed (ruff,
+  `mypy --strict`, 2,483 backend tests; ESLint, `tsc -b`, 1,169 Vitest tests in 123
+  files, both Vite builds, no contract drift), and so did `make docker-smoke` (journal
+  spill of 200,000 allocations, GDB extension, Memcheck, Callgrind, hardening).
