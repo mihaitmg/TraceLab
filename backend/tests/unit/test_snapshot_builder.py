@@ -9,23 +9,27 @@ from typing import Literal
 import pytest
 
 from tracelab.analysis.c_source import CSourceIndex
+from tracelab.analysis.context import StopContext
 from tracelab.analysis.scope_filter import ScopeFilter
 from tracelab.config import Settings
 from tracelab.contracts.protocol import TraceMode
 from tracelab.contracts.snapshot import (
     AllocationSite,
+    ArraySnapshot,
     ExecutionSnapshot,
     GraphEdge,
     GraphNode,
     GraphSnapshot,
     LeakSite,
     LogicalGraphPayload,
+    ValueOrigin,
 )
 from tracelab.dwarf.type_resolver import TypeResolver
 from tracelab.gdb.errors import TraceCancelled
 from tracelab.gdb.frames import FrameSnapshot
 from tracelab.gdb.session import StopLocation
 from tracelab.heap.journal import EventKind, JournalBatch, JournalEvent, LostFlag
+from tracelab.inspect.classifier import ClassifiedFrame
 from tracelab.inspect.context import StepFrame
 from tracelab.inspect.leak_detector import LeakReport, PreviousStop
 from tracelab.inspect.leak_evidence import StopEvidence
@@ -100,9 +104,9 @@ _DEFAULT = QuietJournal()
 
 
 def _builder(
-    mode: TraceMode = "into", journal: QuietJournal | None = _DEFAULT
+    mode: TraceMode = "into", journal: QuietJournal | None = _DEFAULT, code: str = SOURCE
 ) -> tuple[SnapshotBuilder, FakeEvaluator]:
-    source = CSourceIndex(SOURCE)
+    source = CSourceIndex(code)
     evaluator = FakeEvaluator()
     ins = inspectors_with_crawler(
         Settings(workspace_root=Path("/nonexistent")),
@@ -340,3 +344,29 @@ def test_closing_a_window_with_a_quiet_tail_keeps_the_verdicts() -> None:
     heap = builder.ins.heap
     assert heap.roots_hidden_reason is None
     assert heap.exact
+
+
+# --------------------------------------------------------------------------- value origins
+SHADOWED = """\
+static int pick(int *arr) {
+    int pivot = arr[2];
+    return pivot;
+}
+int main(void) {
+    int arr[3] = {5, 6, 9};
+    return pick(arr);
+}
+"""
+
+
+def test_value_origins_read_only_the_leaf_frames_arrays() -> None:
+    builder, _ = _builder(code=SHADOWED)
+    ctx = StopContext(func="pick", line=3, call_stack=("main", "pick"))
+    leaf = ArraySnapshot(name="arr", type="int *", elements=[1, 2, 5], frame_depth=1)
+    caller = ArraySnapshot(name="arr", type="int[3]", elements=[5, 6, 9], frame_depth=0)
+    frame = ClassifiedFrame(locals={"pivot": 5})
+
+    origins = builder._value_origins(frame, [leaf, caller], ctx)
+    assert origins == {"pivot": ValueOrigin(array="arr", index=2)}
+    # A caller's array of the same name is never a source of the leaf's locals.
+    assert builder._value_origins(frame, [caller], ctx) == {}
