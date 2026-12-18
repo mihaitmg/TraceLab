@@ -46,6 +46,9 @@ from tracelab.contracts.protocol import TraceMode
         ("off = (ptrdiff_t)(q - p);", False),
         ("w = (wchar_t)(c);", False),
         ("(handler_t)(x);", True),
+        ("q = (char * const)(p);", False),
+        ("q = (struct Node *restrict)(p);", False),
+        ("q = (void * volatile *)(p);", False),
     ],
 )
 def test_calls_through_expression(line: str, expected: bool) -> None:

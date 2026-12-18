@@ -79,7 +79,10 @@ _TYPE_WORDS = frozenset(
     }
 )
 """Words only a type name is made of: ``(uintptr_t)(p)`` is a cast, never a call."""
-_CAST_RE = re.compile(rf"^(?:{IDENT}\s+)*{IDENT}\s*\**$")
+_CAST_RE = re.compile(
+    rf"^(?:{IDENT}\s+)*{IDENT}\s*(?:\*(?:\s*(?:const|volatile|restrict|__restrict)\b)*\s*)*$"
+)
+"""A type name, with qualifiers after any ``*`` (``char * const``, ``Node *restrict``)."""
 
 
 def _is_cast(inside: str) -> bool:
@@ -88,7 +91,7 @@ def _is_cast(inside: str) -> bool:
     if not inside or not _CAST_RE.match(inside):
         return False
     words = re.findall(IDENT, inside)
-    return inside.endswith("*") or any(w in _TYPE_WORDS for w in words)
+    return "*" in inside or any(w in _TYPE_WORDS for w in words)
 
 
 def calls_through_expression(line_text: str) -> bool:

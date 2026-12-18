@@ -261,3 +261,10 @@ def test_source_lines_ends_the_last_line_with_the_final_newline() -> None:
     assert source_lines("a\r\nb\rc") == ["a", "b", "c"]
     assert source_lines("a\n\n") == ["a", ""]
     assert source_lines("") == []
+
+
+def test_standard_typedef_names_are_never_identifiers() -> None:
+    """``uintptr_t`` and ``ptrdiff_t`` are type names, like ``size_t``: no program symbol."""
+    idx = CSourceIndex("int main(void) { uintptr_t a = 0; ptrdiff_t d = 0; size_t n = 0; }")
+    assert {"a", "d", "n"} <= idx.identifiers
+    assert not {"uintptr_t", "ptrdiff_t", "intptr_t", "size_t"} & idx.identifiers
