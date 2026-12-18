@@ -156,3 +156,26 @@ def test_the_source_is_numbered_like_gcc_numbers_it() -> None:
     source = "\f\n" + "\n" * 8 + "char *p = malloc(16);\n"
     memory = parse_xtree_memory(XTREE, SOURCE, source=source)
     assert [(site.line, site.callees) for site in memory.sites] == [(10, ["malloc"])]
+
+
+@pytest.mark.parametrize(
+    "line_10",
+    [
+        "char *p = malloc(16); /* was calloc(16, 1) */",
+        "char *p = malloc(16); // not realloc(p, 16)",
+        'char *p = malloc(16); puts("free(p) later");',
+        "/* kept for later:\n free(q); */ char *p = malloc(16); char c = '(';",
+    ],
+)
+def test_allocator_names_in_comments_and_literals_are_no_callees(line_10: str) -> None:
+    """Only the call the code makes names the hidden allocator, not the text beside it."""
+    source = "\n" * (9 - line_10.count("\n")) + line_10 + "\n"
+    memory = parse_xtree_memory(XTREE, SOURCE, source=source)
+    assert [(site.line, site.callees) for site in memory.sites] == [(10, ["malloc"])]
+
+
+def test_old_mac_line_ends_inside_a_comment_keep_the_numbering() -> None:
+    """A lone ``\\r`` ends a line for gcc even inside a comment."""
+    source = "/* a\rb */\r" + "\r" * 7 + "char *p = malloc(16);\r"
+    memory = parse_xtree_memory(XTREE, SOURCE, source=source)
+    assert [(site.line, site.callees) for site in memory.sites] == [(10, ["malloc"])]
