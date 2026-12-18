@@ -13,7 +13,7 @@ import { LIBC_STRING } from "./libcDataString";
 import type { LibcSymbol } from "./libcEntry";
 import type { FunctionDecl } from "./types";
 
-export type { LibcKind, LibcSymbol } from "./libcEntry";
+export type { LibcSymbol } from "./libcEntry";
 
 /** The headers `#include <` completes, in this order. */
 export const LIBC_HEADERS: readonly string[] = [

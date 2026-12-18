@@ -6,7 +6,7 @@
 import type { FunctionCost, ProfileCosts, ProfileResponse } from "../../api/contracts";
 import type { Metric } from "../../session/profileViewStore";
 
-export type { Metric, Scope } from "../../session/profileViewStore";
+export type { Metric } from "../../session/profileViewStore";
 
 interface MetricInfo {
   id: Metric;
