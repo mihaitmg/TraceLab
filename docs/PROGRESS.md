@@ -2170,3 +2170,28 @@ analysis, breakpoints, diagnostics and profiling data are still keyed by
   `mypy --strict`, 2,483 backend tests; ESLint, `tsc -b`, 1,169 Vitest tests in 123
   files, both Vite builds, no contract drift), and so did `make docker-smoke` (journal
   spill of 200,000 allocations, GDB extension, Memcheck, Callgrind, hardening).
+- Export tooltip and heap-chart legend (`fix/export-tooltip-and-chart-legend`, wire
+  schema v6 unchanged):
+  - **Help notes hidden behind the Export dialog.** The dialog's backdrop and
+    each `InfoTip` note are both portalled to `<body>` with `z-50`; React appends a
+    nested portal before its parent's, so the note came first in the DOM and lost the
+    tie. A shared scale in `components/layers.ts` (`modal` 50, `tooltip` 60) now orders
+    every body-level layer, so a note shows above any modal it is opened from and stays
+    unchanged everywhere else.
+  - **Heap chart legend over the Peak label.** The peak always lies on the
+    plot's top edge, and the label was clamped into the legend's strip, so a late peak
+    (the AVL preset) printed the label over *Live bytes*. The header now reserves a
+    legend band and a Peak-label band above the plot; the label anchors toward the
+    plot's inside from the peak's half. The same viewBox check found the last step tick
+    and wide byte ticks running off the figure: the end ticks now align to the plot's
+    edges and the left margin follows the widest tick.
+- Verified (export tooltip and heap-chart legend): the new tests failed first (no
+  numeric layer on the dialog; the Peak label overlapping the legend, another label or
+  the plot edge on early, middle, late, off-curve and single-stop curves, and drawing
+  outside the viewBox). In Chromium on `make dev`, all 14 help notes in the dialog were
+  the top element at four probe points each (note `z-index` 60 over the dialog's 50),
+  and the AVL HTML report's heap chart had zero bounding-box overlap between legend,
+  Peak label, other labels and the plotted marks, on screen and under print media, with
+  no console errors. `make ci` passed (ruff, `mypy --strict`, 2,483 backend tests;
+  ESLint, `tsc -b`, 1,187 Vitest tests in 123 files, both Vite builds, no contract
+  drift).
