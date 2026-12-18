@@ -335,3 +335,15 @@ def test_fixed_environment_swaps_and_restores_the_process_environment(
         assert dict(os.environ) == {"PATH": "/usr/bin", "LC_ALL": "C"}
 
     assert os.environ["TRACELAB_GENERATOR_PROBE"] == "shell value"
+
+
+def test_generate_reads_only_preset_files(tmp_path: Path) -> None:
+    """A directory named like a source (``old.c/``) is no preset to trace."""
+    presets = tmp_path / "presets"
+    presets.mkdir()
+    (presets / "quicksort.c").write_text("q\n")
+    (presets / "old.c").mkdir()
+    tracer = FakeTracer()
+    summaries = gen.generate(presets, tmp_path / "recordings", tracer, CREATED_AT)
+    assert [s.preset for s in summaries] == ["quicksort"]
+    assert tracer.calls == [("q\n", None)]

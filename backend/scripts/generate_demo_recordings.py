@@ -147,7 +147,7 @@ def fixed_environment(environment: Mapping[str, str]) -> Iterator[None]:
 
 
 def generate(presets_dir: Path, out_dir: Path, trace: Tracer, created_at: str) -> list[Summary]:
-    sources = sorted(presets_dir.glob("*.c"))
+    sources = sorted(p for p in presets_dir.glob("*.c") if p.is_file())
     if not sources:
         # Every recording would count as an orphan and be deleted.
         raise NoPresetSources(f"no preset sources (*.c) in {presets_dir}")
