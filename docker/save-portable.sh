@@ -32,6 +32,9 @@ cp "${here}/seccomp/tracelab.json" "${bundle}/seccomp/tracelab.json"
 cat > "${bundle}/.env" <<EOF
 TRACELAB_IMAGE=${image}
 TRACELAB_PORT=8080
+TRACELAB_CPUS=2
+TRACELAB_MEMORY=2g
+TRACELAB_MAX_CONCURRENT_SESSIONS=4
 EOF
 
 cat > "${bundle}/README.txt" <<EOF
@@ -49,7 +52,7 @@ Silicon, or the reverse) GDB cannot trace and the container refuses to start.
 
 Run (bash, zsh or PowerShell; Windows 10 and later ship tar):
 
-  tar -xzf tracelab-portable.tar.gz
+  tar -xzf $(basename "${archive}")
   cd tracelab-portable
   docker load -i tracelab-image.tar
   docker compose up -d --wait
@@ -60,6 +63,9 @@ Settings live in .env (the shell environment overrides them):
   TRACELAB_PORT     host port, bound to 127.0.0.1 only (default 8080)
   TRACELAB_CPUS     CPU cap (default 2; lower it on a small Docker Desktop VM)
   TRACELAB_MEMORY   memory cap (default 2g)
+  TRACELAB_MAX_CONCURRENT_SESSIONS
+                    traces, audits and profiles at once (default 4; lower it
+                    on a small host)
 
 compose.yaml applies the sandbox: non-root user, read-only root filesystem, no
 capabilities, no-new-privileges, seccomp/tracelab.json, pids, memory and CPU limits,
