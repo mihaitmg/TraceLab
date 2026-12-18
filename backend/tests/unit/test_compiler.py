@@ -150,6 +150,25 @@ def test_lazy_shim_is_rebuilt_when_the_cached_object_disappears(
     assert len(builds) == 2
 
 
+def test_lazy_shim_cache_is_keyed_by_flags_and_machine(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An object built for other flags or another architecture is never reused."""
+
+    def fake_build(dest: Path) -> None:
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(b"obj")
+
+    monkeypatch.setattr(alloc_shim, "build_shim_object", fake_build)
+    settings = Settings(workspace_root=tmp_path, alloc_shim_object=None)
+    base = shim_object(settings)
+    monkeypatch.setattr(alloc_shim, "SHIM_CFLAGS", (*alloc_shim.SHIM_CFLAGS, "-fno-inline"))
+    flagged = shim_object(settings)
+    monkeypatch.setattr("platform.machine", lambda: "riscv64")
+    moved = shim_object(settings)
+    assert len({base, flagged, moved}) == 3
+
+
 def test_lazy_shim_failure_falls_back_to_plain(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

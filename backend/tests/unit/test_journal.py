@@ -307,6 +307,33 @@ def test_the_tcache_key_the_shim_learned_is_reported(tmp_path: Path) -> None:
         assert reader.read_new().tcache_key == 0xD903FA0C9348E75F
 
 
+def test_the_tcache_key_is_learned_only_once_the_shim_attached(tmp_path: Path) -> None:
+    path = _journal(tmp_path)
+    _set(path, _TCACHE_KEY_OFFSET, "<Q", 0xD903FA0C9348E75F)
+    with JournalReader(path) as reader:
+        assert reader.read_new().tcache_key is None  # no shim wrote it yet
+        _reserve(path, 0)
+        assert reader.read_new().tcache_key == 0xD903FA0C9348E75F
+
+
+def test_a_tcache_key_that_changes_after_it_was_learned_corrupts_the_journal(
+    tmp_path: Path,
+) -> None:
+    """The shim writes the key once; a later change is a stray store into the header."""
+    for later in (0x1234, 0):
+        path = _journal(tmp_path)
+        _reserve(path, 0)
+        _set(path, _TCACHE_KEY_OFFSET, "<Q", 0xD903FA0C9348E75F)
+        with JournalReader(path) as reader:
+            assert reader.read_new().corrupt is None
+            _set(path, _TCACHE_KEY_OFFSET, "<Q", later)
+            batch = reader.read_new()
+            assert batch.corrupt is not None
+            assert "tcache key" in batch.corrupt
+            assert batch.tcache_key == 0xD903FA0C9348E75F
+        path.unlink()
+
+
 def test_a_v2_journal_is_unsupported(tmp_path: Path) -> None:
     path = _journal(tmp_path)
     _set(path, 8, "<I", 2)

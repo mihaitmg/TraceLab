@@ -101,8 +101,9 @@ class AllocationJournal:
         if batch.lost:
             heap.mark_inexact(f"allocation journal lost events ({_lost_names(batch.lost)})")
         heap.lagging = batch.in_flight
-        if batch.tcache_key is not None:
-            heap.tcache_key = batch.tcache_key
+        sound = batch.attached and batch.corrupt is None
+        if sound and heap.tcache_key is None and batch.tcache_key is not None:
+            heap.tcache_key = batch.tcache_key  # learned once: a later change is corruption
         return batch
 
     def _replay(self, batch: JournalBatch, step: int, prev_line: int | None) -> None:

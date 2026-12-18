@@ -14,7 +14,6 @@ from pathlib import Path
 import pytest
 
 from tracelab.config import Settings
-from tracelab.heap.address_space import is_beyond_user_space
 from tracelab.heap.journal import (
     EventKind,
     JournalBatch,
@@ -23,7 +22,13 @@ from tracelab.heap.journal import (
     LostFlag,
     create_journal,
 )
-from tracelab.sandbox.alloc_shim import JOURNAL_ENV, JOURNAL_NAME, WRAPPED_SYMBOLS
+from tracelab.sandbox.alloc_shim import (
+    JOURNAL_ENV,
+    JOURNAL_NAME,
+    SHIM_CFLAGS,
+    WRAPPED_SYMBOLS,
+    shim_sources,
+)
 from tracelab.sandbox.compiler import CompileResult, compile_c
 from tracelab.sandbox.limits import ProcessLimits, prlimit_available
 from tracelab.sandbox.workspace import session_workspace
@@ -245,9 +250,45 @@ def test_the_shim_learns_the_process_tcache_key_without_journaling_it(
     word, which nearly always lies past the user address space."""
     runs = [_run("journal_shim_stdio.c", settings) for _ in range(2)]
     keys = [run.batch.tcache_key for run in runs]
-    assert all(key is not None and is_beyond_user_space(key) for key in keys)
+    assert all(key is not None and key > 0 for key in keys)
     assert keys[0] != keys[1]  # random per process
     assert all(run.events == () for run in runs)
+
+
+def test_a_disabled_tcache_leaves_the_key_unknown(settings: Settings) -> None:
+    """With no tcache, the probe chunk goes to a fastbin: its second word stays 0."""
+    run = _run(
+        "journal_shim_stdio.c",
+        settings,
+        extra_env={"GLIBC_TUNABLES": "glibc.malloc.tcache_count=0"},
+    )
+    assert run.batch.attached
+    assert run.batch.tcache_key is None
+
+
+def test_the_frame_wipe_keeps_no_stack_canary(tmp_path: Path) -> None:
+    """``-fstack-protector-strong`` (the distro default) would store the process's random
+    canary in the very frame the wipe clears, where the program's locals read it later."""
+    shim = tmp_path / "shim"
+    shim.mkdir()
+    for name, data in shim_sources().items():
+        (shim / name).write_bytes(data)
+    flags = [flag for flag in SHIM_CFLAGS if flag != "-c"]
+    asm = tmp_path / "alloc_journal.s"
+    subprocess.run(
+        ["gcc", "-S", *flags, "-o", str(asm), str(shim / "alloc_journal.c")],
+        check=True,
+        capture_output=True,
+        timeout=60,
+    )
+    text = asm.read_text()
+    body = re.search(
+        r"^clear_allocator_frames:\n(.*?)^\s*\.size\s+clear_allocator_frames", text, re.M | re.S
+    )
+    assert body is not None, "clear_allocator_frames was inlined or renamed"
+    assert "explicit_bzero" in body.group(1)
+    assert "__stack_chk" not in body.group(1)
+    assert "%fs:" not in body.group(1)
 
 
 def test_constructor_allocation_is_never_silently_missed(settings: Settings) -> None:

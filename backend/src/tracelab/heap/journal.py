@@ -17,7 +17,7 @@ Header (64 bytes, little-endian)::
     40 byte_order:u32  44 pointer_size:u32 (shim)
     48 inflight:u32 (shim: wrapper calls between entry and return)
     52 laps:u32 (GDB extension: full laps spilled out of the file)
-    56 tcache_key:u64 (shim: glibc's tcache key, learned at attach; 0 = unknown)
+    56 tcache_key:u64 (shim: glibc's tcache key, written once at attach; 0 = unknown)
 
 Record (40 bytes)::
 
@@ -201,8 +201,16 @@ class JournalReader:
             header
         )
         self._in_flight = inflight != 0
-        self._tcache_key = key or None
         lost = LostFlag(lost_bits & 0xF)
+        if self._tcache_key is None:
+            if attached and key:  # the shim writes it once, while attaching
+                self._tcache_key = key
+        elif key != self._tcache_key:
+            self._corrupt = (
+                f"journal tcache key changed after it was learned "
+                f"({self._tcache_key:#x} -> {key:#x})"
+            )
+            return self._batch((), bool(attached), lost)
         events: list[JournalEvent] = []
         if laps != self._laps:
             spilled = self._read_laps(laps)

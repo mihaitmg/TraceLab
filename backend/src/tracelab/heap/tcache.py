@@ -130,7 +130,9 @@ def looks_tcache_poisoned(
         low_key = key & _LOW32
         decoded = (addr & ~_LOW32) | (low_first ^ low_key)
         same_page_chunk = (decoded >> _PAGE_SHIFT) == key and (decoded & _CHUNK_ALIGN_MASK) == 0
-        empty_bin = low_first == low_key
+        # A value past 32 bits proves a 64-bit word: the empty bin's link is the page itself.
+        # A narrower first member shows only the low half of the link.
+        empty_bin = first == key if first > _LOW32 else low_first == low_key
         linked = decoded != addr and (same_page_chunk or is_known_chunk(hex(decoded)))
         if "0x" not in first_raw:  # a number: GDB prints pointers in hex
             if (empty_bin or linked) and confirm():

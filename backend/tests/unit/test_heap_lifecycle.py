@@ -121,6 +121,17 @@ def test_tcache_empty_bin_safe_link() -> None:
     assert _poisoned({"next": hex(key), "key": "7"}, types)
 
 
+@pytest.mark.parametrize(
+    ("raw", "decl"),
+    [(str(int(ADDR, 16) >> 12 | 2 << 32), "long"), (hex(int(ADDR, 16) >> 12 | 2 << 32), "Item *")],
+)
+def test_a_64_bit_first_word_is_an_empty_bin_only_when_it_equals_the_page(
+    raw: str, decl: str
+) -> None:
+    """An empty bin's link is ``addr >> 12`` itself: high bits beside the page are data."""
+    assert not _poisoned({"first": raw, "n": "0"}, {"first": decl, "n": "int"}, confirmed=True)
+
+
 def test_tcache_safe_link_decoding_to_known_chunk() -> None:
     encoded = (int(ADDR, 16) >> 12) ^ int(OTHER, 16)
     fields, types = {"value": str(encoded)}, {"value": "long"}
