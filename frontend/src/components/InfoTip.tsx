@@ -3,12 +3,14 @@
  * hover or keyboard focus, and a click pins it open (or closes it) for touch and
  * keyboard users; Escape or a press outside closes it. The note is portalled to the
  * document body and placed with fixed coordinates clamped to the viewport, so a
- * scrolling panel or an `overflow: hidden` ancestor never clips it.
+ * scrolling panel or an `overflow: hidden` ancestor never clips it, and it sits on the
+ * tooltip layer, above any modal dialog it is opened from.
  */
 import { Info } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { cn } from "../lib/cn";
+import { LAYER } from "./layers";
 import { type NotePosition, placeNote } from "./placeNote";
 import { useEscapeKey } from "./useDismiss";
 
@@ -115,8 +117,8 @@ export function InfoTip({ label, children, className }: { label: string; childre
           hidden={!open}
           onMouseEnter={hoverOn}
           onMouseLeave={hoverOff}
-          style={position ? { top: position.top, left: position.left } : { top: 0, left: 0, visibility: "hidden" }}
-          className="fixed z-50 w-72 max-w-[calc(100vw-16px)] rounded-lg border border-line-strong bg-panel-raised p-3 text-left font-sans text-xs font-normal normal-case leading-relaxed tracking-normal text-slate-300 shadow-xl shadow-black/40"
+          style={position ? { zIndex: LAYER.tooltip, top: position.top, left: position.left } : { zIndex: LAYER.tooltip, top: 0, left: 0, visibility: "hidden" }}
+          className="fixed w-72 max-w-[calc(100vw-16px)] rounded-lg border border-line-strong bg-panel-raised p-3 text-left font-sans text-xs font-normal normal-case leading-relaxed tracking-normal text-slate-300 shadow-xl shadow-black/40"
         >
           {children}
         </div>,

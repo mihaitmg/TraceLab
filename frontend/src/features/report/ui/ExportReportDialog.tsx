@@ -7,6 +7,7 @@ import { Loader2, X } from "lucide-react";
 import type { ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { InfoTip } from "../../../components/InfoTip";
+import { LAYER } from "../../../components/layers";
 import { useEscapeKey } from "../../../components/useDismiss";
 import { cn } from "../../../lib/cn";
 import { type AppendixId, type ExportFormat, SECTION_IDS } from "../model/reportTypes";
@@ -198,7 +199,7 @@ export default function ExportReportDialog({ onClose }: { onClose: () => void })
   useEscapeKey(!running, onClose);
 
   return createPortal(
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+    <div style={{ zIndex: LAYER.modal }} className="fixed inset-0 flex items-center justify-center bg-black/60 p-4">
       <div role="dialog" aria-modal="true" aria-labelledby="export-report-title" className="flex max-h-[90vh] w-full max-w-xl flex-col rounded-lg border border-line-strong bg-panel shadow-2xl">
         <header className="flex items-center justify-between border-b border-line px-4 py-3">
           <h2 id="export-report-title" className="text-sm font-semibold text-slate-100">

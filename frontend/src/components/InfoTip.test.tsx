@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { InfoTip } from "./InfoTip";
+import { LAYER } from "./layers";
 import { placeNote } from "./placeNote";
 
 function setup() {
@@ -26,6 +27,15 @@ describe("InfoTip", () => {
     expect(note()).toHaveAttribute("role", "tooltip");
     expect(note()).not.toBeVisible();
     expect(note()).toHaveTextContent("Explains the option.");
+  });
+
+  it("puts its note on the tooltip layer, above modal dialogs, before and after placement", () => {
+    const { button, note } = setup();
+    expect(LAYER.tooltip).toBeGreaterThan(LAYER.modal);
+    expect(note().parentElement).toBe(document.body);
+    expect(note().style.zIndex).toBe(String(LAYER.tooltip));
+    fireEvent.mouseEnter(button);
+    expect(note().style.zIndex).toBe(String(LAYER.tooltip));
   });
 
   it("opens on hover and closes shortly after the pointer leaves", () => {
