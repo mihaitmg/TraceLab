@@ -580,7 +580,9 @@ The controls are tested, not only configured:
     in the log, and a `malloc`/`printf` program profiled with and without `bind_now`
     (no `_dl_fixup` row with `LD_BIND_NOW=1`, one without it). Callgrind needs no seccomp
     addition;
-  - the hardening: uid 10001, a write to the root filesystem fails, `CapEff` is all zeros,
+  - the hardening: uid 10001, `/` mounted read-only (the `ST_RDONLY` mount flag: a failed
+    write proves nothing, since uid 10001 cannot write the root-owned `/app` on a writable
+    root filesystem either), `CapEff` is all zeros,
     `NoNewPrivs: 1`, `Seccomp: 2`, `setarch -R` succeeds (only the TraceLab profile allows
     it), and the bundled profile matches `docker/seccomp/tracelab.json`;
   - that no `gdb`, `valgrind`, `memcheck`, `callgrind` or program process remains after
