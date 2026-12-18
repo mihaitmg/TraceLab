@@ -2049,12 +2049,15 @@ analysis, breakpoints, diagnostics and profiling data are still keyed by
     their inputs are bounded far below engine argument limits.
   - **0-frame stdout (TL-023).** `stdoutUpTo` returned `""` for a run that recorded no
     frame (a window that never opened); it now returns the exit's `stdout_delta`, so
-    the I/O drawer shows the program's output.
+    the I/O drawer shows the program's output. The drawer also counts such a run as at
+    its end, so its exit badge shows (F1-02).
   - **Import claim (TL-010).** A file pick and a demo download take one shared claim
     (`recordingIo.beginImport`): a newer import aborts the older one, and each re-checks
     its claim after its read or download, so a slow first file or a slow demo fetch no
     longer overwrites a newer import. `importRecording` asks before it ends a trace that
-    started while the file was read. Unexpected errors are still rethrown.
+    started while the file was read. Unexpected errors are still rethrown. Starting a
+    live trace (any entry into `connecting`) calls `cancelImport()`, so a file read that
+    finishes after a fast run has completed no longer replaces it (F1-01).
   - **Demo loader state (TL-011).** An unexpected error left the demo `loading` (status
     pill and Run slot stuck). A `finally` now settles a load that still owns the store:
     `failed` after an error, `idle` when an imported file took over.
@@ -2068,15 +2071,16 @@ analysis, breakpoints, diagnostics and profiling data are still keyed by
   - **Duplicate key (TL-009).** The bit-inspector row was keyed `bits`, the same key as
     the row of an unchanged local named `bits`; it is now `:bits`, which is not a C
     identifier.
-- Verified (frontend races and keys): 12 new test cases (1 backend, 11 Vitest) and 2
+- Verified (frontend races and keys): 14 new test cases (1 backend, 13 Vitest) and 2
   extended ones. Each failed first for the expected reason: React's duplicate-key error,
   leaked chips and a 48 px instead of 72 px badge column, `""` for the 0-frame stdout,
   accepted array summaries, missing `heap_sites` and `hit: 1_000_001`, the demo stuck in
   `loading` with its fetch never aborted, the older file pick winning, no confirm before
-  replacing a live run, and the caller's `arr` resolving `pivot` to index 0. The one
+  replacing a live run, a file read replacing a live trace that overtook it, no exit
+  badge for a 0-frame run, and the caller's `arr` resolving `pivot` to index 0. The one
   passing control checks that the leaf's own card keeps its origin. `make ci` passed
-  (ruff, `mypy --strict`, 2,163 backend tests; ESLint, `tsc -b`, 1,167 Vitest tests in
-  122 files, both Vite builds, no contract drift). Live (playwright-core on `make dev`):
+  (ruff, `mypy --strict`, 2,163 backend tests; ESLint, `tsc -b`, 1,169 Vitest tests in
+  123 files, both Vite builds, no contract drift). Live (playwright-core on `make dev`):
   a traced local `bits` opens `BitInspector` (0x00000005) with 0 console errors; an
   imported recording with a caller-scope `arr` and a leaf `v ← arr[1]` shows no chip on
   the caller card while the Inspector keeps `← arr[1]`. With both component fixes stashed,

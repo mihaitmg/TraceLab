@@ -4,6 +4,8 @@ import { buildRecording, serializeRecording } from "../../api/recording";
 import { traceStore } from "../../session/traceStore";
 import { workspaceStore } from "../../session/workspaceStore";
 import { completed, snapshot } from "../../test/builders";
+import { FakeSocket } from "../../test/fakeSocket";
+import { runCurrentProgram } from "../controls/runProgram";
 import { FailureBanner } from "../shell/FailureBanner";
 import { RecordingMenu } from "./RecordingMenu";
 import { REPLACE_RUN_MESSAGE } from "./recordingIo";
@@ -109,6 +111,24 @@ describe("RecordingMenu", () => {
     expect(confirm).toHaveBeenCalledWith(REPLACE_RUN_MESSAGE);
     expect(traceStore.getState()).toMatchObject({ status: "streaming", origin: "live" });
     expect(traceStore.getState().frames).toHaveLength(0);
+  });
+
+  it("drops a file read that a live trace overtook, even once that trace has finished", async () => {
+    vi.stubGlobal("WebSocket", FakeSocket);
+    renderMenu();
+    const slow = slowFile(rec);
+    upload(slow.file);
+    act(() => {
+      runCurrentProgram();
+    });
+    act(() => {
+      traceStore.setState({ status: "completed", frames: [snapshot(0)], completion: completed(1) });
+    });
+    await slow.finish();
+    expect(traceStore.getState()).toMatchObject({ status: "completed", origin: "live" });
+    expect(traceStore.getState().frames).toHaveLength(1);
+    vi.unstubAllGlobals();
+    FakeSocket.reset();
   });
 
   it("offers export only once a finished recording exists", () => {
