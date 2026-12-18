@@ -400,8 +400,16 @@ exit path.
   grandchildren may outlive the leader. A program that ignores SIGTERM is killed at the
   end of the grace like any other.
 - **GDB shutdown** (`MiTransport.close()`): `-gdb-exit`, a short grace period, the group
-  sweep above, and then a separate SIGKILL to the program's own process group. A ptraced
-  process survives its tracer's SIGKILL, so it is killed explicitly.
+  sweep above, and then a separate SIGKILL to the program's own process group. GDB starts
+  the program in a session of its own (the pty is its controlling terminal), outside
+  GDB's group, so the sweep never reaches it and it is killed explicitly.
+- **Orphans.** When GDB dies before it has reaped the program (SIGKILL after the grace
+  period), the dead program is reparented to the nearest subreaper, else to PID 1. In
+  the container that is `tini`, which reaps it. `make docker-test-int` runs pytest under
+  `tini` too: as PID 1, pytest would adopt every such zombie and never reap it. The
+  integration tests make pytest a child subreaper (`PR_SET_CHILD_SUBREAPER`), so every
+  leftover, live or dead, becomes a direct child wherever pytest runs. The leak checks
+  reap the dead ones and fail on any live one.
 - **Client disconnect.** A watcher task sets the session's cancel event the instant the
   socket closes. The transport checks it on every 1.5 ms tick, so an in-flight step
   returns promptly. The trace generator is then closed on a worker thread, which unwinds

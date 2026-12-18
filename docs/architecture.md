@@ -334,8 +334,10 @@ with a `selectors` loop over non-blocking pipes:
   U+FFFD); the final read flushes an incomplete trailing character the same way.
 - A session that fails while it is being built closes its pty and selector itself, and
   the engine enters it before wiring the inspectors, so no descriptor outlives a trace.
-- `close()` exits GDB, kills its process group and the inferior's group, reaps both and
-  closes the pipes.
+- `close()` exits GDB, kills its process group and the inferior's group (GDB starts the
+  inferior in a session of its own), reaps GDB and closes the pipes. An inferior that GDB
+  did not reap before dying is reparented to PID 1 (`tini` in the container), which
+  reaps it.
 
 ### 3.5 Stepping and library blacklisting
 
