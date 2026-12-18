@@ -6,6 +6,7 @@ import { workspaceStore } from "../../session/workspaceStore";
 import { completed, snapshot } from "../../test/builders";
 import { FailureBanner } from "../shell/FailureBanner";
 import { RecordingMenu } from "./RecordingMenu";
+import { REPLACE_RUN_MESSAGE } from "./recordingIo";
 
 const CODE = "int main(void) { return 0; }";
 const rec = buildRecording({
@@ -19,6 +20,27 @@ const rec = buildRecording({
   terminal: completed(4),
   now: new Date("2026-12-06T09:05:03Z"),
 });
+
+const shorter = { ...rec, frames: rec.frames.slice(0, 2), terminal: completed(2) };
+
+/** A recording file whose read resolves only when the test says so. */
+function slowFile(recording: typeof rec): { file: File; finish: () => Promise<void> } {
+  let resolve: (body: string) => void = () => undefined;
+  const text = new Promise<string>((done) => {
+    resolve = done;
+  });
+  const file = new File([""], "run.tracelab.json", { type: "application/json" });
+  Object.defineProperty(file, "text", { value: () => text });
+  return {
+    file,
+    finish: async () => {
+      resolve(serializeRecording(recording));
+      await act(async () => {
+        await text;
+      });
+    },
+  };
+}
 
 function upload(file: File) {
   fireEvent.change(screen.getByLabelText("Recording file"), { target: { files: [file] } });
@@ -62,6 +84,31 @@ describe("RecordingMenu", () => {
     });
     expect(traceStore.getState().origin).toBe("import");
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("keeps the newer of two overlapping file picks", async () => {
+    renderMenu();
+    const first = slowFile(rec);
+    const second = slowFile(shorter);
+    upload(first.file);
+    upload(second.file);
+    await second.finish();
+    await first.finish();
+    expect(traceStore.getState().frames).toHaveLength(2);
+  });
+
+  it("asks before an import replaces a run started while the file was read", async () => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    renderMenu();
+    const slow = slowFile(rec);
+    upload(slow.file);
+    act(() => {
+      traceStore.setState({ status: "streaming" });
+    });
+    await slow.finish();
+    expect(confirm).toHaveBeenCalledWith(REPLACE_RUN_MESSAGE);
+    expect(traceStore.getState()).toMatchObject({ status: "streaming", origin: "live" });
+    expect(traceStore.getState().frames).toHaveLength(0);
   });
 
   it("offers export only once a finished recording exists", () => {

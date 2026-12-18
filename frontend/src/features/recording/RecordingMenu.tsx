@@ -8,16 +8,20 @@ import { RecordingError } from "../../api/recording";
 import { IconButton } from "../../components/IconButton";
 import { selectIsLive, traceStore, useTrace } from "../../session/traceStore";
 import { workspaceStore } from "../../session/workspaceStore";
-import { canExport, currentRecording, downloadRecording, importRecording, readRecordingFile } from "./recordingIo";
+import { beginImport, canExport, currentRecording, downloadRecording, importRecording, readRecordingFile } from "./recordingIo";
 
 async function importFile(file: File): Promise<void> {
+  const signal = beginImport();
   const { reportImportFailure } = traceStore.getState();
   try {
-    importRecording(await readRecordingFile(file), (message) => window.confirm(message));
+    const recording = await readRecordingFile(file);
+    // A newer file pick or demo download owns the trace now.
+    if (signal.aborted) return;
+    importRecording(recording, (message) => window.confirm(message));
   } catch (error) {
-    if (error instanceof RecordingError) reportImportFailure(error.message);
-    else if (error instanceof DOMException) reportImportFailure(`The file could not be read (${error.message}).`);
-    else throw error;
+    if (!(error instanceof RecordingError || error instanceof DOMException)) throw error;
+    if (signal.aborted) return;
+    reportImportFailure(error instanceof RecordingError ? error.message : `The file could not be read (${error.message}).`);
   }
 }
 

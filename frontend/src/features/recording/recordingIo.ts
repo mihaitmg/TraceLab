@@ -1,8 +1,9 @@
 /**
  * Export the loaded trace as a recording file, and import one: read it (size first, then
  * the strict parser), swap its source into the editor, and load its frames. Importing
- * asks before it overwrites code the user wrote; any refusal is a `RecordingError` whose
- * message the failure banner shows as is.
+ * asks before it overwrites code the user wrote or ends a running trace; any refusal is a
+ * `RecordingError` whose message the failure banner shows as is. The last import started
+ * wins: a file being read or a demo recording being downloaded gives way to a newer one.
  */
 import {
   buildRecording,
@@ -19,6 +20,19 @@ import { selectIsLive, traceStore, type TraceState } from "../../session/traceSt
 import { type WorkspaceState, workspaceStore } from "../../session/workspaceStore";
 
 export const REPLACE_CODE_MESSAGE = "Importing replaces the code in the editor with the recording's source. Continue?";
+export const REPLACE_RUN_MESSAGE = "A trace is running; importing the recording stops it. Continue?";
+
+let pendingImport: AbortController | null = null;
+
+/**
+ * Starts an import (a file pick, a demo download) and aborts the one still in flight. Its
+ * signal aborts once a newer import starts: check it after every `await`.
+ */
+export function beginImport(): AbortSignal {
+  pendingImport?.abort();
+  pendingImport = new AbortController();
+  return pendingImport.signal;
+}
 
 /** A finished, failed or stopped trace with a known request can be exported. */
 export function canExport(trace: TraceState): boolean {
@@ -55,13 +69,15 @@ export async function readRecordingFile(file: Pick<File, "size" | "text">): Prom
 
 /**
  * Load `recording` into the editor and the trace. Returns `false` (and changes nothing)
- * when the user declines to replace their own code.
+ * when the user declines to end the running trace or to replace their own code.
  */
 export function importRecording(recording: TraceRecording, confirmReplace: (message: string) => boolean): boolean {
   const [source, ...others] = recording.sources;
   if (source === undefined || others.length > 0) {
     throw new RecordingError(`This recording has ${String(recording.sources.length)} source files; this TraceLab opens single-file recordings only.`);
   }
+  // Loading a recording drops the live connection.
+  if (selectIsLive(traceStore.getState()) && !confirmReplace(REPLACE_RUN_MESSAGE)) return false;
   const workspace = workspaceStore.getState();
   const editorPreset = workspace.presetId === null ? undefined : findPreset(workspace.presetId);
   const untouchedPreset = editorPreset?.code === workspace.code;
