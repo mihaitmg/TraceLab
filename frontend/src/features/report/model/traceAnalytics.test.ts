@@ -37,6 +37,15 @@ describe("heapSeries", () => {
     expect(heapSeries(windowed).peak).toEqual({ step: 40, bytes: 4096, atStop: false });
   });
 
+  it("moves an off-curve peak onto a later recorded stop that holds the same bytes", () => {
+    const windowed = [
+      snapshot(40, 2, { heap: heapStats({ live_bytes: 16, peak_bytes: 4096 }) }),
+      snapshot(41, 3, { heap: heapStats({ live_bytes: 4096, peak_bytes: 4096 }) }),
+      snapshot(42, 4, { heap: heapStats({ live_bytes: 4096, peak_bytes: 4096 }) }),
+    ];
+    expect(heapSeries(windowed).peak).toEqual({ step: 41, bytes: 4096, atStop: true });
+  });
+
   it("has no peak when no frame carries heap stats", () => {
     expect(heapSeries([snapshot(1, 1)]).peak).toBeNull();
   });

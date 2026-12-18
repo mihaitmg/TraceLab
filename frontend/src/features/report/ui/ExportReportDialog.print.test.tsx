@@ -46,4 +46,30 @@ describe("ExportReportDialog print again", () => {
     });
     expect(printHtml).toHaveBeenCalledTimes(2);
   });
+
+  it("opens one print dialog however often the button is clicked while it is pending", async () => {
+    let finish: () => void = () => undefined;
+    vi.mocked(printHtml).mockReturnValueOnce(new Promise<void>((resolve) => (finish = resolve))).mockResolvedValue(undefined);
+    const dialog = await exportPdf();
+    const button = within(dialog).getByRole("button", { name: "Print / Save PDF" });
+    fireEvent.click(button);
+    fireEvent.click(button);
+    expect(printHtml).toHaveBeenCalledOnce();
+    finish();
+    await vi.waitFor(() => {
+      fireEvent.click(button);
+      expect(printHtml).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  it("clears the last print error as soon as printing is retried", async () => {
+    vi.mocked(printHtml).mockRejectedValueOnce(new Error("The print frame did not load.")).mockReturnValueOnce(new Promise<void>(() => undefined));
+    const dialog = await exportPdf();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Print / Save PDF" }));
+    await within(dialog).findByRole("alert");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Print / Save PDF" }));
+    await vi.waitFor(() => {
+      expect(within(dialog).queryByRole("alert")).toBeNull();
+    });
+  });
 });
