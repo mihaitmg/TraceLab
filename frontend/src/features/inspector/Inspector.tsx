@@ -121,14 +121,12 @@ function Locals({ frame, previous, scope }: { frame: ExecutionSnapshot | null; p
                 const hazard = scope?.hazards[name];
                 const tone = hazard ? HAZARD_VALUE[hazardTone(hazard)] : undefined;
                 const open = openName === name && canInspect(value);
+                // Alternating the animation's name replays the pulse on consecutive changes
+                // without remounting the row, which would drop focus from its inspect button.
+                const pulse = (changed || isNew) && (frame.step % 2 === 0 ? "animate-change-pulse" : "animate-change-pulse-alt");
                 return (
                   <Fragment key={name}>
-                    <tr
-                      // Re-keying on the step replays the pulse animation on every change.
-                      key={changed || isNew ? `${name}@${String(frame.step)}` : name}
-                      data-hazard={hazard?.kind}
-                      className={cn("border-b border-line/40", (changed || isNew) && "animate-change-pulse", hazard && HAZARD_ROW[hazardTone(hazard)])}
-                    >
+                    <tr data-hazard={hazard?.kind} className={cn("border-b border-line/40", pulse, hazard && HAZARD_ROW[hazardTone(hazard)])}>
                       <td className="w-[40%] max-w-0 truncate py-1 pl-3 pr-2 text-sky-300" title={name}>
                         {name}
                         {isNew && <span className="ml-1 text-[9px] uppercase text-emerald-400">new</span>}
@@ -162,8 +160,7 @@ function Locals({ frame, previous, scope }: { frame: ExecutionSnapshot | null; p
                       </td>
                     </tr>
                     {open && (
-                      // Not a C identifier, so no local's row key can collide with it.
-                      <tr key=":bits" className="border-b border-line/40">
+                      <tr className="border-b border-line/40">
                         <td colSpan={2} className="px-2 py-1.5">
                           <BitInspector
                             name={name}

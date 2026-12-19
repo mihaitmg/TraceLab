@@ -5,6 +5,7 @@ import { traceStore } from "../../session/traceStore";
 import { arrayFrame } from "../../test/arrayFixtures";
 import { snapshot, withoutCallerFields } from "../../test/builders";
 import { safetyFrame } from "../../test/safetyFixtures";
+import { InfoTip } from "../../components/InfoTip";
 import { Inspector } from "./Inspector";
 
 function load(...frames: ExecutionSnapshot[]) {
@@ -237,6 +238,85 @@ describe("Inspector call stack", () => {
       fireEvent.mouseDown(toggle);
       fireEvent.click(toggle);
       expect(screen.queryByRole("region", { name: "Bits of big" })).not.toBeInTheDocument();
+    });
+
+    it("leaves the bits open when Escape closes a note opened over them", () => {
+      act(() => {
+        load(numeric());
+      });
+      render(
+        <>
+          <Inspector />
+          <InfoTip label="About locals">Help</InfoTip>
+        </>,
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Inspect bits of big" }));
+      fireEvent.click(screen.getByRole("button", { name: "About locals" }));
+      expect(screen.getByRole("tooltip", { hidden: true })).toBeVisible();
+
+      fireEvent.keyDown(document, { key: "Escape" });
+      expect(screen.getByRole("tooltip", { hidden: true })).not.toBeVisible();
+      expect(screen.getByRole("region", { name: "Bits of big" })).toBeInTheDocument();
+
+      fireEvent.keyDown(document, { key: "Escape" });
+      expect(screen.queryByRole("region", { name: "Bits of big" })).not.toBeInTheDocument();
+    });
+
+    it("names the stored row when float32 rounds the recorded number", () => {
+      act(() => {
+        load(snapshot(0, { stack_frames: { locals: { x: 0.1 }, hazards: {}, callers: [] } }));
+      });
+      render(<Inspector />);
+      fireEvent.click(screen.getByRole("button", { name: "Inspect bits of x" }));
+      fireEvent.click(screen.getByRole("button", { name: "float32" }));
+      expect(screen.getByRole("region", { name: "Bits of x" })).toHaveTextContent(
+        "float32 cannot hold the recorded number exactly: it stores the nearest representable value, shown in the stored row above.",
+      );
+    });
+  });
+
+  describe("value changes", () => {
+    const at = (step: number, big: number) => snapshot(step, { stack_frames: { locals: { big }, hazards: {}, callers: [] } });
+
+    it("keeps keyboard focus on a value's inspect button when the value changes", () => {
+      act(() => {
+        traceStore.setState({ frames: [at(0, 1), at(1, 2), at(2, 3)], cursor: 0, status: "completed", selectedFrame: null });
+      });
+      render(<Inspector />);
+      const button = screen.getByRole("button", { name: "Inspect bits of big" });
+      button.focus();
+      act(() => {
+        traceStore.getState().seek(1);
+      });
+      expect(screen.getByRole("button", { name: "Inspect bits of big" })).toBe(button);
+      expect(document.activeElement).toBe(button);
+    });
+
+    it("replays the change pulse on consecutive changes without remounting the row", () => {
+      act(() => {
+        traceStore.setState({ frames: [at(0, 1), at(1, 2), at(2, 3), at(3, 3)], cursor: 0, status: "completed", selectedFrame: null });
+      });
+      render(<Inspector />);
+      const row = localRow("big");
+      const pulse = () => [...row.classList].filter((c) => c.startsWith("animate-change-pulse"));
+      expect(pulse()).toEqual([]);
+      act(() => {
+        traceStore.getState().seek(1);
+      });
+      const first = pulse();
+      expect(first).toHaveLength(1);
+      act(() => {
+        traceStore.getState().seek(2);
+      });
+      const second = pulse();
+      expect(second).toHaveLength(1);
+      // A different animation name restarts the animation on the same element.
+      expect(second).not.toEqual(first);
+      expect(localRow("big")).toBe(row);
+      act(() => {
+        traceStore.getState().seek(3);
+      });
+      expect(pulse()).toEqual([]);
     });
   });
 });
