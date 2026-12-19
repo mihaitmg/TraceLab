@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
+import type { LineEdit } from "../../session/breakpoints";
 import { editorStore } from "../../session/editorStore";
 import { workspaceStore } from "../../session/workspaceStore";
 import { RecordingWindowControl } from "./RecordingWindowControl";
@@ -9,6 +10,11 @@ afterEach(() => {
     workspaceStore.getState().setWindow(null);
     editorStore.getState().setCursor(null);
   });
+});
+
+const insertAbove = (line: number): LineEdit => ({
+  range: { startLineNumber: line, startColumn: 1, endLineNumber: line, endColumn: 1 },
+  text: ";\n",
 });
 
 /** Twenty one-line statements, the caret on `line`. */
@@ -168,6 +174,60 @@ describe("RecordingWindowControl", () => {
       "12",
     );
     expect(screen.getByLabelText<HTMLInputElement>("Stop hit").value).toBe("2");
+  });
+
+  it("reseeds an untouched draft from a window the editor's edits moved", () => {
+    twentyLines(1);
+    act(() => {
+      workspaceStore.getState().setWindow({ start: { line: 10, hit: 1 }, stop: null });
+    });
+    render(<RecordingWindowControl />);
+    fireEvent.click(screen.getByRole("button", { name: "Window: L10 → end" }));
+    fireEvent.click(screen.getByRole("button", { name: "Window: L10 → end" }));
+    // Two lines inserted above line 10 move the window without a new revision.
+    act(() => {
+      workspaceStore.getState().remapWindow([insertAbove(1), insertAbove(1)], () => 80);
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Window: L12 → end" }));
+    expect(screen.getByLabelText<HTMLInputElement>("Start line").value).toBe("12");
+    fireEvent.change(screen.getByLabelText("Stop line"), { target: { value: "15" } });
+    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+    expect(workspaceStore.getState().window).toEqual({ start: { line: 12, hit: 1 }, stop: { line: 15, hit: 1 } });
+  });
+
+  it("follows the moved window while the popover is open and untouched", () => {
+    twentyLines(1);
+    act(() => {
+      workspaceStore.getState().setWindow({ start: { line: 10, hit: 2 }, stop: null });
+    });
+    render(<RecordingWindowControl />);
+    fireEvent.click(screen.getByRole("button", { name: "Window: L10 → end" }));
+    act(() => {
+      workspaceStore.getState().remapWindow([insertAbove(1)], () => 80);
+    });
+    expect(screen.getByLabelText<HTMLInputElement>("Start line").value).toBe("11");
+    expect(screen.getByLabelText<HTMLInputElement>("Start hit").value).toBe("2");
+  });
+
+  it("applies the window with Enter in a field", () => {
+    twentyLines(1);
+    render(<RecordingWindowControl />);
+    fireEvent.click(screen.getByRole("button", { name: "Window" }));
+    const start = screen.getByLabelText("Start line");
+    fireEvent.change(start, { target: { value: "3" } });
+    fireEvent.submit(start);
+    expect(workspaceStore.getState().window).toEqual({ start: { line: 3, hit: 1 }, stop: null });
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("refuses a hit typed without its line", () => {
+    twentyLines(1);
+    render(<RecordingWindowControl />);
+    fireEvent.click(screen.getByRole("button", { name: "Window" }));
+    fireEvent.change(screen.getByLabelText("Stop hit"), { target: { value: "4" } });
+    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+    expect(screen.getByRole("alert").textContent).toBe("The stop hit needs a stop line.");
+    expect(workspaceStore.getState().window).toBeNull();
   });
 
   it("is disabled while a trace runs", () => {
