@@ -150,6 +150,36 @@ describe("reconcile", () => {
     const result = reconcile(core, viewOf("uaf_after_free"), () => ({ x: 2, y: 2 }));
     expect(result).toEqual({ added: [], removed: [] });
   });
+
+  it("writes nothing for an unchanged step (Cytoscape restyles on every data write)", () => {
+    const core = headless();
+    const graph = viewOf("avl_tree");
+    reconcile(core, graph, () => ({ x: 1, y: 1 }));
+    const written: string[] = [];
+    core.on("data", (event) => written.push((event.target as cytoscape.SingularElementArgument).id()));
+    reconcile(core, viewOf("avl_tree"), () => ({ x: 1, y: 1 }));
+    expect(written).toEqual([]);
+  });
+
+  it("writes only the elements whose data changed", () => {
+    const core = headless();
+    reconcile(core, physical([heapNode("0x1"), heapNode("0x2")], [link("0x1", "0x2")]), () => ({ x: 1, y: 1 }));
+    const written: string[] = [];
+    core.on("data", (event) => written.push((event.target as cytoscape.SingularElementArgument).id()));
+    reconcile(core, physical([heapNode("0x1", { fields: { value: 99, link: "0x2" } }), heapNode("0x2")], [link("0x1", "0x2")]), () => ({ x: 1, y: 1 }));
+    expect(written).toEqual(["0x1"]);
+  });
+
+  it("still updates an edge whose bend changed", () => {
+    const core = headless();
+    const graph = viewOf("avl_tree");
+    const [key] = bendKeys(graph.edges);
+    reconcile(core, graph, () => ({ x: 1, y: 1 }), new Map([[key ?? "", 40]]));
+    const edge = core.getElementById(graph.edges[0]?.id ?? "");
+    expect(edge.data("bend")).toBe(40);
+    reconcile(core, graph, () => ({ x: 1, y: 1 }));
+    expect(edge.data("bend")).toBe(0);
+  });
 });
 
 describe("layout and camera", () => {

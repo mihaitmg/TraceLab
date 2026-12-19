@@ -3,7 +3,7 @@
  * layout application, and camera framing. Existing elements are updated in place
  * inside one `cy.batch`, so stepping never wipes the canvas or moves untouched nodes.
  */
-import type { Core, LayoutOptions, NodeSingular } from "cytoscape";
+import type { Core, LayoutOptions, NodeSingular, SingularElementReturnValue } from "cytoscape";
 import { bendKeys, NO_BENDS, type Bends } from "./edgeBends";
 import type { ViewEdge, ViewGraph, ViewNode } from "./graphModel";
 import { separate, type Point, type Positions, type Strategy } from "./layouts";
@@ -77,14 +77,23 @@ export function edgeData(edge: ViewEdge, logical: boolean, bend = 0): EdgeData {
   };
 }
 
+/**
+ * Merge `data` into a surviving element only when a value differs: Cytoscape restyles the
+ * element and fires `data` on every write, even of identical values.
+ */
+function updateData(element: SingularElementReturnValue, data: NodeData | EdgeData): void {
+  const current = element.data() as Record<string, unknown>;
+  if (Object.entries(data).some(([key, value]) => current[key] !== value)) element.data(data);
+}
+
 export interface ReconcileResult {
   added: string[];
   removed: string[];
 }
 
 /**
- * Bring the canvas in line with `graph`: drop vanished elements, update the data of
- * surviving ones without touching their positions, add new nodes at `place(id)`, and
+ * Bring the canvas in line with `graph`: drop vanished elements, update the changed data
+ * of surviving ones without touching their positions, add new nodes at `place(id)`, and
  * bend every edge as the current layout routes it (`bends`, keyed by `bendKeys`).
  */
 export function reconcile(cy: Core, graph: ViewGraph, place: (id: string) => Point | undefined, bends: Bends = NO_BENDS): ReconcileResult {
@@ -108,7 +117,7 @@ export function reconcile(cy: Core, graph: ViewGraph, place: (id: string) => Poi
       const data = nodeData(node);
       const existing = cy.getElementById(node.id);
       if (existing.nonempty()) {
-        existing.data(data);
+        updateData(existing, data);
         return;
       }
       added.push(node.id);
@@ -117,7 +126,7 @@ export function reconcile(cy: Core, graph: ViewGraph, place: (id: string) => Poi
     graph.edges.forEach((edge, i) => {
       const data = edgeData(edge, logical, bends.get(keys[i] ?? "") ?? 0);
       const existing = cy.getElementById(edge.id);
-      if (existing.nonempty()) existing.data(data);
+      if (existing.nonempty()) updateData(existing, data);
       else cy.add({ group: "edges", data });
     });
   });
