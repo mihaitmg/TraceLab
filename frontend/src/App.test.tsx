@@ -58,4 +58,40 @@ describe("App", () => {
     expect(toggle).toHaveAttribute("aria-expanded", "false");
     expect(dock).toHaveClass("hidden");
   });
+
+  it("closes the drawer once the window widens to lg, and leaves it closed when it narrows again", () => {
+    const listeners: ((event: { matches: boolean }) => void)[] = [];
+    const query = vi.fn((media: string) => ({
+      matches: false,
+      media,
+      addEventListener: (_type: "change", listener: (event: { matches: boolean }) => void) => {
+        listeners.push(listener);
+      },
+      removeEventListener: (_type: "change", listener: (event: { matches: boolean }) => void) => {
+        listeners.splice(listeners.indexOf(listener), 1);
+      },
+    }));
+    vi.stubGlobal("matchMedia", query);
+    try {
+      const { unmount } = render(<App />);
+      expect(query).toHaveBeenCalledWith("(min-width: 1024px)");
+      const toggle = screen.getByRole("button", { name: "Call stack & locals" });
+      fireEvent.click(toggle);
+      expect(toggle).toHaveAttribute("aria-expanded", "true");
+
+      act(() => {
+        for (const listener of [...listeners]) listener({ matches: true });
+      });
+      expect(toggle).toHaveAttribute("aria-expanded", "false");
+      act(() => {
+        for (const listener of [...listeners]) listener({ matches: false });
+      });
+      expect(toggle).toHaveAttribute("aria-expanded", "false");
+
+      unmount();
+      expect(listeners).toHaveLength(0);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });
