@@ -330,14 +330,14 @@ overrides them. Keep the `seccomp/` folder next to `compose.yaml`. The bundled
    - *CPU & cache*: runs Valgrind Callgrind on the current source and stdin. Two run
      options apply to the next run: *Simulate cache* and *Resolve symbols before `main`*
      (`LD_BIND_NOW=1`, on by default); changing them does not mark the current profile
-     outdated. The report shows the instructions executed (and your code's share), the
+     outdated, but the header says *options changed* until a run uses them. The report shows the instructions executed (and your code's share), the
      hot function, a bar of where the cost went (the top user functions, the rest of
      your code, library code; click a function to jump to it), and, with *Simulate
      cache*, the simulated L1 and LL miss rates, the reference mix (`Ir` / `Dr` / `Dw`)
      and L1 / LL hit-vs-miss bars, with the geometry the backend simulated. A filter
      bar sets the *Scope* (*Your code* by default, or *All* with library code; the
      start-up frames above `main` stay at the bottom, dimmed), a *Min share* (0.5% by
-     default; *Show all* resets it) and the *active metric* (*Instructions*, or on a
+     default; *Show all* resets it and lists every hot line past the first 50) and the *active metric* (*Instructions*, or on a
      cache run *Data accesses*, *L1 misses*, *LL misses*), which drives the bars, the
      default sort of both tables and the editor's *CPU* heat. The *Functions* table adds
      *Ir / call*; the *Hot lines* table shows each line's code as it was when profiled.
@@ -430,6 +430,12 @@ leaked, since the library may still hold it.
 The shortcuts work everywhere, including inside the editor and the stdin field, except
 `F9`, `Ctrl+Space` and `Ctrl+Shift+Space`, which need the editor's cursor. `Ctrl+Space` and `Ctrl+Shift+Space` do
 nothing while a trace is loaded, because the editor is read-only. None of them types text.
+
+Every control is reachable with the keyboard. A group of choices (the visualizer tabs,
+*Output* / *Input*, *Heat*, the graph view and the profile filters) is one Tab stop:
+the arrow keys, `Home` and `End` move between its choices. The bar between the editor
+and the visualizers takes focus too; `←` / `→` resize the panes and `Home` / `End`
+jump to their limits. `Enter` in the *Window* popover applies the window.
 
 ## Security model
 

@@ -2275,3 +2275,44 @@ analysis, breakpoints, diagnostics and profiling data are still keyed by
   the dialog shows disabled and unchecked. The Escape stack's cleanup removes a layer
   only if it is still listed. `make ci` passed (2,487 backend tests; 1,215 Vitest tests
   in 126 files, both Vite builds, no contract drift).
+- Wave 12, frontend accessibility (`fix/frontend-a11y`, TL-030, TL-035 – TL-039,
+  TL-060, TL-061; wire schema v6 unchanged):
+  - **Keyboard.** A radio group or tab list is one Tab stop: the arrow keys, Home and
+    End move focus and the choice, skipping disabled items (`components/rovingFocus.ts`,
+    on *Heat*, the profile filters, the graph view and the visualizer and I/O tabs). The
+    pane splitter is a focusable `separator` with its position in percent; the arrows
+    move it 2 %, Home and End jump to its limits, and only the primary button drags.
+    *Enter* in the *Window* popover applies the window. `Dropdown` keys follow the
+    listed, grouped order.
+  - **ARIA.** Visualizer and I/O tabs control a `tabpanel` labelled by the selected tab;
+    the I/O collapse button reports `aria-expanded`; the stdin field has a name and its
+    badge counts UTF-8 bytes. Dropdown group headings use index ids (names such as
+    *Trees & graphs* hold spaces, so `aria-labelledby` never resolved). The auto-play
+    slider announces the interval (`aria-valuetext`), not its reversed position. An
+    empty `OutputDrawer` reads collapsed.
+  - **Pointer.** The disabled *Run to cursor* button shows why on hover (a titled
+    wrapper; a disabled button gets no pointer events). A pinned help note stays open
+    while text inside it is pressed or selected.
+  - **Focus and contrast**, measured in Chromium: the stdin field had `outline-none`
+    and no focus mark (now an inset ring). Twelve text runs in the touched controls were
+    under WCAG AA 4.5:1 and now pass: captions and hints from slate-500/600 to slate-400,
+    the primary and chosen fills from sky-600 to sky-700 (hover sky-800), the shortcut
+    hint from 70 % to 90 % opacity.
+  - **Edge cases.** An untouched *Window* draft follows the window when edits move its
+    lines (it showed the old lines, and *Apply* moved the window back); a hit without
+    its line is refused. A *Calls*, *Ir / call* or *Inclusive* sort falls back to *Self*
+    on an unreliable call graph; *Show all* lifts the 50-row hot-lines cap; the profile
+    header says *options changed* while the run options differ from the profile shown.
+- Verified (wave 12): 42 new Vitest tests failed first for the reasons above, then
+  passed. In Chromium on `make dev` (1440 px): the splitter took focus with a 2 px
+  outline, arrows moved it 42 → 46 % (the editor 605 → 662 px), Home / End hit 25 / 70 %,
+  a right-button drag did nothing; the visualizer, I/O, *Heat* and scope groups each kept
+  one Tab stop and moved with the arrows (*Heat* skipped the disabled *Allocations*);
+  the stdin badge read 6 B for `é€\n`; Enter applied `Window: L3 → end`; a drag-selection
+  inside a pinned note left it open; all four preset groups resolved their labels; the
+  hover over disabled *Run to cursor* landed on its titled wrapper. A contrast pass over
+  the touched controls found 12 runs under 4.5:1 and none after the fix. At 900 px the
+  inspector drawer, the one-layer-at-a-time Escape, and the export dialog's focus trap
+  (z-index 50) behaved as in wave 11. No console errors. `make ci` passed (ruff, `mypy
+  --strict`, 2,487 backend tests; ESLint, `tsc -b`, 1,258 Vitest tests in 131 files, both
+  Vite builds, no contract drift).
