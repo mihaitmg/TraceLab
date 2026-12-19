@@ -41,3 +41,10 @@ describe("scanDirectives", () => {
     expect(scanDirectives("#define\n#include <std\n#include").includes).toEqual([]);
   });
 });
+
+describe("scanDirectives CRLF continuations (TL-040)", () => {
+  it("does not read a directive out of a CRLF-continued string", () => {
+    const { macros } = scanDirectives('char *s = "a\\\r\n#define FAKE 1";\r\n#define REAL 2\r\n');
+    expect(macros.map((m) => m.name)).toEqual(["REAL"]);
+  });
+});

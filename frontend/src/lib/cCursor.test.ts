@@ -39,3 +39,10 @@ describe("cursorContext", () => {
     expect(ctx('s = "abc\nint y‸').lexical).toBe("code");
   });
 });
+
+describe("cursorContext CRLF continuations (TL-040)", () => {
+  it("keeps a CRLF-continued string open across the line break", () => {
+    expect(ctx('s = "a\\\r\nb"; x‸').lexical).toBe("code");
+    expect(ctx('s = "a\\\r\nb‸"').lexical).toBe("string");
+  });
+});
