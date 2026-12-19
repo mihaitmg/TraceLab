@@ -1742,7 +1742,9 @@ layer owns its own, and a pure builder in `decorations.ts` produces each one
 - **Unreached blocks.** `codeBlocks.ts` finds function bodies and statement blocks from
   the `cLexer.ts` token stream: braces inside comments, string and char literals and
   directives never count, and neither do brace initializers, compound literals,
-  struct / enum / union bodies or anything at file scope that is not a function body. A
+  struct / enum / union bodies or anything at file scope that is not a function body (a
+  file-scope `{` opens a body only after a parameter list that follows a name, or the `)`
+  of `T (*name(…))(…)`, so `Node g = (Node){ … };` is an initializer). A
   block with at least one interior line is dimmed when no recorded stop falls strictly
   between its braces. Dimming is computed over the whole recording, only when the run is
   not live and only while the editor holds the recorded source, and its hover says
@@ -1859,7 +1861,10 @@ activeCall (callContext.ts) ───────┘
   `avl_rotations.c` (94 lines) takes a median 0.30 ms in Chromium, so nothing is
   debounced.
 - Positions are 1-based `{ line, column }` in UTF-16 code units, as in Monaco and
-  `CToken`, so CRLF buffers and non-ASCII text need no conversion.
+  `CToken`, so CRLF buffers and non-ASCII text need no conversion. A `\` before a CRLF
+  continues a string or char literal in `lexC`, `cCursor` and `cDirectives` alike, and in
+  `lexC` a block comment opened on a directive line runs past it (`#define N 2 /* … */`
+  over two lines), while `/*` inside a directive's literal opens nothing.
 - The indexer never throws. Unclosed braces, a lone `#define` or `#include <`, 2,000
   nested `(` and 200 nested struct bodies all index in linear time; recursion into nested
   aggregate bodies stops at depth 64.
@@ -1875,7 +1880,9 @@ activeCall (callContext.ts) ───────┘
   token, or after `;`, `{` or `}`) and right after `for (`; at file scope, at every token.
   It starts with a type, qualifier or storage keyword, `struct` / `union` / `enum`, or an
   identifier followed by stars or qualifiers, a name and one of `; , = [ ( :`. `a * b;`
-  therefore reads as a declaration, which is harmless.
+  therefore reads as a declaration, which is harmless. An identifier followed by a grouped
+  declarator `(*name)` or `(*name[N])` also starts one when `[` or `(` follows the group
+  (`Node (*rows)[4]`, `Node (*fn)(int)`), so `free(*p);` stays a call.
 - `;` always ends a declaration, an unmatched `}` ends it without consuming the brace, and
   the end of the input keeps the declarators parsed so far. `Node *n = malloc(` typed above
   `int z;` keeps `n` and loses `z`, because the unfinished statement runs to that `;`.
@@ -1885,8 +1892,12 @@ activeCall (callContext.ts) ───────┘
 - Scopes come from `braceSpans`, the brace classification that coverage dimming uses. A
   local is visible from the end of its name to the close of its innermost block, a
   parameter inside its function body, a global from its declarator to the end of the file,
-  and a `for` header variable until the close of the loop body (or the first `;` at depth 0
-  when the body has no braces).
+  and a `for` header variable until the close of the loop body. When the body has no
+  braces it ends at the first `;` at depth 0 or at the `}` of a braced nested statement
+  (`for (…) for (…) { … }`), unless `else` or a `do`'s `while` follows that `}`; an
+  initializer's or compound literal's `}` never ends it. A parameter is placed at its
+  declarator as the parser read it, so `item` in `f(struct item *item)` is the parameter,
+  not the tag.
 - Typedef chains are followed for up to 16 hops, cycle-safe. Aggregates are looked up in
   the whole file, so a struct used through `typedef struct Node Node;` or a forward
   `struct Node;` above its body still resolves.
@@ -1900,7 +1911,8 @@ activeCall (callContext.ts) ───────┘
 3. After `.` or `->`: the fields of the receiver's type, in declaration order and never
    mixed with other symbols. `memberContextAt` types the receiver by recursive descent
    over names, members, subscripts, `*`, `&` and calls of known functions; a cast resolves
-   to nothing.
+   to nothing. The condition of an `if`, `for`, `while` or `switch` before the receiver is
+   not part of it (`if (n) (*p).`).
 4. Otherwise, the ranked identifier list, sorted by `sortText = "<tier>-<rank>"`:
 
 | Tier | Contents | Order |
@@ -1912,7 +1924,9 @@ activeCall (callContext.ts) ───────┘
 | 5 | The other C library symbols, documented "Requires #include <h>" | Alphabetical |
 
 A user symbol hides a library symbol of the same name, in completions, signature help and
-hover. Every `detail` is the C type or signature, and a library `detail` starts with its
+hover. A typedef that renames its own tag (`typedef struct Tag {…} Tag;`) is listed once,
+as the typedef, whose detail names the tag; a same-named typedef of another type
+(`typedef struct Item *Item;`) keeps both entries. Every `detail` is the C type or signature, and a library `detail` starts with its
 header (`<stdlib.h> void *malloc(size_t size)`). A library entry's documentation is
 Markdown with both the description and the "Requires" note escaped (`markdownText`, as in
 signature help and hover), so `<string.h>`, `*` and `_` show literally in the suggest
@@ -1936,7 +1950,8 @@ are generated from tables.
 unclosed call and counts the commas at its top level; literals are not tokens, so the help
 stays open inside a string or char argument (`printf("‸")`) and only a comment hides it.
 The callee is looked up as a user function (its definition when there is one, else its
-prototype), then a function-like macro, then a library function; past the last named
+prototype), then a function-like macro, then a library function; a call through a member
+(`ops->free(`, `s.printf(`) shows nothing, because it calls neither of those; past the last named
 parameter of a variadic function the `...` stays active. Outside function bodies only
 macros are looked up, because a `(` there opens the parameter list of a function being
 declared (`void insert(int key, ‸`), never a call. The documentation is Markdown built as in
