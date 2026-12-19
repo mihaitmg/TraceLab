@@ -1677,7 +1677,8 @@ wrapper and never positioned with Tailwind utilities. Node styles keep
   the summary cards, the *Functions* and *Hot lines* tables (`useSort`: a header click
   sorts, a second one flips the order; `fallbackSort` sorts by *Self* while the chosen
   column is hidden, a redundant miss column or a call-graph column on an unreliable call
-  graph; *Hot lines* shows 50 rows until *Show all*) and drawers for the program output and
+  graph, and a click is judged against the sort shown; *Hot lines* shows 50 rows until
+  *Show all*, for the profile shown) and drawers for the program output and
   Callgrind's summary. Every cache figure says *Simulated*, and `CacheGeometryNote`
   shows only the geometry the backend reported, so the frontend holds no copy of it. A
   timed-out profile is marked *partial* and keeps its costs; a profile of a different

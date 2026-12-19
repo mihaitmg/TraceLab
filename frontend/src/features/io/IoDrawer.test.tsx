@@ -50,6 +50,15 @@ describe("IoDrawer", () => {
     expect(screen.queryByRole("tabpanel")).toBeNull();
   });
 
+  it("drops the tabs' panel reference while the panel is collapsed", () => {
+    render(<IoDrawer />);
+    fireEvent.click(screen.getByRole("button", { name: "Collapse I/O panel" }));
+    for (const tab of screen.getAllByRole("tab")) expect(tab).not.toHaveAttribute("aria-controls");
+    fireEvent.click(screen.getByRole("button", { name: "Expand I/O panel" }));
+    const panel = screen.getByRole("tabpanel");
+    for (const tab of screen.getAllByRole("tab")) expect(tab).toHaveAttribute("aria-controls", panel.id);
+  });
+
   it("counts stdin in UTF-8 bytes", () => {
     act(() => {
       workspaceStore.getState().setStdin("é€\n");

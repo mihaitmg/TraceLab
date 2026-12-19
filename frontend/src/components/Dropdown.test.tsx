@@ -148,6 +148,28 @@ describe("Dropdown", () => {
     expect(onChange).toHaveBeenCalledWith("pear");
   });
 
+  it("opens an unselected dropdown on the first or last option as listed", () => {
+    const options: readonly DropdownOption<Fruit>[] = [
+      { value: "apple", label: "Apple", group: "Pome" },
+      { value: "fig", label: "Fig", group: "Other" },
+      { value: "pear", label: "Pear", group: "Pome" },
+    ];
+    render(<Harness initial={null} options={options} />);
+    const activeLabel = () => {
+      const list = screen.getByRole("listbox");
+      return document.getElementById(list.getAttribute("aria-activedescendant") ?? "")?.textContent;
+    };
+    // Listed as Pome (Apple, Pear), then Other (Fig): Fig is last, though Pear ends the array.
+    fireEvent.keyDown(trigger(), { key: "ArrowUp" });
+    expect(activeLabel()).toBe("Fig");
+    fireEvent.keyDown(screen.getByRole("listbox"), { key: "Escape" });
+    fireEvent.keyDown(trigger(), { key: "ArrowDown" });
+    expect(activeLabel()).toBe("Apple");
+    fireEvent.keyDown(screen.getByRole("listbox"), { key: "Escape" });
+    fireEvent.click(trigger());
+    expect(activeLabel()).toBe("Apple");
+  });
+
   it("closes on Escape and returns focus without choosing", () => {
     const onChange = vi.fn();
     render(<Harness onChange={onChange} />);

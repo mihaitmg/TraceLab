@@ -98,7 +98,7 @@ export function Dropdown<T extends string>({
   const onTriggerKey = (event: KeyboardEvent<HTMLButtonElement>) => {
     if (event.key === "ArrowDown" || event.key === "ArrowUp" || event.key === "Enter" || event.key === " ") {
       event.preventDefault();
-      show(selectedIndex >= 0 ? selectedIndex : event.key === "ArrowUp" ? options.length - 1 : 0);
+      show(selectedIndex >= 0 ? selectedIndex : event.key === "ArrowUp" ? (listed[listed.length - 1] ?? 0) : (listed[0] ?? 0));
     }
   };
 
@@ -152,7 +152,7 @@ export function Dropdown<T extends string>({
         disabled={disabled}
         onClick={() => {
           if (open) close(false);
-          else show(selectedIndex >= 0 ? selectedIndex : 0);
+          else show(selectedIndex >= 0 ? selectedIndex : (listed[0] ?? 0));
         }}
         onKeyDown={onTriggerKey}
         className={cn(

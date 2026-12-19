@@ -59,10 +59,10 @@ export function IoDrawer() {
     <section className={cn("flex shrink-0 flex-col border-t border-line bg-panel", open ? "h-44" : "h-9")}>
       <header className="flex h-9 shrink-0 items-center gap-1 border-b border-line/70 px-2">
         <div role="tablist" aria-label="Program I/O" onKeyDown={onRovingKeyDown} className="flex items-center gap-1">
-          <TabButton id={tabId("stdout")} panelId={panelId} active={tab === "stdout"} onClick={() => { show("stdout"); }} icon={<TerminalSquare className="size-3.5" />} label="Output" />
+          <TabButton id={tabId("stdout")} panelId={open ? panelId : undefined} active={tab === "stdout"} onClick={() => { show("stdout"); }} icon={<TerminalSquare className="size-3.5" />} label="Output" />
           <TabButton
             id={tabId("stdin")}
-            panelId={panelId}
+            panelId={open ? panelId : undefined}
             active={tab === "stdin"}
             onClick={() => { show("stdin"); }}
             icon={<Keyboard className="size-3.5" />}
@@ -111,7 +111,8 @@ export function IoDrawer() {
 
 interface TabButtonProps {
   id: string;
-  panelId: string;
+  /** The panel the tab shows; none while the drawer is collapsed and the panel unmounted. */
+  panelId: string | undefined;
   active: boolean;
   onClick: () => void;
   icon: React.ReactNode;

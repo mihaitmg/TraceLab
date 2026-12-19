@@ -113,6 +113,47 @@ describe("InfoTip", () => {
     expect(button).toHaveAttribute("aria-expanded", "false");
   });
 
+  it("does not keep the pin for a press that cannot blur the button, such as a right click", () => {
+    const { button, note } = setup();
+    act(() => {
+      button.focus();
+    });
+    fireEvent.click(button);
+    fireEvent.mouseDown(note(), { button: 2 });
+    fireEvent.blur(button, { relatedTarget: screen.getByRole("button", { name: "elsewhere" }) });
+    expect(button).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("forgets a press inside the note once it has passed, even with no blur", () => {
+    vi.useFakeTimers();
+    const { button, note } = setup();
+    act(() => {
+      button.focus();
+    });
+    fireEvent.click(button);
+    fireEvent.mouseDown(note());
+    act(() => {
+      vi.advanceTimersByTime(1);
+    });
+    fireEvent.blur(button, { relatedTarget: screen.getByRole("button", { name: "elsewhere" }) });
+    expect(button).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("forgets a press inside the note when the note closes", () => {
+    vi.useFakeTimers();
+    const { button, note } = setup();
+    act(() => {
+      button.focus();
+    });
+    fireEvent.click(button);
+    fireEvent.mouseDown(note());
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(button).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(button);
+    fireEvent.blur(button, { relatedTarget: screen.getByRole("button", { name: "elsewhere" }) });
+    expect(button).toHaveAttribute("aria-expanded", "false");
+  });
+
   it("stays pinned while focus moves into the note, and unpins when it moves elsewhere", () => {
     render(
       <div>
