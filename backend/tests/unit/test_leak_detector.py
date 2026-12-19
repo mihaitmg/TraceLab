@@ -5,6 +5,7 @@ from __future__ import annotations
 import sys
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
+from typing import NoReturn
 
 import pytest
 
@@ -609,6 +610,41 @@ def test_raw_cache_dropped_when_a_frame_returns_or_the_stack_changes() -> None:
     assert h.evaluator.reads[-1] == full  # the leaf returned
     h.stop(7, line=QUIET)
     assert h.evaluator.reads[-1] == globals_only
+
+
+def test_raw_cache_lists_its_starts() -> None:
+    cache = leak_evidence.RawWordCache()
+    cache.put(A, [1])
+    cache.put(B, [2])
+    cache.forget(A)
+    assert cache.keys() == (B,)
+
+
+class _NoScan(dict[str, HeapBlock]):
+    def values(self) -> NoReturn:
+        raise AssertionError("cache maintenance scanned every block the ledger ever saw")
+
+
+def test_cache_maintenance_drops_released_entries_without_scanning_the_ledger() -> None:
+    """TL-017: the cost follows the cache, not every (purged) block the session saw."""
+    h = Harness()
+    for addr in (A, B, C, G):
+        h.track(addr)
+        h.detector._cache.put(addr, [addr])
+    h.detector._cache.put(TABLE, [TABLE])  # no ledger block holds it any more
+    h.ins.heap.mark_freed(hex(B), 2, freed_by="b")
+    h.ins.heap.mark_leaked(hex(C), LeakSite(line=DROP, function="main", step=2, kind="definite"))
+    h.ins.heap.mark_freed(hex(G), 2, freed_by="g")
+    assert h.ins.heap.purge_unreferenced(3, {}) == [hex(B), hex(G)]
+    h.ins.heap.mark_freed(hex(B), 3, freed_by="b")  # a purged address freed again
+    h.ins.heap._blocks = _NoScan(h.ins.heap._blocks)
+
+    ctx = StopContext(func="main", line=QUIET, call_stack=("main",))
+    h.detector._maintain_cache(
+        StepFrame(ctx=ctx, step=4), PreviousStop(FrameSnapshot(("main",), ()), ctx)
+    )
+
+    assert h.detector._cache.keys() == (A,)
 
 
 def test_unjudged_window_sets_last_reachable_step() -> None:

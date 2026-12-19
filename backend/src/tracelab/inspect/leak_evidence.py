@@ -383,6 +383,10 @@ class RawWordCache:
     def __len__(self) -> int:
         return len(self._words)
 
+    def keys(self) -> tuple[int, ...]:
+        """The cached block starts (a copy: the caller may forget entries while iterating)."""
+        return tuple(self._words)
+
     def get(self, start: int) -> list[int] | None:
         return self._words.get(start)
 

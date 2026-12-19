@@ -2455,3 +2455,15 @@ analysis, breakpoints, diagnostics and profiling data are still keyed by
   and links the changelog. The `v1.0.0` tag follows the documentation audit.
   The pre-release docs audit findings (pass order, module maps, CSP, shim and Callgrind
   caps, CI wording) are fixed in `architecture.md`, `security.md`, the README and changelog.
+- Final 68-item audit closures (`chore/release-prep`, wire schema v6 unchanged).
+  TL-040: a multi-line `/* … */` comment counts as one space (translation phase 3). In
+  `cCursor.scan` it no longer ends a directive line or starts a new line, and `lexC`'s
+  `skipBlockComment` restores the `atLineStart` it began with, so `int x; /* a⏎ b */ #x`
+  is not a directive in either one (matching `scanDirectives`). TL-017: `LeakDetector`
+  cache maintenance iterates `RawWordCache.keys()` and looks each start up in the ledger
+  (O(cache), not O(every block ever seen)). `HeapLedger.extent` checks the `ALLOCATED` and
+  `LEAKED` indexes first, so a live interior pointer resolves in O(live); only an address
+  no live block holds falls back to the full scan over released blocks. The new tests
+  that use the new behaviour failed first; the others are guards. `make ci` passed (ruff,
+  `mypy --strict`, 2,499 backend tests; ESLint, `tsc -b`, 1,299 Vitest tests in 131
+  files, both Vite builds, no contract drift).

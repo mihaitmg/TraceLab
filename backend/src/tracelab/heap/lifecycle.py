@@ -211,6 +211,19 @@ class HeapLedger:
             return BlockExtent(address, held.size, 0, released=False, struct_type=_struct(held))
         if self._span is None or not self._span[0] <= value < self._span[1]:
             return None  # outside every tracked block (a stack or global buffer)
+        for state in _LIVE_STATES:  # a live interior pointer: O(live), never O(purged)
+            for block in self._by_state[state].values():
+                start = _as_address(block.address)
+                if (
+                    block.size is not None
+                    and start is not None
+                    and start <= value < start + block.size
+                ):
+                    return BlockExtent(
+                        block.address, block.size, value - start, False, _struct(block)
+                    )
+        # No live block holds it: the first released one does, unless a live block of
+        # unknown size was handed the same bytes (only a full scan sees purged blocks).
         released: BlockExtent | None = None
         untracked_live: list[int] = []
         for block in self._blocks.values():
@@ -221,14 +234,10 @@ class HeapLedger:
                 if not block.is_released:
                     untracked_live.append(start)
                 continue
-            if value >= start + block.size:
-                continue
-            extent = BlockExtent(
-                block.address, block.size, value - start, block.is_released, _struct(block)
-            )
-            if not extent.released:
-                return extent
-            released = released or extent
+            if released is None and block.is_released and value < start + block.size:
+                released = BlockExtent(
+                    block.address, block.size, value - start, True, _struct(block)
+                )
         if released is not None:
             floor = int(released.start, 16)
             if any(floor <= start for start in untracked_live):
