@@ -2419,3 +2419,30 @@ analysis, breakpoints, diagnostics and profiling data are still keyed by
   sweep across every step drew the tree with its pointer badges, and no console errors
   appeared. `make ci` passed (ruff, `mypy --strict`, 2,490 backend tests; ESLint,
   `tsc -b`, 1,295 Vitest tests in 131 files, both Vite builds, no contract drift).
+- Wave 15, module decomposition (`refactor/large-modules`, TL-063; wire schema v6
+  unchanged, no behaviour change). Re-measured on `main`, four production files were over
+  500 lines; files between 400 and 500 lines were left alone.
+  - `features/graph/layouts.ts` 593 → 140: the tidy tree (`treeLayout.ts`, 155), the
+    Sugiyama-lite layout (`layeredLayout.ts`, 134) and the list lanes and ring
+    (`listLayouts.ts`, 106) now share types, spacing and container/grid placement through
+    `layoutGeometry.ts` (90). `layouts.ts` keeps strategy choice, the majority vote,
+    `separate` and dispatch, and re-exports its previous surface, so no importer changed.
+  - `inspect/arrays.py` 539 → 241: the element readers the pointer crawler also uses
+    (`serialize_compound`, slot parsing, slice expressions, `StructArrayReader`,
+    `frame_view`) moved to `array_reads.py` (171); `T **` row-pointer matrices and the
+    matrix snapshot shape moved to `MatrixReader` in `matrix_reads.py` (181).
+    `ArrayInspector` keeps the passes, struct tables and the linear/fixed pass.
+  - Kept whole, now documented in `CLAUDE.md`: `gdb/ext/tracelab_gdb.py` (622, sourced
+    into GDB as one stdlib-only file) and `sandbox/shim/alloc_journal.c` (503, one
+    translation unit sharing file-`static` journal state, already beside
+    `alloc_journal.h` and `alloc_journal_spill.c`).
+- Verified (wave 15): every function body moved verbatim (a line diff against the original
+  files shows only imports, section dividers and the two `MatrixReader` method names);
+  a throwaway Vitest fuzz over 3,000 random graphs found the old and new `layouts.ts`
+  identical for all five strategies, `separate`, `layeredRanks`, `chainOrder`,
+  `treeChildren` and `chooseStrategy`. In Chromium on `make dev` (1440 px) the AVL,
+  Dijkstra, DSU parent array, doubly and circular list presets swept every step of the
+  graph tab, and the `int **` and fixed-matrix presets drew their matrices with access
+  highlights; no console errors. `make ci` passed (ruff, `mypy --strict`, 2,490 backend
+  tests; ESLint, `tsc -b`, 1,295 Vitest tests in 131 files, both Vite builds, no contract
+  drift).
