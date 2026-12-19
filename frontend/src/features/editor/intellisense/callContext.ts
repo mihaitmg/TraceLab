@@ -14,11 +14,13 @@ export interface ActiveCall {
 
 /** Keywords whose parenthesis is not a call. */
 const NOT_CALLEES: ReadonlySet<string> = new Set(["if", "for", "while", "switch", "return", "sizeof", "_Alignof", "_Generic"]);
+const MEMBER_OPS: ReadonlySet<string> = new Set([".", "->"]);
 
 /**
  * Walks back from `at`: closers raise the depth; at depth 0 a `,` counts an argument, an
- * unmatched `(` after an identifier is the call, a grouping `(` or a `[` restarts the count
- * one level out, and `;` or `{` ends the search. Comments and literals never reach the scan.
+ * unmatched `(` after an identifier is the call (none when it follows `.` or `->`), a
+ * grouping `(` or a `[` restarts the count one level out, and `;` or `{` ends the search.
+ * Comments and literals never reach the scan.
  */
 export function activeCall(tokens: readonly CToken[], at: Pos): ActiveCall | null {
   let depth = 0;
@@ -41,7 +43,8 @@ export function activeCall(tokens: readonly CToken[], at: Pos): ActiveCall | nul
     else if (text === "(") {
       const callee = tokens[k - 1];
       if (callee?.kind === "identifier") {
-        if (NOT_CALLEES.has(callee.text)) return null;
+        // `ops->free(` calls a member, not the function or libc entry of that name.
+        if (NOT_CALLEES.has(callee.text) || MEMBER_OPS.has(tokens[k - 2]?.text ?? "")) return null;
         return { callee: callee.text, argIndex, open: { line: t.line, column: t.column } };
       }
       argIndex = 0;

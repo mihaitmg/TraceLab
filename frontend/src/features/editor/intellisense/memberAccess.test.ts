@@ -142,3 +142,9 @@ describe("resolveTypedefs", () => {
     expect(resolveTypedefs(pp!.type, index)).toMatchObject({ base: "struct Node", pointers: 2, arrays: [] });
   });
 });
+
+describe("memberContextAt after a control-statement condition (TL-040)", () => {
+  it.each(["if (n) (*p).", "while (n) (*p).", "for (;;) (*p).", "switch (n) (*p)."])("resolves %s", (text) => {
+    expect(names(text)).toEqual(["key", "left", "right"]);
+  });
+});

@@ -93,7 +93,7 @@ describe("completionsAt", () => {
     it("ranks by tier", () => {
       expect([tier("head"), tier("total")]).toEqual(["1", "1"]);
       for (const [label, kind] of [
-        ["counter"], ["twice"], ["main", "function"], ["DNode", "struct"], ["DNode", "typedef"], ["Color"], ["RED"], ["CAP"], ["MAX"],
+        ["counter"], ["twice"], ["main", "function"], ["DNode", "typedef"], ["Color"], ["RED"], ["CAP"], ["MAX"],
       ] as [string, CandidateKind?][]) {
         expect(tier(label, kind), label).toBe("2");
       }
@@ -118,7 +118,6 @@ describe("completionsAt", () => {
       expect(find("CAP")?.detail).toBe("#define CAP 8");
       expect(find("malloc")?.detail).toBe("<stdlib.h> void *malloc(size_t size)");
       expect(find("RED")?.detail).toBe("enum Color");
-      expect(find("DNode", "struct")?.detail).toBe("struct DNode");
       expect(find("DNode", "typedef")?.detail).toBe("typedef struct DNode DNode");
       expect(find("NULL")?.detail).toBe("<stdio.h> constant");
       expect(find("size_t")?.detail).toBe("<stdio.h> type");
@@ -172,5 +171,22 @@ describe("completionsAt", () => {
   it("unclosed function", () => {
     const src = "typedef struct DNode { int data; struct DNode *prev, *next; } DNode;\nint main(void) {\n DNode *head = NULL;\n head->‸";
     expect(labels(src, { triggerCharacter: ">" })).toEqual(["data", "prev", "next"]);
+  });
+});
+
+describe("completionsAt tag and typedef names (TL-040)", () => {
+  const listed = (src: string, label: string) => run(src)?.candidates.filter((c) => c.label === label).map((c) => [c.kind, c.detail]);
+
+  it("lists a typedef that renames its own tag once", () => {
+    expect(listed(at("‸"), "DNode")).toEqual([["typedef", "typedef struct DNode DNode"]]);
+    expect(listed("typedef enum Mode { ON } Mode;\nint main(void) {\n  ‸\n}", "Mode")).toEqual([["typedef", "typedef enum Mode Mode"]]);
+  });
+
+  it("keeps a tag whose same-named typedef means another type", () => {
+    const src = "struct Item { int v; };\ntypedef struct Item *Item;\nint main(void) {\n  ‸\n}";
+    expect(listed(src, "Item")).toEqual([
+      ["struct", "struct Item"],
+      ["typedef", "typedef struct Item *Item"],
+    ]);
   });
 });
