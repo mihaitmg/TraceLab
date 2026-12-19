@@ -2363,3 +2363,11 @@ analysis, breakpoints, diagnostics and profiling data are still keyed by
   `(Pair){ … }` lines undimmed while the uncalled `f()` body was dimmed. No console
   errors. `make ci` passed (ruff, `mypy --strict`, 2,487 backend tests; ESLint, `tsc -b`,
   1,289 Vitest tests in 131 files, both Vite builds, no contract drift).
+- Wave 13 post-audit (W13-01, W13-02): the directive loop of `lexC` now ends a `#` line at
+  its `//` comment (following `\` continuations inside it) before looking for `/*` or a
+  quote, so `#define MASK 0xFF // /* mask` or `#define A 1 // don't` no longer swallows the
+  rest of the file. A braceless `for` body now lets a trailing `else` continue it only while
+  an `if` opened in that body is unmatched, so in `if (c) for (…) for (…) { … } else { … }`
+  the loop variables end at the inner `}`. Three new Vitest tests failed first, then
+  passed. `make ci` passed (ruff, `mypy --strict`, 2,487 backend tests; ESLint, `tsc -b`,
+  1,292 Vitest tests in 131 files, both Vite builds, no contract drift).

@@ -86,6 +86,13 @@ export function lexC(code: string): CToken[] {
       while (i < n && code[i] !== "\n") {
         if (isContinuation()) {
           while (code[i] !== "\n") step();
+        } else if (code[i] === "/" && code[i + 1] === "/") {
+          // A // comment ends the directive: nothing in it opens a block comment or literal.
+          while (i < n && code[i] !== "\n") {
+            if (isContinuation()) while (code[i] !== "\n") step();
+            step();
+          }
+          continue;
         } else if (code[i] === "/" && code[i + 1] === "*") {
           skipBlockComment();
           continue;

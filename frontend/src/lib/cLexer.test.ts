@@ -65,4 +65,18 @@ describe("lexC CRLF continuations and directive comments (TL-040)", () => {
   it("does not open a comment inside a directive's literal", () => {
     expect(lexC('#define OPEN "/*"\nint x;\n#define CLOSE \'*\'/2\nint y;').map((t) => t.text)).toEqual(["int", "x", ";", "int", "y", ";"]);
   });
+
+  it("ends a directive at its // comment without opening a block comment or literal in it", () => {
+    const main = ["int", "main", "(", "void", ")", "{", "}"];
+    const block = lexC("#define MASK 0xFF // /* mask low byte\nint main(void) {}");
+    expect(block.map((t) => t.text)).toEqual(main);
+    expect(block[0]).toMatchObject({ line: 2, column: 1 });
+    expect(lexC('#define A 1 // don\'t break "\nint main(void) {}').map((t) => t.text)).toEqual(main);
+  });
+
+  it("follows a line continuation inside a directive's // comment", () => {
+    const tokens = lexC('#define B 2 // note \\\n still comment /* "\nint main(void) {}');
+    expect(tokens.map((t) => t.text)).toEqual(["int", "main", "(", "void", ")", "{", "}"]);
+    expect(tokens[0]).toMatchObject({ line: 3, column: 1 });
+  });
 });

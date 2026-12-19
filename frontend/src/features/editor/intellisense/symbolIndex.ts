@@ -144,20 +144,22 @@ class Indexer {
 
   /**
    * True when the statement block `{` at `open` … `}` at `close` ends its statement: not an
-   * initializer or compound literal, not followed by `else`, and not the body of a `do … while`.
+   * initializer or compound literal, not followed by an `else` that `elseContinues` (an `if` of
+   * the same statement is still unmatched), and not the body of a `do … while`.
    */
-  private endsStatement(open: number | undefined, close: number): boolean {
+  private endsStatement(open: number | undefined, close: number, elseContinues: boolean): boolean {
     if (open === undefined || this.spanByOpen.get(open)?.kind !== "block") return false;
     const next = this.tokens[close + 1]?.text;
-    if (next === "else") return false;
+    if (next === "else") return !elseContinues;
     return !(next === "while" && this.tokens[open - 1]?.text === "do");
   }
 
   /**
    * A `for` header variable lives from the `(` to the close of the loop body: its brace span,
    * or, when the body has no braces, the first `;` at depth 0 after the header or the `}` that
-   * closes a braced nested statement (`for (…) for (…) { … }`). A `}` followed by `else`, or a
-   * `do { … }` followed by `while`, continues the same statement.
+   * closes a braced nested statement (`for (…) for (…) { … }`). A `}` followed by `else` while
+   * an `if` opened in the body is unmatched, or a `do { … }` followed by `while`, continues the
+   * same statement; an `else` of an `if` outside the loop (`if (c) for (…) { … } else …`) does not.
    */
   private forScope(open: number, end: number, nested: readonly BraceSpan[]): Span {
     const { tokens } = this;
@@ -178,17 +180,20 @@ class Indexer {
     const body = this.spanByOpen.get(close + 1);
     if (body) return { start, end: body.close };
     depth = 0;
+    let openIfs = 0;
     const braces: number[] = [];
     for (let k = close + 1; k < end; k += 1) {
       const t = tokens[k];
       if (!t) break;
       if (t.text === ";" && depth === 0) return { start, end: pos(t) };
+      if (t.text === "if" && depth === 0) openIfs += 1;
       if (t.text === "{") braces.push(k);
       if (OPEN.has(t.text)) depth += 1;
       else if (CLOSE.has(t.text)) {
         depth -= 1;
         const open = t.text === "}" ? braces.pop() : undefined;
-        if (depth < 0 || (depth === 0 && this.endsStatement(open, k))) return { start, end: pos(t) };
+        if (depth < 0 || (depth === 0 && this.endsStatement(open, k, openIfs > 0))) return { start, end: pos(t) };
+        if (depth === 0 && open !== undefined && tokens[k + 1]?.text === "else") openIfs -= 1;
       }
     }
     return fallback;
