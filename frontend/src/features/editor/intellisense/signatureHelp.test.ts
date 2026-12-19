@@ -126,3 +126,18 @@ describe("signatureHelpAt", () => {
     expect(help("cmp(a, ‸", {}, defined)).toMatchObject({ label: "int cmp(const void *left, const void *right)", activeParameter: 1 });
   });
 });
+
+describe("activeCall member calls (TL-040)", () => {
+  it.each(["ops->free(p‸", "s.printf(‸", "a.b->free(x, ‸"])("ignores the member call in %j", (src) => {
+    expect(call(src)).toBeNull();
+  });
+
+  it("still finds the outer call around a member call", () => {
+    expect(call("foo(ops->get(x), ‸")).toEqual(["foo", 1]);
+  });
+
+  it("offers no libc signature for a same-named member call", () => {
+    expect(help("ops->free(‸")).toBeNull();
+    expect(help("free(‸")).toMatchObject({ label: "void free(void *ptr)" });
+  });
+});

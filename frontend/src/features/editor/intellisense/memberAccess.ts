@@ -4,7 +4,7 @@
  * functions, and lists the members the operator can reach.
  */
 
-import type { CToken } from "../../../lib/cLexer";
+import { BLOCK_HEAD_KEYWORDS, type CToken } from "../../../lib/cLexer";
 import { C_KEYWORD_SET, TAG_KEYWORDS, TYPE_QUALIFIERS, TYPE_SPECIFIERS } from "./cLanguage";
 import { libcSignature, libcSymbol } from "./libcCatalog";
 import { aggregateFor, functionNamed, resolveTypedefs, visibleVariables } from "./scope";
@@ -49,6 +49,8 @@ function receiverStart(tokens: Tokens, end: number): number | null {
     if (t.text === ")" || t.text === "]") {
       const open = matchBackward(tokens, k);
       if (open < 0) return null;
+      // `if (cond) (*p).`: a control statement's condition is not part of the receiver.
+      if (BLOCK_HEAD_KEYWORDS.has(tokens[open - 1]?.text ?? "")) break;
       k = open - 1;
       continue;
     }

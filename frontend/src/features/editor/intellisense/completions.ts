@@ -142,7 +142,10 @@ function userCandidates(index: SymbolIndex, at: Pos, names: Set<string>): Candid
     const fn = functionNamed(name, index);
     if (fn) addName(2, { label: name, kind: "function", detail: formatSignature(fn).label });
   }
-  const tags = new Set<string>();
+  // `typedef struct Tag {…} Tag;` names one type twice: list it once, as the typedef.
+  const tags = new Set(
+    index.typedefs.filter(({ name, type }) => type.pointers === 0 && type.arrays.length === 0 && type.base.endsWith(` ${name}`)).map((td) => td.type.base),
+  );
   const tagged = [
     ...index.aggregates.flatMap((a) => (a.tag === null ? [] : [{ tag: a.tag, kind: a.kind, line: a.line }])),
     ...index.enums.flatMap((e) => (e.tag === null ? [] : [{ tag: e.tag, kind: "enum" as const, line: e.line }])),
