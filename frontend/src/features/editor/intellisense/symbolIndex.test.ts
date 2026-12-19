@@ -152,3 +152,60 @@ describe("indexFor", () => {
     expect(median(samples)).toBeLessThan(5);
   });
 });
+
+describe("indexSource C grammar edge cases (TL-040)", () => {
+  const variable = (index: ReturnType<typeof idx>, name: string) => index.variables.find((v) => v.name === name);
+
+  it("ends a braceless for scope at the closing brace of its nested body", () => {
+    const index = idx(
+      [
+        "int main(void) {", // 1
+        "  for (int i = 0; i < 2; i++)", // 2
+        "    for (int j = 0; j < 2; j++) {", // 3
+        "      i += j;", // 4
+        "    }", // 5
+        "  int after = 0;", // 6
+        "}", // 7
+      ].join("\n"),
+    );
+    expect(variable(index, "i")?.scope).toEqual({ start: { line: 2, column: 7 }, end: { line: 5, column: 5 } });
+    expect(variable(index, "j")?.scope.end).toEqual({ line: 5, column: 5 });
+  });
+
+  it("follows else and do-while past a braced body of a braceless for", () => {
+    const index = idx(
+      [
+        "int main(void) {", // 1
+        "  for (int i = 0; i < 2; i++)", // 2
+        "    if (i) { i++; } else { i--; }", // 3
+        "  for (int k = 0; k < 2; k++)", // 4
+        "    do { k++; } while (k < 1);", // 5
+        "  return 0;", // 6
+        "}", // 7
+      ].join("\n"),
+    );
+    expect(variable(index, "i")?.scope.end).toEqual({ line: 3, column: 33 });
+    expect(variable(index, "k")?.scope.end).toEqual({ line: 5, column: 30 });
+  });
+
+  it("keeps a braceless for scope past a compound literal in its body", () => {
+    const index = idx("typedef struct { int v; } Node;\nint main(void) {\n  Node x;\n  for (int i = 0; i < 2; i++)\n    x = (Node){ i };\n  return 0;\n}");
+    expect(variable(index, "i")?.scope.end).toEqual({ line: 5, column: 20 });
+  });
+
+  it("places a parameter at its declarator, not at a same-named struct tag", () => {
+    const index = idx("struct item { int v; };\nvoid f(struct item *item, int v) {\n  item->v = v;\n}");
+    const item = index.variables.find((v) => v.name === "item" && v.kind === "parameter");
+    expect(item?.at).toEqual({ line: 2, column: 21 });
+    expect(index.variables.find((v) => v.name === "v" && v.kind === "parameter")?.at).toEqual({ line: 2, column: 31 });
+  });
+
+  it("indexes pointer-to-array and function-pointer declarators of a typedef type", () => {
+    const index = idx("typedef struct N { int v; } Node;\nNode (*rows)[4];\nint main(void) {\n  Node (*fn)(int);\n  Node (**pp)[2] = 0;\n  free(*pp);\n  return 0;\n}");
+    expect(index.variables.map((v) => [v.name, v.kind, v.type.text])).toEqual([
+      ["rows", "global", "Node (*)[4]"],
+      ["fn", "local", "Node (*)(int)"],
+      ["pp", "local", "Node (**)[2]"],
+    ]);
+  });
+});
