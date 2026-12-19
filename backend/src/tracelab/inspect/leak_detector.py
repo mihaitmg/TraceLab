@@ -60,7 +60,6 @@ from tracelab.inspect.leak_evidence import (
     Evidence,
     RawWordCache,
     StopEvidence,
-    address_of,
     block_index,
     candidate_suspects,
     collect_evidence,
@@ -237,13 +236,11 @@ class LeakDetector:
         """Drop raw words that the line just executed may have made stale."""
         if previous is None or self._heap_may_have_changed(step.ctx, previous.ctx):
             self._cache.invalidate_all()
-        if not len(self._cache):
-            return
-        for block in self.ins.heap.blocks():
-            if block.state is not BlockState.ALLOCATED:
-                start = address_of(block.address)
-                if start is not None:
-                    self._cache.forget(start)
+        heap, cached = self.ins.heap, self._cache.keys()  # a snapshot: entries are forgotten
+        for start in cached:  # O(cache), not O(every block the session ever saw)
+            block = heap.get(hex(start))
+            if block is None or block.state is not BlockState.ALLOCATED:
+                self._cache.forget(start)
 
     def _heap_may_have_changed(self, now: StopContext, before: StopContext) -> bool:
         """Conservative: frame names alone cannot tell a returned leaf from a fresh call."""

@@ -497,7 +497,9 @@ a line and are indexed as `\n`, while a form feed or a Unicode separator ends no
   `HeapLedger.extent` returns the block holding the address (its start or an interior
   byte, a live block winning over released ones). Addresses outside the range of every
   tracked block (stack and global arrays passed as `T *`) return in O(1), without
-  scanning the ledger. A live block allocated out of the journal's sight (no proven
+  scanning the ledger; an interior pointer into a live (allocated or leaked) block is
+  found in O(live) through the ledger's state indexes, and only an address no live block
+  holds falls back to the full scan over released (freed and purged) blocks. A live block allocated out of the journal's sight (no proven
   size) at or before the address, inside a freed block, makes the extent unknown rather
   than released. `sizeof(T)` is measured in the
   inferior once per type and session. This covers literal sizes, macros, `calloc`,
@@ -932,7 +934,8 @@ sorted interval index: roots first, then the contents of every block reached.
 - **The E5 cache** (`RawWordCache`) is dropped whenever the call stack changed, the line
   just executed contains `return`, closes its function, or belongs to a statement that may
   write heap memory (`heap_effects.may_mutate_heap` over
-  `CSourceIndex.enclosing_statement`); a block leaves it when it is released. Here the
+  `CSourceIndex.enclosing_statement`); a block leaves it when it is released (the check
+  walks the cached starts, not every block the ledger ever saw). Here the
   bias is the reverse of the access analysis: every assignment counts unless its target is
   a plain variable or the first `=` of a declarator (`memory_writes.py`), so `((void **)buf)[0] = p`,
   `*(p + 1) = q` and a write split over lines all drop the cache. A write hidden in an
@@ -1881,7 +1884,10 @@ activeCall (callContext.ts) ───────┘
   `CToken`, so CRLF buffers and non-ASCII text need no conversion. A `\` before a CRLF
   continues a string or char literal in `lexC`, `cCursor` and `cDirectives` alike, and in
   `lexC` a block comment opened on a directive line runs past it (`#define N 2 /* … */`
-  over two lines), while `/*` inside a directive's literal opens nothing.
+  over two lines), while `/*` inside a directive's literal opens nothing. A block comment
+  is one space (translation phase 3) in all three: one spanning lines neither ends a
+  directive nor puts the next token at a line start (`int x; /* a⏎ b */ #x` is no
+  directive).
 - The indexer never throws. Unclosed braces, a lone `#define` or `#include <`, 2,000
   nested `(` and 200 nested struct bodies all index in linear time; recursion into nested
   aggregate bodies stops at depth 64.

@@ -11,7 +11,7 @@ from tracelab.analysis.buffer_bounds import BufferBoundsInferer, allocation_size
 from tracelab.analysis.c_source import CSourceIndex
 from tracelab.analysis.context import StopContext
 from tracelab.analysis.index_cursors import IndexCursorAnalyzer
-from tracelab.contracts.snapshot import AllocationSite
+from tracelab.contracts.snapshot import AllocationSite, LeakSite
 from tracelab.heap.lifecycle import BlockExtent, HeapLedger
 from tracelab.inspect.heap_buffers import HeapBufferSizer
 
@@ -91,6 +91,37 @@ def test_addresses_outside_every_tracked_block_return_without_a_scan() -> None:
     assert ledger.extent("0x7ffffffde000") is None  # a stack array passed as T *
     assert ledger.extent(hex(BASE - 0x40)) is None
     assert ledger.extent(hex(BASE + 0x108)) is None  # one past the last block
+
+
+def _purged_history(ledger: HeapLedger, count: int = 64) -> None:
+    """``count`` blocks above BASE that were allocated, freed and purged (TL-017)."""
+    for n in range(count):
+        address = hex(BASE + 0x1000 + 0x20 * n)
+        ledger.record_allocation(address, 16, _site(16))
+        ledger.mark_freed(address, 2, freed_by="v")
+    assert len(ledger.purge_unreferenced(3, {})) == count
+
+
+def test_a_live_interior_pointer_resolves_without_scanning_purged_blocks() -> None:
+    ledger = _ledger()
+    _purged_history(ledger)
+    ledger._blocks = _NoScan(ledger._blocks)  # type: ignore[assignment]
+    assert ledger.extent(hex(BASE + 8)) == BlockExtent(hex(BASE), 20, 8, released=False)
+
+
+def test_a_leaked_interior_pointer_resolves_without_scanning_purged_blocks() -> None:
+    ledger = _ledger()
+    _purged_history(ledger)
+    ledger.mark_leaked(hex(BASE), LeakSite(line=4, function="main", step=3, kind="definite"))
+    ledger._blocks = _NoScan(ledger._blocks)  # type: ignore[assignment]
+    assert ledger.extent(hex(BASE + 12)) == BlockExtent(hex(BASE), 20, 12, released=False)
+
+
+def test_a_purged_interior_pointer_still_falls_back_to_released_blocks() -> None:
+    ledger = _ledger()
+    _purged_history(ledger, count=2)
+    extent = ledger.extent(hex(BASE + 0x1000 + 0x20 + 4))
+    assert extent == BlockExtent(hex(BASE + 0x1020), 16, 4, released=True)
 
 
 def test_blocks_without_a_proven_size_or_an_inexact_ledger_prove_nothing() -> None:
