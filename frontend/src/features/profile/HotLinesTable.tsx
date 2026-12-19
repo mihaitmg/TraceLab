@@ -3,6 +3,7 @@
  * source text (from the profiled snapshot, so numbers and code stay aligned after edits)
  * and a jump to the editor.
  */
+import { useState } from "react";
 import type { ProfileResponse } from "../../api/contracts";
 import { editorStore } from "../../session/editorStore";
 import { useProfile } from "../../session/profileStore";
@@ -17,6 +18,8 @@ const LIMIT = 50;
 
 export function HotLinesTable({ result }: { result: ProfileResponse }) {
   const [chosen, onSort] = useSort({ key: "self", dir: "desc" });
+  // The table shows the first LIMIT rows until the user asks for all of them.
+  const [showAll, setShowAll] = useState(false);
   const minShare = useProfileView((s) => s.minShare);
   const metric = effectiveMetric(
     useProfileView((s) => s.metric),
@@ -26,10 +29,10 @@ export function HotLinesTable({ result }: { result: ProfileResponse }) {
   // Calls and inclusive costs are hidden where Callgrind cannot tell calls from branches.
   const callGraph = result.call_graph_reliable;
   const misses = missColumns(result.cache !== null, metric);
-  const sort = fallbackSort(chosen, misses);
+  const sort = fallbackSort(chosen, { ...misses, callGraph });
   const all = hotLineRows(result, { sort: sort.key, dir: sort.dir, metric });
   const kept = all.filter((row) => meetsShare(row, minShare, callGraph));
-  const rows = kept.slice(0, LIMIT);
+  const rows = showAll ? kept : kept.slice(0, LIMIT);
   if (all.length === 0) return null;
   const unit = metricInfo(metric).unit;
   const sourceLines = source.split("\n");
@@ -38,21 +41,14 @@ export function HotLinesTable({ result }: { result: ProfileResponse }) {
       <table aria-label="Hot lines" className="w-full border-collapse font-mono text-[11px]">
         <caption className="px-3 py-2 text-left text-xs font-semibold text-slate-300">
           Hot lines
-          {kept.length < all.length ? (
-            <HiddenRows
-              shown={rows.length}
-              total={all.length}
-              onShowAll={() => {
-                profileViewStore.getState().setMinShare(0);
-              }}
-            />
-          ) : (
-            all.length > LIMIT && (
-              <span className="ml-2 font-normal text-slate-500">
-                top {LIMIT} of {all.length}
-              </span>
-            )
-          )}
+          <HiddenRows
+            shown={rows.length}
+            total={all.length}
+            onShowAll={() => {
+              profileViewStore.getState().setMinShare(0);
+              setShowAll(true);
+            }}
+          />
         </caption>
         <thead>
           <tr className="border-y border-line text-[10px] text-slate-400">

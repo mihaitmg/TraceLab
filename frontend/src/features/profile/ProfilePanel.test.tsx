@@ -334,6 +334,51 @@ describe("ProfilePanel", () => {
     expect(within(screen.getByRole("table", { name: "Functions" })).getByRole("button", { name: "spin" })).toBeInTheDocument();
   });
 
+  it("lists every hot line on Show all, past the first fifty", () => {
+    const lines = Array.from({ length: 60 }, (_, i) => lineCost({ line: i + 1, self_cost: costs({ ir: 100 }), inclusive_cost: costs({ ir: 100 }) }));
+    workspaceStore.setState({ code: CODE });
+    profileStore.setState({
+      status: "done",
+      result: profileOf({ lines, totals: costs({ ir: 6000 }), user_self: costs({ ir: 6000 }) }),
+      source: { code: CODE, stdin: "", simulateCache: false, bindNow: true },
+      failure: null,
+      durationMs: 10,
+    });
+    render(<ProfilePanel />);
+    const table = screen.getByRole("table", { name: "Hot lines" });
+    expect(within(table).getAllByRole("row")).toHaveLength(51);
+    expect(within(table).getByText(/showing 50 of 60/)).toBeInTheDocument();
+    fireEvent.click(within(table).getByRole("button", { name: "Show all" }));
+    expect(within(table).getAllByRole("row")).toHaveLength(61);
+    expect(within(table).queryByText(/showing/)).not.toBeInTheDocument();
+  });
+
+  it("flags run options that differ from the ones the profile shown ran with", () => {
+    showProfile("recursion");
+    render(<ProfilePanel />);
+    expect(screen.queryByText("options changed")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Simulate cache" }));
+    expect(screen.getByText("options changed")).toHaveAttribute("title", expect.stringContaining("Re-run"));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Simulate cache" }));
+    expect(screen.queryByText("options changed")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Resolve symbols before main" }));
+    expect(screen.getByText("options changed")).toBeInTheDocument();
+  });
+
+  it("falls back to sorting by Self when the call graph turns unreliable under a Calls sort", () => {
+    showProfile("recursion");
+    render(<ProfilePanel />);
+    const table = screen.getByRole("table", { name: "Functions" });
+    const bySelf = firstColumn(table);
+    fireEvent.click(within(table).getByRole("button", { name: /Calls/ }));
+    expect(firstColumn(table)).not.toEqual(bySelf);
+    act(() => {
+      profileStore.setState({ result: { ...profileResponse("recursion"), call_graph_reliable: false } });
+    });
+    // The share filter also changes without a call graph: the sort itself is what falls back.
+    expect(within(table).getByRole("columnheader", { name: /Self/ })).toHaveAttribute("aria-sort", "descending");
+  });
+
   it("hides calls and inclusive costs when the call graph is unreliable (arm64)", () => {
     showProfile("recursion");
     profileStore.setState({ result: { ...profileResponse("recursion"), call_graph_reliable: false } });

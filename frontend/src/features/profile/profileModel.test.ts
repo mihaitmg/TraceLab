@@ -54,10 +54,17 @@ describe("profile model", () => {
     expect(missColumns(true, "data")).toEqual({ l1: true, ll: true });
     expect(missColumns(true, "l1")).toEqual({ l1: false, ll: true });
     expect(missColumns(true, "ll")).toEqual({ l1: true, ll: false });
-    expect(fallbackSort({ key: "l1Misses", dir: "asc" }, missColumns(true, "l1"))).toEqual({ key: "self", dir: "asc" });
-    expect(fallbackSort({ key: "llMisses", dir: "desc" }, missColumns(true, "ll"))).toEqual({ key: "self", dir: "desc" });
-    expect(fallbackSort({ key: "llMisses", dir: "desc" }, missColumns(true, "l1"))).toEqual({ key: "llMisses", dir: "desc" });
-    expect(fallbackSort({ key: "calls", dir: "asc" }, missColumns(true, "l1"))).toEqual({ key: "calls", dir: "asc" });
+    const columns = (metric: "l1" | "ll") => ({ ...missColumns(true, metric), callGraph: true });
+    expect(fallbackSort({ key: "l1Misses", dir: "asc" }, columns("l1"))).toEqual({ key: "self", dir: "asc" });
+    expect(fallbackSort({ key: "llMisses", dir: "desc" }, columns("ll"))).toEqual({ key: "self", dir: "desc" });
+    expect(fallbackSort({ key: "llMisses", dir: "desc" }, columns("l1"))).toEqual({ key: "llMisses", dir: "desc" });
+    expect(fallbackSort({ key: "calls", dir: "asc" }, columns("l1"))).toEqual({ key: "calls", dir: "asc" });
+  });
+
+  it.each(["calls", "perCall", "inclusive"] as const)("sorts by Self when an unreliable call graph hides %s", (key) => {
+    const columns = { ...missColumns(true, "ir"), callGraph: false };
+    expect(fallbackSort({ key, dir: "asc" }, columns)).toEqual({ key: "self", dir: "asc" });
+    expect(fallbackSort({ key: "name", dir: "asc" }, columns)).toEqual({ key: "name", dir: "asc" });
   });
 
   it("computes shares in the active metric", () => {

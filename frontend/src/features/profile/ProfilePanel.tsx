@@ -62,6 +62,8 @@ export function ProfilePanel() {
   const simulateCache = useProfileView((s) => s.simulateCache);
   const bindNow = useProfileView((s) => s.bindNow);
   const stale = isStale({ source }, code, stdin);
+  // The run options describe the next run; say so when the report shown ran with others.
+  const optionsChanged = source !== null && (source.simulateCache !== simulateCache || source.bindNow !== bindNow);
   const running = status === "running";
 
   const run = () => {
@@ -84,6 +86,11 @@ export function ProfilePanel() {
             {stale && result && (
               <Chip tone="amber" title="The source or stdin changed since this profile was produced">
                 outdated: source changed
+              </Chip>
+            )}
+            {optionsChanged && result && !running && (
+              <Chip tone="sky" title="Simulate cache or Resolve symbols before main differs from the run shown: Re-run profile to apply it">
+                options changed
               </Chip>
             )}
           </div>
