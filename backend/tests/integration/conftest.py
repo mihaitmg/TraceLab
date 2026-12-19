@@ -4,6 +4,7 @@ import contextlib
 import ctypes
 import os
 import shutil
+import sys
 import threading
 import time
 from collections.abc import Iterator
@@ -128,16 +129,19 @@ PR_SET_CHILD_SUBREAPER = 36
 PR_GET_CHILD_SUBREAPER = 37
 
 
-def _prctl(option: int, arg: int | ctypes.c_int) -> None:
-    libc = ctypes.CDLL(None, use_errno=True)
-    if libc.prctl(option, arg, 0, 0, 0) != 0:
+def _prctl(option: int, arg: int) -> None:
+    prctl = ctypes.CDLL(None, use_errno=True).prctl
+    # int prctl(int option, unsigned long arg2, ...): pass every argument at full width.
+    prctl.argtypes = (ctypes.c_int, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_ulong)
+    prctl.restype = ctypes.c_int
+    if prctl(option, arg, 0, 0, 0) != 0:
         errno = ctypes.get_errno()
         raise OSError(errno, f"prctl({option}) failed: {os.strerror(errno)}")
 
 
 def is_child_subreaper() -> bool:
     flag = ctypes.c_int(0)
-    _prctl(PR_GET_CHILD_SUBREAPER, ctypes.byref(flag))  # type: ignore[arg-type]
+    _prctl(PR_GET_CHILD_SUBREAPER, ctypes.addressof(flag))
     return bool(flag.value)
 
 
@@ -151,6 +155,9 @@ def child_subreaper() -> Iterator[None]:
     unreaped zombie when PID 1 is pytest itself. As the subreaper, this process sees every
     leftover, live or dead, as a direct child, whatever its own PID is.
     """
+    if sys.platform != "linux":
+        yield
+        return
     _prctl(PR_SET_CHILD_SUBREAPER, 1)
     try:
         yield

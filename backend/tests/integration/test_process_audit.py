@@ -5,10 +5,19 @@ from __future__ import annotations
 import os
 import signal
 import subprocess
+import sys
 import time
+from collections.abc import Callable
 from pathlib import Path
 
+import pytest
+
 from .conftest import is_child_subreaper, live_children
+
+if sys.platform != "linux":
+    pytest.skip("Linux /proc and prctl required", allow_module_level=True)
+
+pytestmark = pytest.mark.integration
 
 
 def _orphan(seconds: float) -> int:
@@ -29,10 +38,10 @@ def _state(pid: int) -> str | None:
         return None
 
 
-def _wait_for(predicate: object, timeout: float = 5.0) -> None:
+def _wait_for(predicate: Callable[[], bool], timeout: float = 5.0) -> None:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
-        if predicate():  # type: ignore[operator]
+        if predicate():
             return
         time.sleep(0.02)
     raise AssertionError("condition not reached in time")
