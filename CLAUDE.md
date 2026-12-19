@@ -26,7 +26,7 @@ Enforce unidirectional dependencies (top layers depend only on layers below; zer
   5. `contracts/` + `config.py` — Pydantic wire models, schema export (`backend/build/contracts.schema.json`), and runtime settings. `contracts/` has **zero** internal imports.
 - **Backend Scripts (`backend/scripts/`):** `dev.py` (supervisor), `export_schema.py`, `smoke.py`, `generate_demo_recordings.py`, `record_audit_fixtures.py`, `record_profile_fixtures.py`, `bench_trace.py`.
 - **Frontend (`frontend/src/`):** `features/*` → `session/` & `components/` → `api/` & `lib/`. No raw `fetch`/`WebSocket` calls inside leaf UI components.
-- **Decomposition & Code Hygiene:** Split files exceeding ~400–500 lines. Whenever touching a module, remove unused imports, dead code paths, and stale comments.
+- **Decomposition & Code Hygiene:** Split files exceeding ~400–500 lines along cohesive boundaries, never by line count alone. Documented single-file exceptions: `gdb/ext/tracelab_gdb.py` (sourced into GDB as one stdlib-only file) and `sandbox/shim/alloc_journal.c` (one translation unit sharing file-`static` journal state). Whenever touching a module, remove unused imports, dead code paths, and stale comments.
 
 ---
 

@@ -120,7 +120,7 @@ replies bypass it ([§3.4](#34-gdbmi-transport)). Tooling: `uv`, `ruff`,
 | `dwarf/` | Type and symbol queries through GDB | `type_resolver.py`, `alignment.py`, `ptype_parser.py`, `array_types.py`, `symbols.py` |
 | `analysis/` | Pure syntactic analysis of the C source (no GDB) | `c_source.py`, `c_lexicon.py`, `context.py`, `declarations.py`, `scope_filter.py`, `index_cursors.py`, `matrix_access.py`, `buffer_bounds.py`, `evaluation_guards.py`, `value_origins.py`, `index_forest.py`, `memory_access.py`, `memory_writes.py`, `pointer_usage.py`, `heap_effects.py`, `retention_lines.py` |
 | `heap/` | Null guards, address windows, heap ledger and counters, the allocator journal ABI and reader, tcache detection, pure reachability | `address_space.py`, `lifecycle.py`, `accounting.py`, `journal.py`, `tcache.py`, `reachability.py` |
-| `inspect/` | Snapshot passes over one stop | `context.py`, `classifier.py`, `arrays.py`, `pointer_crawler.py` (`crawl_state.py`, `crawl_reads.py`, `struct_reads.py`), `freed_chunks.py`, `heap_buffers.py`, `logical_graph.py`, `graph_semantics.py`, `memory_safety.py`, `allocation_journal.py`, `exactness_gate.py`, `frame_values.py`, `inferior_layout.py`, `leak_evidence.py`, `leak_detector.py`, `leak_exit.py`, `snapshot_builder.py` |
+| `inspect/` | Snapshot passes over one stop | `context.py`, `classifier.py`, `arrays.py` (`array_reads.py`, `matrix_reads.py`), `pointer_crawler.py` (`crawl_state.py`, `crawl_reads.py`, `struct_reads.py`), `freed_chunks.py`, `heap_buffers.py`, `logical_graph.py`, `graph_semantics.py`, `memory_safety.py`, `allocation_journal.py`, `exactness_gate.py`, `frame_values.py`, `inferior_layout.py`, `leak_evidence.py`, `leak_detector.py`, `leak_exit.py`, `snapshot_builder.py` |
 | `valgrind/` | Memcheck and Callgrind runners, shared process handling, parsers and reductions | `process.py`, `runner.py`, `xml_parser.py`, `text_summary.py`, `callgrind.py`, `xtree_memory.py`, `report.py`, `profile.py`, `profile_runner.py` |
 | `trace/` | Engine, recording windows, async bridge, session registry | `engine.py`, `window.py`, `runner.py`, `registry.py` |
 | `contracts/` | Wire models and JSON Schema export | `snapshot.py`, `protocol.py`, `audit.py`, `profile.py`, `schema.py` |
@@ -426,7 +426,7 @@ pass is wrapped in a guard: an exception drops only that pass's output, while
 | --- | --- | --- |
 | 0. Journal replay | `allocation_journal.py`, `exactness_gate.py` | Allocations (exact size and site line), frees and reallocs journaled since the previous stop, replayed into the heap ledger; blocks a library may retain pinned ([§3.8](#38-heap-lifecycle), [§3.10](#310-live-leak-detection)) |
 | 1. Classify | `classifier.py` | Scope-filtered locals sorted by type shape; pointers null-guarded; stack addresses of fixed arrays and structs resolved in one batch; caller locals |
-| 2. Arrays | `arrays.py` (`heap_buffers.py`) | 1D arrays, heap buffers sized by the ledger, compound (struct) arrays, fixed `T[R][C]` matrices, `T **` row-pointer matrices, struct pointer tables; each with `active_indices`, `access` and `frame_depth` |
+| 2. Arrays | `arrays.py` (`array_reads.py`, `matrix_reads.py`, `heap_buffers.py`) | 1D arrays, heap buffers sized by the ledger, compound (struct) arrays, fixed `T[R][C]` matrices, `T **` row-pointer matrices, struct pointer tables; each with `active_indices`, `access` and `frame_depth` |
 | 3. Pointer crawl | `pointer_crawler.py` | BFS over the struct graph; one `-tracelab-crawl` prefetches the struct closure of the roots (typed fields, bounded by node and byte budgets) and a miss costs one more; tables and buffers stay on batched `evaluate_many`; freed blocks replayed from the ledger, never dereferenced (a struct's freed buffer included); buffers owned by structs (`s->data`) |
 | 4. Logical projection | `logical_graph.py`, `graph_semantics.py` | `G = (V, E)` from vertex tables, adjacency lists or index forests; variable roles (vertex, metric, traversal pointer) |
 | 5. Value origins | `value_origins.py` | `x = arr[expr]` loads resolved to a slot |
@@ -1301,7 +1301,7 @@ Testing Library. Monaco and Cytoscape are split into their own chunks.
 | `features/report/` | Analysis report export ([§5.11](#511-analysis-report-export)): `model/` (section status, reproducibility metadata, trace / audit / profile analytics, `buildReport`, `collectInput`), `format/` (escapers, block model, SVG charts, HTML, Markdown, LaTeX, CSV + stored ZIP, JSON, SARIF, `renderReport`), `run/` (`autoRun.ts` orchestrator, `deliver.ts` download and print), `ui/` (`ExportReportButton`, the lazily loaded `ExportReportDialog`, `SectionRow`, `useReportExport`) |
 | `features/demo/` | Static demo ([§5.10](#510-static-demo-mode)): `demoLoader.ts` (load state, stale guard, import), `demoCopy.ts`, `DemoBadge`, `DemoRunSlot`, `DemoBackendNotice` |
 | `features/arrays/` | `arrayModel.ts`, `ArrayVisualizer`, `ArrayCard`, `MatrixCard` |
-| `features/graph/` | `graphModel.ts`, `topology.ts`, `layouts.ts`, `packing.ts`, `layoutPlan.ts`, `nodeSvg.ts`, `fieldRows.ts`, `cyStyles.ts`, `cyRenderer.ts`, `useGraphCanvas.ts`, toolbar, legend, pointer badges, node inspector |
+| `features/graph/` | `graphModel.ts`, `topology.ts`, `layouts.ts` (`layoutGeometry.ts`, `treeLayout.ts`, `layeredLayout.ts`, `listLayouts.ts`), `packing.ts`, `layoutPlan.ts`, `nodeSvg.ts`, `fieldRows.ts`, `cyStyles.ts`, `cyRenderer.ts`, `useGraphCanvas.ts`, toolbar, legend, pointer badges, node inspector |
 | `features/safety/` | `memorySafety.ts`, `MemoryWarningBanner` |
 | `features/audit/` | `auditModel.ts`, `AuditPanel`, `DiagnosticCard`, `StackTrace` (main and auxiliary stacks), `HeapSitesTable`, `tones.ts` |
 | `features/profile/` | `profileModel.ts` (rows, sorting, summary, CPU heat in the active metric), `profileMetrics.ts` (metrics, start-up frames, scope counts, min-share filter, cost breakdown, simulated access mix), `ProfilePanel` (run options), `ProfileControls` (scope, min share, active metric), `ProfileSummary`, `CostDistribution` (breakdown and access bars, CSS only), `FunctionsTable`, `HotLinesTable`, `costCells` (sortable headers, share bars, dashes, hidden-row count), `profileHelp` (ⓘ copy), `useSort.ts`, `CacheGeometryNote` |
@@ -1536,7 +1536,10 @@ has the exact shape of a doubly linked list. `smoothStrategy` takes a majority v
 the recorded stops within ±2 of the current one (ties keep the current strategy), and the
 topology chip uses the same vote, so the drawing changes only on real structural changes.
 
-**Placement** (`layouts.ts`, deterministic and pure):
+**Placement** (deterministic and pure; `layouts.ts` chooses the strategy, runs the
+anti-overlap guard and dispatches to `treeLayout.ts`, `layeredLayout.ts` and
+`listLayouts.ts`, which share the types, spacing and container/grid placement of
+`layoutGeometry.ts`):
 
 - `treeLayout`: a tidy tree; a binary node's lone child keeps its side, using
   `self_ref_order`. Every subtree reserves its left and right reach from its root
