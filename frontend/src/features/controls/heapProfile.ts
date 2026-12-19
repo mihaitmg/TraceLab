@@ -5,7 +5,7 @@
  * downsampling as the depth strip.
  */
 import type { HeapStats } from "../../api/contracts";
-import { peakBuckets } from "./depthProfile";
+import { areaPoints } from "./depthProfile";
 
 export const HEAP_STRIP_HEIGHT = 12;
 const MAX_POINTS = 600;
@@ -19,13 +19,7 @@ export interface HeapProfile {
 }
 
 function area(values: readonly number[], peak: number, maxPoints: number): string {
-  const width = Math.max(1, values.length - 1);
-  const points = peakBuckets(values, maxPoints).map(({ index, value }) => {
-    const x = (index / width) * 1000;
-    const y = HEAP_STRIP_HEIGHT - (value / peak) * (HEAP_STRIP_HEIGHT - 1);
-    return `${x.toFixed(1)},${y.toFixed(1)}`;
-  });
-  return `0,${String(HEAP_STRIP_HEIGHT)} ${points.join(" ")} 1000,${String(HEAP_STRIP_HEIGHT)}`;
+  return areaPoints(values, HEAP_STRIP_HEIGHT, maxPoints, (value) => HEAP_STRIP_HEIGHT - (value / peak) * (HEAP_STRIP_HEIGHT - 1));
 }
 
 /** The track of a recording, or `null` when it carries no heap stats or never allocated. */

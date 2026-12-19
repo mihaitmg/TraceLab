@@ -290,12 +290,14 @@ function parseDeclarator(tokens: Tokens, from: number, spec: Specifiers, ctx: Pa
       const text = `${lead}${dimsText(dims)})${dimsText(elementDims)}`;
       return { name, at, type: { text, base: spec.base, pointers: pointers + inner, arrays: [...dims, ...elementDims] }, function: null, end: k };
     }
-    let sig = "";
-    if (tokens[k]?.text === "(") {
-      const params = parseParams(tokens, k, ctx, depth);
-      sig = signatureText(params);
-      k = params.end;
+    if (tokens[k]?.text !== "(") {
+      // Only parenthesized, `T (*p)`: a plain pointer, not a function pointer.
+      const stars = pointers + inner;
+      return { name, at, type: { text: typeText(spec.text, stars, dims), base: spec.base, pointers: stars, arrays: dims }, function: null, end: k };
     }
+    const params = parseParams(tokens, k, ctx, depth);
+    const sig = signatureText(params);
+    k = params.end;
     const type: TypeRef = { text: `${lead}${dimsText(dims)})(${sig})`, base: `${lead})(${sig})`, pointers: inner, arrays: dims };
     return { name, at, type, function: null, end: k };
   }

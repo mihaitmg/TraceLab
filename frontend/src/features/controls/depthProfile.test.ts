@@ -13,6 +13,10 @@ describe("depthProfile", () => {
     expect(points).toContain("666.7,2.0");
   });
 
+  it("draws a one-step recording as a flat band across the strip", () => {
+    expect(depthProfile([2])).toBe("0,18 0,2.0 1000,2.0 1000,18");
+  });
+
   it("profiles recordings longer than the engine's argument limit", () => {
     const depths = Array.from({ length: 300_000 }, (_, i) => (i === 150_000 ? 7 : 1));
     const points = depthProfile(depths).split(" ");

@@ -16,16 +16,25 @@ export function peakBuckets(values: readonly number[], maxPoints: number): { ind
   return buckets;
 }
 
+/**
+ * SVG polygon points (viewBox 1000 x `height`) of an area over `values`, closed along the
+ * baseline; `y` maps a value to its height. A single step spans the whole strip as a flat
+ * band, like any recording whose value never changes.
+ */
+export function areaPoints(values: readonly number[], height: number, maxPoints: number, y: (value: number) => number): string {
+  if (values.length === 1) {
+    const top = y(values[0] ?? 0).toFixed(1);
+    return `0,${String(height)} 0,${top} 1000,${top} 1000,${String(height)}`;
+  }
+  const width = Math.max(1, values.length - 1);
+  const points = peakBuckets(values, maxPoints).map(({ index, value }) => `${((index / width) * 1000).toFixed(1)},${y(value).toFixed(1)}`);
+  return `0,${String(height)} ${points.join(" ")} 1000,${String(height)}`;
+}
+
 /** SVG polygon points (viewBox 1000 x STRIP_HEIGHT) for the call depth of every step. */
 export function depthProfile(depths: readonly number[], maxPoints = MAX_POINTS): string {
   if (depths.length === 0) return "";
   let maxDepth = 1;
   for (const depth of depths) maxDepth = Math.max(maxDepth, depth);
-  const width = Math.max(1, depths.length - 1);
-  const points = peakBuckets(depths, maxPoints).map(({ index, value }) => {
-    const x = (index / width) * 1000;
-    const y = STRIP_HEIGHT - (Math.max(0, value) / maxDepth) * (STRIP_HEIGHT - 2);
-    return `${x.toFixed(1)},${y.toFixed(1)}`;
-  });
-  return `0,${String(STRIP_HEIGHT)} ${points.join(" ")} 1000,${String(STRIP_HEIGHT)}`;
+  return areaPoints(depths, STRIP_HEIGHT, maxPoints, (value) => STRIP_HEIGHT - (Math.max(0, value) / maxDepth) * (STRIP_HEIGHT - 2));
 }
