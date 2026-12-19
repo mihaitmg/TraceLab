@@ -2228,3 +2228,42 @@ analysis, breakpoints, diagnostics and profiling data are still keyed by
   Vitest tests, both Vite builds, no contract drift), as did `make docker-test` (2,213
   unit tests in the build; 262 integration tests passed, 1 skipped) and
   `make docker-smoke`.
+- Wave 11, frontend UX and narrow windows (`fix/frontend-ux-and-responsive`, TL-033,
+  TL-034, TL-058, TL-059, TL-068; wire schema v6 unchanged):
+  - **Escape closes one layer at a time.** Every `useEscapeKey` added its own document
+    listener, so one Escape closed a help note *and* the export dialog under it, or a
+    popover *and* the bit inspector. One shared listener now calls only the most recently
+    opened layer.
+  - **Export dialog** (TL-058): focus moves in on open, Tab cycles inside, and focus goes
+    back to *Export report* on close (`useModalFocus`); the debugger shortcuts do nothing
+    while an `aria-modal` dialog is open (`Ctrl+Enter` could start a trace behind it); an
+    appendix is disabled while no section it draws on is selected; unchecking the audit
+    under SARIF switches to the PDF the dialog was already showing, so re-checking it no
+    longer snaps back to SARIF.
+  - **Inspector** (TL-059): a changed local no longer re-keys its row (which remounted
+    the inspect button and dropped keyboard focus); the pulse replays by alternating
+    between two identical animations. The float rounding warning names the stored row.
+    Keeping the bit panel open across frames and runs stays as designed.
+  - **Narrow windows** (TL-033, TL-034): below `lg` the frame inspector is a drawer
+    over the visualizers, toggled from the header (*Call stack & locals*) and closed by
+    Escape. The heap readout slot is 192 / 288 / 400 px by breakpoint and the timeline
+    may shrink (`min-w-0`). The editor corner wraps inside its pane, and the toolchain
+    badge shows from `lg` on one line.
+  - **Edge cases** (TL-068): a one-step recording draws flat strips instead of a
+    triangle; `sourcePlace` leaves out an unknown function; graph label offsets count
+    only the edges between the same pair; `int (*p) = &x;` reads as `int *p`;
+    `useBreakpointGutter` copies line widths only while a breakpoint or a window can
+    move, and takes the copy as soon as one appears.
+- Verified (wave 11): 26 new Vitest tests failed first for the reasons above, then
+  passed. In Chromium on `make dev`: at 1440, 1024, 900, 768 and 640 px no document
+  overflow and no control past the viewport or its pane (the timeline is 340 px at
+  768 px, was 228 px); below `lg` the drawer opened inside the viewport, listed the call
+  stack, opened a local's bits, and Escape closed the bits, then the drawer. At 1440 px
+  the export dialog took focus on *Close*, 80 Tab / Shift+Tab presses never left it,
+  F10, F11, Shift+F10, F8 and Ctrl+Enter left the step and the run unchanged, the
+  appendices followed their sections, SARIF did not come back, Escape closed the *About
+  PDF* note and then the dialog, and focus returned to *Export report*; a one-step
+  program drew `0,18 0,2.0 1000,2.0 1000,18`; a breakpoint set after an edit moved with
+  the next one; the showcase graph rendered in both views. No console errors. `make ci`
+  passed (ruff, `mypy --strict`, 2,487 backend tests; ESLint, `tsc -b`, 1,213 Vitest
+  tests in 126 files, both Vite builds, no contract drift).
