@@ -379,6 +379,36 @@ describe("ProfilePanel", () => {
     expect(within(table).getByRole("columnheader", { name: /Self/ })).toHaveAttribute("aria-sort", "descending");
   });
 
+  it("flips Self on the first click after a hidden column fell back to it", () => {
+    showProfile("recursion");
+    render(<ProfilePanel />);
+    const table = screen.getByRole("table", { name: "Functions" });
+    fireEvent.click(within(table).getByRole("button", { name: /Calls/ }));
+    act(() => {
+      profileStore.setState({ result: { ...profileResponse("recursion"), call_graph_reliable: false } });
+    });
+    const self = () => within(table).getByRole("columnheader", { name: /Self/ });
+    expect(self()).toHaveAttribute("aria-sort", "descending");
+    fireEvent.click(within(self()).getByRole("button"));
+    expect(self()).toHaveAttribute("aria-sort", "ascending");
+  });
+
+  it("caps the hot lines at fifty again for a new profile after Show all", () => {
+    const lines = Array.from({ length: 60 }, (_, i) => lineCost({ line: i + 1, self_cost: costs({ ir: 100 }), inclusive_cost: costs({ ir: 100 }) }));
+    const profile = () => profileOf({ lines, totals: costs({ ir: 6000 }), user_self: costs({ ir: 6000 }) });
+    workspaceStore.setState({ code: CODE });
+    profileStore.setState({ status: "done", result: profile(), source: { code: CODE, stdin: "", simulateCache: false, bindNow: true }, failure: null, durationMs: 10 });
+    render(<ProfilePanel />);
+    const table = () => screen.getByRole("table", { name: "Hot lines" });
+    fireEvent.click(within(table()).getByRole("button", { name: "Show all" }));
+    expect(within(table()).getAllByRole("row")).toHaveLength(61);
+    act(() => {
+      profileStore.setState({ result: profile() });
+    });
+    expect(within(table()).getAllByRole("row")).toHaveLength(51);
+    expect(within(table()).getByText(/showing 50 of 60/)).toBeInTheDocument();
+  });
+
   it("hides calls and inclusive costs when the call graph is unreliable (arm64)", () => {
     showProfile("recursion");
     profileStore.setState({ result: { ...profileResponse("recursion"), call_graph_reliable: false } });

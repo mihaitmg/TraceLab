@@ -23,7 +23,9 @@ export function InfoTip({ label, children, className }: { label: string; childre
   const rootRef = useRef<HTMLSpanElement>(null);
   const closeTimer = useRef<number | null>(null);
   // A press inside the note blurs the button to nothing focusable: that blur keeps the pin.
+  // The flag lasts until the press has been handled (the next macrotask) or the note closes.
   const pressedNote = useRef(false);
+  const pressTimer = useRef<number | null>(null);
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
   const [pinned, setPinned] = useState(false);
@@ -44,9 +46,15 @@ export function InfoTip({ label, children, className }: { label: string; childre
       setHovered(false);
     }, HOVER_CLOSE_MS);
   };
+  const forgetPress = () => {
+    if (pressTimer.current !== null) window.clearTimeout(pressTimer.current);
+    pressTimer.current = null;
+    pressedNote.current = false;
+  };
   const close = useCallback(() => {
     if (closeTimer.current !== null) window.clearTimeout(closeTimer.current);
     closeTimer.current = null;
+    forgetPress();
     setHovered(false);
     setFocused(false);
     setPinned(false);
@@ -83,7 +91,13 @@ export function InfoTip({ label, children, className }: { label: string; childre
     };
   }, [open]);
 
-  useEffect(() => cancelClose, []);
+  useEffect(
+    () => () => {
+      cancelClose();
+      forgetPress();
+    },
+    [],
+  );
 
   const noteId = `${id}-note`;
   return (
@@ -121,9 +135,13 @@ export function InfoTip({ label, children, className }: { label: string; childre
           hidden={!open}
           onMouseEnter={hoverOn}
           onMouseLeave={hoverOff}
-          onMouseDown={() => {
-            // Only a focused button is blurred by the press; otherwise nothing resets the flag.
-            pressedNote.current = document.activeElement === buttonRef.current;
+          onMouseDown={(event) => {
+            // Only a primary press moves focus, and only off a focused button; the blur it
+            // causes runs before the next macrotask, which forgets the press either way.
+            if (event.button !== 0 || document.activeElement !== buttonRef.current) return;
+            forgetPress();
+            pressedNote.current = true;
+            pressTimer.current = window.setTimeout(forgetPress, 0);
           }}
           style={position ? { zIndex: LAYER.tooltip, top: position.top, left: position.left } : { zIndex: LAYER.tooltip, top: 0, left: 0, visibility: "hidden" }}
           className="fixed w-72 max-w-[calc(100vw-16px)] rounded-lg border border-line-strong bg-panel-raised p-3 text-left font-sans text-xs font-normal normal-case leading-relaxed tracking-normal text-slate-300 shadow-xl shadow-black/40"

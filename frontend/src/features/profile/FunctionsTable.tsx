@@ -10,12 +10,11 @@ import { formatCount } from "../audit/auditModel";
 import { Dash, HiddenRows, ShareCell, SortHeader } from "./costCells";
 import { effectiveMetric, meetsShare, metricInfo } from "./profileMetrics";
 import { formatPerCall, functionRows, irPerCall, l1Misses, llMisses, missColumns } from "./profileModel";
-import { fallbackSort, useSort } from "./useSort";
+import { useSort } from "./useSort";
 
 const STARTUP_TITLE = "Start-up frame: it runs nothing of its own while main is counted and only calls main, so it always shows 0% self and 100% inclusive";
 
 export function FunctionsTable({ result }: { result: ProfileResponse }) {
-  const [chosen, onSort] = useSort({ key: "self", dir: "desc" });
   const scope = useProfileView((s) => s.scope);
   const minShare = useProfileView((s) => s.minShare);
   const metric = effectiveMetric(
@@ -25,7 +24,7 @@ export function FunctionsTable({ result }: { result: ProfileResponse }) {
   // Calls and inclusive costs are hidden where Callgrind cannot tell calls from branches.
   const callGraph = result.call_graph_reliable;
   const misses = missColumns(result.cache !== null, metric);
-  const sort = fallbackSort(chosen, { ...misses, callGraph });
+  const [sort, onSort] = useSort({ key: "self", dir: "desc" }, { ...misses, callGraph });
   const scoped = functionRows(result, { sort: sort.key, dir: sort.dir, metric }).filter((row) => scope === "all" || row.isUser);
   const rows = scoped.filter((row) => row.isStartup || meetsShare(row, minShare, callGraph));
   if (scoped.length === 0) return null;

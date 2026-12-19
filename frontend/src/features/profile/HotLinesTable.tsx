@@ -12,14 +12,14 @@ import { formatCount } from "../audit/auditModel";
 import { Dash, HiddenRows, ShareCell, SortHeader } from "./costCells";
 import { effectiveMetric, meetsShare, metricInfo } from "./profileMetrics";
 import { hotLineRows, l1Misses, llMisses, missColumns } from "./profileModel";
-import { fallbackSort, useSort } from "./useSort";
+import { useSort } from "./useSort";
 
 const LIMIT = 50;
 
 export function HotLinesTable({ result }: { result: ProfileResponse }) {
-  const [chosen, onSort] = useSort({ key: "self", dir: "desc" });
-  // The table shows the first LIMIT rows until the user asks for all of them.
-  const [showAll, setShowAll] = useState(false);
+  // The table shows the first LIMIT rows until the user asks for all of this profile's.
+  const [showAllFor, setShowAllFor] = useState<ProfileResponse | null>(null);
+  const showAll = showAllFor === result;
   const minShare = useProfileView((s) => s.minShare);
   const metric = effectiveMetric(
     useProfileView((s) => s.metric),
@@ -29,7 +29,7 @@ export function HotLinesTable({ result }: { result: ProfileResponse }) {
   // Calls and inclusive costs are hidden where Callgrind cannot tell calls from branches.
   const callGraph = result.call_graph_reliable;
   const misses = missColumns(result.cache !== null, metric);
-  const sort = fallbackSort(chosen, { ...misses, callGraph });
+  const [sort, onSort] = useSort({ key: "self", dir: "desc" }, { ...misses, callGraph });
   const all = hotLineRows(result, { sort: sort.key, dir: sort.dir, metric });
   const kept = all.filter((row) => meetsShare(row, minShare, callGraph));
   const rows = showAll ? kept : kept.slice(0, LIMIT);
@@ -46,7 +46,7 @@ export function HotLinesTable({ result }: { result: ProfileResponse }) {
             total={all.length}
             onShowAll={() => {
               profileViewStore.getState().setMinShare(0);
-              setShowAll(true);
+              setShowAllFor(result);
             }}
           />
         </caption>

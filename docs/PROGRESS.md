@@ -2316,3 +2316,13 @@ analysis, breakpoints, diagnostics and profiling data are still keyed by
   (z-index 50) behaved as in wave 11. No console errors. `make ci` passed (ruff, `mypy
   --strict`, 2,487 backend tests; ESLint, `tsc -b`, 1,258 Vitest tests in 131 files, both
   Vite builds, no contract drift).
+- Post-audit (wave 12): a press inside a help note keeps its pin only if it is a primary
+  press on a focused button, and only until the next macrotask or the note closes, so a
+  right click can no longer leave the next blur ignored. Collapsed I/O tabs drop
+  `aria-controls` (their panel is unmounted). An unselected `Dropdown` opens on the first
+  or last option as listed, not as stored. `useSort` judges a header click against the
+  sort shown, so after a hidden column falls back to *Self* the first click on *Self*
+  flips it. *Show all* in the hot lines holds for the profile it was pressed on; a new
+  profile starts at 50 rows again (derived state, no effect). Seven Vitest tests failed
+  first. `make ci` passed (2,487 backend tests; 1,265 Vitest tests in 131 files, both
+  Vite builds, no contract drift).
