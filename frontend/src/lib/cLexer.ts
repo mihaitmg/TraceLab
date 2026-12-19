@@ -43,6 +43,29 @@ export function lexC(code: string): CToken[] {
     i += 1;
   };
   const isContinuation = (): boolean => code[i] === "\\" && (code[i + 1] === "\n" || (code[i + 1] === "\r" && code[i + 2] === "\n"));
+  /** Past the comment opened by the `/*` at `i`, across lines (keeps `atLineStart` from the `#` line). */
+  const skipBlockComment = (): void => {
+    step();
+    step();
+    while (i < n && !(code[i] === "*" && code[i + 1] === "/")) step();
+    if (i < n) {
+      step();
+      step();
+    }
+  };
+  /** Past the literal opened by the quote at `i`; it ends at an unescaped newline, a CRLF continuation included. */
+  const skipLiteral = (): void => {
+    const quote = code[i];
+    step();
+    while (i < n && code[i] !== quote && code[i] !== "\n") {
+      if (code[i] === "\\" && i + 1 < n) {
+        step();
+        if (code[i] === "\r" && code[i + 1] === "\n") step();
+      }
+      step();
+    }
+    if (code[i] === quote) step();
+  };
 
   while (i < n) {
     const ch = code[i] ?? "";
@@ -56,19 +79,19 @@ export function lexC(code: string): CToken[] {
       continue;
     }
     if (ch === "/" && next === "*") {
-      step();
-      step();
-      while (i < n && !(code[i] === "*" && code[i + 1] === "/")) step();
-      if (i < n) {
-        step();
-        step();
-      }
+      skipBlockComment();
       continue;
     }
     if (ch === "#" && atLineStart) {
       while (i < n && code[i] !== "\n") {
         if (isContinuation()) {
           while (code[i] !== "\n") step();
+        } else if (code[i] === "/" && code[i + 1] === "*") {
+          skipBlockComment();
+          continue;
+        } else if (code[i] === '"' || code[i] === "'") {
+          skipLiteral();
+          continue;
         }
         step();
       }
@@ -76,12 +99,7 @@ export function lexC(code: string): CToken[] {
     }
     atLineStart = false;
     if (ch === '"' || ch === "'") {
-      step();
-      while (i < n && code[i] !== ch && code[i] !== "\n") {
-        if (code[i] === "\\" && i + 1 < n) step();
-        step();
-      }
-      if (code[i] === ch) step();
+      skipLiteral();
       continue;
     }
     const start = i;

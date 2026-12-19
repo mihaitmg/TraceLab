@@ -29,12 +29,12 @@ const isBlank = (c: string | undefined): boolean =>
   c === " " || c === "\t" || c === "\r" || c === "\f" || c === "\v";
 const IDENTIFIER = /^[A-Za-z_]\w*$/;
 
-/** Offset just past the literal opened by the quote at `i`; literals end at a newline. */
+/** Offset just past the literal opened by the quote at `i`; literals end at an unescaped newline (LF or CRLF). */
 function skipLiteral(code: string, i: number): number {
   const quote = code[i];
   let k = i + 1;
   while (k < code.length && code[k] !== quote && code[k] !== "\n") {
-    if (code[k] === "\\" && k + 1 < code.length) k += 1;
+    if (code[k] === "\\" && k + 1 < code.length) k += code[k + 1] === "\r" && code[k + 2] === "\n" ? 2 : 1;
     k += 1;
   }
   return code[k] === quote ? k + 1 : k;

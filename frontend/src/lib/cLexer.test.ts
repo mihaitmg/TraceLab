@@ -48,3 +48,21 @@ describe("lexC", () => {
     expect(tokensOnLine(tokens, 3)).toEqual([]);
   });
 });
+
+describe("lexC CRLF continuations and directive comments (TL-040)", () => {
+  it("keeps a CRLF line continuation inside a string or char literal", () => {
+    const tokens = lexC('s = "abc\\\r\ndef";\r\nc = \'\\\r\nx\';\r\nint x;');
+    expect(tokens.map((t) => t.text)).toEqual(["s", "=", ";", "c", "=", ";", "int", "x", ";"]);
+    expect(tokens.find((t) => t.text === "x")).toMatchObject({ line: 5, column: 5 });
+  });
+
+  it("skips a block comment that runs past the directive line", () => {
+    const tokens = lexC("#define TWO 2 /* two\n * more */\nint x;");
+    expect(tokens.map((t) => t.text)).toEqual(["int", "x", ";"]);
+    expect(tokens[0]).toMatchObject({ line: 3, column: 1 });
+  });
+
+  it("does not open a comment inside a directive's literal", () => {
+    expect(lexC('#define OPEN "/*"\nint x;\n#define CLOSE \'*\'/2\nint y;').map((t) => t.text)).toEqual(["int", "x", ";", "int", "y", ";"]);
+  });
+});

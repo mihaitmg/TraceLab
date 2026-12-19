@@ -84,7 +84,7 @@ function scan(code: string, caret: number): { lexical: LexicalKind; hash: number
     if (ch === '"' || ch === "'") {
       let k = i + 1;
       while (k < code.length && code[k] !== ch && code[k] !== "\n") {
-        if (code[k] === "\\" && k + 1 < code.length) k += 1;
+        if (code[k] === "\\" && k + 1 < code.length) k += code[k + 1] === "\r" && code[k + 2] === "\n" ? 2 : 1;
         k += 1;
       }
       if (k >= caret) return { lexical: ch === '"' ? "string" : "char", hash };
