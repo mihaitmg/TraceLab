@@ -80,6 +80,58 @@ describe("InfoTip", () => {
     expect(button).toHaveAttribute("aria-expanded", "false");
   });
 
+  it("stays pinned while text inside the note is pressed or selected", () => {
+    const { button, note } = setup();
+    act(() => {
+      button.focus();
+    });
+    fireEvent.click(button);
+    // A press on the note's text moves focus off the button, to nothing focusable.
+    fireEvent.mouseDown(note());
+    fireEvent.blur(button, { relatedTarget: null });
+    expect(button).toHaveAttribute("aria-expanded", "true");
+    expect(note()).toBeVisible();
+    fireEvent.mouseDown(screen.getByRole("button", { name: "elsewhere" }));
+    expect(button).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("unpins on a later blur after a press inside a note that was only hovered open", () => {
+    vi.useFakeTimers();
+    const { button, note } = setup();
+    fireEvent.mouseEnter(button);
+    fireEvent.mouseDown(note());
+    act(() => {
+      button.focus();
+    });
+    fireEvent.click(button);
+    fireEvent.blur(button, { relatedTarget: screen.getByRole("button", { name: "elsewhere" }) });
+    fireEvent.mouseLeave(button);
+    expect(button).toHaveAttribute("aria-expanded", "true");
+    act(() => {
+      vi.advanceTimersByTime(500);
+    });
+    expect(button).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("stays pinned while focus moves into the note, and unpins when it moves elsewhere", () => {
+    render(
+      <div>
+        <InfoTip label="About link">
+          See <a href="#docs">the docs</a>.
+        </InfoTip>
+        <button type="button">elsewhere</button>
+      </div>,
+    );
+    const button = screen.getByRole("button", { name: "About link" });
+    fireEvent.focus(button);
+    fireEvent.click(button);
+    fireEvent.blur(button, { relatedTarget: screen.getByText("the docs") });
+    expect(button).toHaveAttribute("aria-expanded", "true");
+    fireEvent.focus(button);
+    fireEvent.blur(button, { relatedTarget: screen.getByRole("button", { name: "elsewhere" }) });
+    expect(button).toHaveAttribute("aria-expanded", "false");
+  });
+
   it("places the note inside the viewport", () => {
     const viewport = { width: 400, height: 300 };
     const note = { width: 200, height: 100 };
