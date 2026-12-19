@@ -2326,3 +2326,40 @@ analysis, breakpoints, diagnostics and profiling data are still keyed by
   profile starts at 50 rows again (derived state, no effect). Seven Vitest tests failed
   first. `make ci` passed (2,487 backend tests; 1,265 Vitest tests in 131 files, both
   Vite builds, no contract drift).
+- Wave 13, editor C grammar (`fix/editor-intellisense`, TL-040; wire schema v6
+  unchanged; editor assistance only, no trace or verdict impact):
+  - **Lexing.** A `\` before a CRLF now continues a string or char literal in `lexC`,
+    `cCursor` and `cDirectives` (all three ended the literal at the `\n`: `lexC` read the
+    next line as code, `cCursor` reported a string after it, `cDirectives` read a
+    `#define` out of the literal). In `lexC` a block comment opened on a directive line
+    runs past that line instead of leaking `* /` tokens, and `/*` inside a directive's
+    literal opens nothing. Block comments in `cCursor` and `cDirectives` were already
+    right.
+  - **Unreached blocks.** A file-scope compound literal (`Node g = (Node){ … };`) is an
+    initializer, not an unnamed function, so it is no longer dimmed or counted as code.
+    A function returning a function pointer (`int (*pick(int k))(int) {`) still is one.
+  - **Scopes and declarations.** A braceless `for` whose body is a braced statement
+    (`for (…) for (…) { … }`) ends its header variable at that `}` (it leaked into the
+    next statement); `else`, a `do`'s `while` and initializer braces keep it going.
+    Parameters are placed at their declarator, so hovering `item` in
+    `f(struct item *item)` shows the parameter, not the tag. A typedef followed by a
+    grouped declarator (`Node (*rows)[4]`, `Node (*fn)(int)`) is indexed; `free(*p);`
+    stays a call. (Wave 11 fixed the `int (*p)` text; this is the typedef case.)
+  - **Completions and signature help.** `if (n) (*p).` lists the members (the condition
+    was read as part of the receiver). `ops->free(` and `s.printf(` show no signature
+    instead of libc `free` / `printf`. `typedef struct Tag {…} Tag;` lists `Tag` once, as
+    the typedef.
+- Verified (wave 13): 24 new Vitest tests (lexer, cursor, directives, brace spans, symbol
+  index, hover, member access, call context, completions). 19 failed first for the
+  reasons above, then passed; the other five are guards that pass before and after (a
+  directive literal holding `/*`, a compound literal in a braceless `for`, a function
+  returning a function pointer, an outer call around a member call, a same-named typedef
+  of another type). The existing tier and detail tests now expect one `DNode` entry. In Chromium on `make dev` (1440 px), with the source pasted into
+  Monaco: the hover on `item` in `f(struct item *item)` read `struct item *item`,
+  parameter of f(); the hover on `rows` read `Tag (*rows)[4]`, global; `if (n) (*p).`
+  offered `key` and `left`; `ops->free(` opened no parameter hints while `free(` showed
+  `void free(void *ptr)`; `Ta` listed one `Tag` (typedef); after the nested loop `i` and
+  `j` were not offered, inside it they were. A real trace left the file-scope
+  `(Pair){ … }` lines undimmed while the uncalled `f()` body was dimmed. No console
+  errors. `make ci` passed (ruff, `mypy --strict`, 2,487 backend tests; ESLint, `tsc -b`,
+  1,289 Vitest tests in 131 files, both Vite builds, no contract drift).
