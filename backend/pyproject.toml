@@ -1,6 +1,6 @@
 [project]
 name = "tracelab"
-version = "0.1.0"
+version = "1.0.0"
 description = "Deterministic DWARF-driven C execution and memory visualization engine"
 requires-python = ">=3.12"
 dependencies = [
