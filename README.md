@@ -217,7 +217,7 @@ is in [docs/architecture.md](docs/architecture.md).
 ## Quickstart
 
 ```bash
-git clone <repository-url> tracelab
+git clone https://github.com/mihaitmg/TraceLab.git tracelab
 cd tracelab
 ```
 
@@ -475,7 +475,7 @@ controls are in [docs/security.md](docs/security.md).
 ```bash
 make help           # list every target
 make setup          # install backend (uv, frozen lockfile) and frontend (npm ci) dependencies
-make ci             # every gate below, as CI runs it
+make ci             # the backend, frontend and contract gates below, as CI runs them
 ```
 
 | Target | What it runs |
@@ -621,3 +621,4 @@ Docker and `make` variables: `TRACELAB_PORT` (host port, default `8080`),
   hardening and the session registry.
 - [docs/PROGRESS.md](docs/PROGRESS.md): the milestone log and the roadmap of planned
   milestones, with the engineering notes behind each decision.
+- [CHANGELOG.md](CHANGELOG.md): the changes in each tagged release.

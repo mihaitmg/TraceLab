@@ -2446,3 +2446,10 @@ analysis, breakpoints, diagnostics and profiling data are still keyed by
   highlights; no console errors. `make ci` passed (ruff, `mypy --strict`, 2,490 backend
   tests; ESLint, `tsc -b`, 1,295 Vitest tests in 131 files, both Vite builds, no contract
   drift).
+- Release prep for 1.0.0 (`chore/release-prep`, wire schema v6 unchanged). No tag existed
+  and every version field read `0.1.0`; `backend/pyproject.toml`, `tracelab.__version__`
+  (the FastAPI app and `/api/health`), `frontend/package.json` (the report's TraceLab
+  version) and both lockfiles now read `1.0.0`. `test_version.py` fails when
+  `__version__` disagrees with `pyproject.toml` or `frontend/package.json`. `CHANGELOG.md`
+  (Keep a Changelog) records the release; the README clone command names the repository
+  and links the changelog. The `v1.0.0` tag follows the documentation audit.
