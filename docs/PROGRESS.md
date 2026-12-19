@@ -2453,3 +2453,5 @@ analysis, breakpoints, diagnostics and profiling data are still keyed by
   `__version__` disagrees with `pyproject.toml` or `frontend/package.json`. `CHANGELOG.md`
   (Keep a Changelog) records the release; the README clone command names the repository
   and links the changelog. The `v1.0.0` tag follows the documentation audit.
+  The pre-release docs audit findings (pass order, module maps, CSP, shim and Callgrind
+  caps, CI wording) are fixed in `architecture.md`, `security.md`, the README and changelog.

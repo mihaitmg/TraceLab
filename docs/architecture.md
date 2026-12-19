@@ -115,11 +115,11 @@ replies bypass it ([§3.4](#34-gdbmi-transport)). Tooling: `uv`, `ruff`,
 
 | Package | Responsibility | Key modules |
 | --- | --- | --- |
-| `sandbox/` | Workspaces, compilation, rlimits, process-group teardown, the allocator journal shim (C source and build) | `workspace.py`, `compiler.py`, `output.py`, `limits.py`, `alloc_shim.py`, `shim/alloc_journal.c` |
+| `sandbox/` | Workspaces, compilation, rlimits, process-group teardown, the allocator journal shim (C source and build) | `workspace.py`, `compiler.py`, `output.py`, `limits.py`, `alloc_shim.py`, `shim/alloc_journal.c`, `shim/alloc_journal_spill.c`, `shim/alloc_journal.h` |
 | `gdb/` | MI transport, value parsing, session budgets, stepping, frames, the in-GDB extension and its typed client | `mi_transport.py`, `mi_values.py`, `errors.py`, `session.py`, `stepper.py`, `frames.py`, `evaluator.py`, `inferior_tty.py`, `line_table.py`, `extension.py`, `ext/tracelab_gdb.py` |
 | `dwarf/` | Type and symbol queries through GDB | `type_resolver.py`, `alignment.py`, `ptype_parser.py`, `array_types.py`, `symbols.py` |
 | `analysis/` | Pure syntactic analysis of the C source (no GDB) | `c_source.py`, `c_lexicon.py`, `context.py`, `declarations.py`, `scope_filter.py`, `index_cursors.py`, `matrix_access.py`, `buffer_bounds.py`, `evaluation_guards.py`, `value_origins.py`, `index_forest.py`, `memory_access.py`, `memory_writes.py`, `pointer_usage.py`, `heap_effects.py`, `retention_lines.py` |
-| `heap/` | Null guards, address windows, heap ledger and counters, the allocator journal ABI and reader, tcache detection, pure reachability | `address_space.py`, `lifecycle.py`, `accounting.py`, `journal.py`, `tcache.py`, `reachability.py` |
+| `heap/` | Null guards, address windows, heap ledger and counters, the allocator journal ABI and reader, tcache detection, pure reachability | `address_space.py`, `lifecycle.py`, `accounting.py`, `state_index.py`, `journal.py`, `tcache.py`, `reachability.py` |
 | `inspect/` | Snapshot passes over one stop | `context.py`, `classifier.py`, `arrays.py` (`array_reads.py`, `matrix_reads.py`), `pointer_crawler.py` (`crawl_state.py`, `crawl_reads.py`, `struct_reads.py`), `freed_chunks.py`, `heap_buffers.py`, `logical_graph.py`, `graph_semantics.py`, `memory_safety.py`, `allocation_journal.py`, `exactness_gate.py`, `frame_values.py`, `inferior_layout.py`, `leak_evidence.py`, `leak_detector.py`, `leak_exit.py`, `snapshot_builder.py` |
 | `valgrind/` | Memcheck and Callgrind runners, shared process handling, parsers and reductions | `process.py`, `runner.py`, `xml_parser.py`, `text_summary.py`, `callgrind.py`, `xtree_memory.py`, `report.py`, `profile.py`, `profile_runner.py` |
 | `trace/` | Engine, recording windows, async bridge, session registry | `engine.py`, `window.py`, `runner.py`, `registry.py` |
@@ -418,20 +418,22 @@ block reachable), never hide one.
 
 ### 3.7 Inspection passes
 
-`SnapshotBuilder.build()` (`inspect/snapshot_builder.py`) runs the passes in order. Each
-pass is wrapped in a guard: an exception drops only that pass's output, while
-`TraceAbort` (cancel, timeout, dead debugger) always propagates.
+`SnapshotBuilder.build()` (`inspect/snapshot_builder.py`) runs the passes in order. Passes
+1–7 are each wrapped in a guard: an exception drops only that pass's output, while
+`TraceAbort` (cancel, timeout, dead debugger) always propagates. Pass 0
+(`allocations.apply`) is deliberately unguarded: a failed replay would leave the ledger
+silently behind the heap.
 
 | Pass | Module | Output |
 | --- | --- | --- |
 | 0. Journal replay | `allocation_journal.py`, `exactness_gate.py` | Allocations (exact size and site line), frees and reallocs journaled since the previous stop, replayed into the heap ledger; blocks a library may retain pinned ([§3.8](#38-heap-lifecycle), [§3.10](#310-live-leak-detection)) |
 | 1. Classify | `classifier.py` | Scope-filtered locals sorted by type shape; pointers null-guarded; stack addresses of fixed arrays and structs resolved in one batch; caller locals |
 | 2. Arrays | `arrays.py` (`array_reads.py`, `matrix_reads.py`, `heap_buffers.py`) | 1D arrays, heap buffers sized by the ledger, compound (struct) arrays, fixed `T[R][C]` matrices, `T **` row-pointer matrices, struct pointer tables; each with `active_indices`, `access` and `frame_depth` |
-| 3. Pointer crawl | `pointer_crawler.py` | BFS over the struct graph; one `-tracelab-crawl` prefetches the struct closure of the roots (typed fields, bounded by node and byte budgets) and a miss costs one more; tables and buffers stay on batched `evaluate_many`; freed blocks replayed from the ledger, never dereferenced (a struct's freed buffer included); buffers owned by structs (`s->data`) |
-| 4. Logical projection | `logical_graph.py`, `graph_semantics.py` | `G = (V, E)` from vertex tables, adjacency lists or index forests; variable roles (vertex, metric, traversal pointer) |
-| 5. Value origins | `value_origins.py` | `x = arr[expr]` loads resolved to a slot |
-| 6. Memory safety | `memory_safety.py` | `memory_warnings` and per-local `hazards` |
-| 7. Leak pass | `leak_detector.py` | `leak` warnings, `heap: HeapStats` and the leaked cards ([§3.10](#310-live-leak-detection)) |
+| 3. Pointer crawl | `pointer_crawler.py` | BFS over the struct graph; one `-tracelab-crawl` prefetches the struct closure of the roots (typed fields, bounded by `max_nodes`) and a miss costs one more; tables and buffers stay on batched `evaluate_many`; freed blocks replayed from the ledger, never dereferenced (a struct's freed buffer included); buffers owned by structs (`s->data`) |
+| 4. Leak pass | `leak_detector.py` | `leak` warnings, `heap: HeapStats` and the leaked cards ([§3.10](#310-live-leak-detection)) |
+| 5. Logical projection | `logical_graph.py`, `graph_semantics.py` | `G = (V, E)` from vertex tables, adjacency lists or index forests; variable roles (vertex, metric, traversal pointer) |
+| 6. Value origins | `value_origins.py` | `x = arr[expr]` loads resolved to a slot |
+| 7. Memory safety | `memory_safety.py` | `memory_warnings` and per-local `hazards` |
 
 **DWARF type resolution** (`dwarf/type_resolver.py`). Each distinct type spelling costs
 at most one `ptype` round trip per session. Judging a pointer's alignment adds one
@@ -487,9 +489,9 @@ a line and are indexed as `\n`, while a form feed or a Unicode separator ends no
   `realloc` (not `realloc`'s old pointer) and drops `sizeof` terms, matching nested
   parentheses (`sizeof(((struct S *)0)->f)`), so
   `sizeof(int) * n`, `sizeof *v * n` and `n * sizeof(int)` all name `n`. These lengths
-  are *inferred*. Separately, the byte size of every allocation
-  whose size expression is side-effect free is evaluated just before it runs and stored
-  as a *proven* extent.
+  are *inferred*. *Proven* byte extents come only from the allocator journal, which
+  records each block's exact requested size (`HeapLedger.record_allocation`,
+  [§3.8](#38-heap-lifecycle)).
 - `inspect/heap_buffers.py` (`HeapBufferSizer`): the length of a `T *` buffer that
   points into a tracked block is `(size - offset) // sizeof(T)`, where
   `HeapLedger.extent` returns the block holding the address (its start or an interior
@@ -817,8 +819,9 @@ casts of expressions are not followed.
 
 ### 3.10 Live leak detection
 
-The leak pass (`inspect/leak_detector.py`) runs after the other inspection passes on every
-stop and answers one question: is every tracked live block still reachable? A block that
+The leak pass (`inspect/leak_detector.py`) runs on every stop right after the pointer crawl
+(before the logical projection, value origins and memory safety passes) and answers one
+question: is every tracked live block still reachable? A block that
 is not is reported once, as a `leak` `MemoryWarning` on the line that dropped its last
 reference. The rule that binds every choice below: **no false positives**. When a verdict
 cannot be proven, the step says so (`leak_check`) and reports nothing.
@@ -1083,7 +1086,7 @@ frozen dataclasses.
 | `-tracelab-hello` | Protocol number (`PROTOCOL`, checked at start), GDB and Python versions, pointer size, byte order |
 | `-tracelab-frames` | Every user frame's variables, as `-stack-list-variables --simple-values` lists them, through `Frame.read_var`; bounded by `max_stack_frames` |
 | `-tracelab-symbols` | DWARF declaration lines and argument flags of frame 0's locals, innermost binding first |
-| `-tracelab-crawl` | Typed struct fields of the blocks reachable from given roots; one cached layout per type, one `read_memory` per block (none for a zero-sized GNU empty struct), bounded by node and byte budgets. `skip` lists the `FREED` blocks only: one purged address per block ever freed would slow every later stop |
+| `-tracelab-crawl` | Typed struct fields of the blocks reachable from given roots; one cached layout per type, one `read_memory` per block (none for a zero-sized GNU empty struct), bounded by `max_nodes`. `skip` lists the `FREED` blocks only: one purged address per block ever freed would slow every later stop |
 | `-tracelab-journal-arm` / `-tracelab-journal-spill` | Arm the journal's lap spill; return spilled laps as base64 pages ([§3.8](#38-heap-lifecycle)) |
 
 The split is strict: **the extension reads; the backend decides.** Arguments are one JSON
@@ -1301,7 +1304,7 @@ Testing Library. Monaco and Cytoscape are split into their own chunks.
 | `features/report/` | Analysis report export ([§5.11](#511-analysis-report-export)): `model/` (section status, reproducibility metadata, trace / audit / profile analytics, `buildReport`, `collectInput`), `format/` (escapers, block model, SVG charts, HTML, Markdown, LaTeX, CSV + stored ZIP, JSON, SARIF, `renderReport`), `run/` (`autoRun.ts` orchestrator, `deliver.ts` download and print), `ui/` (`ExportReportButton`, the lazily loaded `ExportReportDialog`, `SectionRow`, `useReportExport`) |
 | `features/demo/` | Static demo ([§5.10](#510-static-demo-mode)): `demoLoader.ts` (load state, stale guard, import), `demoCopy.ts`, `DemoBadge`, `DemoRunSlot`, `DemoBackendNotice` |
 | `features/arrays/` | `arrayModel.ts`, `ArrayVisualizer`, `ArrayCard`, `MatrixCard` |
-| `features/graph/` | `graphModel.ts`, `topology.ts`, `layouts.ts` (`layoutGeometry.ts`, `treeLayout.ts`, `layeredLayout.ts`, `listLayouts.ts`), `packing.ts`, `layoutPlan.ts`, `nodeSvg.ts`, `fieldRows.ts`, `cyStyles.ts`, `cyRenderer.ts`, `useGraphCanvas.ts`, toolbar, legend, pointer badges, node inspector |
+| `features/graph/` | `graphModel.ts`, `topology.ts`, `layouts.ts` (`layoutGeometry.ts`, `treeLayout.ts`, `layeredLayout.ts`, `listLayouts.ts`), `packing.ts`, `layoutPlan.ts`, `edgeBends.ts`, `nodeSvg.ts`, `fieldRows.ts`, `cyStyles.ts`, `cyRenderer.ts`, `useGraphCanvas.ts`, toolbar, legend, pointer badges, node inspector |
 | `features/safety/` | `memorySafety.ts`, `MemoryWarningBanner` |
 | `features/audit/` | `auditModel.ts`, `AuditPanel`, `DiagnosticCard`, `StackTrace` (main and auxiliary stacks), `HeapSitesTable`, `tones.ts` |
 | `features/profile/` | `profileModel.ts` (rows, sorting, summary, CPU heat in the active metric), `profileMetrics.ts` (metrics, start-up frames, scope counts, min-share filter, cost breakdown, simulated access mix), `ProfilePanel` (run options), `ProfileControls` (scope, min share, active metric), `ProfileSummary`, `CostDistribution` (breakdown and access bars, CSS only), `FunctionsTable`, `HotLinesTable`, `costCells` (sortable headers, share bars, dashes, hidden-row count), `profileHelp` (ⓘ copy), `useSort.ts`, `CacheGeometryNote` |
@@ -1478,7 +1481,7 @@ The graph visualizer is a pipeline of pure modules ending in a thin Cytoscape ad
 ExecutionSnapshot ─▶ graphModel.buildViewGraph ─▶ topology.detectTopology ─▶ layouts.chooseStrategy
                          (view, grace, cards)          (shape)                 (+ smoothStrategy)
                                                                                       │
-         useGraphCanvas ◀── cyRenderer.reconcile / runLayout ◀── layouts.computePositions
+         useGraphCanvas ◀── cyRenderer.reconcile / runLayout ◀── layoutPlan.planLayout
 ```
 
 **View model** (`graphModel.ts`):
@@ -1493,7 +1496,7 @@ ExecutionSnapshot ─▶ graphModel.buildViewGraph ─▶ topology.detectTopolog
   their pointer badges and are drawn in a muted tone; a block last seen freed is never
   retained.
 - A released block is *dangling* while a local or a live block still points at it.
-  Cards get a tone: `live`, `pointed`, `freed`, `tcache` or `retained`.
+  Cards get a tone: `live`, `pointed`, `freed`, `tcache`, `retained` or `leaked`.
 - Edge labels are the real field names, plus the local bound to the active edge
   (`next (weight = 4)`). `labelOffset` staggers labels deterministically by hashing the
   edge's source, target and its index among the edges between that pair, so labels on
@@ -1817,8 +1820,9 @@ later without a backend:
    version asks to re-record from the source;
 4. the envelope: a non-empty `sources` list of `{ name, code }`, `stdin` and `preset_id`
    strings or null, `trace_mode` and `status` from their enums, `created_at`, and
-   `window`: missing or null, or a window with at least one bound whose `line` and `hit`
-   are at least 1 ("malformed (window)" otherwise);
+   `window`: missing or null, or a window with at least one bound whose `line` is at
+   least 1 and whose optional `hit`, when present, is an integer in `1..1,000,000`
+   (`MAX_WINDOW_HIT`) ("malformed (window)" otherwise);
 5. at least one frame, and every frame's top-level shape: `event`, `schema_version`,
    integer `step` and `line`, `source_file`, a string `call_stack`, `arrays`, `graph`
    nodes and edges, `stack_frames` with `locals`, `hazards` and every caller's `depth`,
@@ -1907,7 +1911,9 @@ activeCall (callContext.ts) ───────┘
   parameter inside its function body, a global from its declarator to the end of the file,
   and a `for` header variable until the close of the loop body. When the body has no
   braces it ends at the first `;` at depth 0 or at the `}` of a braced nested statement
-  (`for (…) for (…) { … }`), unless `else` or a `do`'s `while` follows that `}`; an
+  (`for (…) for (…) { … }`), unless a `do`'s `while` follows that `}`, or `else` follows
+  it while an `if` opened inside the loop body is still unmatched (`openIfs > 0`; the
+  `else` of an `if` outside the loop does not continue it); an
   initializer's or compound literal's `}` never ends it. A parameter is placed at its
   declarator as the parser read it, so `item` in `f(struct item *item)` is the parameter,
   not the tag.
@@ -2175,7 +2181,7 @@ checks by reading `config.py`), an executive summary, and one section per analys
 **Formats.** HTML, Markdown and LaTeX render one format-neutral block list
 (`format/blocks.ts`, `sectionBlocks.ts`), so they state the same facts in the same
 order. HTML is a standalone A4 print document with inline SVG charts, inline styles, a
-`Content-Security-Policy` of `default-src 'none'` and no script. PDF prints that document
+`Content-Security-Policy` of `default-src 'none'; style-src 'unsafe-inline'; img-src data:` and no script. PDF prints that document
 from a hidden `<iframe srcdoc>` sandboxed with `allow-same-origin allow-modals` and
 without `allow-scripts`, then removes it on `afterprint` (or after 60 s); a frame that has
 not loaded within 30 s is removed and the print rejected; because the

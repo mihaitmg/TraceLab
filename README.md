@@ -498,7 +498,7 @@ forests (array and node table), DP matrices, `int **` matrices, circular and dou
 linked lists, quicksort, out-parameters, out-of-bounds accesses, Memcheck leak
 categories, leaks with use-after-free, a segfault, an infinite loop and `scanf` input.
 GitHub Actions ([.github/workflows/ci.yml](.github/workflows/ci.yml)) runs the backend
-and frontend gates (including the static demo build), then `docker-test`,
+and frontend gates (including the static demo build), and in parallel `docker-test`,
 `docker-smoke` and `docker-save` natively on amd64, plus an arm64 leg for public
 repositories.
 

@@ -29,7 +29,8 @@ Wire schema: **v6**. Recordings from schema v4 and v5 are upgraded on import.
   commits them, with `dangling`, `uaf_read` and `oob_read` hazard tags on locals.
   Out-of-bounds verdicts use proven lengths only.
 - **Exact heap accounting.** A link-time allocator journal shim records every
-  allocation, free and ownership-transfer call with its exact size and site line. It
+  allocation, reallocation and free the user's code makes, including those of `strdup`,
+  `getline`, `asprintf` and `realpath`, with its exact size and site line. It
   drives live leak detection on the line that drops the last reference, per-step heap
   statistics, a timeline heap strip and a Memcheck-style exit report.
 - **Valgrind Memcheck audit.** Leak categories, invalid reads and writes with their
