@@ -225,8 +225,9 @@ export function ExecutionBar({ onRun }: ExecutionBarProps) {
           {live && <span className="ml-1 text-slate-500">(recording…)</span>}
         </span>
         <Timeline />
-        {/* Fixed width: a longer readout must never resize the timeline under a dragging pointer. */}
-        <div data-testid="heap-readout-slot" className="flex w-[400px] shrink-0">
+        {/* Fixed per breakpoint: a longer readout must never resize the timeline under a dragging
+            pointer, and narrower viewports still leave the timeline most of the row. */}
+        <div data-testid="heap-readout-slot" className="flex w-48 shrink-0 md:w-72 lg:w-[400px]">
           <HeapReadout />
         </div>
       </div>

@@ -47,10 +47,12 @@ describe("ExecutionBar breakpoint controls", () => {
     expect(chip.getAttribute("title")).toContain("Leak check inconclusive: some references cannot be inspected");
   });
 
-  it("keeps the heap readout in a fixed-width slot and reserves the step counter's digits", () => {
+  it("keeps the heap readout in a slot fixed per breakpoint and reserves the step counter's digits", () => {
     render(<ExecutionBar onRun={vi.fn()} />);
     const slot = screen.getByTestId("heap-readout-slot");
-    expect(slot).toHaveClass("w-[400px]", "shrink-0");
+    // Narrower below lg, so the timeline keeps room; never sized by the readout's text.
+    expect(slot).toHaveClass("w-48", "md:w-72", "lg:w-[400px]", "shrink-0");
+    expect(slot.className).not.toMatch(/(^|\s)w-\[400px\]/);
     expect(slot).toContainElement(screen.getByRole("status", { name: "Heap usage" }));
     expect(screen.getByText("1", { selector: "strong" }).style.width).toBe("1ch");
   });

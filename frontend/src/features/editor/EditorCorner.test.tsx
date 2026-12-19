@@ -16,6 +16,12 @@ describe("EditorCorner", () => {
     expect(corner.className).toContain("flex");
   });
 
+  it("wraps inside a narrow editor pane instead of running past its left edge", () => {
+    render(<EditorCorner heat={heat} replay={{ live: false, onEdit: vi.fn() }} />);
+    const corner = screen.getByTestId("editor-corner");
+    expect(corner).toHaveClass("left-3", "right-3", "flex-wrap", "justify-end");
+  });
+
   it("shows only the heat toggle without a loaded trace", () => {
     render(<EditorCorner heat={heat} replay={null} />);
 

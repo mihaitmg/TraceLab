@@ -1,7 +1,8 @@
 /**
- * Heap readout chip in the execution bar (see `heapReadout.ts`). It fills the fixed-width
- * slot `ExecutionBar` reserves for it and truncates instead of growing, so a longer
- * readout never resizes the timeline next to it; the tooltip carries the full text.
+ * Heap readout chip in the execution bar (see `heapReadout.ts`). It fills the slot
+ * `ExecutionBar` reserves for it (a fixed width per breakpoint) and truncates instead of
+ * growing, so a longer readout never resizes the timeline next to it; the tooltip carries
+ * the full text.
  */
 import { MemoryStick } from "lucide-react";
 import { selectCurrentFrame, useTrace } from "../../session/traceStore";

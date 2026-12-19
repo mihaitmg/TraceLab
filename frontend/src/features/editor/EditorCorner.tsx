@@ -14,7 +14,9 @@ export interface EditorCornerProps {
 
 export function EditorCorner({ heat, replay }: EditorCornerProps) {
   return (
-    <div data-testid="editor-corner" className="pointer-events-none absolute right-3 top-2 z-10 flex items-center gap-2">
+    // Spans the pane between both insets and wraps there, so a narrow pane never pushes
+    // the heat toggle past its left edge.
+    <div data-testid="editor-corner" className="pointer-events-none absolute left-3 right-3 top-2 z-10 flex flex-wrap items-center justify-end gap-2">
       <div className="pointer-events-auto">
         <HeatModeToggle {...heat} />
       </div>
