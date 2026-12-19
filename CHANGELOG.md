@@ -7,7 +7,7 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html). T
 contract between backend and frontend has its own `SCHEMA_VERSION`, independent of the
 release version.
 
-## [1.0.0] - 2026-12-19
+## [1.0.0] - 2026-12-26
 
 The first tagged release. It covers the full rebuild (milestones M0–M17 in
 [docs/PROGRESS.md](docs/PROGRESS.md)) and the hardening waves that followed it.
