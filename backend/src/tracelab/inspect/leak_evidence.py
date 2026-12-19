@@ -28,7 +28,7 @@ from tracelab.dwarf.type_resolver import TypeResolver
 from tracelab.gdb.frames import FrameSnapshot, FrameVar
 from tracelab.gdb.mi_values import parse_scalar
 from tracelab.heap.address_space import BUFFER_STACK_SPAN, extract_hex_address, host_layout
-from tracelab.heap.lifecycle import BlockState, HeapBlock, HeapLedger
+from tracelab.heap.lifecycle import HeapBlock, HeapLedger
 from tracelab.heap.reachability import BlockIndex, Extent
 from tracelab.inspect.classifier import ClassifiedFrame, display_name
 from tracelab.inspect.context import Inspectors
@@ -257,9 +257,7 @@ def untracked_containers(
 ) -> dict[int, list[int]]:
     """Untracked live blocks the crawl decoded completely, by start: their words lead on."""
     containers: dict[int, list[int]] = {}
-    for block in heap.blocks():
-        if block.state is not BlockState.ALLOCATED or block.size is not None:
-            continue
+    for block in heap.untracked_live():
         address = address_of(block.address)
         entry = decoded.get(address) if address is not None else None
         if (
@@ -351,11 +349,10 @@ def unreadable_container_reached(
         entry = decoded.get(address)
         return entry is not None and entry.complete
 
-    for block in heap.blocks():
-        if block.state is BlockState.ALLOCATED and block.size is None:
-            address = address_of(block.address)
-            if address is not None and address in seen and not known(address):
-                return True
+    for block in heap.untracked_live():
+        address = address_of(block.address)
+        if address is not None and address in seen and not known(address):
+            return True
     for address, entry in decoded.items():
         if not entry.complete and index.owner(address) is None and address in seen:
             return True

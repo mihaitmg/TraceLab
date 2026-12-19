@@ -12,7 +12,6 @@ from collections.abc import Sequence
 
 from tracelab.gdb.extension import CrawlRoot
 from tracelab.heap.address_space import MIN_DATA_ADDRESS
-from tracelab.heap.lifecycle import BlockState
 from tracelab.inspect.context import Inspectors, StructCrawler
 from tracelab.inspect.crawl_state import WorkItem
 
@@ -39,11 +38,7 @@ class StructReads:
         # Purged addresses stay out: there is one per block the program ever freed. GDB may
         # read through a stale pointer to one, but the crawler shows any released block from
         # the ledger and never uses those bytes.
-        freed = {
-            int(block.address, 16)
-            for block in self.ins.heap.blocks()
-            if block.state is BlockState.FREED
-        }
+        freed = {int(block.address, 16) for block in self.ins.heap.freed_blocks()}
         reply = extension.crawl(roots, skip=freed, max_nodes=max_nodes, low_guard=MIN_DATA_ADDRESS)
         for block in reply.blocks:
             key = (block.address, self.ins.types.struct_name(block.struct_type))

@@ -43,6 +43,7 @@ from tracelab.contracts.snapshot import (
 )
 from tracelab.heap.accounting import HeapCounters
 from tracelab.heap.address_space import is_null_or_invalid_address
+from tracelab.heap.state_index import StateIndex
 
 logger = logging.getLogger(__name__)
 
@@ -144,6 +145,13 @@ def before_window_site(kind: LeakKind) -> LeakSite:
 class HeapLedger:
     def __init__(self) -> None:
         self._blocks: dict[str, HeapBlock] = {}
+        self._rank: dict[str, int] = {}
+        """First-sight rank of every address: the order of ``_blocks`` and of each index."""
+        self._by_state: dict[BlockState, StateIndex[HeapBlock]] = {
+            state: StateIndex(self._rank)
+            for state in (BlockState.ALLOCATED, BlockState.FREED, BlockState.LEAKED)
+        }
+        """The blocks in each active state; purged ones are only in ``_blocks``."""
         self._counters = HeapCounters()
         self._inexact_reason: str | None = None
         self._roots_hidden_reason: str | None = None
@@ -237,14 +245,18 @@ class HeapLedger:
 
     def tracked_live(self) -> list[HeapBlock]:
         """Allocated blocks with a proven size (leak candidates), leaked ones excluded."""
-        return [
-            b
-            for b in self._blocks.values()
-            if b.state is BlockState.ALLOCATED and b.size is not None
-        ]
+        return [b for b in self._by_state[BlockState.ALLOCATED].values() if b.size is not None]
+
+    def untracked_live(self) -> list[HeapBlock]:
+        """Allocated blocks the crawler reached but no allocation was observed for."""
+        return [b for b in self._by_state[BlockState.ALLOCATED].values() if b.size is None]
 
     def leaked_blocks(self) -> list[HeapBlock]:
-        return [b for b in self._blocks.values() if b.state is BlockState.LEAKED]
+        return self._by_state[BlockState.LEAKED].values()
+
+    def freed_blocks(self) -> list[HeapBlock]:
+        """Freed blocks not yet purged (still drawn, or still referenced)."""
+        return self._by_state[BlockState.FREED].values()
 
     def pin(self, address: str, reason: str) -> None:
         """A library may keep ``address`` (a tracked live block's start): it counts as
@@ -305,15 +317,30 @@ class HeapLedger:
             lost_before_window_bytes=sum(b.size or 0 for b in early),
             lost_before_window_blocks=len(early),
             peak_bytes=counters.peak_bytes,
-            untracked_blocks=sum(
-                1
-                for b in self._blocks.values()
-                if b.state is BlockState.ALLOCATED and b.size is None
-            ),
+            untracked_blocks=len(self.untracked_live()),
             leak_check=leak_check,
         )
 
     # ------------------------------------------------------------------ transitions
+    def _put(self, block: HeapBlock) -> None:
+        """Hold ``block`` at its address, replacing any earlier block there."""
+        address = block.address
+        held = self._blocks.get(address)
+        if held is not None and held.state is not BlockState.PURGED:
+            self._by_state[held.state].discard(address)
+        self._rank.setdefault(address, len(self._rank))
+        self._blocks[address] = block
+        if block.state is not BlockState.PURGED:
+            self._by_state[block.state].add(block)
+
+    def _move(self, block: HeapBlock, state: BlockState) -> None:
+        """The one place a held block changes state (keeps the indexes in step)."""
+        if block.state is not BlockState.PURGED:
+            self._by_state[block.state].discard(block.address)
+        block.state = state
+        if state is not BlockState.PURGED:
+            self._by_state[state].add(block)
+
     def ensure(self, address: str, type_name: str, step: int) -> HeapBlock:
         """The block at ``address``, creating an ``ALLOCATED`` entry on first sight."""
         block = self._blocks.get(address)
@@ -325,7 +352,7 @@ class HeapLedger:
                 allocated_at_step=step,
                 last_seen_step=step,
             )
-            self._blocks[address] = block
+            self._put(block)
         elif not block.type or block.type == UNKNOWN_BLOCK_TYPE:
             block.type = type_name
         return block
@@ -357,7 +384,7 @@ class HeapLedger:
             size=size,
             allocation=site,
         )
-        self._blocks[address] = block
+        self._put(block)
         self._counters.on_alloc(size)
         self._widen_span(address, size)
         return block
@@ -370,7 +397,7 @@ class HeapLedger:
         block = self._blocks.get(address)
         if block is None or block.state is not BlockState.ALLOCATED:
             return
-        block.state = BlockState.LEAKED
+        self._move(block, BlockState.LEAKED)
         block.leak = site
         block.holder = site.holder
 
@@ -394,7 +421,7 @@ class HeapLedger:
                 allocated_at_step=step,
                 last_seen_step=step,
             )
-            self._blocks[address] = block
+            self._put(block)
         elif not block.type:
             block.type = UNKNOWN_BLOCK_TYPE
             block.label = "FREED"
@@ -409,11 +436,11 @@ class HeapLedger:
                     step,
                 )
                 block.leak = None
-            block.state = BlockState.FREED
+            self._move(block, BlockState.FREED)
             block.freed_at_step = step
         elif block.state is BlockState.PURGED:
             # Freeing a purged address again (double free): show it freed once more.
-            block.state = BlockState.FREED
+            self._move(block, BlockState.FREED)
             block.freed_at_step = step
         if via is not None:
             block.release_via = via
@@ -425,27 +452,19 @@ class HeapLedger:
     def purge_unreferenced(self, step: int, references: dict[str, int]) -> list[str]:
         """Move freed blocks nobody references (after their free step) to ``PURGED``."""
         purged: list[str] = []
-        for address, block in self._blocks.items():
-            if (
-                block.state is BlockState.FREED
-                and block.freed_at_step != step
-                and references.get(address, 0) == 0
-            ):
-                block.state = BlockState.PURGED
-                purged.append(address)
+        for block in self.freed_blocks():
+            if block.freed_at_step != step and references.get(block.address, 0) == 0:
+                self._move(block, BlockState.PURGED)
+                purged.append(block.address)
         return purged
 
     def freed_on(self, step: int) -> list[HeapBlock]:
-        return [
-            b
-            for b in self._blocks.values()
-            if b.state is BlockState.FREED and b.freed_at_step == step
-        ]
+        return [b for b in self.freed_blocks() if b.freed_at_step == step]
 
     def retained_orphans(self, step: int, retention_steps: int) -> list[HeapBlock]:
         """Allocated blocks seen within the last ``retention_steps`` steps."""
         return [
             b
-            for b in self._blocks.values()
-            if b.state is BlockState.ALLOCATED and step - b.last_seen_step <= retention_steps
+            for b in self._by_state[BlockState.ALLOCATED].values()
+            if step - b.last_seen_step <= retention_steps
         ]
