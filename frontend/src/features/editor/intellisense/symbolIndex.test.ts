@@ -188,6 +188,28 @@ describe("indexSource C grammar edge cases (TL-040)", () => {
     expect(variable(index, "k")?.scope.end).toEqual({ line: 5, column: 30 });
   });
 
+  it("does not let an outer if's else continue a braceless for body", () => {
+    const index = idx(
+      [
+        "int main(void) {", // 1
+        "  int n = 0;", // 2
+        "  if (n)", // 3
+        "    for (int i = 0; i < 2; i++)", // 4
+        "      for (int j = 0; j < 2; j++) { n += j; }", // 5
+        "  else { n--; }", // 6
+        "  if (n)", // 7
+        "    for (int k = 0; k < 2; k++)", // 8
+        "      if (k) { n++; } else { n--; }", // 9
+        "  else { n = 1; }", // 10
+        "  return 0;", // 11
+        "}", // 12
+      ].join("\n"),
+    );
+    expect(variable(index, "i")?.scope.end).toEqual({ line: 5, column: 45 });
+    expect(variable(index, "j")?.scope.end).toEqual({ line: 5, column: 45 });
+    expect(variable(index, "k")?.scope.end).toEqual({ line: 9, column: 35 });
+  });
+
   it("keeps a braceless for scope past a compound literal in its body", () => {
     const index = idx("typedef struct { int v; } Node;\nint main(void) {\n  Node x;\n  for (int i = 0; i < 2; i++)\n    x = (Node){ i };\n  return 0;\n}");
     expect(variable(index, "i")?.scope.end).toEqual({ line: 5, column: 20 });
