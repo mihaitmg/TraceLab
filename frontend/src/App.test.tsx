@@ -1,4 +1,4 @@
-import { act, render } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { traceStore } from "./session/traceStore";
 import { snapshot } from "./test/builders";
@@ -38,5 +38,24 @@ describe("App", () => {
     }
 
     expect(renders.visualizer).toBe(before);
+  });
+
+  it("opens the call stack and locals in a drawer below the lg breakpoint", () => {
+    render(<App />);
+    const toggle = screen.getByRole("button", { name: "Call stack & locals" });
+    expect(toggle).toHaveClass("lg:hidden");
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    const dock = document.getElementById(toggle.getAttribute("aria-controls")!)!;
+    // Always a column at lg and up; hidden below it until the toggle opens it.
+    expect(dock).toHaveClass("hidden", "lg:block");
+
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    expect(dock).not.toHaveClass("hidden");
+    expect(dock).toHaveClass("absolute", "lg:static");
+
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(dock).toHaveClass("hidden");
   });
 });

@@ -29,6 +29,11 @@ describe("Timeline", () => {
     expect(container.querySelector("input[type=range]")).toBeInTheDocument();
   });
 
+  it("may shrink below its content in the execution bar's row", () => {
+    const { container } = render(<Timeline />);
+    expect(container.firstElementChild).toHaveClass("min-w-0", "flex-1");
+  });
+
   it("draws no heap strip for a recording without heap stats", () => {
     act(() => {
       traceStore.setState({ frames: [snapshot(1, { heap: null }), snapshot(2, { heap: null })], cursor: 0, status: "completed" });

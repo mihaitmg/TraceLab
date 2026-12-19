@@ -51,7 +51,7 @@ export function Timeline() {
     ticks.map((x) => <line key={x} className="tl-bp-tick" x1={x} x2={x} y1={0} y2={height} stroke="#ef4444" strokeWidth="2" vectorEffect="non-scaling-stroke" />);
 
   return (
-    <div className="flex flex-1 items-stretch gap-1">
+    <div className="flex min-w-0 flex-1 items-stretch gap-1">
       {edges.fastForwardedBefore && <FastForwardCap side="lead-in" title={LEAD_IN_TITLE} />}
       <div className="relative h-8 flex-1">
         <div className="pointer-events-none absolute inset-x-0 top-0.5 flex flex-col">
