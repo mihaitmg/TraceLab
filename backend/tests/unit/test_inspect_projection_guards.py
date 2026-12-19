@@ -6,10 +6,11 @@ from typing import Any
 
 from tracelab.analysis.context import StopContext
 from tracelab.contracts.snapshot import GraphNode, MatrixAccess, Scalar
-from tracelab.inspect.arrays import align_matrix_rows, frame_view, guard_matrix_access
+from tracelab.inspect.array_reads import frame_view
 from tracelab.inspect.classifier import CallerLocals, ClassifiedFrame, path_root
 from tracelab.inspect.context import StepFrame
 from tracelab.inspect.logical_graph import points_to_itself, self_pointer_fields
+from tracelab.inspect.matrix_reads import align_matrix_rows, guard_matrix_access
 
 
 # --------------------------------------------------------------------------- T ** rows

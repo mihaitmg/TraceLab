@@ -12,7 +12,7 @@ from collections.abc import Mapping
 
 from tracelab.contracts.snapshot import ArraySnapshot, GraphEdge, GraphNode
 from tracelab.gdb.mi_values import format_scalar_val, parse_gdb_array
-from tracelab.inspect.arrays import parse_address_slots, pointer_slice_expr
+from tracelab.inspect.array_reads import parse_address_slots, pointer_slice_expr
 from tracelab.inspect.context import Inspectors
 from tracelab.inspect.crawl_state import PendingBuffer, PendingTable, Wave
 
