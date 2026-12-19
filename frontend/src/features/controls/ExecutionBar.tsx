@@ -164,16 +164,19 @@ export function ExecutionBar({ onRun }: ExecutionBarProps) {
             disabled={!hasFrames || breakpointCount === 0 || (atEnd && !live)}
             onClick={continueToNextBreakpoint}
           />
-          <IconButton
-            label="Run to cursor"
-            shortcut={shortcutLabel("runToCursor")}
-            icon={<TextCursorInput className="size-4" />}
-            title={runToState.title}
-            disabled={!runToState.enabled}
-            onClick={() => {
-              runToCursor();
-            }}
-          />
+          {/* A disabled button gets no pointer events: the wrapper shows why on hover. */}
+          <span className="inline-flex" title={runToState.enabled ? undefined : runToState.title}>
+            <IconButton
+              label="Run to cursor"
+              shortcut={shortcutLabel("runToCursor")}
+              icon={<TextCursorInput className="size-4" />}
+              title={runToState.title}
+              disabled={!runToState.enabled}
+              onClick={() => {
+                runToCursor();
+              }}
+            />
+          </span>
         </div>
 
         {breakpointCount > 0 && (
@@ -204,6 +207,8 @@ export function ExecutionBar({ onRun }: ExecutionBarProps) {
               type="range"
               className="tl-range w-24 cursor-pointer"
               aria-label="Auto-play interval in milliseconds per step"
+              // The position is reversed; announce the interval itself.
+              aria-valuetext={`${String(speedMs)} ms per step`}
               min={MIN_SPEED_MS}
               max={MAX_SPEED_MS}
               step={10}

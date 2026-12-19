@@ -74,6 +74,34 @@ describe("ExecutionBar breakpoint controls", () => {
     expect(button(/^Run to cursor/)).toBeEnabled();
   });
 
+  it("shows why run to cursor is disabled on a wrapper that still gets pointer events", () => {
+    render(<ExecutionBar onRun={vi.fn()} />);
+    const runTo = button(/^Run to cursor/);
+    expect(runTo).toBeDisabled();
+    // A disabled button gets no pointer events, so its own title never shows on hover.
+    const wrapper = runTo.parentElement!;
+    expect(wrapper.tagName).toBe("SPAN");
+    expect(wrapper).toHaveAttribute("title", "Place the cursor on a line in the editor");
+    expect(wrapper.className).not.toMatch(/pointer-events-none/);
+  });
+
+  it("announces the auto-play interval, not the slider's reversed position", () => {
+    const initial = traceStore.getState().speedMs;
+    act(() => {
+      traceStore.getState().setSpeed(40);
+    });
+    render(<ExecutionBar onRun={vi.fn()} />);
+    const slider = screen.getByRole("slider", { name: /Auto-play interval/ });
+    expect(slider).toHaveAttribute("aria-valuetext", "40 ms per step");
+    act(() => {
+      traceStore.getState().setSpeed(1500);
+    });
+    expect(slider).toHaveAttribute("aria-valuetext", "1500 ms per step");
+    act(() => {
+      traceStore.getState().setSpeed(initial);
+    });
+  });
+
   it("continues to the next breakpoint hit and counts hits in the chip", () => {
     act(() => {
       workspaceStore.getState().setBreakpointLines(workspaceStore.getState().sourceName, [4, 9]);
