@@ -203,7 +203,11 @@ export function memoryCard(node: GraphNode, state: { release: Release; retained:
 const LABEL_SHIFT_X = [-24, -12, 0, 12, 24] as const;
 const LABEL_SHIFT_Y = [-14, -9, -11, -16, -8] as const;
 
-/** Deterministic label stagger so labels on crossing chords do not stack at one point. */
+/**
+ * Deterministic label stagger so labels on crossing chords do not stack at one point.
+ * `ordinal` counts the edges between this source and target, so parallel edges differ
+ * and adding an edge elsewhere moves no other label.
+ */
 export function labelOffset(source: string, target: string, ordinal: number): { x: number; y: number } {
   const slot = hashName(`${source}->${target}#${String(ordinal)}`) % LABEL_SHIFT_X.length;
   return { x: LABEL_SHIFT_X[slot] ?? 0, y: LABEL_SHIFT_Y[(slot + ordinal) % LABEL_SHIFT_Y.length] ?? -10 };
@@ -267,10 +271,14 @@ export function buildViewGraph({ frame, history, requested }: GraphInput): ViewG
   });
 
   const occurrences = new Map<string, number>();
-  const viewEdges = edges.map((e, i): ViewEdge => {
+  const parallel = new Map<string, number>();
+  const viewEdges = edges.map((e): ViewEdge => {
     const key = rawEdgeKey(e);
     const n = occurrences.get(key) ?? 0;
     occurrences.set(key, n + 1);
+    const pair = `${e.source}->${e.target}`;
+    const ordinal = parallel.get(pair) ?? 0;
+    parallel.set(pair, ordinal + 1);
     return {
       id: `${key}#${String(n)}`,
       source: e.source,
@@ -283,7 +291,7 @@ export function buildViewGraph({ frame, history, requested }: GraphInput): ViewG
       fromReleased: releasedIds.has(e.source),
       retained: source.retainedEdges.has(key),
       loop: e.source === e.target,
-      labelOffset: labelOffset(e.source, e.target, i),
+      labelOffset: labelOffset(e.source, e.target, ordinal),
     };
   });
 

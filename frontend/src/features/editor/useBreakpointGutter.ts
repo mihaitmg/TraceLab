@@ -22,6 +22,16 @@ export interface BreakpointGutterArgs {
 
 const sameLines = (a: readonly number[], b: readonly number[]): boolean => a.length === b.length && a.every((line, i) => line === b[i]);
 
+/** The length of every line of the editor's text. */
+function lineWidths(editor: MonacoEditor): number[] {
+  return editor.getModel()?.getLinesContent().map((text) => text.length) ?? [];
+}
+
+/** Whether an edit can move anything: a breakpoint or a bound of the recording window. */
+function tracking(lines: readonly number[]): boolean {
+  return lines.length > 0 || workspaceStore.getState().window !== null;
+}
+
 function glyphLine(target: Monaco.editor.IMouseTarget | null): number | null {
   if (target?.type !== monacoApi.editor.MouseTargetType.GUTTER_GLYPH_MARGIN) return null;
   return target.position.lineNumber;
@@ -32,6 +42,11 @@ export function useBreakpointGutter(editor: MonacoEditor | null, { lines, active
   const activeRef = useRef(activeLine);
   const onChangeRef = useRef(onChange);
   const collections = useRef<{ breakpoints: Monaco.editor.IEditorDecorationsCollection; hint: Monaco.editor.IEditorDecorationsCollection } | null>(null);
+  /**
+   * Line lengths as they were before the next edit, which `remapLines` clamps columns
+   * to; `null` (no copy per keystroke) while the edit could move nothing.
+   */
+  const widthsRef = useRef<number[] | null>(null);
 
   // Layout effects run before the editor wrapper's own effects push new code into the model,
   // so the content listener below always compares against the breakpoints just rendered.
@@ -41,6 +56,11 @@ export function useBreakpointGutter(editor: MonacoEditor | null, { lines, active
     onChangeRef.current = onChange;
   }, [lines, activeLine, onChange]);
 
+  // The first breakpoint since the last edit needs the widths the next edit starts from.
+  useLayoutEffect(() => {
+    if (editor && lines.length > 0 && widthsRef.current === null) widthsRef.current = lineWidths(editor);
+  }, [editor, lines]);
+
   useEffect(() => {
     if (!editor) return;
     const model = (): Monaco.editor.ITextModel | null => editor.getModel();
@@ -49,7 +69,7 @@ export function useBreakpointGutter(editor: MonacoEditor | null, { lines, active
     const hint = editor.createDecorationsCollection();
     collections.current = { breakpoints, hint };
     let hintLine: number | null = null;
-    let lineLengths = model()?.getLinesContent().map((text) => text.length) ?? [];
+    widthsRef.current = tracking(linesRef.current) ? lineWidths(editor) : null;
 
     const showHint = (line: number | null) => {
       if (line === hintLine) return;
@@ -79,19 +99,25 @@ export function useBreakpointGutter(editor: MonacoEditor | null, { lines, active
         showHint(null);
       }),
       editor.onDidChangeModelContent((event) => {
-        const before = lineLengths;
-        lineLengths = model()?.getLinesContent().map((text) => text.length) ?? [];
+        const before = widthsRef.current;
+        widthsRef.current = tracking(linesRef.current) ? lineWidths(editor) : null;
         if (event.isFlush) {
           // New code arrived wholesale; the store's breakpoints for it are authoritative.
           breakpoints.set(breakpointLayer(linesRef.current, activeRef.current, lineCount()));
           return;
         }
+        if (before === null) return; // no breakpoint and no window to move
         const maxColumn = (line: number): number => (before[line - 1] ?? 0) + 1;
         commit(normalizeLines(remapLines(linesRef.current, event.changes, maxColumn), lineCount()));
         workspaceStore.getState().remapWindow(event.changes, maxColumn);
       }),
     ];
+    // The same for a recording window set before the next edit.
+    const unsubscribe = workspaceStore.subscribe((state, previous) => {
+      if (state.window !== null && previous.window === null && widthsRef.current === null) widthsRef.current = lineWidths(editor);
+    });
     return () => {
+      unsubscribe();
       for (const subscription of subscriptions) subscription.dispose();
       breakpoints.clear();
       hint.clear();

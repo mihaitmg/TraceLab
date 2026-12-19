@@ -118,6 +118,13 @@ describe("parseDeclaration", () => {
     expect(decl("Node *make(int v) {")).toMatchObject({ opensBody: true, declarators: [{ name: "make" }] });
   });
 
+  it("reads a parenthesized plain pointer as a pointer, not a function pointer", () => {
+    const type = decl("int (*p) = &x;")!.declarators[0]!.type;
+    expect(type).toEqual({ text: "int *", base: "int", pointers: 1, arrays: [] });
+    expect(formatDeclaration(type, "p")).toBe("int *p");
+    expect(decl("int (*legacy)();")!.declarators[0]!.type.text).toBe("int (*)()");
+  });
+
   it("reads function pointers", () => {
     const type = decl("int (*cmp)(const void *, const void *);")!.declarators[0]!.type;
     expect(type).toEqual({ text: "int (*)(const void *, const void *)", base: "int (*)(const void *, const void *)", pointers: 1, arrays: [] });

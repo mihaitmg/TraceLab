@@ -93,6 +93,21 @@ describe("edges", () => {
     const graph = buildViewGraph({ frame: snapshot(1, { graph: { nodes: [heapNode("a"), heapNode("b")], edges: [link("a", "b"), link("a", "b")], logical_graph: null } }), history: [], requested: "physical" });
     expect(new Set(graph.edges.map((e) => e.id)).size).toBe(2);
   });
+
+  it("keeps an edge's label offset when an unrelated edge is added before it", () => {
+    const nodes = ["a", "b", "c", "d", "x", "y"].map((id) => heapNode(id));
+    const offsets = (edges: ReturnType<typeof link>[]) => {
+      const graph = buildViewGraph({ frame: snapshot(1, { graph: { nodes, edges, logical_graph: null } }), history: [], requested: "physical" });
+      return Object.fromEntries(graph.edges.map((e) => [e.id, e.labelOffset]));
+    };
+    const before = offsets([link("a", "b"), link("c", "d"), link("c", "d")]);
+    const after = offsets([link("x", "y"), link("y", "x"), link("a", "b"), link("c", "d"), link("c", "d")]);
+    for (const [id, offset] of Object.entries(before)) expect(after[id]).toEqual(offset);
+    // Parallel edges between one pair still differ.
+    const parallel = Object.entries(before).filter(([id]) => id.startsWith("c->d"));
+    expect(parallel).toHaveLength(2);
+    expect(parallel[0]![1]).not.toEqual(parallel[1]![1]);
+  });
 });
 
 describe("freed blocks", () => {

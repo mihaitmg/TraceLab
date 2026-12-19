@@ -21,6 +21,12 @@ function stats(live: number, leaked = 0): HeapStats {
 }
 
 describe("heapProfile", () => {
+  it("draws a one-step recording as flat bands across the strip", () => {
+    const profile = heapProfile([stats(64, 32)])!;
+    expect(profile.live).toBe(`0,${String(HEAP_STRIP_HEIGHT)} 0,1.0 1000,1.0 1000,${String(HEAP_STRIP_HEIGHT)}`);
+    expect(profile.leaked).toBe(`0,${String(HEAP_STRIP_HEIGHT)} 0,6.5 1000,6.5 1000,${String(HEAP_STRIP_HEIGHT)}`);
+  });
+
   it("heapProfile scales to the recording peak and stacks leaked bytes", () => {
     const profile = heapProfile([stats(0), stats(32), stats(64, 16), stats(48, 16)]);
     expect(profile?.peakBytes).toBe(64);
