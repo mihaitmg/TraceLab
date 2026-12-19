@@ -25,7 +25,7 @@ export function FunctionsTable({ result }: { result: ProfileResponse }) {
   // Calls and inclusive costs are hidden where Callgrind cannot tell calls from branches.
   const callGraph = result.call_graph_reliable;
   const misses = missColumns(result.cache !== null, metric);
-  const sort = fallbackSort(chosen, misses);
+  const sort = fallbackSort(chosen, { ...misses, callGraph });
   const scoped = functionRows(result, { sort: sort.key, dir: sort.dir, metric }).filter((row) => scope === "all" || row.isUser);
   const rows = scoped.filter((row) => row.isStartup || meetsShare(row, minShare, callGraph));
   if (scoped.length === 0) return null;
