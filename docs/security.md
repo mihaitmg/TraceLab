@@ -99,9 +99,10 @@ together form the sandbox. The same settings ship in the portable archive
   alone.
 - **Prebuilt allocator journal shim** at `/usr/lib/tracelab/alloc_journal.o`
   (`TRACELAB_ALLOC_SHIM_OBJECT`). It is compiled at image build, natively for the
-  image's architecture, from `backend/src/tracelab/sandbox/shim/alloc_journal.c`, and
-  lives on the read-only rootfs. It adds no package, setuid bit or capability. Trace
-  binaries link it with `-Wl,--wrap=malloc,…`; Memcheck audit binaries never do.
+  image's architecture, from `backend/src/tracelab/sandbox/shim/alloc_journal.c` and
+  `alloc_journal_spill.c`, and lives on the read-only rootfs. It adds no package, setuid
+  bit or capability. Trace binaries link it with `-Wl,--wrap=malloc,…`; Memcheck audit
+  and Callgrind profile binaries never do (`instrument=False`).
 
 ### Runtime (`compose.yaml`)
 
@@ -279,15 +280,16 @@ of them are configurable through `TRACELAB_SESSION_TASK_RESERVE` and the
 (`backend/src/tracelab/config.py`).
 
 **Output caps.** Program output is collected from a private pty and capped at 1 MiB per
-trace (then `[output truncated]`). Audit stdout, stderr and the Valgrind log are capped at
-64 KiB. Compiler diagnostics keep their first and last 32 KiB, with `[output truncated]`
+trace (then `[output truncated]`). Audit and profile stdout, stderr and the Valgrind log are
+capped at 64 KiB. Compiler diagnostics keep their first and last 32 KiB, with `[output truncated]`
 for the middle, so the error behind a flood of warnings stays visible. The cut falls
 between whole lines, or between words when one line is longer than the cap, so no
 sandbox path is left in part for `strip_workdir` to miss. gcc's pipe is
 drained as it writes and the backend never holds more than about twice the cap: a few
 hundred bytes of nested macros can produce tens of megabytes of warnings, which
 `-fmax-errors` does not limit. The Memcheck XML is read up to 64 MiB, the xtree report up
-to 16 MiB, and at most 500 diagnostics are kept.
+to 16 MiB and the Callgrind output file up to 16 MiB, and at most 500 diagnostics are
+kept.
 
 **Live leak scans.** Leak detection adds no process, no syscall and no sandbox surface.
 Its memory reads are bounded `-data-read-memory-bytes` commands sent through the trace's
@@ -327,8 +329,9 @@ off. A program that unlinks the path and leaves a FIFO there cannot block the se
 because that path is never opened again. Every read is bounded by the capacity in the
 header, and a malformed header or an unknown record is treated as a lost journal too.
 A program can forge records in the journal, but that only falsifies its own trace
-(`journal_truncated.c` and `journal_swapped_for_fifo.c` pin both attacks). Memcheck audits compile the source without the shim,
-so Valgrind still sees the program exactly as written.
+(`journal_truncated.c` and `journal_swapped_for_fifo.c` pin both attacks). Memcheck audits and Callgrind profiles
+compile the source without the shim (`instrument=False`), so Valgrind still sees the
+program exactly as written.
 
 The image links the read-only prebuilt object `/usr/lib/tracelab/alloc_journal.o`
 (`TRACELAB_ALLOC_SHIM_OBJECT`). A development checkout without that setting builds the
@@ -365,9 +368,11 @@ container smoke test repeats the check through the service's own GDB start.
 
 TraceLab's own extension (`tracelab_gdb.py`) is `source`d by absolute path from the
 installed package: in the image it lives under `/opt/venv`, root-owned on a read-only
-root filesystem, and the smoke test checks that the service user cannot write it. It
-only reads typed memory and frames for the backend: its arguments are one JSON object
-of integers and DWARF type names (looked up with `gdb.lookup_type`), nothing passes
+root filesystem, and the smoke test checks that the service user cannot write it. Apart
+from the journal lap spill's writes (`inferior.write_memory`, described above), it only
+reads typed memory and frames for the backend: its arguments are one JSON object of
+integers, the source filename, journal layout metadata and DWARF type names (looked up
+with `gdb.lookup_type`), nothing passes
 through `parse_and_eval` or `exec`, no command selects a frame or resumes the program,
 and every command is bounded by node, byte and frame counts so program data cannot make
 it loop. Values read from the program travel back as ASCII-only JSON, which the backend
@@ -479,7 +484,7 @@ exit path.
 | Host details | `valgrind/profile_runner.py` | Callgrind's cache auto-detection lines, which describe the host CPU before the fixed simulated geometry overrides them, are dropped from the log |
 | Profile request | `contracts/protocol.py` `ProfileRequest` | `simulate_cache` and `bind_now` are strict booleans; the cache geometry is a code constant, never taken from a request or a setting |
 | Server header | uvicorn `--no-server-header` | No version banner |
-| Exported reports | `frontend/src/features/report/format/` | Reports are built in the browser from program text that is untrusted (source, stdin, stdout and stderr, symbol and file names, Valgrind messages), and every format escapes it: HTML through `escapeHtml` everywhere, SVG text included, with no `<script>` and a `Content-Security-Policy` of `default-src 'none'` (inline styles only); LaTeX through `escapeLatex` (backslash and `{ } $ & # ^ _ % ~ [ ]`, newlines collapsed in cells, headings and macros, characters outside ASCII written as `[U+XXXX]`), listing bodies with an `escapeinside` pair absent from every listing and any `\end{lstlisting}` broken; Markdown with HTML entities, punctuation escapes, line-start block markers and autolinks neutralised, and code fences longer than any backtick run; CSV quoted per RFC 4180 with a `'` prefix on text cells that start with `=`, `+`, `-`, `@`, tab or CR (numeric cells untouched) |
+| Exported reports | `frontend/src/features/report/format/` | Reports are built in the browser from program text that is untrusted (source, stdin, stdout and stderr, symbol and file names, Valgrind messages), and every format escapes it: HTML through `escapeHtml` everywhere, SVG text included, with no `<script>` and a `Content-Security-Policy` of `default-src 'none'; style-src 'unsafe-inline'; img-src data:`; LaTeX through `escapeLatex` (backslash and `{ } $ & # ^ _ % ~ [ ]`, newlines collapsed in cells, headings and macros, characters outside ASCII written as `[U+XXXX]`), listing bodies with an `escapeinside` pair absent from every listing and any `\end{lstlisting}` broken; Markdown with HTML entities, punctuation escapes, line-start block markers and autolinks neutralised, and code fences longer than any backtick run; CSV quoted per RFC 4180 with a `'` prefix on text cells that start with `=`, `+`, `-`, `@`, tab or CR (numeric cells untouched) |
 | Report printing | `features/report/run/deliver.ts` | PDF printing loads the HTML report into a hidden `<iframe srcdoc>` with `sandbox="allow-same-origin allow-modals"`: no `allow-scripts`, so nothing in the document can run, and the frame is removed after printing |
 
 ## 9. Determinism versus hardening
