@@ -1297,9 +1297,9 @@ Testing Library. Monaco and Cytoscape are split into their own chunks.
 | `features/safety/` | `memorySafety.ts`, `MemoryWarningBanner` |
 | `features/audit/` | `auditModel.ts`, `AuditPanel`, `DiagnosticCard`, `StackTrace` (main and auxiliary stacks), `HeapSitesTable`, `tones.ts` |
 | `features/profile/` | `profileModel.ts` (rows, sorting, summary, CPU heat in the active metric), `profileMetrics.ts` (metrics, start-up frames, scope counts, min-share filter, cost breakdown, simulated access mix), `ProfilePanel` (run options), `ProfileControls` (scope, min share, active metric), `ProfileSummary`, `CostDistribution` (breakdown and access bars, CSS only), `FunctionsTable`, `HotLinesTable`, `costCells` (sortable headers, share bars, dashes, hidden-row count), `profileHelp` (ⓘ copy), `useSort.ts`, `CacheGeometryNote` |
-| `features/visualizer/`, `features/shell/`, `features/io/` | Tabbed `VisualizerPanel` (`suggestTab`; the *Memory audit* badge is `auditIssueCount`, counted for every audit but a compile error, timed-out and failed ones included), `Splitter`, `PresetPicker`, `StatusPill`, `FailureBanner`, and the stdin and program output drawer (`IoDrawer`) |
+| `features/visualizer/`, `features/shell/`, `features/io/` | Tabbed `VisualizerPanel` (`suggestTab`; the *Memory audit* badge is `auditIssueCount`, counted for every audit but a compile error, timed-out and failed ones included; each tab controls one `tabpanel` labelled by the selected tab), `Splitter` (a focusable `separator` with `aria-valuenow`/`min`/`max` in percent: arrows move it 2 %, Home / End jump to its bounds, only the primary button drags), `PresetPicker`, `StatusPill`, `FailureBanner`, and the stdin and program output drawer (`IoDrawer`: *Output* / *Input* tabs over one panel, a collapse button with `aria-expanded`, the stdin badge in UTF-8 bytes) |
 | `lib/download.ts` | `downloadBlob`: one file download through a temporary anchor (recordings, reports) |
-| `components/` | `Dropdown` (dark listbox), `ErrorBoundary`, `IconButton`, `InfoTip` (help note portalled to `<body>`), `layers` (the z-index scale of body-level layers: `modal` 50 < `tooltip` 60, so a note opened inside a dialog paints above it), `OutputDrawer` (collapsible raw text), `useDismiss` / `useEscapeKey` (one shared Escape listener: each Escape closes only the most recently opened layer, so a note inside the export dialog or over the bit inspector closes before what is under it), `useModalFocus` (focus moves into a modal dialog, Tab cycles inside it, and focus returns to the opener on close) |
+| `components/` | `Dropdown` (dark listbox; group headings are labelled by index ids, and the keys follow the listed, grouped order), `ErrorBoundary`, `IconButton`, `InfoTip` (help note portalled to `<body>`; a pinned note stays open while text inside it is pressed or selected), `layers` (the z-index scale of body-level layers: `modal` 50 < `tooltip` 60, so a note opened inside a dialog paints above it), `OutputDrawer` (collapsible raw text; reads collapsed while empty), `rovingFocus` (`onRovingKeyDown` / `rovingTabIndex`: a radio group or tab list is one Tab stop, the arrow keys, Home and End move focus and the choice, skipping disabled items), `useDismiss` / `useEscapeKey` (one shared Escape listener: each Escape closes only the most recently opened layer, so a note inside the export dialog or over the bit inspector closes before what is under it), `useModalFocus` (focus moves into a modal dialog, Tab cycles inside it, and focus returns to the opener on close) |
 | `presets/` | Bundled C programs, each traced to completion by the backend before shipping, led by the showcase; `defaultPresetId()`; `recordings.test.ts` checks the static demo's recording of each |
 
 ### 5.2 Trace client
@@ -1398,10 +1398,13 @@ flowchart LR
 - **Recording windows in the UI** (`features/controls/`). The *Window* button beside the
   trace-granularity menu opens `RecordingWindowControl` (start and stop line and hit,
   each typed or taken from the editor's caret line, and *Clear*; disabled in demo mode with the
-  demo reason) and reads `Window: L42 → L80` when set. An unsaved draft survives the
-  popover closing (a click in the editor to move the caret) until *Apply*, *Clear*, or a
-  replaced window: the store's non-persisted `windowRevision` is bumped by `setWindow`,
-  a preset load and an import, never by an edit remap. `windowModel.ts` holds the pure
+  demo reason) and reads `Window: L42 → L80` when set. The fields are derived: the
+  user's edits while they were made over the current `windowRevision`, otherwise the
+  saved window as it stands, so an untouched draft follows an edit remap, and an edited
+  draft survives the popover closing (a click in the editor to move the caret) until
+  *Apply*, *Clear*, or a replaced window: the store's non-persisted `windowRevision` is
+  bumped by `setWindow`, a preset load and an import, never by an edit remap. The fields
+  sit in a form (`Enter` applies), and a hit typed without its line is refused. `windowModel.ts` holds the pure
   wording (`describeWindow`: "Records from line 42 (3rd hit)") and `windowEdges`, which
   draws hatched caps on the timeline before step 1 and after the last step when a span
   ran natively. `heapReadout` appends "· 32 B lost before the window"; a start never
@@ -1672,11 +1675,14 @@ wrapper and never positioned with Tailwind utilities. Node styles keep
   total (clamped to 100 %; a user function links to its first charged line), and
   `cpuHeat`. `ProfilePanel` runs the profile with the *Simulate cache* choice and shows
   the summary cards, the *Functions* and *Hot lines* tables (`useSort`: a header click
-  sorts, a second one flips the order) and drawers for the program output and
+  sorts, a second one flips the order; `fallbackSort` sorts by *Self* while the chosen
+  column is hidden, a redundant miss column or a call-graph column on an unreliable call
+  graph; *Hot lines* shows 50 rows until *Show all*) and drawers for the program output and
   Callgrind's summary. Every cache figure says *Simulated*, and `CacheGeometryNote`
   shows only the geometry the backend reported, so the frontend holds no copy of it. A
   timed-out profile is marked *partial* and keeps its costs; a profile of a different
-  source is marked *outdated*.
+  source is marked *outdated*, and one run with other *Simulate cache* / *Resolve symbols
+  before main* choices than those now set is marked *options changed*.
 
 ### 5.7 Editor overlays
 
