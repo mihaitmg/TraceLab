@@ -24,8 +24,20 @@ export function useDismiss(rootRef: RefObject<HTMLElement | null>, open: boolean
 }
 
 /**
- * Call `onEscape` on Escape anywhere in the document, while `open`. The Escape half of
- * `useDismiss`, for inline panels that must survive presses elsewhere (stepping by mouse).
+ * Every open layer that closes on Escape, most recently opened last. One Escape closes
+ * only the top one, so a note opened inside a dialog (or over the bit inspector) goes
+ * first and the layer under it stays until the next Escape.
+ */
+const escapeLayers: { readonly current: () => void }[] = [];
+
+function onEscapeKey(event: KeyboardEvent): void {
+  if (event.key === "Escape") escapeLayers.at(-1)?.current();
+}
+
+/**
+ * Call `onEscape` on Escape anywhere in the document, while `open` and no layer opened
+ * after it is still open. The Escape half of `useDismiss`, for inline panels that must
+ * survive presses elsewhere (stepping by mouse).
  */
 export function useEscapeKey(open: boolean, onEscape: () => void): void {
   const escapeRef = useRef(onEscape);
@@ -35,12 +47,11 @@ export function useEscapeKey(open: boolean, onEscape: () => void): void {
 
   useEffect(() => {
     if (!open) return;
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") escapeRef.current();
-    };
-    document.addEventListener("keydown", onKey);
+    if (escapeLayers.length === 0) document.addEventListener("keydown", onEscapeKey);
+    escapeLayers.push(escapeRef);
     return () => {
-      document.removeEventListener("keydown", onKey);
+      escapeLayers.splice(escapeLayers.indexOf(escapeRef), 1);
+      if (escapeLayers.length === 0) document.removeEventListener("keydown", onEscapeKey);
     };
   }, [open]);
 }
