@@ -20,7 +20,7 @@ import { singleSourceMapper } from "../../../session/sourceFiles";
 import type { WorkspaceState } from "../../../session/workspaceStore";
 import { type AuditSection, auditSection, exitSummary } from "./auditAnalytics";
 import { type ProfileSection, profileSection } from "./profileAnalytics";
-import type { AppendixId, SectionId } from "./reportTypes";
+import { type AppendixId, appendixOffered, type SectionId } from "./reportTypes";
 import { type AllocatorStats, allocatorStats, type HeapPoint, type HeapSeries, heapSeries, recordedStopCoverage, type StopCoverage } from "./traceAnalytics";
 
 export interface ReportInput {
@@ -137,7 +137,10 @@ function sameProgram(source: { code: string; stdin: string }, workspace: ReportI
   return source.code === workspace.code && source.stdin === workspace.stdin;
 }
 
-export function buildReport(input: ReportInput, options: ReportOptions, meta: ReportMeta, known: readonly ReportFailure[] = []): ReportData {
+export function buildReport(input: ReportInput, chosen: ReportOptions, meta: ReportMeta, known: readonly ReportFailure[] = []): ReportData {
+  // An appendix kept from before its section was unchecked is not in the report, as the
+  // dialog shows it (disabled and unchecked).
+  const options: ReportOptions = { sections: chosen.sections, appendices: new Set([...chosen.appendices].filter((id) => appendixOffered(id, chosen.sections))) };
   const failures: ReportFailure[] = [...known];
   const fail = (section: SectionId, title: string, detail: string) => {
     if (!failures.some((f) => f.section === section)) failures.push({ section, title, detail });

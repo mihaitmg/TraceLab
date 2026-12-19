@@ -4,7 +4,7 @@
  * the frame inspector is a drawer over the visualizers, opened from the header.
  */
 import { Layers } from "lucide-react";
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { IconButton } from "./components/IconButton";
 import { useEscapeKey } from "./components/useDismiss";
 import { continueToNextBreakpoint, reverseContinueToBreakpoint, runToCursor, toggleBreakpointAtCursor } from "./features/controls/breakpointActions";
@@ -26,6 +26,9 @@ import { cn } from "./lib/cn";
 import { IS_DEMO_MODE } from "./lib/demoMode";
 import { selectIsLive, traceStore, useTrace } from "./session/traceStore";
 import { useWorkspace, workspaceStore } from "./session/workspaceStore";
+
+/** Tailwind's `lg` breakpoint, where the frame inspector becomes a column. */
+const LG_QUERY = "(min-width: 1024px)";
 
 function dispatchShortcut(action: ShortcutAction) {
   const trace = traceStore.getState();
@@ -75,6 +78,19 @@ export function App() {
 
   useGlobalShortcuts(dispatchShortcut);
   useEscapeKey(inspectorOpen, closeInspector);
+  // From lg up the inspector is a column: a drawer left open there would keep its Escape
+  // layer and reappear when the window narrows again, so widening closes it.
+  useEffect(() => {
+    if (typeof window.matchMedia !== "function") return;
+    const wide = window.matchMedia(LG_QUERY);
+    const onChange = (event: { matches: boolean }) => {
+      if (event.matches) setInspectorOpen(false);
+    };
+    wide.addEventListener("change", onChange);
+    return () => {
+      wide.removeEventListener("change", onChange);
+    };
+  }, []);
 
   const onResize = useCallback((fraction: number) => {
     setSplit(Math.min(0.7, Math.max(0.25, fraction)));

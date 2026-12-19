@@ -2267,3 +2267,11 @@ analysis, breakpoints, diagnostics and profiling data are still keyed by
   the next one; the showcase graph rendered in both views. No console errors. `make ci`
   passed (ruff, `mypy --strict`, 2,487 backend tests; ESLint, `tsc -b`, 1,213 Vitest
   tests in 126 files, both Vite builds, no contract drift).
+- Post-audit (wave 11): widening the window to `lg` closes the inspector drawer (a
+  `(min-width: 1024px)` media listener), so its Escape layer never outlives it and
+  narrowing again does not reopen it. Which appendices a selection offers is one rule,
+  `appendixOffered` in `report/model/reportTypes.ts`, used by the dialog and applied by
+  `buildReport`, so a JSON export's `options.appendices` and `appendices` never list one
+  the dialog shows disabled and unchecked. The Escape stack's cleanup removes a layer
+  only if it is still listed. `make ci` passed (2,487 backend tests; 1,215 Vitest tests
+  in 126 files, both Vite builds, no contract drift).

@@ -52,6 +52,27 @@ describe("buildReport", () => {
     expect(report.summary.i1MissRate).toBeNull();
   });
 
+  it("exports only the appendices the dialog offers for the selected sections", () => {
+    const all = new Set(["fullTables", "stackTraces", "rawLogs"] as const);
+    const json = (sections: SectionId[]) => {
+      const file = renderReport("json", buildReport(input(), options(sections, all), meta), {});
+      return JSON.parse(file.body as string) as { options: { appendices: string[] }; appendices: { fullTables: boolean; stackTraces: boolean; rawLogs: unknown } };
+    };
+    const sourceOnly = json(["source"]);
+    expect(sourceOnly.options.appendices).toEqual([]);
+    expect(sourceOnly.appendices).toEqual({ fullTables: false, stackTraces: false, rawLogs: null });
+
+    const traceOnly = json(["source", "trace"]);
+    expect(traceOnly.options.appendices).toEqual(["rawLogs"]);
+    expect(traceOnly.appendices.fullTables).toBe(false);
+    expect(traceOnly.appendices.stackTraces).toBe(false);
+    expect(traceOnly.appendices.rawLogs).not.toBeNull();
+
+    const everything = json(["source", "trace", "audit", "profile"]);
+    expect(everything.options.appendices).toEqual(["fullTables", "stackTraces", "rawLogs"]);
+    expect(everything.appendices).toMatchObject({ fullTables: true, stackTraces: true });
+  });
+
   it("collects the raw logs only when that appendix is chosen", () => {
     expect(buildReport(input(), options(["trace"]), meta).appendices.rawLogs).toBeNull();
     const logs = buildReport(input(), options(["trace"], new Set(["rawLogs"])), meta).appendices.rawLogs ?? [];

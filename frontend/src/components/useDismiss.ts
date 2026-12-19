@@ -50,7 +50,8 @@ export function useEscapeKey(open: boolean, onEscape: () => void): void {
     if (escapeLayers.length === 0) document.addEventListener("keydown", onEscapeKey);
     escapeLayers.push(escapeRef);
     return () => {
-      escapeLayers.splice(escapeLayers.indexOf(escapeRef), 1);
+      const index = escapeLayers.indexOf(escapeRef);
+      if (index >= 0) escapeLayers.splice(index, 1);
       if (escapeLayers.length === 0) document.removeEventListener("keydown", onEscapeKey);
     };
   }, [open]);

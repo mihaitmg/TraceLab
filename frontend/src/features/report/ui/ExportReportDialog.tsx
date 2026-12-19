@@ -13,17 +13,16 @@ import { LAYER } from "../../../components/layers";
 import { useEscapeKey } from "../../../components/useDismiss";
 import { useModalFocus } from "../../../components/useModalFocus";
 import { cn } from "../../../lib/cn";
-import { type AppendixId, type ExportFormat, SECTION_IDS, type SectionId } from "../model/reportTypes";
+import { type AppendixId, appendixOffered, type ExportFormat, SECTION_IDS } from "../model/reportTypes";
 import { type StepId, type StepOutcome } from "../run/autoRun";
 import { SECTION_LABELS } from "./copy";
 import { SectionRow } from "./SectionRow";
 import { type ReportExport, useReportExport } from "./useReportExport";
 
-/** Each appendix with the sections it draws on: it is offered while one of them is selected. */
-const APPENDICES: readonly { id: AppendixId; label: string; hint: string; from: readonly SectionId[] }[] = [
-  { id: "fullTables", label: "Full function & line tables including libc", hint: "Every function Callgrind reported, library and start-up code included, and every costed line of your code.", from: ["profile"] },
-  { id: "stackTraces", label: "Complete Memcheck stack traces", hint: "Each Memcheck record with its whole stack, and where the block was allocated or freed.", from: ["audit"] },
-  { id: "rawLogs", label: "Raw program stdout/stderr & cleaned Valgrind logs", hint: "The program's output under each tool, and the Valgrind logs without their process-id prefixes.", from: ["trace", "audit", "profile"] },
+const APPENDICES: readonly { id: AppendixId; label: string; hint: string }[] = [
+  { id: "fullTables", label: "Full function & line tables including libc", hint: "Every function Callgrind reported, library and start-up code included, and every costed line of your code." },
+  { id: "stackTraces", label: "Complete Memcheck stack traces", hint: "Each Memcheck record with its whole stack, and where the block was allocated or freed." },
+  { id: "rawLogs", label: "Raw program stdout/stderr & cleaned Valgrind logs", hint: "The program's output under each tool, and the Valgrind logs without their process-id prefixes." },
 ];
 
 const FORMATS: readonly { id: ExportFormat; label: string; hint: string }[] = [
@@ -123,7 +122,8 @@ function Configure({ state }: { state: ReportExport }) {
       </Fieldset>
       <Fieldset legend="Technical appendices">
         {APPENDICES.map((a) => {
-          const offered = a.from.some((id) => sections.has(id));
+          // The same rule as `buildReport`, so the export holds exactly what is shown checked.
+          const offered = appendixOffered(a.id, sections);
           return (
             <Checkbox
               key={a.id}
