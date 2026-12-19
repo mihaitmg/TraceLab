@@ -143,4 +143,19 @@ describe("window model", () => {
       ),
     ).toBe("The stop hit must be between 1 and 1,000,000.");
   });
+
+  it("refuses a hit typed without its line", () => {
+    expect(
+      parseWindowFields(
+        { startLine: "", startHit: "2", stopLine: "", stopHit: "" },
+        10,
+      ),
+    ).toBe("The start hit needs a start line.");
+    expect(
+      parseWindowFields(
+        { startLine: "", startHit: " ", stopLine: "", stopHit: "" },
+        10,
+      ),
+    ).toBeNull();
+  });
 });

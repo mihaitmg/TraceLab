@@ -93,7 +93,8 @@ export function parseWindowFields(
     hitText: string,
     name: string,
   ): WindowBound | null | string => {
-    if (lineText.trim() === "") return null;
+    if (lineText.trim() === "")
+      return hitText.trim() === "" ? null : `The ${name} hit needs a ${name} line.`;
     const line = Number(lineText);
     const hit = hitText.trim() === "" ? 1 : Number(hitText);
     if (!Number.isInteger(line) || line < 1 || line > lineCount)
