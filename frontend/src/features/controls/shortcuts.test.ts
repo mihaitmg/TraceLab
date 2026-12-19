@@ -1,5 +1,6 @@
-import { describe, expect, it } from "vitest";
-import { EDITOR_KEYBINDINGS, matchShortcut, shortcutLabel } from "./shortcuts";
+import { fireEvent, renderHook } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import { EDITOR_KEYBINDINGS, matchShortcut, shortcutLabel, useGlobalShortcuts } from "./shortcuts";
 
 const key = (k: string, mods: Partial<Record<"shiftKey" | "ctrlKey" | "metaKey" | "altKey", boolean>> = {}) => ({
   key: k,
@@ -47,5 +48,29 @@ describe("matchShortcut", () => {
 
   it("exposes labels for tooltips", () => {
     expect(shortcutLabel("stepOver")).toBe("F10");
+  });
+});
+
+describe("useGlobalShortcuts", () => {
+  it("acts on a bound key, but not behind an open modal dialog", () => {
+    const onAction = vi.fn();
+    renderHook(() => {
+      useGlobalShortcuts(onAction);
+    });
+    fireEvent.keyDown(window, { key: "F10" });
+    expect(onAction).toHaveBeenCalledWith("stepOver");
+
+    const modal = document.createElement("div");
+    modal.setAttribute("role", "dialog");
+    modal.setAttribute("aria-modal", "true");
+    document.body.append(modal);
+    const run = fireEvent.keyDown(window, { key: "Enter", ctrlKey: true });
+    fireEvent.keyDown(window, { key: "F10" });
+    expect(onAction).toHaveBeenCalledTimes(1);
+    expect(run).toBe(true); // not prevented: the dialog keeps the key
+    modal.remove();
+
+    fireEvent.keyDown(window, { key: "F11" });
+    expect(onAction).toHaveBeenLastCalledWith("stepInto");
   });
 });
