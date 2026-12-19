@@ -15,7 +15,7 @@ from tracelab.analysis.scope_filter import ScopeFilter
 from tracelab.config import Settings
 from tracelab.contracts.snapshot import AllocationSite
 from tracelab.dwarf.type_resolver import TypeResolver
-from tracelab.inspect.arrays import pointer_slice_expr
+from tracelab.inspect.array_reads import pointer_slice_expr
 from tracelab.inspect.classifier import ClassifiedFrame
 from tracelab.inspect.context import Inspectors, StepFrame
 from tracelab.inspect.crawl_state import CrawlResult

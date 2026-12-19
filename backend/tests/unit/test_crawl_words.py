@@ -17,7 +17,7 @@ from tracelab.gdb.errors import TraceCancelled
 from tracelab.heap import address_space
 from tracelab.heap.address_space import AddressLayout
 from tracelab.heap.lifecycle import BlockState
-from tracelab.inspect.arrays import typed_slice_expr
+from tracelab.inspect.array_reads import typed_slice_expr
 from tracelab.inspect.classifier import ClassifiedFrame
 from tracelab.inspect.context import Inspectors, StepFrame
 from tracelab.inspect.crawl_state import CrawlResult

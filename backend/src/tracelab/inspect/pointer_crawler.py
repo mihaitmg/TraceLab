@@ -40,7 +40,7 @@ from tracelab.heap.address_space import (
     is_valid_heap_or_data_address,
 )
 from tracelab.heap.lifecycle import UNKNOWN_BLOCK_TYPE, BlockState
-from tracelab.inspect.arrays import StructArrayReader, typed_slice_expr
+from tracelab.inspect.array_reads import StructArrayReader, typed_slice_expr
 from tracelab.inspect.classifier import ClassifiedFrame, display_name
 from tracelab.inspect.context import Inspectors, StepFrame
 from tracelab.inspect.crawl_reads import read_pending
