@@ -110,3 +110,20 @@ describe("braceSpans", () => {
     expect(codeBlocks(tokens)).toEqual([]);
   });
 });
+
+describe("braceSpans file-scope compound literals (TL-040)", () => {
+  it("classifies a file-scope compound literal as an aggregate", () => {
+    const tokens = lexC("Node g = (Node){ .v = 1 };\nint *arr = (int[]){ 1, 2 };\nint main(void) {\n  return 0;\n}");
+    expect(braceSpans(tokens).map((s) => [s.kind, s.name])).toEqual([
+      ["aggregate", null],
+      ["aggregate", null],
+      ["function", "main"],
+    ]);
+    expect(codeBlocks(tokens).map((b) => b.name)).toEqual(["main"]);
+  });
+
+  it("keeps a function returning a function pointer as a function body", () => {
+    const tokens = lexC("int (*pick(int k))(int) {\n  return 0;\n}");
+    expect(braceSpans(tokens).map((s) => s.kind)).toEqual(["function"]);
+  });
+});

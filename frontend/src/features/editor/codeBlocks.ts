@@ -52,8 +52,11 @@ function classify(tokens: readonly CToken[], index: number, parens: Map<number, 
   const head = open === undefined ? undefined : tokens[open - 1];
   if (enclosing === undefined) {
     if (previous?.text !== ")" || open === undefined) return aggregate;
-    const named = head?.kind === "identifier" ? head : undefined;
-    return { kind: "function", name: named?.text ?? null, headerLine: named?.line ?? tokens[open]?.line ?? line };
+    // A parameter list follows the function's name, or the `)` of `T (*name(params))(…)`;
+    // any other `( … ) {` at file scope is a compound literal such as `(Node){ … }`.
+    if (head?.kind === "identifier") return { kind: "function", name: head.text, headerLine: head.line };
+    if (head?.text !== ")") return aggregate;
+    return { kind: "function", name: null, headerLine: tokens[open]?.line ?? line };
   }
   if (previous?.text === ")") {
     if (head === undefined || !BLOCK_HEAD_KEYWORDS.has(head.text)) return aggregate;
