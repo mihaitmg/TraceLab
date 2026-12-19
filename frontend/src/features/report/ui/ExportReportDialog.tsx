@@ -1,25 +1,29 @@
 /**
  * The *Export report* dialog (loaded lazily with every formatter): pick the sections,
  * appendices and format, run what is missing, and save or print the report. Escape and
- * Cancel close it while idle; during a run, Cancel stops the run instead.
+ * Cancel close it while idle; during a run, Cancel stops the run instead. Escape closes
+ * an open help note first. Focus stays inside while it is open and returns to the
+ * button that opened it.
  */
 import { Loader2, X } from "lucide-react";
-import type { ReactNode } from "react";
+import { type ReactNode, useRef } from "react";
 import { createPortal } from "react-dom";
 import { InfoTip } from "../../../components/InfoTip";
 import { LAYER } from "../../../components/layers";
 import { useEscapeKey } from "../../../components/useDismiss";
+import { useModalFocus } from "../../../components/useModalFocus";
 import { cn } from "../../../lib/cn";
-import { type AppendixId, type ExportFormat, SECTION_IDS } from "../model/reportTypes";
+import { type AppendixId, type ExportFormat, SECTION_IDS, type SectionId } from "../model/reportTypes";
 import { type StepId, type StepOutcome } from "../run/autoRun";
 import { SECTION_LABELS } from "./copy";
 import { SectionRow } from "./SectionRow";
 import { type ReportExport, useReportExport } from "./useReportExport";
 
-const APPENDICES: readonly { id: AppendixId; label: string; hint: string }[] = [
-  { id: "fullTables", label: "Full function & line tables including libc", hint: "Every function Callgrind reported, library and start-up code included, and every costed line of your code." },
-  { id: "stackTraces", label: "Complete Memcheck stack traces", hint: "Each Memcheck record with its whole stack, and where the block was allocated or freed." },
-  { id: "rawLogs", label: "Raw program stdout/stderr & cleaned Valgrind logs", hint: "The program's output under each tool, and the Valgrind logs without their process-id prefixes." },
+/** Each appendix with the sections it draws on: it is offered while one of them is selected. */
+const APPENDICES: readonly { id: AppendixId; label: string; hint: string; from: readonly SectionId[] }[] = [
+  { id: "fullTables", label: "Full function & line tables including libc", hint: "Every function Callgrind reported, library and start-up code included, and every costed line of your code.", from: ["profile"] },
+  { id: "stackTraces", label: "Complete Memcheck stack traces", hint: "Each Memcheck record with its whole stack, and where the block was allocated or freed.", from: ["audit"] },
+  { id: "rawLogs", label: "Raw program stdout/stderr & cleaned Valgrind logs", hint: "The program's output under each tool, and the Valgrind logs without their process-id prefixes.", from: ["trace", "audit", "profile"] },
 ];
 
 const FORMATS: readonly { id: ExportFormat; label: string; hint: string }[] = [
@@ -118,17 +122,21 @@ function Configure({ state }: { state: ReportExport }) {
         </ul>
       </Fieldset>
       <Fieldset legend="Technical appendices">
-        {APPENDICES.map((a) => (
-          <Checkbox
-            key={a.id}
-            label={a.label}
-            hint={a.hint}
-            checked={state.appendices.has(a.id)}
-            onChange={(on) => {
-              state.setAppendix(a.id, on);
-            }}
-          />
-        ))}
+        {APPENDICES.map((a) => {
+          const offered = a.from.some((id) => sections.has(id));
+          return (
+            <Checkbox
+              key={a.id}
+              label={a.label}
+              hint={a.hint}
+              checked={offered && state.appendices.has(a.id)}
+              disabled={!offered}
+              onChange={(on) => {
+                state.setAppendix(a.id, on);
+              }}
+            />
+          );
+        })}
       </Fieldset>
       <Fieldset legend="Format">
         <div role="radiogroup" aria-label="Format" className="flex flex-wrap gap-x-4 gap-y-1.5">
@@ -196,11 +204,13 @@ export default function ExportReportDialog({ onClose }: { onClose: () => void })
   const state = useReportExport();
   const { phase } = state;
   const running = phase.kind === "running";
+  const dialogRef = useRef<HTMLDivElement>(null);
   useEscapeKey(!running, onClose);
+  useModalFocus(dialogRef);
 
   return createPortal(
     <div style={{ zIndex: LAYER.modal }} className="fixed inset-0 flex items-center justify-center bg-black/60 p-4">
-      <div role="dialog" aria-modal="true" aria-labelledby="export-report-title" className="flex max-h-[90vh] w-full max-w-xl flex-col rounded-lg border border-line-strong bg-panel shadow-2xl">
+      <div ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="export-report-title" tabIndex={-1} className="flex max-h-[90vh] w-full max-w-xl flex-col rounded-lg border border-line-strong bg-panel shadow-2xl">
         <header className="flex items-center justify-between border-b border-line px-4 py-3">
           <h2 id="export-report-title" className="text-sm font-semibold text-slate-100">
             Export report

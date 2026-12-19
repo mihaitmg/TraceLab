@@ -209,6 +209,9 @@ export function useReportExport() {
     canStart: sections.size > 0 && phase.kind !== "running",
     setSection: (id: SectionId, on: boolean) => {
       setSections((s) => toggle(s, id, on));
+      // SARIF falls back to PDF without the audit: keep the format the dialog then shows,
+      // so checking the audit again does not switch it back to SARIF unasked.
+      if (id === "audit" && !on) setFormat((f) => (f === "sarif" ? "pdf" : f));
     },
     setAppendix: (id: AppendixId, on: boolean) => {
       setAppendices((s) => toggle(s, id, on));

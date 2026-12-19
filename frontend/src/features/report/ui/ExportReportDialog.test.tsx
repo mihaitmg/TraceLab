@@ -250,4 +250,81 @@ describe("ExportReportDialog", () => {
     await settle();
     expect(screen.queryByRole("dialog")).toBeNull();
   });
+
+  it("closes an open help note on the first Escape and the dialog on the second", async () => {
+    const dialog = await openDialog();
+    const trigger = within(dialog).getByRole("button", { name: "About PDF" });
+    fireEvent.click(trigger);
+    const note = document.getElementById(trigger.getAttribute("aria-describedby")!)!;
+    expect(note).toBeVisible();
+
+    fireEvent.keyDown(document, { key: "Escape" });
+    await settle();
+    expect(note).not.toBeVisible();
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+
+    fireEvent.keyDown(document, { key: "Escape" });
+    await settle();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("moves focus into the dialog and gives it back to the trigger on close", async () => {
+    render(<ExportReportButton />);
+    const trigger = screen.getByRole("button", { name: "Export report" });
+    trigger.focus();
+    fireEvent.click(trigger);
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog).toContainElement(document.activeElement as HTMLElement);
+
+    fireEvent.keyDown(document, { key: "Escape" });
+    await settle();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+  });
+
+  it("keeps Tab and Shift+Tab inside the dialog", async () => {
+    const dialog = await openDialog();
+    const close = within(dialog).getByRole("button", { name: "Close" });
+    close.focus();
+    fireEvent.keyDown(close, { key: "Tab", shiftKey: true });
+    const last = document.activeElement as HTMLElement;
+    expect(dialog).toContainElement(last);
+    expect(last).not.toBe(close);
+
+    fireEvent.keyDown(last, { key: "Tab" });
+    expect(document.activeElement).toBe(close);
+  });
+
+  it("disables an appendix while the section it belongs to is off", async () => {
+    const dialog = await openDialog();
+    const fullTables = within(dialog).getByRole("checkbox", { name: /^Full function & line tables/ });
+    const stackTraces = within(dialog).getByRole("checkbox", { name: /^Complete Memcheck stack traces/ });
+    const rawLogs = within(dialog).getByRole("checkbox", { name: /^Raw program stdout/ });
+    expect(fullTables).toBeDisabled();
+    expect(stackTraces).toBeDisabled();
+    expect(rawLogs).toBeDisabled();
+
+    fireEvent.click(within(dialog).getByRole("checkbox", { name: "CPU & cache (Callgrind)" }));
+    expect(fullTables).toBeEnabled();
+    expect(stackTraces).toBeDisabled();
+    expect(rawLogs).toBeEnabled();
+
+    fireEvent.click(fullTables);
+    fireEvent.click(within(dialog).getByRole("checkbox", { name: "CPU & cache (Callgrind)" }));
+    expect(fullTables).toBeDisabled();
+    expect(fullTables).not.toBeChecked();
+  });
+
+  it("keeps the format it shows once SARIF loses the audit it needs", async () => {
+    const dialog = await openDialog();
+    const audit = within(dialog).getByRole("checkbox", { name: "Memory audit (Memcheck)" });
+    fireEvent.click(audit);
+    fireEvent.click(within(dialog).getByRole("radio", { name: "SARIF" }));
+    fireEvent.click(audit);
+    expect(within(dialog).getByRole("radio", { name: "PDF" })).toBeChecked();
+
+    fireEvent.click(audit);
+    expect(within(dialog).getByRole("radio", { name: "PDF" })).toBeChecked();
+    expect(within(dialog).getByRole("radio", { name: "SARIF" })).not.toBeChecked();
+  });
 });

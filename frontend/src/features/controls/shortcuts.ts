@@ -52,7 +52,10 @@ export function matchShortcut(event: Pick<KeyboardEvent, "key" | "shiftKey" | "c
   return hit?.action ?? null;
 }
 
-/** Window-level shortcuts; the Monaco editor handles its own while it has focus. */
+/**
+ * Window-level shortcuts; the Monaco editor handles its own while it has focus, and none
+ * fires while a modal dialog is open.
+ */
 export function useGlobalShortcuts(onAction: (action: ShortcutAction) => void): void {
   const handlerRef = useRef(onAction);
   useEffect(() => {
@@ -63,6 +66,8 @@ export function useGlobalShortcuts(onAction: (action: ShortcutAction) => void): 
     const listener = (event: KeyboardEvent) => {
       const target = event.target;
       if (target instanceof Element && target.closest(".monaco-editor")) return;
+      // A modal dialog owns the keyboard: nothing may step or start a run behind it.
+      if (document.querySelector('[aria-modal="true"]')) return;
       const action = matchShortcut(event);
       if (!action) return;
       // Every binding is a function key or Ctrl+Enter, so none of them types text and
