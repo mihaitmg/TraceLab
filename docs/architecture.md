@@ -567,6 +567,14 @@ ALLOCATED ──free() observed──▶ FREED ──no longer referenced, later
   are replayed; the backend never dereferences it again. Once nothing references it, it
   is `PURGED`: not drawn, and shown from the ledger again if a stale pointer turns up
   (the in-GDB crawl may read its bytes, which the backend discards).
+- The ledger never forgets an address, so per-step queries (`tracked_live`,
+  `untracked_live`, `leaked_blocks`, `freed_blocks`, `freed_on`, `retained_orphans`,
+  `purge_unreferenced`, the counts in `stats`) read per-state indexes
+  (`heap/state_index.py`) instead of every block: a step costs O(active blocks), not
+  O(blocks ever seen). Blocks enter, leave or change state only through
+  `HeapLedger._put` / `_move`, which keep the indexes in step. Each index yields blocks
+  in the ledger's first-sight order (the crawl frontier and the leak cards depend on
+  it), re-sorting lazily after an allocator hands back an old address.
 - `heap/tcache.py` detects glibc tcache metadata (a safe-linked next pointer
   `(chunk >> 12) ^ next` in the first word, the per-process key in the second) in a block
   previously observed clean. That marks a block released out of the journal's sight
@@ -1597,7 +1605,9 @@ badges and `[FREED]` tags are overlays of their card, so they stay with it).
 
 - `reconcile()` updates the live graph in one `cy.batch`: existing nodes and edges are
   updated in place, new ones are added at computed positions, and vanished ones are
-  removed. Stepping never wipes the canvas or moves untouched nodes.
+  removed. Stepping never wipes the canvas or moves untouched nodes. A surviving
+  element's data is written only when a value differs: Cytoscape restyles an element
+  and fires `data` on every write, even of identical values.
 - The layout reruns only when `structureKey` (node ids, card heights, and edge pairs
   with their slots, so a lone child moving from `left` to `right` moves sides),
   the strategy or the layout mode changes. Deterministic layouts are applied through
