@@ -45,6 +45,7 @@ export function lexC(code: string): CToken[] {
   const isContinuation = (): boolean => code[i] === "\\" && (code[i + 1] === "\n" || (code[i + 1] === "\r" && code[i + 2] === "\n"));
   /** Past the comment opened by the `/*` at `i`, across lines (keeps `atLineStart` from the `#` line). */
   const skipBlockComment = (): void => {
+    const lineStart = atLineStart; // translation phase 3: the comment is one space
     step();
     step();
     while (i < n && !(code[i] === "*" && code[i + 1] === "/")) step();
@@ -52,6 +53,7 @@ export function lexC(code: string): CToken[] {
       step();
       step();
     }
+    atLineStart = lineStart;
   };
   /** Past the literal opened by the quote at `i`; it ends at an unescaped newline, a CRLF continuation included. */
   const skipLiteral = (): void => {

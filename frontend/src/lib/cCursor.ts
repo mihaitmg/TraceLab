@@ -75,7 +75,8 @@ function scan(code: string, caret: number): { lexical: LexicalKind; hash: number
     if (ch === "/" && next === "*") {
       const end = code.indexOf("*/", i + 2);
       if (end < 0 || end + 2 > caret) return { lexical: "comment", hash: null };
-      for (let k = code.indexOf("\n", i); k >= 0 && k < end; k = code.indexOf("\n", k + 1)) newline(k);
+      // Translation phase 3: a comment is one space, even across lines. It neither ends a
+      // directive line nor starts a new line, so `hash` and `atLineStart` stay as they are.
       i = end + 2;
       continue;
     }

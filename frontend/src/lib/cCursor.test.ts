@@ -46,3 +46,17 @@ describe("cursorContext CRLF continuations (TL-040)", () => {
     expect(ctx('s = "a\\\r\nb‸"').lexical).toBe("string");
   });
 });
+
+describe("cursorContext multi-line block comments (TL-040)", () => {
+  it("keeps a directive open across a block comment that spans lines", () => {
+    expect(ctx("#define A 1 /* one\n two */ 2‸")).toEqual({ lexical: "code", directive: { kind: "body" } });
+  });
+
+  it("does not start a line after a block comment that spans lines", () => {
+    expect(ctx("int x; /* one\n two */ #inc‸").directive).toBeNull();
+  });
+
+  it("keeps the line start a block comment began at", () => {
+    expect(ctx("/* lead\n */ #inc‸").directive).toEqual({ kind: "name", prefix: "inc" });
+  });
+});
