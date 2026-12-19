@@ -1288,7 +1288,7 @@ Testing Library. Monaco and Cytoscape are split into their own chunks.
 | `features/editor/` | `CodeEditor` (Monaco, read-only while a trace is loaded), `ReplayLock` (the *Replay* lock and *Edit source*), `monacoSetup.ts`, `theme.ts`, `decorations.ts` (one builder per layer), `useDecorationLayer`, `useBreakpointGutter`, `codeBlocks.ts`, `coverage.ts` (heat, unreached blocks), `inlineValues.ts`, `hoverValues.ts`, `useValueHover` (runtime value, else static declaration), `useEditorOverlays` (execution heat worked out only while it is drawn), `EditorPane` (the editor, its overlays, heat sources and markers, the corner and the memory warning banner: the only shell piece that follows the frames), `HeatModeToggle` (*Heat: Steps \| Allocations \| CPU*), `useHeatSources` (which heat the strip shows), `EditorCorner` (the toggle and `ReplayLock` in one top-right row), `editorOptions.ts`, `cProviders.ts` (completion and signature-help adapters), `useCIntellisense` |
 | `features/editor/intellisense/` | The Monaco-free C IntelliSense engine ([§5.9](#59-c-intellisense)): `types.ts`, `cLanguage.ts` (keywords), `tokenScan.ts`, `declarations.ts`, `symbolIndex.ts`, `scope.ts`, `memberAccess.ts`, `callContext.ts`, `libcCatalog.ts` (header list, symbol lookup, memoized signatures), `libcEntry.ts` (entry type and constructors), `libcDataIo.ts`, `libcDataString.ts`, `libcDataMath.ts`, `libcDataCore.ts`, `libcDataNumeric.ts` (the catalog entries by header group), `cSnippets.ts`, `completions.ts`, `signatureHelp.ts`, `staticHover.ts` |
 | `features/controls/` | `ExecutionBar` with the `HeapReadout` chip (`heapReadout.ts`), `runProgram.ts` (the one Run entry point), `Timeline` with a call-depth profile (`depthProfile.ts`), the heap strip (`heapProfile.ts`), leak ticks and breakpoint hit ticks, `shortcuts.ts`, `breakpointActions.ts` (continue, reverse continue, run to cursor, toggle at caret; `useBreakpointHits` shares one hit pass per recording between the bar and the timeline), `timelineMarks.ts`, `RecordingWindowControl` (the *Window* popover), `windowModel.ts` and `WindowNotice` (a start never reached) |
-| `features/inspector/` | Call stack (clickable caller frames), Locals (diffs, hazard tags) and the bit inspector (`bitView.ts`, `BitInspector`) |
+| `features/inspector/` | Call stack (clickable caller frames), Locals (diffs, hazard tags) and the bit inspector (`bitView.ts`, `BitInspector`); `App` shows it as a column from the `lg` breakpoint (1024 px) up and below it as a drawer over the visualizers, opened by the header's *Call stack & locals* button and closed by it or Escape |
 | `features/recording/` | `recordingIo.ts` (export, read, import), `RecordingMenu` (export / import buttons) |
 | `features/report/` | Analysis report export ([§5.11](#511-analysis-report-export)): `model/` (section status, reproducibility metadata, trace / audit / profile analytics, `buildReport`, `collectInput`), `format/` (escapers, block model, SVG charts, HTML, Markdown, LaTeX, CSV + stored ZIP, JSON, SARIF, `renderReport`), `run/` (`autoRun.ts` orchestrator, `deliver.ts` download and print), `ui/` (`ExportReportButton`, the lazily loaded `ExportReportDialog`, `SectionRow`, `useReportExport`) |
 | `features/demo/` | Static demo ([§5.10](#510-static-demo-mode)): `demoLoader.ts` (load state, stale guard, import), `demoCopy.ts`, `DemoBadge`, `DemoRunSlot`, `DemoBackendNotice` |
@@ -1299,7 +1299,7 @@ Testing Library. Monaco and Cytoscape are split into their own chunks.
 | `features/profile/` | `profileModel.ts` (rows, sorting, summary, CPU heat in the active metric), `profileMetrics.ts` (metrics, start-up frames, scope counts, min-share filter, cost breakdown, simulated access mix), `ProfilePanel` (run options), `ProfileControls` (scope, min share, active metric), `ProfileSummary`, `CostDistribution` (breakdown and access bars, CSS only), `FunctionsTable`, `HotLinesTable`, `costCells` (sortable headers, share bars, dashes, hidden-row count), `profileHelp` (ⓘ copy), `useSort.ts`, `CacheGeometryNote` |
 | `features/visualizer/`, `features/shell/`, `features/io/` | Tabbed `VisualizerPanel` (`suggestTab`; the *Memory audit* badge is `auditIssueCount`, counted for every audit but a compile error, timed-out and failed ones included), `Splitter`, `PresetPicker`, `StatusPill`, `FailureBanner`, and the stdin and program output drawer (`IoDrawer`) |
 | `lib/download.ts` | `downloadBlob`: one file download through a temporary anchor (recordings, reports) |
-| `components/` | `Dropdown` (dark listbox), `ErrorBoundary`, `IconButton`, `InfoTip` (help note portalled to `<body>`), `layers` (the z-index scale of body-level layers: `modal` 50 < `tooltip` 60, so a note opened inside a dialog paints above it), `OutputDrawer` (collapsible raw text), `useDismiss` / `useEscapeKey` |
+| `components/` | `Dropdown` (dark listbox), `ErrorBoundary`, `IconButton`, `InfoTip` (help note portalled to `<body>`), `layers` (the z-index scale of body-level layers: `modal` 50 < `tooltip` 60, so a note opened inside a dialog paints above it), `OutputDrawer` (collapsible raw text), `useDismiss` / `useEscapeKey` (one shared Escape listener: each Escape closes only the most recently opened layer, so a note inside the export dialog or over the bit inspector closes before what is under it), `useModalFocus` (focus moves into a modal dialog, Tab cycles inside it, and focus returns to the opener on close) |
 | `presets/` | Bundled C programs, each traced to completion by the backend before shipping, led by the showcase; `defaultPresetId()`; `recordings.test.ts` checks the static demo's recording of each |
 
 ### 5.2 Trace client
@@ -1485,7 +1485,9 @@ ExecutionSnapshot ─▶ graphModel.buildViewGraph ─▶ topology.detectTopolog
   Cards get a tone: `live`, `pointed`, `freed`, `tcache` or `retained`.
 - Edge labels are the real field names, plus the local bound to the active edge
   (`next (weight = 4)`). `labelOffset` staggers labels deterministically by hashing the
-  edge, so labels on crossing chords do not stack.
+  edge's source, target and its index among the edges between that pair, so labels on
+  crossing chords do not stack, parallel edges differ, and adding an edge elsewhere moves
+  no other label.
 
 **SVG cards** (`nodeSvg.ts`, `fieldRows.ts`). Physical nodes are SVG memory cards with a
 header (address and C type), one row per field, `⏚ NULL` ground symbols, and
@@ -1651,8 +1653,11 @@ wrapper and never positioned with Tailwind utilities. Node styles keep
   such as `inconclusive` inline, the full explanation in the tooltip), and on the last
   step of a completed run the exit split (still reachable, possibly lost, lost). A frame
   with `heap: null` (an upgraded v4 recording) reads "Heap not recorded". The chip sits in
-  a fixed-width slot and truncates, and the step counter reserves every digit of the step
-  count, so the timeline keeps the same geometry on every step while it is scrubbed.
+  a slot whose width is fixed per breakpoint (192 px, 288 px from `md`, 400 px from `lg`)
+  and truncates, and the step counter reserves every digit of the step count, so the
+  timeline keeps the same geometry on every step while it is scrubbed; the timeline itself
+  may shrink below its content (`min-w-0`), so narrow windows never push the bar past the
+  viewport. A one-step recording draws both strips as flat bands across the timeline.
 - **`auditModel.ts`** derives the verdict, leak categories, heap balance (allocs, frees,
   bytes in use at exit), diagnostics grouped by category, user-code locations, editor
   markers and the allocation-site rows (`heapSiteRows`, sorted by total bytes) from an
@@ -1947,8 +1952,9 @@ stars, and a library description is escaped.
 - When the editor turns read-only (a run starts), `CodeEditor` closes the suggest widget
   and the parameter hints. The providers also answer nothing while read-only, because
   Monaco's parameter-hints trigger does not check it.
-- `Escape` needs no code: Monaco consumes it while a widget is open, and the bit
-  inspector, the other `Escape` consumer, exists only in read-only replay.
+- `Escape` needs no code: Monaco consumes it while a widget is open. The app's own
+  `Escape` layers (`useEscapeKey`: help notes, menus, the export dialog, the bit
+  inspector, the inspector drawer) close one at a time, the most recently opened first.
 - `theme.ts` colours the widget, suggest and hover surfaces; parameter hints use the hover
   colours.
 
@@ -2095,6 +2101,17 @@ That button is offered only when something can still be exported: not after the 
 itself failed, not when every checked section failed, and not in SARIF once the audit
 failed; the dialog says why instead. One export runs at a time (a double click exports
 once), and nothing is downloaded or printed after the dialog has closed.
+
+**Dialog behaviour.** The dialog is modal for the keyboard as well: focus moves into it
+when it opens, Tab and Shift+Tab cycle through its controls, and focus returns to the
+*Export report* button when it closes (`useModalFocus`). The debugger shortcuts
+(`useGlobalShortcuts`) do nothing while an `aria-modal` dialog is open, so `Ctrl+Enter`
+cannot start a trace behind an export that owns the stores. Escape closes an open help
+note first and the dialog on the next press. An appendix is offered only while a section
+it draws on is selected (the full tables need *CPU & cache*, the stack traces the
+*Memory audit*, the raw logs any run section). Unchecking the audit while SARIF is
+selected switches the format to PDF, the one the dialog then shows, so checking the
+audit again does not bring SARIF back unasked.
 
 **Report content.** `ReportData` holds the metadata (timestamp, `__TRACELAB_VERSION__`
 injected by `vite.config.ts` from `package.json`, the source's SHA-256 from
