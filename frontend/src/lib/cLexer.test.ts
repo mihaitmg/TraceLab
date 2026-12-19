@@ -79,4 +79,10 @@ describe("lexC CRLF continuations and directive comments (TL-040)", () => {
     expect(tokens.map((t) => t.text)).toEqual(["int", "main", "(", "void", ")", "{", "}"]);
     expect(tokens[0]).toMatchObject({ line: 3, column: 1 });
   });
+
+  it("keeps a # after a multi-line block comment off the line start", () => {
+    const tokens = lexC("int x; /* one\n two */ # define Q 1\nint y;");
+    expect(tokens.map((t) => t.text)).toEqual(["int", "x", ";", "#", "define", "Q", "1", "int", "y", ";"]);
+    expect(lexC("/* lead\n */ #define Q 1\nint y;").map((t) => t.text)).toEqual(["int", "y", ";"]);
+  });
 });
