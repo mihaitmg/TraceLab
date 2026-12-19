@@ -11,10 +11,22 @@
   --color-line-strong: #2a3a5a;
 
   --animate-change-pulse: change-pulse 900ms ease-out;
+  /* The same pulse under another name: switching names replays it on the same element. */
+  --animate-change-pulse-alt: change-pulse-alt 900ms ease-out;
   --animate-fade-in: fade-in 160ms ease-out;
 }
 
 @keyframes change-pulse {
+  0% {
+    box-shadow: 0 0 0 0 rgb(52 211 153 / 0.75);
+    background-color: rgb(6 78 59 / 0.9);
+  }
+  100% {
+    box-shadow: 0 0 0 10px rgb(52 211 153 / 0);
+  }
+}
+
+@keyframes change-pulse-alt {
   0% {
     box-shadow: 0 0 0 0 rgb(52 211 153 / 0.75);
     background-color: rgb(6 78 59 / 0.9);

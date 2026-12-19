@@ -5,7 +5,8 @@
  * chosen width (out of range, fractional, beyond 2^53, rounded to float32).
  *
  * It sits inline under its row and covers nothing, so a press elsewhere (a step button, the
- * timeline) keeps it open; Escape, its close button or its value's toggle close it.
+ * timeline) keeps it open; Escape, its close button or its value's toggle close it. A
+ * note or menu opened after it takes Escape first.
  */
 import { TriangleAlert, X } from "lucide-react";
 import { useState } from "react";
@@ -113,7 +114,7 @@ function FloatView({ value, bits }: { value: number; bits: 32 | 64 }) {
           ["stored", view.stored],
         ]}
       />
-      {view.changedByRounding && <Warning>float{bits} cannot hold the recorded number: it stores the nearest value above.</Warning>}
+      {view.changedByRounding && <Warning>float{bits} cannot hold the recorded number exactly: it stores the nearest representable value, shown in the stored row above.</Warning>}
     </>
   );
 }
