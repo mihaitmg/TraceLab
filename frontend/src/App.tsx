@@ -30,6 +30,9 @@ import { useWorkspace, workspaceStore } from "./session/workspaceStore";
 /** Tailwind's `lg` breakpoint, where the frame inspector becomes a column. */
 const LG_QUERY = "(min-width: 1024px)";
 
+/** The editor pane's share of the main area, and its bounds. */
+const SPLIT = { initial: 0.42, min: 0.25, max: 0.7 } as const;
+
 function dispatchShortcut(action: ShortcutAction) {
   const trace = traceStore.getState();
   switch (action) {
@@ -70,7 +73,7 @@ export function App() {
   // The shell subscribes to nothing that changes per frame: each pane follows the recording itself.
   const presetId = useWorkspace((s) => s.presetId);
   const live = useTrace(selectIsLive);
-  const [split, setSplit] = useState(0.42);
+  const [split, setSplit] = useState<number>(SPLIT.initial);
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const closeInspector = useCallback(() => {
     setInspectorOpen(false);
@@ -90,10 +93,6 @@ export function App() {
     return () => {
       wide.removeEventListener("change", onChange);
     };
-  }, []);
-
-  const onResize = useCallback((fraction: number) => {
-    setSplit(Math.min(0.7, Math.max(0.25, fraction)));
   }, []);
 
   const loadPreset = (id: string) => {
@@ -143,7 +142,7 @@ export function App() {
           <IoDrawer />
         </section>
 
-        <Splitter onResize={onResize} label="Resize editor and visualizer panes" />
+        <Splitter value={split} min={SPLIT.min} max={SPLIT.max} onResize={setSplit} label="Resize editor and visualizer panes" />
 
         <section className="relative flex min-w-0 flex-1">
           <div className="min-w-0 flex-1">
