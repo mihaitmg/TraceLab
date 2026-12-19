@@ -2220,3 +2220,11 @@ analysis, breakpoints, diagnostics and profiling data are still keyed by
   2,487 backend tests; ESLint, `tsc -b`, 1,187 Vitest tests in 123 files, both Vite
   builds, no contract drift), as did `make docker-test` (2,216 unit tests in the build;
   259 integration tests passed, 1 skipped) and `make docker-smoke`.
+- Post-audit (orphan reaping): `test_process_audit.py` is marked `integration` and skips
+  off Linux, so it runs in `make docker-test-int` under `tini`; the subreaper fixture is
+  a no-op off Linux. `prctl` is called with explicit argument and return types (the
+  `PR_GET_CHILD_SUBREAPER` flag passed by address), and `_wait_for` takes a typed
+  predicate, with no `type: ignore` left. `make ci` passed (2,487 backend tests, 1,187
+  Vitest tests, both Vite builds, no contract drift), as did `make docker-test` (2,213
+  unit tests in the build; 262 integration tests passed, 1 skipped) and
+  `make docker-smoke`.
