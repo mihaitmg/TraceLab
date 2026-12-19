@@ -2371,3 +2371,51 @@ analysis, breakpoints, diagnostics and profiling data are still keyed by
   the loop variables end at the inner `}`. Three new Vitest tests failed first, then
   passed. `make ci` passed (ruff, `mypy --strict`, 2,487 backend tests; ESLint, `tsc -b`,
   1,292 Vitest tests in 131 files, both Vite builds, no contract drift).
+- Wave 14, benchmark-driven performance (`perf/benchmark-driven`, TL-017, TL-053,
+  TL-031, TL-054; wire schema v6 unchanged, no trace or verdict change). Every item was
+  measured before any code changed; only two changes had a clear win.
+  - **Heap ledger indexes (TL-017).** The ledger keeps every address it ever saw (purged
+    blocks back stale-pointer replay), and six per-step queries scanned all of them. On
+    ordinary traces that is under 1% (glibc reuses freed addresses, so the ledger stays
+    small), but a one-line loop that allocates and frees thousands of distinct blocks in
+    one step made every later step pay for them. The ledger now keeps per-state indexes in
+    first-sight order (`heap/state_index.py`), so a step costs O(active blocks).
+    `bench_trace.py`, 3-run medians:
+
+    | Fixture (stops) | Before | After |
+    | --- | --- | --- |
+    | 2,000 blocks freed in one step, then a loop (4,006) | 4.22 s | 2.78 s |
+    | 5,000 blocks (4,006) | 7.57 s | 3.99 s |
+    | 10,000 blocks (4,006) | 13.85 s | 5.83 s |
+    | 15,000 blocks (4,006) | 19.61 s | 7.91 s |
+    | 10,000 struct blocks, then a struct loop (3,009) | 12.60 s | 5.89 s |
+    | 24-node AVL (2,624), interleaved 7-run medians | 4.92 / 4.69 s | 4.78 / 4.72 s |
+    | malloc/free churn (4,504), interleaved 7-run medians | 3.23 / 3.00 s | 2.91 / 2.99 s |
+
+    The full event streams of 12 fixtures (18,000+ events) are byte-identical before and
+    after.
+  - **Cytoscape data writes (TL-054).** `reconcile` wrote every surviving node's and
+    edge's data on every step, and Cytoscape restyles an element on each write, even of
+    identical values. It now writes only changed data. Sweeping all 2,624 steps of an AVL-24
+    recording in Chromium (dev build, graph tab, two animation frames per step): data
+    writes 74,775 → 1,091, script time 33.8 s → 26.7 s, the final canvas unchanged, no
+    console errors. The renderer's image cache (333 card images, 1.15 MB of data-URL
+    strings after that run) and the adjacency list spreads (1.77 µs vs 0.29 µs per build on
+    a 48-node star) were measured and left alone.
+  - **Not changed (TL-053, TL-031).** Dropping `is_argument` / `decl_line` from the
+    `-tracelab-frames` reply removes 24% of its bytes on AVL-24 but changed no wall time
+    (4.71 / 4.73 s → 4.66 / 4.83 s); the duplicate `live_blocks()` is 0.2% of a profiled
+    AVL-24 trace. On a 4,504-frame stream in 20-frame flushes, the cited per-flush passes
+    total about 0.5 ms of a 40 ms flush (`runToCursorState` 0.24 ms, `heapProfile`
+    0.15 ms, the rest ≤ 0.07 ms); `ExecutionBar` with `Timeline` renders in 1.3 ms per
+    flush and 0.9 ms per step in jsdom with development React; Monaco `updateOptions` with
+    identical options costs 0.09 ms.
+- Verified (wave 14): `test_heap_ledger_index.py` (3 tests: seeded random transitions
+  against the full-scan definitions, order included; a reused address keeps its first-sight
+  position; purged blocks leave every index) and 3 `reconcile` tests (no write for an
+  unchanged step, only the changed node written, a changed edge bend still applied); the
+  tests that use the new behaviour failed first, the others are guards. In Chromium on
+  `make dev` (1440 px) a live run of the AVL preset completed (732 steps), the graph
+  sweep across every step drew the tree with its pointer badges, and no console errors
+  appeared. `make ci` passed (ruff, `mypy --strict`, 2,490 backend tests; ESLint,
+  `tsc -b`, 1,295 Vitest tests in 131 files, both Vite builds, no contract drift).
