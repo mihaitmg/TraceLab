@@ -103,6 +103,27 @@ describe("ProfilePanel", () => {
     expect(table.querySelectorAll("tr[data-startup]")).toHaveLength(2);
   });
 
+  it("moves between the report filters' choices with the arrow keys", () => {
+    showProfile("recursion");
+    render(<ProfilePanel />);
+    const yours = screen.getByRole("radio", { name: "Your code (5)" });
+    const all = screen.getByRole("radio", { name: /^All \(/ });
+    expect(yours).toHaveAttribute("tabindex", "0");
+    expect(all).toHaveAttribute("tabindex", "-1");
+    yours.focus();
+    fireEvent.keyDown(yours, { key: "ArrowRight" });
+    expect(all).toHaveFocus();
+    expect(profileViewStore.getState().scope).toBe("all");
+  });
+
+  it("captions the report filters at WCAG AA contrast", () => {
+    showProfile("recursion");
+    render(<ProfilePanel />);
+    const filters = screen.getByRole("region", { name: "Report filters" });
+    // slate-500 on the panel was 3.9:1.
+    for (const caption of ["Scope", "Min share", "Metric"]) expect(within(filters).getByText(caption)).toHaveClass("text-slate-400");
+  });
+
   it("hides rows under the minimum share and shows them all on request", () => {
     showProfile("recursion");
     render(<ProfilePanel />);

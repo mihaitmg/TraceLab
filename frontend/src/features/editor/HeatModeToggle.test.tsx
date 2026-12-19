@@ -66,4 +66,30 @@ describe("HeatModeToggle", () => {
     render(<HeatModeToggle {...props(false, false)} />);
     expect(screen.getByRole("radio", { name: "Steps" })).toBeChecked();
   });
+
+  it("keeps one tab stop and moves between available sources with the arrow keys", () => {
+    act(() => {
+      editorStore.getState().setHeatAvailable("cpu", true);
+      editorStore.getState().setHeatMode("execution");
+    });
+    render(<HeatModeToggle {...props(false, true)} />);
+    const steps = screen.getByRole("radio", { name: "Steps" });
+    const cpu = screen.getByRole("radio", { name: "CPU" });
+    expect(steps).toHaveAttribute("tabindex", "0");
+    expect(cpu).toHaveAttribute("tabindex", "-1");
+    steps.focus();
+    fireEvent.keyDown(steps, { key: "ArrowRight" });
+    expect(cpu).toHaveFocus();
+    expect(cpu).toBeChecked();
+    expect(editorStore.getState().heatMode).toBe("cpu");
+    expect(cpu).toHaveAttribute("tabindex", "0");
+    expect(steps).toHaveAttribute("tabindex", "-1");
+  });
+
+  it("keeps its caption and the chosen source at WCAG AA contrast", () => {
+    render(<HeatModeToggle {...props(false, false)} />);
+    // slate-500 on the toggle's slate-900 was 3.8:1; white on sky-600 4.0:1.
+    expect(screen.getByText("Heat")).toHaveClass("text-slate-400");
+    expect(screen.getByRole("radio", { name: "Steps" })).toHaveClass("bg-sky-700", "text-white");
+  });
 });

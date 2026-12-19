@@ -1,6 +1,7 @@
 /** View toggle (logical / physical), topology chip, zoom buttons and the split Re-Layout button. */
 import { Check, ChevronDown, Cpu, Minus, Network, Plus, RotateCcw } from "lucide-react";
 import { useRef, useState, type Ref } from "react";
+import { onRovingKeyDown, rovingTabIndex } from "../../components/rovingFocus";
 import { useDismiss } from "../../components/useDismiss";
 import { cn } from "../../lib/cn";
 import type { ViewMode } from "./graphModel";
@@ -24,7 +25,7 @@ export function GraphToolbar({ view, canProject, onView, topology, layoutMode, o
   return (
     <div ref={ref} className="pointer-events-none absolute inset-x-3 top-3 z-20 flex flex-wrap items-center justify-between gap-2">
       <div className="pointer-events-auto flex items-center gap-2">
-        <div role="radiogroup" aria-label="Graph view" className="flex items-center gap-1 rounded-lg border border-slate-800 bg-slate-900/95 p-1 shadow-lg backdrop-blur">
+        <div role="radiogroup" aria-label="Graph view" onKeyDown={onRovingKeyDown} className="flex items-center gap-1 rounded-lg border border-slate-800 bg-slate-900/95 p-1 shadow-lg backdrop-blur">
           <ViewButton
             active={view === "logical"}
             disabled={!canProject}
@@ -95,12 +96,13 @@ function ViewButton({ active, disabled = false, onClick, icon, label, title }: {
       type="button"
       role="radio"
       aria-checked={active}
+      tabIndex={rovingTabIndex(active)}
       disabled={disabled}
       onClick={onClick}
       title={title}
       className={cn(
         "flex cursor-pointer items-center gap-1.5 rounded-md px-2.5 py-1 font-mono text-xs font-semibold transition-colors",
-        active ? "bg-sky-600 text-white shadow-sm" : "text-slate-400 hover:bg-slate-800 hover:text-slate-200",
+        active ? "bg-sky-700 text-white shadow-sm" : "text-slate-400 hover:bg-slate-800 hover:text-slate-200",
         "disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent",
       )}
     >

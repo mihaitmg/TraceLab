@@ -1,6 +1,7 @@
 /** The report's filter and metric bar: scope, minimum share and the active metric. */
 import type { ProfileResponse } from "../../api/contracts";
 import { InfoTip } from "../../components/InfoTip";
+import { onRovingKeyDown, rovingTabIndex } from "../../components/rovingFocus";
 import { cn } from "../../lib/cn";
 import { useProfileView, profileViewStore } from "../../session/profileViewStore";
 import { MetricHelp, MinShareHelp, ScopeHelp } from "./profileHelp";
@@ -15,13 +16,14 @@ interface Choice<T extends string> {
 
 function Segmented<T extends string>({ label, value, choices, onChange }: { label: string; value: T; choices: Choice<T>[]; onChange: (value: T) => void }) {
   return (
-    <div role="radiogroup" aria-label={label} className="inline-flex flex-wrap overflow-hidden rounded-md border border-line">
+    <div role="radiogroup" aria-label={label} onKeyDown={onRovingKeyDown} className="inline-flex flex-wrap overflow-hidden rounded-md border border-line">
       {choices.map((choice) => (
         <button
           key={choice.value}
           type="button"
           role="radio"
           aria-checked={choice.value === value}
+          tabIndex={rovingTabIndex(choice.value === value)}
           disabled={choice.disabled}
           title={choice.title}
           onClick={() => {
@@ -43,7 +45,7 @@ function Segmented<T extends string>({ label, value, choices, onChange }: { labe
 function Field({ label, help, children }: { label: string; help: React.ReactNode; children: React.ReactNode }) {
   return (
     <div className="flex items-center gap-1.5">
-      <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-slate-500">{label}</span>
+      <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-slate-400">{label}</span>
       <InfoTip label={`About ${label.toLowerCase()}`}>{help}</InfoTip>
       {children}
     </div>

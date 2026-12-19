@@ -5,7 +5,8 @@
  * Callgrind) and are only opened by the user.
  */
 import { BarChart3, Gauge, ShieldAlert, Share2 } from "lucide-react";
-import { useState } from "react";
+import { useId, useState } from "react";
+import { onRovingKeyDown, rovingTabIndex } from "../../components/rovingFocus";
 import { cn } from "../../lib/cn";
 import { IS_DEMO_MODE } from "../../lib/demoMode";
 import { selectCurrentFrame, useTrace } from "../../session/traceStore";
@@ -37,17 +38,28 @@ export function VisualizerPanel() {
   const choose = (next: VisualizerTab) => {
     setPinned({ runId, tab: next });
   };
+  const id = useId();
+  const panelId = `${id}-panel`;
+  const tabId = (name: VisualizerTab) => `${id}-tab-${name}`;
+  const tabProps = (name: VisualizerTab) => ({
+    id: tabId(name),
+    panelId,
+    active: tab === name,
+    onClick: () => {
+      choose(name);
+    },
+  });
 
   return (
     <section className="flex h-full min-h-0 flex-col bg-canvas">
-      <div role="tablist" aria-label="Visualizers" className="flex h-10 shrink-0 items-end gap-1 border-b border-line bg-panel px-2">
-        <TabButton active={tab === "arrays"} onClick={() => { choose("arrays"); }} icon={<BarChart3 className="size-3.5" />} label="Arrays & matrices" count={arrayCount} tone="sky" />
-        <TabButton active={tab === "graph"} onClick={() => { choose("graph"); }} icon={<Share2 className="size-3.5" />} label="Pointers & graph" count={graphCount} tone="amber" />
-        <TabButton active={tab === "audit"} onClick={() => { choose("audit"); }} icon={<ShieldAlert className="size-3.5" />} label="Memory audit" count={auditIssues} tone="rose" />
-        <TabButton active={tab === "profile"} onClick={() => { choose("profile"); }} icon={<Gauge className="size-3.5" />} label="CPU & cache" count={0} tone="emerald" />
+      <div role="tablist" aria-label="Visualizers" onKeyDown={onRovingKeyDown} className="flex h-10 shrink-0 items-end gap-1 border-b border-line bg-panel px-2">
+        <TabButton {...tabProps("arrays")} icon={<BarChart3 className="size-3.5" />} label="Arrays & matrices" count={arrayCount} tone="sky" />
+        <TabButton {...tabProps("graph")} icon={<Share2 className="size-3.5" />} label="Pointers & graph" count={graphCount} tone="amber" />
+        <TabButton {...tabProps("audit")} icon={<ShieldAlert className="size-3.5" />} label="Memory audit" count={auditIssues} tone="rose" />
+        <TabButton {...tabProps("profile")} icon={<Gauge className="size-3.5" />} label="CPU & cache" count={0} tone="emerald" />
       </div>
       {/* Explicit flex sizing: each visualizer fills the panel with `min-h-0 flex-1`. */}
-      <div className="relative flex min-h-0 flex-1 flex-col" role="tabpanel">
+      <div id={panelId} role="tabpanel" aria-labelledby={tabId(tab)} className="relative flex min-h-0 flex-1 flex-col">
         {tab === "arrays" && <ArrayVisualizer key={`arrays-${String(runId)}`} />}
         {tab === "graph" && <GraphVisualizer key={`graph-${String(runId)}`} />}
         {/* The static demo has no backend: these tabs explain, and no request exists. */}
@@ -67,12 +79,26 @@ const TAB_TONES = {
   emerald: { active: "border-emerald-400 text-emerald-300", badge: "border-emerald-500/40 bg-emerald-500/15 text-emerald-300" },
 } as const;
 
-function TabButton({ active, onClick, icon, label, count, tone }: { active: boolean; onClick: () => void; icon: React.ReactNode; label: string; count: number; tone: keyof typeof TAB_TONES }) {
+interface TabButtonProps {
+  id: string;
+  panelId: string;
+  active: boolean;
+  onClick: () => void;
+  icon: React.ReactNode;
+  label: string;
+  count: number;
+  tone: keyof typeof TAB_TONES;
+}
+
+function TabButton({ id, panelId, active, onClick, icon, label, count, tone }: TabButtonProps) {
   return (
     <button
+      id={id}
       type="button"
       role="tab"
       aria-selected={active}
+      aria-controls={panelId}
+      tabIndex={rovingTabIndex(active)}
       onClick={onClick}
       className={cn(
         "-mb-px flex h-9 cursor-pointer items-center gap-2 border-b-2 px-3 text-xs font-semibold transition-colors",
