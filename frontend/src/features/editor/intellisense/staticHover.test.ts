@@ -104,3 +104,12 @@ describe("staticHoverAt", () => {
     expect(markdown).toContain('#define Q "```"');
   });
 });
+
+describe("staticHoverAt parameter declarators (TL-040)", () => {
+  it("hovers a parameter named like its struct tag as the parameter", () => {
+    const src = "struct item { int v; };\nvoid f(struct item *‸item) {\n  item->v = 1;\n}";
+    const shown = hover(src);
+    expect(shown).toContain("```c\nstruct item *item\n```");
+    expect(shown).toContain(markdownText("parameter of f()"));
+  });
+});

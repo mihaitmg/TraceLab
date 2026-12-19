@@ -18,32 +18,12 @@ const pos = (t: CToken): Pos => ({ line: t.line, column: t.column });
 const spanOf = (span: BraceSpan): Span => ({ start: span.open, end: span.close });
 const after = (span: BraceSpan, tokens: Tokens): number => (span.closeIndex === null ? tokens.length : span.closeIndex + 1);
 
-/** Positions of the parameter names in the `( … )` that precedes the body brace at `open`. */
-function parameterPositions(tokens: Tokens, open: number): Map<string, Pos> {
-  const positions = new Map<string, Pos>();
-  if (tokens[open - 1]?.text !== ")") return positions;
-  let depth = 0;
-  let first = open - 1;
-  for (let k = open - 1; k >= 0; k -= 1) {
-    const text = tokens[k]?.text;
-    if (text === ")") depth += 1;
-    else if (text === "(" && --depth === 0) {
-      first = k;
-      break;
-    }
-  }
-  for (let k = first + 1; k < open - 1; k += 1) {
-    const t = tokens[k];
-    if (t?.kind === "identifier" && !positions.has(t.text)) positions.set(t.text, pos(t));
-  }
-  return positions;
-}
-
 class Indexer {
   readonly index: SymbolIndex;
   private readonly spans: BraceSpan[];
   private readonly spanByOpen: Map<number, BraceSpan>;
-  private readonly functionByOpen = new Map<number, FunctionDecl>();
+  /** Each function body's declaration and the positions of its parameter names. */
+  private readonly functionByOpen = new Map<number, { fn: FunctionDecl; paramsAt: readonly (Pos | null)[] }>();
   private readonly ctx: ParseContext;
 
   constructor(file: string, code: string) {
@@ -102,7 +82,7 @@ class Indexer {
           body: body ? spanOf(body) : null,
         };
         index.functions.push(fn);
-        if (body) this.functionByOpen.set(body.openIndex, fn);
+        if (body) this.functionByOpen.set(body.openIndex, { fn, paramsAt: d.function.paramsAt });
       } else {
         index.variables.push({ name: d.name, type: d.type, kind: "global", at: d.at, scope: { start: FILE_START, end: null }, owner: null });
       }
@@ -112,16 +92,13 @@ class Indexer {
   /** Parameters, then locals at statement starts and in `for (` headers. */
   private functionBody(span: BraceSpan, spanAt: number): void {
     const { tokens, index } = this;
-    const fn = this.functionByOpen.get(span.openIndex);
-    const owner = fn?.name ?? span.name;
+    const declared = this.functionByOpen.get(span.openIndex);
+    const owner = declared?.fn.name ?? span.name;
     const bodyScope = spanOf(span);
-    if (fn) {
-      const positions = parameterPositions(tokens, span.openIndex);
-      for (const p of fn.params) {
-        if (p.name === null) continue;
-        index.variables.push({ name: p.name, type: p.type, kind: "parameter", at: positions.get(p.name) ?? span.open, scope: bodyScope, owner });
-      }
-    }
+    declared?.fn.params.forEach((p, k) => {
+      if (p.name === null) return;
+      index.variables.push({ name: p.name, type: p.type, kind: "parameter", at: declared.paramsAt[k] ?? span.open, scope: bodyScope, owner });
+    });
     const end = span.closeIndex ?? tokens.length;
     let inner = spanAt + 1;
     while (inner < this.spans.length && (this.spans[inner]?.openIndex ?? Infinity) < end) inner += 1;
@@ -166,8 +143,21 @@ class Indexer {
   }
 
   /**
+   * True when the statement block `{` at `open` … `}` at `close` ends its statement: not an
+   * initializer or compound literal, not followed by `else`, and not the body of a `do … while`.
+   */
+  private endsStatement(open: number | undefined, close: number): boolean {
+    if (open === undefined || this.spanByOpen.get(open)?.kind !== "block") return false;
+    const next = this.tokens[close + 1]?.text;
+    if (next === "else") return false;
+    return !(next === "while" && this.tokens[open - 1]?.text === "do");
+  }
+
+  /**
    * A `for` header variable lives from the `(` to the close of the loop body: its brace span,
-   * or the first `;` at depth 0 after the header when the body has no braces.
+   * or, when the body has no braces, the first `;` at depth 0 after the header or the `}` that
+   * closes a braced nested statement (`for (…) for (…) { … }`). A `}` followed by `else`, or a
+   * `do { … }` followed by `while`, continues the same statement.
    */
   private forScope(open: number, end: number, nested: readonly BraceSpan[]): Span {
     const { tokens } = this;
@@ -188,12 +178,18 @@ class Indexer {
     const body = this.spanByOpen.get(close + 1);
     if (body) return { start, end: body.close };
     depth = 0;
+    const braces: number[] = [];
     for (let k = close + 1; k < end; k += 1) {
       const t = tokens[k];
       if (!t) break;
       if (t.text === ";" && depth === 0) return { start, end: pos(t) };
+      if (t.text === "{") braces.push(k);
       if (OPEN.has(t.text)) depth += 1;
-      else if (CLOSE.has(t.text) && --depth < 0) return { start, end: pos(t) };
+      else if (CLOSE.has(t.text)) {
+        depth -= 1;
+        const open = t.text === "}" ? braces.pop() : undefined;
+        if (depth < 0 || (depth === 0 && this.endsStatement(open, k))) return { start, end: pos(t) };
+      }
     }
     return fallback;
   }

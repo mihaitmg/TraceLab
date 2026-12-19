@@ -23,7 +23,8 @@ export interface ParsedDeclarator {
   /** For a function declarator, the return type. */
   type: TypeRef;
   at: Pos;
-  function: { params: ParamDecl[]; variadic: boolean } | null;
+  /** `paramsAt[k]` is the position of `params[k]`'s name, or null when it is unnamed. */
+  function: { params: ParamDecl[]; variadic: boolean; paramsAt: (Pos | null)[] } | null;
 }
 
 export interface ParsedDeclaration {
@@ -70,7 +71,22 @@ function isDeclarationStart(tokens: Tokens, i: number): boolean {
   if (C_KEYWORD_SET.has(text)) return false;
   let k = i + 1;
   while (isPointerPart(tokens[k])) k += 1;
+  if (tokens[k]?.text === "(" && tokens[k + 1]?.text === "*") return isGroupedDeclarator(tokens, k);
   return isName(tokens[k]) && DECLARATOR_FOLLOW.has(tokens[k + 1]?.text ?? "");
+}
+
+/**
+ * `TypedefName (*name[N])` followed by `[` or `(`: a pointer to an array or a function pointer.
+ * The trailing bracket keeps a call such as `free(*p);` an expression statement.
+ */
+function isGroupedDeclarator(tokens: Tokens, open: number): boolean {
+  let k = open + 1;
+  while (isPointerPart(tokens[k])) k += 1;
+  if (!isName(tokens[k])) return false;
+  k = readDims(tokens, k + 1, []);
+  if (tokens[k]?.text !== ")") return false;
+  const follow = tokens[k + 1]?.text;
+  return follow === "[" || follow === "(";
 }
 
 const dimsText = (arrays: readonly string[]): string => arrays.map((d) => `[${d}]`).join("");
@@ -207,6 +223,7 @@ function parseSpecifiers(tokens: Tokens, from: number, ctx: ParseContext, depth:
 
 interface ParsedParams {
   params: ParamDecl[];
+  paramsAt: (Pos | null)[];
   variadic: boolean;
   /** The list was `(void)`, not `()`: they differ before C23. */
   explicitVoid: boolean;
@@ -216,9 +233,10 @@ interface ParsedParams {
 function parseParams(tokens: Tokens, open: number, ctx: ParseContext, depth: number): ParsedParams {
   const { close, end } = scanGroup(tokens, open);
   const params: ParamDecl[] = [];
+  const paramsAt: (Pos | null)[] = [];
   let variadic = false;
   let explicitVoid = false;
-  if (depth >= MAX_DEPTH) return { params, variadic, explicitVoid, end };
+  if (depth >= MAX_DEPTH) return { params, paramsAt, variadic, explicitVoid, end };
   const stop = close ?? end;
   const slices: [number, number][] = [];
   let level = 0;
@@ -248,8 +266,9 @@ function parseParams(tokens: Tokens, open: number, ctx: ParseContext, depth: num
     const spec = parseSpecifiers(slice, 0, ctx, depth + 1);
     const declarator = parseDeclarator(slice, spec.end, spec, ctx, depth + 1);
     params.push({ name: declarator?.name ?? null, type: declarator?.type ?? { text: spec.text, base: spec.base, pointers: 0, arrays: [] } });
+    paramsAt.push(declarator?.at ?? null);
   }
-  return { params, variadic, explicitVoid, end };
+  return { params, paramsAt, variadic, explicitVoid, end };
 }
 
 function signatureText({ params, variadic, explicitVoid }: ParsedParams): string {
@@ -310,7 +329,7 @@ function parseDeclarator(tokens: Tokens, from: number, spec: Specifiers, ctx: Pa
   let fn: Declarator["function"] = null;
   if (named && dims.length === 0 && tokens[i]?.text === "(") {
     const params = parseParams(tokens, i, ctx, depth);
-    fn = { params: params.params, variadic: params.variadic };
+    fn = { params: params.params, variadic: params.variadic, paramsAt: params.paramsAt };
     i = params.end;
   }
   const type: TypeRef = { text: typeText(spec.text, pointers, dims), base: spec.base, pointers, arrays: dims };
