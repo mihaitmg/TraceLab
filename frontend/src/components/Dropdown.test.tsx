@@ -13,7 +13,17 @@ const OPTIONS: readonly DropdownOption<Fruit>[] = [
   { value: "kiwi", label: "Kiwi", group: "Other" },
 ];
 
-function Harness({ initial = "pear", onChange, disabled = false }: { initial?: Fruit | null; onChange?: (v: Fruit) => void; disabled?: boolean }) {
+function Harness({
+  initial = "pear",
+  onChange,
+  disabled = false,
+  options = OPTIONS,
+}: {
+  initial?: Fruit | null;
+  onChange?: (v: Fruit) => void;
+  disabled?: boolean;
+  options?: readonly DropdownOption<Fruit>[];
+}) {
   const [value, setValue] = useState<Fruit | null>(initial);
   return (
     <div>
@@ -22,7 +32,7 @@ function Harness({ initial = "pear", onChange, disabled = false }: { initial?: F
         label="Fruit"
         placeholder="Pick one"
         value={value}
-        options={OPTIONS}
+        options={options}
         disabled={disabled}
         onChange={(next) => {
           setValue(next);
@@ -78,6 +88,64 @@ describe("Dropdown", () => {
     fireEvent.keyDown(list, { key: "ArrowUp" });
     fireEvent.keyDown(list, { key: "Enter" });
     expect(onChange).toHaveBeenCalledWith("fig");
+  });
+
+  it("labels each group by a heading id without whitespace, even when the group name has spaces", () => {
+    render(
+      <Harness
+        options={[
+          { value: "apple", label: "Apple", group: "Trees & graphs" },
+          { value: "pear", label: "Pear", group: "Trees & graphs" },
+          { value: "fig", label: "Fig", group: "Lists & memory" },
+        ]}
+      />,
+    );
+    fireEvent.click(trigger());
+    const groups = within(screen.getByRole("listbox")).getAllByRole("group");
+    expect(groups).toHaveLength(2);
+    for (const group of groups) {
+      const ref = group.getAttribute("aria-labelledby") ?? "";
+      expect(ref).not.toMatch(/\s/);
+      expect(document.getElementById(ref)).not.toBeNull();
+    }
+    expect(screen.getByRole("group", { name: "Trees & graphs" })).toBeInTheDocument();
+    // Group headings at WCAG AA contrast: slate-500 on the panel was 3.9:1.
+    expect(screen.getByText("Trees & graphs")).toHaveClass("text-slate-400");
+    expect(screen.getByRole("group", { name: "Lists & memory" })).toBeInTheDocument();
+  });
+
+  it("moves through options in the order they are listed when groups are interleaved", () => {
+    const onChange = vi.fn();
+    render(
+      <Harness
+        initial="apple"
+        onChange={onChange}
+        options={[
+          { value: "apple", label: "Apple", group: "Pome" },
+          { value: "fig", label: "Fig", group: "Other" },
+          { value: "pear", label: "Pear", group: "Pome" },
+          { value: "kiwi", label: "Kiwi", group: "Other" },
+        ]}
+      />,
+    );
+    fireEvent.keyDown(trigger(), { key: "ArrowDown" });
+    const list = screen.getByRole("listbox");
+    const activeLabel = () => document.getElementById(list.getAttribute("aria-activedescendant") ?? "")?.textContent;
+    // Listed as Pome (Apple, Pear), then Other (Fig, Kiwi).
+    expect(activeLabel()).toBe("Apple");
+    fireEvent.keyDown(list, { key: "ArrowDown" });
+    expect(activeLabel()).toBe("Pear");
+    fireEvent.keyDown(list, { key: "ArrowDown" });
+    expect(activeLabel()).toBe("Fig");
+    fireEvent.keyDown(list, { key: "End" });
+    expect(activeLabel()).toBe("Kiwi");
+    fireEvent.keyDown(list, { key: "ArrowUp" });
+    expect(activeLabel()).toBe("Fig");
+    fireEvent.keyDown(list, { key: "Home" });
+    expect(activeLabel()).toBe("Apple");
+    fireEvent.keyDown(list, { key: "ArrowDown" });
+    fireEvent.keyDown(list, { key: "Enter" });
+    expect(onChange).toHaveBeenCalledWith("pear");
   });
 
   it("closes on Escape and returns focus without choosing", () => {

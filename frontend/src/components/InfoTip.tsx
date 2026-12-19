@@ -22,6 +22,8 @@ export function InfoTip({ label, children, className }: { label: string; childre
   const noteRef = useRef<HTMLDivElement>(null);
   const rootRef = useRef<HTMLSpanElement>(null);
   const closeTimer = useRef<number | null>(null);
+  // A press inside the note blurs the button to nothing focusable: that blur keeps the pin.
+  const pressedNote = useRef(false);
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
   const [pinned, setPinned] = useState(false);
@@ -97,9 +99,11 @@ export function InfoTip({ label, children, className }: { label: string; childre
         onFocus={() => {
           setFocused(true);
         }}
-        onBlur={() => {
+        onBlur={(event) => {
           setFocused(false);
-          setPinned(false);
+          const intoNote = event.relatedTarget instanceof Node && noteRef.current?.contains(event.relatedTarget);
+          if (!intoNote && !pressedNote.current) setPinned(false);
+          pressedNote.current = false;
         }}
         onClick={() => {
           if (pinned) close();
@@ -117,6 +121,10 @@ export function InfoTip({ label, children, className }: { label: string; childre
           hidden={!open}
           onMouseEnter={hoverOn}
           onMouseLeave={hoverOff}
+          onMouseDown={() => {
+            // Only a focused button is blurred by the press; otherwise nothing resets the flag.
+            pressedNote.current = document.activeElement === buttonRef.current;
+          }}
           style={position ? { zIndex: LAYER.tooltip, top: position.top, left: position.left } : { zIndex: LAYER.tooltip, top: 0, left: 0, visibility: "hidden" }}
           className="fixed w-72 max-w-[calc(100vw-16px)] rounded-lg border border-line-strong bg-panel-raised p-3 text-left font-sans text-xs font-normal normal-case leading-relaxed tracking-normal text-slate-300 shadow-xl shadow-black/40"
         >

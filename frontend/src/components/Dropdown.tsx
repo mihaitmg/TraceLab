@@ -60,6 +60,9 @@ export function Dropdown<T extends string>({
   const [active, setActive] = useState(0);
   const selectedIndex = options.findIndex((o) => o.value === value);
   const selected = selectedIndex >= 0 ? options[selectedIndex] : undefined;
+  const groups = groupOptions(options);
+  // Option indices in the order they are listed: grouped, so not always `options` order.
+  const listed = groups.flatMap((group) => group.options.map(({ index }) => index));
 
   const close = (refocus: boolean) => {
     setOpen(false);
@@ -100,23 +103,25 @@ export function Dropdown<T extends string>({
   };
 
   const onListKey = (event: KeyboardEvent<HTMLDivElement>) => {
-    const last = options.length - 1;
+    const step = (delta: number) => {
+      setActive((i) => listed[Math.min(listed.length - 1, Math.max(0, listed.indexOf(i) + delta))] ?? i);
+    };
     switch (event.key) {
       case "ArrowDown":
         event.preventDefault();
-        setActive((i) => Math.min(last, i + 1));
+        step(1);
         return;
       case "ArrowUp":
         event.preventDefault();
-        setActive((i) => Math.max(0, i - 1));
+        step(-1);
         return;
       case "Home":
         event.preventDefault();
-        setActive(0);
+        setActive(listed[0] ?? 0);
         return;
       case "End":
         event.preventDefault();
-        setActive(last);
+        setActive(listed[listed.length - 1] ?? 0);
         return;
       case "Enter":
       case " ":
@@ -176,10 +181,11 @@ export function Dropdown<T extends string>({
             menuClassName,
           )}
         >
-          {groupOptions(options).map((group) => (
-            <div key={group.name ?? "-"} role={group.name ? "group" : "presentation"} aria-labelledby={group.name ? `${id}-group-${group.name}` : undefined}>
+          {groups.map((group, groupIndex) => (
+            // Keyed by position: a group name may hold spaces, which an id reference cannot.
+            <div key={group.name ?? "-"} role={group.name ? "group" : "presentation"} aria-labelledby={group.name ? `${id}-group-${String(groupIndex)}` : undefined}>
               {group.name && (
-                <div id={`${id}-group-${group.name}`} role="presentation" className="px-3 pb-1 pt-2 font-mono text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                <div id={`${id}-group-${String(groupIndex)}`} role="presentation" className="px-3 pb-1 pt-2 font-mono text-[10px] font-semibold uppercase tracking-wider text-slate-400">
                   {group.name}
                 </div>
               )}
