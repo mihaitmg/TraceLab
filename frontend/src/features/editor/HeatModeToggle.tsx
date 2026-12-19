@@ -4,6 +4,7 @@
  * the code on screen; while there is none, the choice is disabled and says why. CPU heat
  * from a partial (timed-out) profile is marked as such.
  */
+import { onRovingKeyDown, rovingTabIndex } from "../../components/rovingFocus";
 import { cn } from "../../lib/cn";
 import { editorStore, type HeatMode, type OptionalHeat, useEditorRequests } from "../../session/editorStore";
 
@@ -28,8 +29,8 @@ export function HeatModeToggle({ available, unavailableReason, cpuPartial, cpuTi
   const stored = useEditorRequests((s) => s.heatMode);
   const shown: HeatMode = stored === "execution" || available[stored] ? stored : "execution";
   return (
-    <div role="radiogroup" aria-label="Heat" className="flex items-center gap-0.5 rounded-md border border-slate-800 bg-slate-900/90 p-0.5 font-mono text-[10px] shadow-md backdrop-blur">
-      <span className="px-1 text-slate-500">Heat</span>
+    <div role="radiogroup" aria-label="Heat" onKeyDown={onRovingKeyDown} className="flex items-center gap-0.5 rounded-md border border-slate-800 bg-slate-900/90 p-0.5 font-mono text-[10px] shadow-md backdrop-blur">
+      <span className="px-1 text-slate-400">Heat</span>
       {MODES.map(({ mode, label, title: modeTitle }) => {
         const title = mode === "cpu" && cpuTitle ? cpuTitle : modeTitle;
         const disabled = mode !== "execution" && !available[mode];
@@ -40,6 +41,7 @@ export function HeatModeToggle({ available, unavailableReason, cpuPartial, cpuTi
             type="button"
             role="radio"
             aria-checked={shown === mode}
+            tabIndex={rovingTabIndex(shown === mode)}
             aria-label={partial ? `${label} (partial profile)` : undefined}
             disabled={disabled}
             title={disabled ? unavailableReason[mode] : partial ? title + PARTIAL_TITLE : title}
@@ -48,7 +50,7 @@ export function HeatModeToggle({ available, unavailableReason, cpuPartial, cpuTi
             }}
             className={cn(
               "cursor-pointer rounded px-1.5 py-0.5 font-semibold transition-colors",
-              shown === mode ? "bg-sky-600 text-white" : "text-slate-400 hover:bg-slate-800 hover:text-slate-200",
+              shown === mode ? "bg-sky-700 text-white" : "text-slate-400 hover:bg-slate-800 hover:text-slate-200",
               "disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent",
             )}
           >

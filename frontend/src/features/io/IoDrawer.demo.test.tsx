@@ -8,7 +8,7 @@ vi.mock("../../lib/demoMode", () => ({ IS_DEMO_MODE: true, REPOSITORY_URL: "http
 describe("IoDrawer in the static demo", () => {
   it("shows the recorded stdin read-only", () => {
     render(<IoDrawer />);
-    fireEvent.click(screen.getByRole("button", { name: /Input \(stdin\)/ }));
+    fireEvent.click(screen.getByRole("tab", { name: /Input \(stdin\)/ }));
 
     const stdin = screen.getByRole("textbox");
     expect(stdin).toHaveAttribute("readonly");
